@@ -72,6 +72,7 @@ import {
 } from '@/hooks/use-filters-panel-state';
 import { getLogger } from '@/lib/logger.server';
 import { uiConfig } from '@/lib/config.ui';
+import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 
 @PageType({
     name: 'Product Listing Page',
@@ -292,8 +293,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
     const effectiveCriticalCount = searchResultCritical.hits?.length ?? 0;
     const searchResultNonCritical = fetchSearchProducts(context, {
-        // On a `?loaded=N` restoration this widens to N so the full run is server-rendered; otherwise
-        // it's the normal single-page window.
+        // The first-page window: the page limit minus the critical hits already fetched.
         limit: initialFetchLimit - effectiveCriticalCount,
         offset: offset + effectiveCriticalCount,
         sort,
@@ -395,7 +395,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
         initialFiltersOpen,
         categorySchema: categorySchemaPromise,
         seoPagination,
-        initialCount: Math.min(initialFetchLimit, Math.max(0, (searchResultCritical.total ?? 0) - offset)),
+        initialCount: getFirstPageCount(initialFetchLimit, searchResultCritical.total, offset),
         offset,
     };
 }
@@ -468,14 +468,8 @@ export default function CategoryPage({
     const [filtersOpen, toggleFiltersOpen] = useFiltersPanelState(initialFiltersOpen);
     const limit = config.search.products.hits.limit;
 
-    // Determine the maximum number of skeletons to display in the product grid.
-    // Out-of-the-box the idea is to not display more than 8 skeletons, i.e., two rows on a desktop device.
-    // Wrap in Math.max(0, ...) to prevent negative values when criticalCount is high(er).
-    const criticalCount = searchResultCritical.hits?.length ?? 0;
-    const nonCriticalCount = Math.max(
-        0,
-        Math.min(8, limit, searchResultCritical.total - searchResultCritical.offset) - criticalCount
-    );
+    // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
+    const nonCriticalCount = getNonCriticalSkeletonCount(initialCount, searchResultCritical.hits?.length ?? 0);
 
     const analytics = useAnalytics();
     const analyticsRef = useRef(analytics);
@@ -873,7 +867,12 @@ export default function CategoryPage({
                                         className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-8"
                                         aria-busy="true">
                                         {Array.from({ length: restorationTarget }, (_, i) => (
-                                            <ProductTileSkeleton key={`restore-skeleton-${i}`} />
+                                            <ProductTileSkeleton
+                                                key={`restore-skeleton-${i}`}
+                                                imgAspectRatio={
+                                                    config.global.productListing.defaultProductTileImgAspectRatio
+                                                }
+                                            />
                                         ))}
                                     </div>
                                 ) : (

@@ -1657,7 +1657,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 0,
             };
 
             render(
@@ -1673,8 +1673,7 @@ describe('CategoryPage', () => {
             });
         });
 
-        test('should show 0 skeletons when criticalCount >= 8', async () => {
-            // Create 8 critical hits
+        test('should reserve only the first-page tiles left after many critical hits', async () => {
             const manyHits = Array.from({ length: 8 }, (_, i) => ({
                 productId: `product-${i}`,
                 productName: `Product ${i}`,
@@ -1694,7 +1693,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1707,11 +1706,12 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('8');
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                // initialCount (min(limit 10, 100 - 0)) - 8 critical = 2
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('2');
             });
         });
 
-        test('should cap at 8 total tiles when many products remain', async () => {
+        test('should reserve every first-page tile that streams in after the critical hits', async () => {
             const loaderData: CategoryPageData = {
                 category: mockCategory,
                 searchResultCritical: {
@@ -1729,7 +1729,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1742,12 +1742,12 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 100) - 2) = 6
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
+                // initialCount (min(limit 10, 100 - 0)) - 2 critical = 8
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('8');
             });
         });
 
-        test('should respect remaining products when fewer than 8 available', async () => {
+        test('should respect remaining products when fewer than a page is available', async () => {
             const loaderData: CategoryPageData = {
                 category: mockCategory,
                 searchResultCritical: {
@@ -1765,7 +1765,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 6,
             };
 
             render(
@@ -1778,7 +1778,7 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 6) - 2) = 4
+                // initialCount (min(limit 10, 6 - 0)) - 2 critical = 4
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
             });
         });
@@ -1803,7 +1803,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1816,8 +1816,8 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('4');
-                // Math.max(0, Math.min(8, 10, 30-20) - 4) = Math.max(0, 8-4) = 4
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
+                // initialCount (min(limit 10, 30 - 20)) - 4 critical = 6
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
             });
         });
 
@@ -1839,7 +1839,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 0,
             };
 
             render(
@@ -1852,7 +1852,7 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 24-24) - 2) = Math.max(0, 0-2) = 0
+                // initialCount (min(limit 10, 24 - 24)) - 2 critical = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
@@ -1877,7 +1877,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 5,
             };
 
             render(
@@ -1890,7 +1890,7 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('10');
-                // Math.max(0, Math.min(8, 10, 5) - 10) = Math.max(0, 5-10) = 0
+                // initialCount (min(limit 10, 5 - 0)) - 10 critical = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });

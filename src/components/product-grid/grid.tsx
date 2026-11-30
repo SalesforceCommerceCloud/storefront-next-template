@@ -15,6 +15,7 @@
  */
 import { type ReactElement, type Ref, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { useShowPickupAvailable } from './use-pickup-filter';
 import type { ShopperSearch } from '@/scapi';
@@ -95,12 +96,15 @@ function NonCriticalContent({
     );
 }
 
-export function ProductGridSkeleton({ count = 8 }: { count?: number }) {
+export function ProductGridSkeleton({ count = 8, imgAspectRatio = 1 }: { count?: number; imgAspectRatio?: number }) {
     return (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-8">
             {Array.from({ length: count }, (_, index) => (
                 <div key={`grid-skeleton-${index}`} className="space-y-3">
-                    <Skeleton className="aspect-square w-full" />
+                    <Skeleton
+                        className="aspect-square w-full"
+                        style={imgAspectRatio === 1 ? undefined : { aspectRatio: String(imgAspectRatio) }}
+                    />
                     <div className="space-y-2">
                         <Skeleton className="h-4 w-full" />
                         <Skeleton className="h-4 w-2/3" />
@@ -174,12 +178,14 @@ export default function ProductGrid({
     const showPickupAvailable = showPickupAvailableProp ?? pickupFromUrl;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const loadingSkeletonCount = Math.max(criticalData.length + (nonCritical?.length ?? 0), 4);
+    // Skeletons use the same image ratio as the tiles they stand in for, so the swap doesn't shift the grid.
+    const imgAspectRatio = useConfig().global.productListing.defaultProductTileImgAspectRatio;
 
     if (isLoading) {
         return (
             <ProductTileProvider>
                 <div data-testid="product-grid-loading-state" aria-busy>
-                    <ProductGridSkeleton count={loadingSkeletonCount} />
+                    <ProductGridSkeleton count={loadingSkeletonCount} imgAspectRatio={imgAspectRatio} />
                 </div>
             </ProductTileProvider>
         );
@@ -235,7 +241,9 @@ export default function ProductGrid({
                     </DynamicImageProvider>
                 )}
                 {(skeletonCount ?? 0) > 0 &&
-                    Array.from({ length: skeletonCount ?? 0 }, (_, i) => <ProductTileSkeleton key={`skeleton-${i}`} />)}
+                    Array.from({ length: skeletonCount ?? 0 }, (_, i) => (
+                        <ProductTileSkeleton key={`skeleton-${i}`} imgAspectRatio={imgAspectRatio} />
+                    ))}
                 {!skeletonCount && (
                     <NoProductsMessage
                         criticalSize={l + (appended?.length ?? 0)}

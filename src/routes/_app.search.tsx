@@ -23,6 +23,7 @@ import { fetchSearchProducts } from '@/lib/api/search.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
+import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 import CategoryPagination from '@/components/category-pagination';
 import ActiveFilters from '@/components/category-refinements/active-filters';
 import FiltersButton from '@/components/category-refinements/filters-button';
@@ -211,13 +212,10 @@ export default function SearchPage({
 
     const [filtersOpen, toggleFiltersOpen] = useFiltersPanelState(initialFiltersOpen);
 
-    // Determine the maximum number of skeletons to display in the product grid.
-    // Out-of-the-box the idea is to not display more than 8 skeletons, i.e., two rows on a desktop device.
-    // Wrap in Math.max(0, ...) to prevent negative values when criticalCount is high(er).
-    const criticalCount = searchResultCritical.hits?.length ?? 0;
-    const nonCriticalCount = Math.max(
-        0,
-        Math.min(8, limit, searchResultCritical.total - searchResultCritical.offset) - criticalCount
+    // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
+    const nonCriticalCount = getNonCriticalSkeletonCount(
+        getFirstPageCount(limit, searchResultCritical.total, searchResultCritical.offset),
+        searchResultCritical.hits?.length ?? 0
     );
 
     const analytics = useAnalytics();

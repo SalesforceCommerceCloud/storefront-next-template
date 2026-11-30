@@ -1205,8 +1205,37 @@ describe('SearchPage', () => {
             });
         });
 
-        test('should show 0 skeletons when criticalCount >= 8', async () => {
-            // Create 8 critical hits
+        test('should show 0 skeletons when total and offset are undefined', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: [],
+                    total: undefined,
+                    offset: undefined,
+                } as unknown as SearchPageData['searchResultCritical'],
+                searchResultNonCritical: Promise.resolve({ ...mockSearchResult, hits: [], total: 0 }),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+            });
+        });
+
+        test('should reserve only the first-page tiles left after many critical hits', async () => {
             const manyHits = Array.from({ length: 8 }, (_, i) => ({
                 productId: `product-${i}`,
                 productName: `Product ${i}`,
@@ -1235,11 +1264,12 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('8');
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                // Math.max(0, Math.min(limit 10, 100 - 0) - 8) = 2
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('2');
             });
         });
 
-        test('should cap at 8 total tiles when many products remain', async () => {
+        test('should reserve every first-page tile that streams in after the critical hits', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
                 searchResultCritical: {
@@ -1266,12 +1296,12 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 100) - 2) = 6
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
+                // Math.max(0, Math.min(limit 10, 100 - 0) - 2) = 8
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('8');
             });
         });
 
-        test('should respect remaining products when fewer than 8 available', async () => {
+        test('should respect remaining products when fewer than a page is available', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
                 searchResultCritical: {
@@ -1298,7 +1328,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 6) - 2) = 4
+                // Math.max(0, Math.min(limit 10, 6 - 0) - 2) = 4
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
             });
         });
@@ -1332,8 +1362,8 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('4');
-                // Math.max(0, Math.min(8, 10, 30-20) - 4) = Math.max(0, 8-4) = 4
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
+                // Math.max(0, Math.min(limit 10, 30 - 20) - 4) = 6
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
             });
         });
 
@@ -1364,7 +1394,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 24-24) - 2) = Math.max(0, 0-2) = 0
+                // Math.max(0, Math.min(limit 10, 24 - 24) - 2) = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
@@ -1398,7 +1428,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('10');
-                // Math.max(0, Math.min(8, 10, 5) - 10) = Math.max(0, 5-10) = 0
+                // Math.max(0, Math.min(limit 10, 5 - 0) - 10) = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
