@@ -59,7 +59,7 @@ async function getInitializedMediator(appConfig: AppConfig): Promise<EventMediat
  * @param isCurrent - Optional guard for cancellable current-view impressions
  * @returns Whether a consent-eligible event was handed to the mediator, not delivered
  */
-// ⚠️ Build-time instrumentation check depends on this argument order.
+// ⚠️ The trackEvent wrapper below preserves this argument order for build-time instrumentation.
 // The `eventInstrumentationValidatorPlugin` in `storefront-next-dev` finds instrumented
 // events with a regex that matches the FIRST string literal after the leading positional
 // args (`trackEvent(...≥3 non-string args..., 'event_type', ...)`). If you add or remove a
@@ -67,7 +67,7 @@ async function getInitializedMediator(appConfig: AppConfig): Promise<EventMediat
 // non-literal), update that regex in
 // `packages/storefront-next-dev/src/plugins/eventInstrumentationValidator.ts` — otherwise the
 // check silently stops finding events and reports false "never instrumented" warnings.
-async function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
+async function dispatchAnalyticsEvent<TEventType extends AnalyticsEvent['eventType']>(
     getAuthPromise: () => Promise<SessionData | undefined>,
     appConfig: AppConfig,
     consentPreferences: ConsentPreferences | undefined,
@@ -122,7 +122,7 @@ export const useAnalytics = () => {
     const auth = useAuth();
     const location = useLocation();
     const appConfig = useConfig();
-    const { trackingConsent, isTrackingConsentEnabled } = useTrackingConsent();
+    const { trackingConsent, isTrackingConsentEnabled, createConsentGuard } = useTrackingConsent();
     const { site, locale, currency } = useSite();
     const getCurrency = () =>
         resolveAnalyticsCurrency(
@@ -154,6 +154,16 @@ export const useAnalytics = () => {
         const current = currentViewRef.current;
         return () => !signal?.aborted && current?.key === viewKey && currentViewRef.current === current;
     };
+
+    // Apply the live consent guard to every event, including manual events that have no view guard.
+    function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
+        ...args: Parameters<typeof dispatchAnalyticsEvent<TEventType>>
+    ): Promise<boolean> {
+        const consentIsCurrent = createConsentGuard();
+        const viewIsCurrent = args[7] ?? (() => true);
+        args[7] = () => consentIsCurrent() && viewIsCurrent();
+        return dispatchAnalyticsEvent<TEventType>(...args);
+    }
 
     // Store the promise resolver so we can resolve it when auth becomes available
     const authResolverRef = useRef<((value: SessionData | undefined) => void) | null>(null);

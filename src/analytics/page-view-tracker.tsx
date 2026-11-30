@@ -41,7 +41,7 @@ export function PageViewTracker() {
     const location = useLocation();
     const config = useConfig();
     const auth = useAuth();
-    const { trackingConsent, isTrackingConsentEnabled } = useTrackingConsent();
+    const { trackingConsent, isTrackingConsentEnabled, createConsentGuard } = useTrackingConsent();
     const { site, locale, currency } = useSite();
     const trackedRef = useRef<{ path: string; timestamp: number } | null>(null);
     const trackingResetDuration = config.engagement.analytics.pageViewsResetDuration;
@@ -95,11 +95,15 @@ export function PageViewTracker() {
             return;
         }
 
+        const consentIsCurrent = createConsentGuard();
+        if (!consentIsCurrent()) return;
+
         // Track page view asynchronously
         const trackPageView = async () => {
             try {
                 // Ensure adapters are initialized before getting mediator so we have adapters to track the event
                 await ensureAdaptersInitialized(config);
+                if (!consentIsCurrent()) return;
 
                 const mediator = getEventMediator(getAllAdapters);
                 if (!mediator) {
@@ -146,6 +150,7 @@ export function PageViewTracker() {
         trackingConsent,
         trackingResetDuration,
         isTrackingConsentEnabled,
+        createConsentGuard,
         site,
         locale,
         currency,

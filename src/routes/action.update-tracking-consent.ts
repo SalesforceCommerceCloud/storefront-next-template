@@ -36,6 +36,9 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
     const logger = getLogger(context);
     const formData = await request.formData();
     const trackingConsentValue = formData.get('trackingConsent');
+    // Optional opaque receipt correlation; this does not order writes or confer authority.
+    const intent = formData.get('consentIntent');
+    const receipt = typeof intent === 'string' ? { consentIntent: intent } : {};
 
     logger.debug('UpdateTrackingConsent: starting', { trackingConsentValue });
 
@@ -44,6 +47,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
         logger.warn('UpdateTrackingConsent: feature not enabled');
         return Response.json(
             {
+                ...receipt,
                 success: false,
                 error: createActionError({
                     code: ErrorCode.INVALID_INPUT,
@@ -62,6 +66,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
         });
         return Response.json(
             {
+                ...receipt,
                 success: false,
                 error: createActionError({
                     code: ErrorCode.INVALID_INPUT,
@@ -77,7 +82,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
     // Get current auth to retrieve refresh token
     const currentAuth = getAuth(context);
     if (currentAuth.authMode === 'trusted-agent')
-        return Response.json({ success: true, trackingConsent: TrackingConsent.Declined });
+        return Response.json({ ...receipt, success: true, trackingConsent: TrackingConsent.Declined });
     const refreshToken = currentAuth.refreshToken;
 
     const userType: 'guest' | 'registered' = currentAuth.userType || 'guest';
@@ -122,5 +127,5 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
     }
 
     logger.info('UpdateTrackingConsent: succeeded', { trackingConsent });
-    return Response.json({ success: true, trackingConsent });
+    return Response.json({ ...receipt, success: true, trackingConsent });
 };

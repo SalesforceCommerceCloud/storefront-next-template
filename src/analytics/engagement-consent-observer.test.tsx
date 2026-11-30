@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { getConsentAwareEventMediator, resetEventMediator } from '@salesforce/storefront-next-runtime/events';
 import { useAuth } from '@/providers/auth';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 import { useAnalytics } from '@/hooks/use-analytics';
 import { addAdapter, getAllAdapters, removeAdapter } from '@/lib/adapters/engagement/store';
 import { ensureAdaptersInitialized } from '@/lib/adapters/engagement/initialize';
@@ -60,13 +61,13 @@ function Harness() {
         consent === undefined ? undefined : { userType: 'guest', trackingConsent: consent }
     );
     return (
-        <>
+        <TrackingConsentProvider config={config.engagement.analytics.trackingConsent}>
             <EngagementConsentObserver />
             <PageViewTracker />
             <AnalyticsProbe />
             <button onClick={() => setConsent(TrackingConsent.Accepted)}>Accept</button>
             <button onClick={() => setConsent(TrackingConsent.Declined)}>Decline</button>
-        </>
+        </TrackingConsentProvider>
     );
 }
 
@@ -197,11 +198,11 @@ describe('EngagementConsentObserver integration', () => {
                 ...(assisted && { authMode: 'trusted-agent' as const }),
             });
             return (
-                <>
+                <TrackingConsentProvider config={config.engagement.analytics.trackingConsent}>
                     <EngagementConsentObserver />
                     <button onClick={() => setAssisted(true)}>Enter assisted session</button>
                     <button onClick={() => setAssisted(false)}>Return to shopper</button>
-                </>
+                </TrackingConsentProvider>
             );
         }
         render(
@@ -238,10 +239,10 @@ describe('EngagementConsentObserver integration', () => {
                         {
                             path: '*',
                             element: (
-                                <>
+                                <TrackingConsentProvider config={config.engagement.analytics.trackingConsent}>
                                     <EngagementConsentObserver />
                                     <EffectProbe />
-                                </>
+                                </TrackingConsentProvider>
                             ),
                         },
                     ])}

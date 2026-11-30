@@ -102,6 +102,23 @@ describe('useAttribution', () => {
         expect(captureAttribution).toHaveBeenCalledTimes(1); // not called again
     });
 
+    test.each([
+        TrackingConsent.Accepted,
+        undefined,
+    ])('clears effective denial before persistence when dw_dnt is %s', (cookie) => {
+        setConsent(TrackingConsent.Accepted);
+        setDnt(cookie);
+        const { rerender } = renderHook(() => useAttribution());
+        expect(captureAttribution).toHaveBeenCalledTimes(1);
+        setConsent(TrackingConsent.Declined);
+        rerender();
+        expect(clearAttribution).toHaveBeenCalledWith({ cookieDomain: '.example.com' });
+        expect(captureAttribution).toHaveBeenCalledTimes(1);
+        // A failed save leaves the cookie unchanged; further renders must not recapture.
+        rerender();
+        expect(captureAttribution).toHaveBeenCalledTimes(1);
+    });
+
     test('resolves the cookie domain as per-site override, else the global app.cookies.domain', () => {
         vi.mocked(useSite).mockReturnValue({ site: { cookies: { domain: undefined } } } as never);
         vi.mocked(useConfig).mockReturnValue({ cookies: { domain: '.global.com' } } as never);

@@ -24,6 +24,7 @@
  * 3. The page object will automatically be available via inject()
  */
 export const pageObjects = {
+    trackingConsentPage: './src/pages/tracking-consent.page.ts',
     storefrontPage: './src/pages/storefront.page.ts',
     cartPage: './src/pages/cart.page.ts',
     checkoutPage: './src/pages/checkout.page.ts',

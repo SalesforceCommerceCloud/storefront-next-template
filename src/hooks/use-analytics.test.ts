@@ -194,6 +194,11 @@ describe('useAnalytics', () => {
             isTrackingConsentEnabled: true,
             shouldShowBanner: false,
             setTrackingConsent: vi.fn(),
+            persistenceStatus: 'idle',
+            requestedConsent: undefined,
+            retryTrackingConsent: vi.fn(),
+            publishConsent: vi.fn(),
+            createConsentGuard: () => () => true,
             defaultTrackingConsent: TrackingConsent.Declined,
         });
 
@@ -1019,6 +1024,11 @@ describe('useAnalytics', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                persistenceStatus: 'idle',
+                requestedConsent: undefined,
+                retryTrackingConsent: vi.fn(),
+                publishConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue([]);
@@ -1036,6 +1046,11 @@ describe('useAnalytics', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: true,
                 setTrackingConsent: vi.fn(),
+                persistenceStatus: 'idle',
+                requestedConsent: undefined,
+                retryTrackingConsent: vi.fn(),
+                publishConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue(undefined);
@@ -1053,6 +1068,11 @@ describe('useAnalytics', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                persistenceStatus: 'idle',
+                requestedConsent: undefined,
+                retryTrackingConsent: vi.fn(),
+                publishConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
 

@@ -52,6 +52,18 @@ Key variables in `.env`:
 | `HEADLESS` | `false` | Run browser headless |
 | `RECORD_VIDEO` | `false` | Record video for each test; failed-test videos are attached to the Allure report |
 
+## Tracking consent regressions
+
+With the storefront running and the runner configured above, run from the template root:
+
+```bash
+pnpm e2e --grep '@tracking-consent'
+```
+
+Enable tracking consent, the Einstein adapter, and its `view_page` event in the storefront configuration. The tests assert these prerequisites; use a supported English locale for the banner labels.
+
+The three scenarios verify campaign preservation during delayed Accept, immediate attribution removal on Decline with persistence across reload, and document-local denial after a refused save despite an older Accepted cookie. Requests to the real consent action and session loaders are held at explicit network gates. The refusal case sends invalid consent input to exercise the real action's HTTP 400 response. Einstein activity requests are recorded and intercepted before reaching the vendor.
+
 ## Running Tests
 
 All commands run from the template root:

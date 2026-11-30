@@ -46,7 +46,11 @@ vi.mock('@/providers/basket', () => ({
     useBasketHydrated: () => state.hydrated,
 }));
 vi.mock('@/hooks/use-tracking-consent', () => ({
-    useTrackingConsent: () => ({ trackingConsent: state.consent, isTrackingConsentEnabled: true }),
+    useTrackingConsent: () => ({
+        trackingConsent: state.consent,
+        isTrackingConsentEnabled: true,
+        createConsentGuard: () => () => state.consent === TrackingConsent.Accepted,
+    }),
 }));
 vi.mock('react-router', async (importOriginal) => ({
     ...(await importOriginal<object>()),

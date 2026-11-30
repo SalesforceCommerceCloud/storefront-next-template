@@ -106,6 +106,7 @@ import { BasketHandoffWarning } from '@/components/cart/basket-handoff-warning';
 
 // Providers
 import AuthProvider from '@/providers/auth';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 import BasketProvider, { BasketCookieReconciler } from '@/providers/basket';
 import { HybridBasketReconciler } from '@/hooks/use-hybrid-basket-refresh';
 import { ComposeProviders } from '@/providers/compose-providers';
@@ -122,6 +123,7 @@ import CimulateAgent, { isCimulateEnabled, resolveShopperAgentConfig } from '@/c
 import { useExecutePendingAction } from '@/hooks/use-execute-pending-action';
 import { usePasskeyRegistration } from '@/hooks/use-passkey-registration';
 import { applyAttribution, useAttribution } from '@/hooks/use-attribution';
+import { useTrackingConsent } from '@/hooks/use-tracking-consent';
 
 // Lib/Utils
 import type { PublicSessionData } from '@/lib/api/types';
@@ -445,7 +447,11 @@ export function Layout({ children }: PropsWithChildren) {
                 <Links />
             </head>
             <body className="antialiased flex flex-col min-h-screen">
-                {children}
+                <AuthProvider value={data?.clientAuth} siteId={data?.site?.id}>
+                    <TrackingConsentProvider config={appConfig?.engagement.analytics.trackingConsent}>
+                        {children}
+                    </TrackingConsentProvider>
+                </AuthProvider>
                 <AppToaster />
                 <ScrollRestoration nonce={nonce} />
                 <Scripts nonce={nonce} />
@@ -648,6 +654,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     const rootData = useRouteLoaderData<typeof loader>('root');
     const authRecovery = useSyncExternalStore(subscribeAuthRecovery, getAuthRecovery, getServerAuthRecovery);
     const deploymentHomepageUrl = useHref('/');
+    const { trackingConsent } = useTrackingConsent();
 
     const language =
         (typeof window !== 'undefined' && i18nextOnClient ? i18nextOnClient.language : undefined) ||
@@ -696,7 +703,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     // is browser-only (never runs during SSR), and `applyAttribution` is fail-open, so it cannot
     // destabilize the error page. ErrorBoundary has no Site/Config providers, so resolve the cookie
     // domain from loader data with the same per-site-over-global precedence `useAttribution` uses;
-    // the DNT decision is read straight from the cookie inside `applyAttribution`.
+    // effective local denial takes precedence, with the raw DNT cookie retained as a fallback.
     const attributionCookieDomain = rootData?.site?.cookies?.domain || rootData?.appConfig?.cookies?.domain;
     useEffect(() => {
         if (
@@ -705,8 +712,8 @@ export function ErrorBoundary({ error }: { error: unknown }) {
             /\/login\/agent(?:\/(authorize|callback|complete))?\/?$/.test(window.location.pathname)
         )
             return;
-        applyAttribution(attributionCookieDomain);
-    }, [attributionCookieDomain, rootData?.agentLifecycle, rootData?.clientAuth?.authMode]);
+        applyAttribution(attributionCookieDomain, trackingConsent);
+    }, [attributionCookieDomain, rootData?.agentLifecycle, rootData?.clientAuth?.authMode, trackingConsent]);
 
     if (
         authRecovery &&
@@ -889,10 +896,7 @@ export default function App({
                 // include i18next.language since these infos tend to go together.
                 // site will drive the language/locale and currency
                 [SiteProvider, { site, locale, language: i18next.language, currency }],
-                // siteId resolves the namespaced `__sfdc_usertype` hint cookie so AuthProvider can
-                // restore the header auth state under a cached app shell. Must be the raw site.id
-                // (not the alias) to match the cookie the userType-hint middleware writes.
-                [AuthProvider, { value: clientAuth, siteId: site.id }],
+                // Auth and tracking consent live in Layout so errors and identity changes preserve local denial.
                 [BasketProvider, { snapshot: basketSnapshot }],
                 [CorrelationProvider, { value: correlationId }],
                 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR

@@ -148,14 +148,14 @@ exports[`PreferredStore stories snapshot > DefaultDiffersFromActive story render
                   data-state="closed"
                 >
                   <button
-                    aria-controls="radix-_r_t_"
+                    aria-controls="radix-_r_13_"
                     aria-expanded="false"
                     class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                     data-orientation="vertical"
                     data-radix-collection-item=""
                     data-slot="accordion-trigger"
                     data-state="closed"
-                    id="radix-_r_s_"
+                    id="radix-_r_12_"
                     type="button"
                   >
                     Store Hours
@@ -179,13 +179,13 @@ exports[`PreferredStore stories snapshot > DefaultDiffersFromActive story render
                   </button>
                 </h3>
                 <div
-                  aria-labelledby="radix-_r_s_"
+                  aria-labelledby="radix-_r_12_"
                   class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                   data-orientation="vertical"
                   data-slot="accordion-content"
                   data-state="closed"
                   hidden=""
-                  id="radix-_r_t_"
+                  id="radix-_r_13_"
                   role="region"
                   style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                 />
@@ -346,14 +346,14 @@ exports[`PreferredStore stories snapshot > NoDefaultSaved story renders and matc
                   data-state="closed"
                 >
                   <button
-                    aria-controls="radix-_r_13_"
+                    aria-controls="radix-_r_1a_"
                     aria-expanded="false"
                     class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                     data-orientation="vertical"
                     data-radix-collection-item=""
                     data-slot="accordion-trigger"
                     data-state="closed"
-                    id="radix-_r_12_"
+                    id="radix-_r_19_"
                     type="button"
                   >
                     Store Hours
@@ -377,13 +377,13 @@ exports[`PreferredStore stories snapshot > NoDefaultSaved story renders and matc
                   </button>
                 </h3>
                 <div
-                  aria-labelledby="radix-_r_12_"
+                  aria-labelledby="radix-_r_19_"
                   class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                   data-orientation="vertical"
                   data-slot="accordion-content"
                   data-state="closed"
                   hidden=""
-                  id="radix-_r_13_"
+                  id="radix-_r_1a_"
                   role="region"
                   style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                 />
@@ -740,14 +740,14 @@ exports[`PreferredStore stories snapshot > WithLongStoreNameAndAddress story ren
                   data-state="closed"
                 >
                   <button
-                    aria-controls="radix-_r_h_"
+                    aria-controls="radix-_r_l_"
                     aria-expanded="false"
                     class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                     data-orientation="vertical"
                     data-radix-collection-item=""
                     data-slot="accordion-trigger"
                     data-state="closed"
-                    id="radix-_r_g_"
+                    id="radix-_r_k_"
                     type="button"
                   >
                     Store Hours
@@ -771,13 +771,13 @@ exports[`PreferredStore stories snapshot > WithLongStoreNameAndAddress story ren
                   </button>
                 </h3>
                 <div
-                  aria-labelledby="radix-_r_g_"
+                  aria-labelledby="radix-_r_k_"
                   class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                   data-orientation="vertical"
                   data-slot="accordion-content"
                   data-state="closed"
                   hidden=""
-                  id="radix-_r_h_"
+                  id="radix-_r_l_"
                   role="region"
                   style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                 />
@@ -938,14 +938,14 @@ exports[`PreferredStore stories snapshot > WithStoreSelected story renders and m
                   data-state="closed"
                 >
                   <button
-                    aria-controls="radix-_r_5_"
+                    aria-controls="radix-_r_6_"
                     aria-expanded="false"
                     class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                     data-orientation="vertical"
                     data-radix-collection-item=""
                     data-slot="accordion-trigger"
                     data-state="closed"
-                    id="radix-_r_4_"
+                    id="radix-_r_5_"
                     type="button"
                   >
                     Store Hours
@@ -969,13 +969,13 @@ exports[`PreferredStore stories snapshot > WithStoreSelected story renders and m
                   </button>
                 </h3>
                 <div
-                  aria-labelledby="radix-_r_4_"
+                  aria-labelledby="radix-_r_5_"
                   class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                   data-orientation="vertical"
                   data-slot="accordion-content"
                   data-state="closed"
                   hidden=""
-                  id="radix-_r_5_"
+                  id="radix-_r_6_"
                   role="region"
                   style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                 />
@@ -1136,14 +1136,14 @@ exports[`PreferredStore stories snapshot > WithoutStoreHours story renders and m
                   data-state="closed"
                 >
                   <button
-                    aria-controls="radix-_r_n_"
+                    aria-controls="radix-_r_s_"
                     aria-expanded="false"
                     class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                     data-orientation="vertical"
                     data-radix-collection-item=""
                     data-slot="accordion-trigger"
                     data-state="closed"
-                    id="radix-_r_m_"
+                    id="radix-_r_r_"
                     type="button"
                   >
                     Store Hours
@@ -1167,13 +1167,13 @@ exports[`PreferredStore stories snapshot > WithoutStoreHours story renders and m
                   </button>
                 </h3>
                 <div
-                  aria-labelledby="radix-_r_m_"
+                  aria-labelledby="radix-_r_r_"
                   class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                   data-orientation="vertical"
                   data-slot="accordion-content"
                   data-state="closed"
                   hidden=""
-                  id="radix-_r_n_"
+                  id="radix-_r_s_"
                   role="region"
                   style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                 />

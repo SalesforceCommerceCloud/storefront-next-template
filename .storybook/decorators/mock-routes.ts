@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import type { RouteObject } from 'react-router';
+import type { TrackingConsent } from '@/types/tracking-consent';
 import { basketWithOneItem, inBasketProductDetails } from '@/components/__mocks__/basket-with-dress';
 import { masterProduct } from '@/components/__mocks__/master-variant-product';
 
@@ -25,7 +26,8 @@ import { masterProduct } from '@/components/__mocks__/master-variant-product';
  */
 export const buildDefaultMockRoutes = (
     scapiMock: { data?: unknown } | undefined,
-    miniCartData: { basket: unknown; productsById: Record<string, unknown> } | undefined
+    miniCartData: { basket: unknown; productsById: Record<string, unknown> } | undefined,
+    saveTrackingConsent?: (consent: TrackingConsent) => void
 ): RouteObject[] => [
     {
         // Resource route for basket + product enrichment. Returns the basket
@@ -140,7 +142,12 @@ export const buildDefaultMockRoutes = (
         // Mock action route for tracking consent updates
         // Used by useTrackingConsent (TrackingConsentBanner) via fetcher.submit()
         path: '/action/update-tracking-consent',
-        action: () => ({ success: true }),
+        action: async ({ request }) => {
+            const form = await request.formData();
+            const trackingConsent = form.get('trackingConsent') as TrackingConsent;
+            saveTrackingConsent?.(trackingConsent);
+            return { success: true, trackingConsent, consentIntent: form.get('consentIntent') };
+        },
     },
     {
         // Mock action route for the checkout place-order step

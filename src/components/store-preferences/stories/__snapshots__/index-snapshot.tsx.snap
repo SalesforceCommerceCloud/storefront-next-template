@@ -154,14 +154,14 @@ exports[`StorePreferences stories snapshot > Default story renders and matches s
                     data-state="closed"
                   >
                     <button
-                      aria-controls="radix-_r_5_"
+                      aria-controls="radix-_r_6_"
                       aria-expanded="false"
                       class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 py-1 text-sm text-primary font-normal underline cursor-pointer hover:underline"
                       data-orientation="vertical"
                       data-radix-collection-item=""
                       data-slot="accordion-trigger"
                       data-state="closed"
-                      id="radix-_r_4_"
+                      id="radix-_r_5_"
                       type="button"
                     >
                       Store Hours
@@ -185,13 +185,13 @@ exports[`StorePreferences stories snapshot > Default story renders and matches s
                     </button>
                   </h3>
                   <div
-                    aria-labelledby="radix-_r_4_"
+                    aria-labelledby="radix-_r_5_"
                     class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
                     data-orientation="vertical"
                     data-slot="accordion-content"
                     data-state="closed"
                     hidden=""
-                    id="radix-_r_5_"
+                    id="radix-_r_6_"
                     role="region"
                     style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
                   />
@@ -374,26 +374,26 @@ exports[`StorePreferences stories snapshot > Default story renders and matches s
           <label
             class="flex items-center gap-2 select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 text-sm font-medium text-foreground"
             data-slot="label"
-            for="_r_c_-auto-select-store"
+            for="_r_d_-auto-select-store"
           >
             Auto-select preferred store
           </label>
           <p
             class="text-xs text-muted-foreground mt-1"
-            id="_r_c_-auto-select-store-desc"
+            id="_r_d_-auto-select-store-desc"
           >
             Automatically use your preferred store for pickup orders
           </p>
         </div>
         <button
           aria-checked="false"
-          aria-describedby="_r_c_-auto-select-store-desc"
+          aria-describedby="_r_d_-auto-select-store-desc"
           class="peer inline-flex h-6 w-11 cursor-pointer items-center rounded-full border-2 border-transparent shadow-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input shrink-0"
           data-disabled=""
           data-slot="switch"
           data-state="unchecked"
           disabled=""
-          id="_r_c_-auto-select-store"
+          id="_r_d_-auto-select-store"
           role="switch"
           type="button"
           value="on"
@@ -415,26 +415,26 @@ exports[`StorePreferences stories snapshot > Default story renders and matches s
           <label
             class="flex items-center gap-2 select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 text-sm font-medium text-foreground"
             data-slot="label"
-            for="_r_c_-pickup-notifications"
+            for="_r_d_-pickup-notifications"
           >
             Pickup notifications
           </label>
           <p
             class="text-xs text-muted-foreground mt-1"
-            id="_r_c_-pickup-notifications-desc"
+            id="_r_d_-pickup-notifications-desc"
           >
             Get notified when your order is ready for pickup
           </p>
         </div>
         <button
           aria-checked="false"
-          aria-describedby="_r_c_-pickup-notifications-desc"
+          aria-describedby="_r_d_-pickup-notifications-desc"
           class="peer inline-flex h-6 w-11 cursor-pointer items-center rounded-full border-2 border-transparent shadow-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input shrink-0"
           data-disabled=""
           data-slot="switch"
           data-state="unchecked"
           disabled=""
-          id="_r_c_-pickup-notifications"
+          id="_r_d_-pickup-notifications"
           role="switch"
           type="button"
           value="on"
@@ -456,26 +456,26 @@ exports[`StorePreferences stories snapshot > Default story renders and matches s
           <label
             class="flex items-center gap-2 select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 text-sm font-medium text-foreground"
             data-slot="label"
-            for="_r_c_-store-events-promotions"
+            for="_r_d_-store-events-promotions"
           >
             Store events & promotions
           </label>
           <p
             class="text-xs text-muted-foreground mt-1"
-            id="_r_c_-store-events-promotions-desc"
+            id="_r_d_-store-events-promotions-desc"
           >
             Receive updates about events and promotions at your preferred store
           </p>
         </div>
         <button
           aria-checked="false"
-          aria-describedby="_r_c_-store-events-promotions-desc"
+          aria-describedby="_r_d_-store-events-promotions-desc"
           class="peer inline-flex h-6 w-11 cursor-pointer items-center rounded-full border-2 border-transparent shadow-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input shrink-0"
           data-disabled=""
           data-slot="switch"
           data-state="unchecked"
           disabled=""
-          id="_r_c_-store-events-promotions"
+          id="_r_d_-store-events-promotions"
           role="switch"
           type="button"
           value="on"

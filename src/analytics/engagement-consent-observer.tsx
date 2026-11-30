@@ -14,26 +14,11 @@
  * limitations under the License.
  */
 import { useLayoutEffect } from 'react';
-import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { getConsentAwareEventMediator } from '@salesforce/storefront-next-runtime/events';
-import { useAuth } from '@/providers/auth';
 import { useTrackingConsent } from '@/hooks/use-tracking-consent';
-import { getAllAdapters, buildConsentPreferences } from '@/lib/adapters';
 
-/** Publishes consent before analytics effects, without initializing adapters or shopper auth. */
+/** Reconcile the live effective policy before analytics effects without initializing adapters. */
 export function EngagementConsentObserver() {
-    const config = useConfig();
-    const assisted = useAuth()?.authMode === 'trusted-agent';
-    const { trackingConsent, isTrackingConsentEnabled } = useTrackingConsent();
-    const categories = config.engagement.analytics.trackingConsent?.consentCategories;
-
-    useLayoutEffect(() => {
-        // Assisted sessions must revoke previously loaded SDKs even when consent controls are disabled.
-        const preferences = assisted
-            ? []
-            : buildConsentPreferences(trackingConsent, categories ?? [], isTrackingConsentEnabled);
-        getConsentAwareEventMediator(getAllAdapters)?.notifyConsentChange(preferences);
-    }, [trackingConsent, categories, isTrackingConsentEnabled, assisted]);
-
+    const { publishConsent } = useTrackingConsent();
+    useLayoutEffect(publishConsent, [publishConsent]);
     return null;
 }

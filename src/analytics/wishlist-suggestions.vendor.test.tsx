@@ -24,6 +24,7 @@ import { createEinsteinAdapter } from '@/lib/adapters/engagement/einstein';
 import Suggestions from '@/components/search/suggestions';
 import type { SearchSuggestions } from '@/components/search/types';
 import { WishlistPageAnalytics } from './wishlist-page-analytics';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 
 vi.unmock('@/hooks/use-analytics');
 const state = vi.hoisted(() => ({
@@ -48,6 +49,7 @@ vi.mock('react-router', async (importOriginal) => ({
     useNavigation: () => state.navigation,
     useFetcher: () => ({ submit: vi.fn() }),
     useFormAction: () => '/',
+    useRouteError: () => undefined,
 }));
 vi.mock('@/hooks/use-auth-fetcher', () => ({ useAuthFetcher: () => ({ submit: vi.fn() }) }));
 vi.mock('@/lib/adapters/engagement/initialize', () => ({ ensureAdaptersInitialized: () => state.initialize() }));
@@ -62,17 +64,20 @@ const suggestions = (name = 'Boots'): SearchSuggestions => ({
     searchPhrase: 'boot',
     productSuggestions: [{ name, link: '/product/boots', type: 'product' }],
 });
-const view = (surface: 'wishlist' | 'suggestions', data = suggestions(), open = true) =>
-    surface === 'wishlist' ? (
-        <WishlistPageAnalytics />
-    ) : open ? (
-        <Suggestions
-            searchSuggestions={data}
-            recentSearches={['old search']}
-            closeAndNavigate={vi.fn()}
-            clearRecentSearches={vi.fn()}
-        />
-    ) : null;
+const view = (surface: 'wishlist' | 'suggestions', data = suggestions(), open = true) => (
+    <TrackingConsentProvider config={state.config.engagement.analytics.trackingConsent}>
+        {surface === 'wishlist' ? (
+            <WishlistPageAnalytics />
+        ) : open ? (
+            <Suggestions
+                searchSuggestions={data}
+                recentSearches={['old search']}
+                closeAndNavigate={vi.fn()}
+                clearRecentSearches={vi.fn()}
+            />
+        ) : null}
+    </TrackingConsentProvider>
+);
 
 function registerVendor(enabled = true) {
     addAdapter(

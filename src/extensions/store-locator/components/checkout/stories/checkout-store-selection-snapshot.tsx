@@ -23,9 +23,11 @@ vi.mock('react-router', async () => ({
     useFetcher: () => ({
         data: null,
         state: 'idle',
-        submit: () => {},
+        submit: () => Promise.resolve(),
         Form: (props: React.PropsWithChildren<Record<string, unknown>>) => <form {...props}>{props.children}</form>,
     }),
+    useRouteError: () => undefined,
+    useRouteLoaderData: () => undefined,
     useFormAction: () => '.',
     useFetchers: () => [],
     useNavigate: () => () => {},

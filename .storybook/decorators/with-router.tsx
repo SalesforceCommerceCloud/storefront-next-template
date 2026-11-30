@@ -18,6 +18,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { useMemo, useRef } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { buildDefaultMockRoutes } from './mock-routes';
+import type { PublicSessionData } from '@/lib/api/types';
 
 // Reserved paths owned by the decorator's router shell. Story-supplied routes
 // must not shadow these — doing so silently breaks the story root, the 404
@@ -194,27 +195,42 @@ function RouterWrapper({ Story, context, Wrapper }: RouterWrapperProps) {
     // hooks and <Link>.
     const router = useMemo(
         () => {
-            const defaultMockRoutes = buildDefaultMockRoutes(scapiMock, miniCartData);
+            // Each story router owns its mock session; action completion and revalidation use the same fixture.
+            let session: PublicSessionData = { userType: 'guest' };
+            const defaultMockRoutes = buildDefaultMockRoutes(scapiMock, miniCartData, (trackingConsent) => {
+                session = { ...session, trackingConsent };
+            });
             const defaultPaths = new Set(
                 defaultMockRoutes.map((r) => r.path).filter((p): p is string => typeof p === 'string')
             );
             validateMockRoutes(extraMockRoutes, defaultPaths);
             return createMemoryRouter(
                 [
-                    storyRoute,
+                    {
+                        id: '__storybook_consent__',
+                        loader: () => session,
+                        element: <Outlet />,
+                        HydrateFallback: () => null,
+                        children: [
+                            storyRoute,
+                            {
+                                // Keep prefixed navigation under the same session/owner boundary.
+                                // Leaving it remounts the story and loses focus, consent, and transient feedback.
+                                path: '*',
+                                element: WrappedStory,
+                            },
+                        ],
+                    },
                     ...defaultMockRoutes,
                     ...(extraMockRoutes ?? []),
-                    {
-                        // Catch-all: absorbs navigations triggered by interactive components
-                        // (e.g. swatch <Link>, Quick Add "Buy It Now", product tile clicks).
-                        // Returns the user to the story root so the 404 error page is never shown.
-                        path: '*',
-                        element: WrappedStory,
-                    },
                 ],
                 {
                     initialEntries: initialEntries ?? ['/'],
-                    hydrationData,
+                    // Seed the session loader on first paint so default stories remain synchronous.
+                    hydrationData: {
+                        ...hydrationData,
+                        loaderData: { __storybook_consent__: session, ...hydrationData?.loaderData },
+                    },
                 }
             );
         },

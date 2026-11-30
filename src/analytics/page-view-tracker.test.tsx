@@ -157,6 +157,7 @@ describe('PageViewTracker', () => {
             isTrackingConsentEnabled: true,
             shouldShowBanner: false,
             setTrackingConsent: vi.fn(),
+            createConsentGuard: () => () => true,
             defaultTrackingConsent: TrackingConsent.Declined,
         });
 
@@ -649,6 +650,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue([]);
@@ -666,6 +668,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: true,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue(undefined);
@@ -683,6 +686,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
 

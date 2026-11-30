@@ -19,6 +19,7 @@ import StoreLocatorProvider from '../src/extensions/store-locator/providers/stor
 import CheckoutOneClickProvider from '../src/components/checkout/utils/checkout-context';
 import BasketProvider from '../src/providers/basket';
 import AuthProvider from '../src/providers/auth';
+import { TrackingConsentProvider } from '../src/providers/tracking-consent';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
 import { mockConfig } from '../src/test-utils/config';
@@ -62,15 +63,17 @@ export function StoryTestWrapper({
         <ConfigProvider config={mockConfig}>
             <SiteProvider site={siteWithAlias} locale={locale} language={site.defaultLocale} currency={site.defaultCurrency}>
                 <AuthProvider value={{ userType: 'guest', customerId: undefined }}>
-                    <BasketProvider basket={undefined}>
-                        {/* @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */}
-                        <StoreLocatorProvider>
-                            <CheckoutOneClickProvider customerProfile={undefined} shippingDefaultSet={Promise.resolve(undefined)}>
-                                {children}
-                            </CheckoutOneClickProvider>
+                    <TrackingConsentProvider config={mockConfig.engagement.analytics.trackingConsent}>
+                        <BasketProvider basket={undefined}>
                             {/* @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */}
-                        </StoreLocatorProvider>
-                    </BasketProvider>
+                            <StoreLocatorProvider>
+                                <CheckoutOneClickProvider customerProfile={undefined} shippingDefaultSet={Promise.resolve(undefined)}>
+                                    {children}
+                                </CheckoutOneClickProvider>
+                                {/* @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */}
+                            </StoreLocatorProvider>
+                        </BasketProvider>
+                    </TrackingConsentProvider>
                 </AuthProvider>
             </SiteProvider>
         </ConfigProvider>

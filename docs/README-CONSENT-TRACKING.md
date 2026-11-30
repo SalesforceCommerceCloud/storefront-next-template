@@ -13,6 +13,25 @@ Both layers work together. The binary consent banner produces a set of **consent
 
 ## How It Works by Default
 
+### Current-tab consent state
+
+`TrackingConsentProvider` owns one serialized consent writer. `useTrackingConsent()` reads its shared effective preference and exposes:
+
+- `setTrackingConsent(choice): Promise<void>` — Decline revokes adapter consent synchronously, before saving. The promise resolves only for the latest successful action whose completed revalidation confirms the same session preference. Failed, superseded, and unconfirmed operations reject.
+- `persistenceStatus` — `idle`, `pending`, `saved`, `error` (explicit rejection), or `unknown` (saving or ordering could not be confirmed).
+- `createConsentGuard()` — creates an event-specific live permission check. Check before initializing adapters and after asynchronous waits. Withdrawal invalidates existing guards permanently, so a later re-grant cannot revive held events.
+- `retryTrackingConsent()` — retries the latest choice. An unknown earlier outcome blocks Accept for the remainder of this document; another request's success cannot establish that the old write stopped.
+
+An Accept awaiting confirmation is ungranted (`trackingConsent: undefined`) unless an earlier explicit or session Decline must remain active. It suppresses events without treating Accept as an opt-out or deleting first-touch campaign attribution. Only confirmed saving can grant tracking; failed and unknown initial Accept outcomes stay ungranted.
+
+Intents enter the queue before adapter callbacks run, so synchronous callback choices keep their invocation order. A completed superseded write can drain despite a stale loader snapshot; only the latest intent can clear denial, after its own action and session confirmation.
+
+Local denial survives SPA navigation, shopper identity changes, and root error recovery. `TrackingConsentLifetime` wraps the router in both entry files; each server render gets an independent instance. The auth-bound provider in `Layout` uses the existing server action and cookies. Custom entry files must retain the lifetime wrapper. Standalone hook consumers must mount the provider beneath auth and a data router.
+
+Custom consent actions must echo the submitted `consentIntent` along with their success result and saved `trackingConsent`; the ID only correlates responses. Only a later explicit Accept with confirmed persistence can clear local denial. Old session data cannot clear it, and suppressed events are not replayed. The guarantee covers the current document only: a reload or new tab follows persisted server consent. There is no cross-tab synchronization or durable client override. Adapter callbacks cannot undo requests already sent or autonomous vendor SDK behavior.
+
+The banner retains its existing optimistic dismissal and cookie-based visibility. No additional save-status messages or consent-change notifications are displayed; feedback and retry UI are deferred pending UI design. A hidden banner does not indicate confirmed persistence.
+
 ### Consent Banner
 
 When `trackingConsent.enabled` is `true` in config, a consent banner appears for new visitors. The shopper can accept or decline tracking. This choice is persisted via the SLAS token (stored as the `dw_dnt` cookie).

@@ -81,6 +81,21 @@ describe('action.update-tracking-consent', () => {
         };
     };
 
+    it.each([
+        true,
+        false,
+    ])('echoes an optional receipt for successful=%s without changing persistence', async (enabled) => {
+        mockIsTrackingConsentEnabled.mockReturnValue(enabled);
+        mockGetAuth.mockReturnValue({ userType: 'guest' });
+        const args = createActionArgs(TrackingConsent.Accepted);
+        const form = await args.request.formData();
+        form.set('consentIntent', 'intent-42');
+        args.request = new Request(args.request.url, { method: 'POST', body: form });
+        const response = await action(args);
+        expect(await response.json()).toMatchObject({ consentIntent: 'intent-42', success: enabled });
+        expect(mockUpdateAuth).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    });
+
     describe('successful updates', () => {
         it('keeps assisted DNT declined without refresh or ordinary session writers even when accepting is requested', async () => {
             mockGetAuth.mockReturnValue({

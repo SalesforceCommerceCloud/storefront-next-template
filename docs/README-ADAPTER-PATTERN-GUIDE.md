@@ -188,3 +188,7 @@ afterEach(() => resetAdaptersInitialization());  // Clear cached promise for cle
 1. Create `src/lib/adapters/engagement/your-adapter.ts` with a factory function returning `EngagementAdapter`
 2. Register it in `src/lib/adapters/engagement/register.ts` inside `initializeEngagementAdapters()`
 3. Add configuration under `engagement.adapters.yourAdapter` in `config.server.ts`
+
+### Consent withdrawal in the current tab
+
+The shared consent provider publishes denial before its server write starts. The mediator continues to narrow event permissions using the latest published consent, including events awaiting adapter initialization. See [Consent Tracking](./README-CONSENT-TRACKING.md#current-tab-consent-state) for persistence confirmation, unknown outcomes, and document lifetime.

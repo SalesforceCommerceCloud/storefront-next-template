@@ -45,7 +45,7 @@ type ProcessingAction = 'accept' | 'decline' | 'close' | null;
 export interface TrackingConsentBannerProps {
     /**
      * Optional callback function called after user responds to consent banner.
-     * Called after SLAS token is refreshed to ensure hybrid compatibility.
+     * Called only after the current action and revalidated session confirm the saved choice.
      * Can return a Promise for async operations.
      *
      * @param consent - TrackingConsent enum value (Accepted or Declined)
@@ -131,9 +131,8 @@ export function TrackingConsentBanner({ onConsentChange }: TrackingConsentBanner
                 await onConsentChange(consent);
             }
         } catch {
-            // The write failed (e.g. network error) so consent was not persisted and no
-            // `dw_dnt` cookie was set. Revert the optimistic dismissal so the shopper can
-            // retry — otherwise the banner would stay hidden for the rest of the session.
+            // Saving was not confirmed. Restore the existing banner when no consent cookie
+            // is present; the shared provider retains denial independently of this UI.
             setResponded(false);
         } finally {
             setProcessingAction(null);

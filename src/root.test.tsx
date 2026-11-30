@@ -19,7 +19,10 @@ import { createTestContext } from '@/lib/test-utils';
 import { type PropsWithChildren } from 'react';
 import { preinit } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createRoutesStub, RouterContextProvider, UNSAFE_ErrorResponseImpl } from 'react-router';
+import { createRoutesStub, RouterContextProvider, UNSAFE_ErrorResponseImpl, useRouteLoaderData } from 'react-router';
+import { AuthContext as ErrorAuthContext } from '@/providers/auth';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
+import { TrackingConsent } from '@/types/tracking-consent';
 import type { PublicSessionData } from '@/lib/api/types';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
 import { PAGE_DESIGNER_STYLESHEET_PRECEDENCE } from '@salesforce/storefront-next-runtime/design/react/preload';
@@ -211,7 +214,21 @@ vi.mock('@/middlewares/i18next', async () => {
 beforeAll(async () => {
     const rootModule = await import('./root');
     App = rootModule.default;
-    ErrorBoundary = rootModule.ErrorBoundary;
+    // Match Layout's provider ownership for isolated error rendering, without framework Scripts.
+    ErrorBoundary = (props) => {
+        function ErrorRoute() {
+            const data = useRouteLoaderData<typeof RootLoader>('root');
+            return (
+                <ErrorAuthContext value={data?.clientAuth}>
+                    <TrackingConsentProvider config={data?.appConfig?.engagement?.analytics?.trackingConsent}>
+                        <rootModule.ErrorBoundary {...props} />
+                    </TrackingConsentProvider>
+                </ErrorAuthContext>
+            );
+        }
+        const Stub = createRoutesStub([{ path: '*', Component: ErrorRoute }]);
+        return <Stub />;
+    };
     Layout = rootModule.Layout;
     loader = rootModule.loader;
     meta = rootModule.meta;
@@ -246,6 +263,15 @@ function LayoutComponent() {
     return (
         <Layout>
             <ContentComponent />
+        </Layout>
+    );
+}
+
+// Framework mode renders App beneath Layout, which owns document-lifetime consent.
+function AppWithLayout(props: Parameters<typeof App>[0]) {
+    return (
+        <Layout>
+            <App {...props} />
         </Layout>
     );
 }
@@ -819,7 +845,25 @@ describe('root.tsx', () => {
 
                 // Per-site domain wins over the global app default.
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.site.example.com');
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.site.example.com', undefined);
+                });
+            });
+
+            it('passes effective denial to attribution cleanup even when a consent cookie may be stale', async () => {
+                vi.mocked(useRouteLoaderData).mockReturnValue({
+                    errorTranslations: enGBRouteError,
+                    appConfig: { ...mockConfig, cookies: { domain: '.global.example.com' } },
+                    clientAuth: { trackingConsent: TrackingConsent.Declined },
+                    locale: { id: 'en-GB' },
+                    site: mockSite,
+                } as any);
+                const { applyAttribution } = await import('@/hooks/use-attribution');
+                render(<ErrorBoundary error={{ status: 404, statusText: 'Not Found', data: {}, internal: false }} />);
+                await waitFor(() => {
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(
+                        '.global.example.com',
+                        TrackingConsent.Declined
+                    );
                 });
             });
 
@@ -837,7 +881,7 @@ describe('root.tsx', () => {
                 render(<ErrorBoundary error={error} />);
 
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.global.example.com');
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.global.example.com', undefined);
                 });
             });
 
@@ -849,7 +893,7 @@ describe('root.tsx', () => {
                 render(<ErrorBoundary error={error} />);
 
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(undefined);
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(undefined, undefined);
                 });
             });
         });
@@ -873,7 +917,7 @@ describe('root.tsx', () => {
                 {
                     id: 'root',
                     path: '/',
-                    Component: App,
+                    Component: AppWithLayout,
                     loader: () => result,
                     children: [{ index: true, Component: () => <div>Private authorization</div> }],
                 },
@@ -902,7 +946,7 @@ describe('root.tsx', () => {
                 {
                     id: 'root',
                     path: '/',
-                    Component: App,
+                    Component: AppWithLayout,
                     loader: () => ({
                         clientAuth: {
                             customerId: 'test-customer',
@@ -983,7 +1027,7 @@ describe('root.tsx', () => {
                 {
                     id: 'root',
                     path: '/',
-                    Component: App,
+                    Component: AppWithLayout,
                     loader: () => ({
                         clientAuth: {
                             customerId: 'test-customer',
@@ -1037,7 +1081,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',
@@ -1091,7 +1135,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',
@@ -1145,7 +1189,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { StrictMode, startTransition, useEffect } from 'react';
+import { StrictMode, startTransition, useEffect, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, render } from '@testing-library/react';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
@@ -24,7 +24,8 @@ import { addAdapter, getAllAdapters, removeAdapter } from '@/lib/adapters';
 import { createEinsteinAdapter } from '@/lib/adapters/engagement/einstein';
 import { createActiveDataAdapter } from '@/lib/adapters/engagement/active-data';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
-import ProductRecommendations from './index';
+import ProductRecommendationsComponent from './index';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 
 vi.unmock('@/hooks/use-analytics');
 const state = vi.hoisted(() => ({
@@ -57,6 +58,7 @@ vi.mock('react-router', async (importOriginal) => ({
     useNavigation: () => state.navigation,
     useFetcher: () => ({ submit: vi.fn() }),
     useFormAction: () => '/',
+    useRouteError: () => undefined,
 }));
 vi.mock('@/hooks/use-auth-fetcher', () => ({ useAuthFetcher: () => ({ submit: vi.fn() }) }));
 vi.mock('@/lib/adapters/engagement/initialize', () => ({ ensureAdaptersInitialized: () => state.initialize() }));
@@ -79,6 +81,14 @@ vi.mock('@/hooks/use-intersection-observer', () => ({
 }));
 vi.mock('@/components/product-carousel/carousel', () => ({ default: () => <div>Recommendations</div> }));
 vi.mock('@/components/product/skeletons', () => ({ ProductRecommendationSkeleton: () => <div>Loading</div> }));
+
+function ProductRecommendations(props: ComponentProps<typeof ProductRecommendationsComponent>) {
+    return (
+        <TrackingConsentProvider config={state.config.engagement.analytics.trackingConsent}>
+            <ProductRecommendationsComponent {...props} />
+        </TrackingConsentProvider>
+    );
+}
 
 const recommendation: Recommendation = {
     recoUUID: 'reco-current',

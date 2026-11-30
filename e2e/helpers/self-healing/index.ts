@@ -15,6 +15,8 @@
  */
 
 export type { HealingRecipe } from './types';
+export { trackingConsentRecipes } from './tracking-consent.recipes';
+import { trackingConsentRecipes } from './tracking-consent.recipes';
 
 export {
     searchInputRecipe,
@@ -384,6 +386,7 @@ import {
 } from './account-passkeys.recipes';
 
 export const healingRecipes: HealingRecipe[] = [
+    ...trackingConsentRecipes,
     // Storefront / header / navigation
     searchInputRecipe,
     cartIconRecipe,

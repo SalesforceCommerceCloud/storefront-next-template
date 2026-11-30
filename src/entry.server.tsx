@@ -34,6 +34,7 @@ import { renderToPipeableStream, type RenderToPipeableStreamOptions } from 'reac
 import { securityContext } from '@salesforce/storefront-next-runtime/security';
 import { NonceContext } from '@salesforce/storefront-next-runtime/security/react';
 import { initializeRegistry } from '@/lib/page-designer/static-registry';
+import { TrackingConsentLifetime } from '@/providers/tracking-consent';
 import { applyAuthPrivacyHeaders } from '@/lib/auth/privacy.server';
 
 // Route loaders execute before the React tree renders. Initialize the static
@@ -77,7 +78,9 @@ export default function handleRequest(
             // returns undefined). Layout reads it as a fallback so error pages
             // still get nonced inline scripts.
             <NonceContext.Provider value={nonce}>
-                <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+                <TrackingConsentLifetime>
+                    <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+                </TrackingConsentLifetime>
             </NonceContext.Provider>,
             {
                 nonce,
