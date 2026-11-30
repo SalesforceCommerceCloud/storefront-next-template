@@ -5634,8 +5634,8 @@ packages:
     engines: {node: '>=10.14', npm: '>=6', yarn: '>=1'}
     hasBin: true
 
-  cross-spawn@6.0.6:
-    resolution: {integrity: sha512-VqCUuhcd1iB+dsv8gxPttb5iZh/D0iubSP21g36KXdEuf6I5JiioesUVjpCdHV9MZRUfVFlvwtIUyPfxo5trtw==}
+  cross-spawn@6.0.8:
+    resolution: {integrity: sha512-sdcutoKnrvPhoH0aJCndN6IMD4B5qIF98Oueylu1MhkXQ5GSnXfBLI7CvIVn4xVR/hCJ/ZYKYWaa2dDHZtuw+g==}
     engines: {node: '>=4.8'}
 
   cross-spawn@7.0.6:
@@ -15845,7 +15845,7 @@ snapshots:
     dependencies:
       cross-spawn: 7.0.6
 
-  cross-spawn@6.0.6:
+  cross-spawn@6.0.8:
     dependencies:
       nice-try: 1.0.5
       path-key: 2.0.1
@@ -16351,7 +16351,7 @@ snapshots:
 
   execa@1.0.0:
     dependencies:
-      cross-spawn: 6.0.6
+      cross-spawn: 6.0.8
       get-stream: 4.1.0
       is-stream: 1.1.0
       npm-run-path: 2.0.2

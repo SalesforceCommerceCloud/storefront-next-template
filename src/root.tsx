@@ -62,6 +62,7 @@ import {
 } from '@/middlewares/auth.utils';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
 import createBasketMiddleware, { basketResourceContext, type BasketSnapshot } from '@/middlewares/basket.server';
+import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
 import legacyRoutesMiddlewareClient from '@/middlewares/legacy-routes.client';
@@ -207,6 +208,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     performanceMetricsMiddlewareServer,
     maintenanceMiddleware,
     authMiddlewareServer,
+    sharePreviewMiddleware,
     shopperContextMiddlewareServer,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     storeSelectionMiddleware,

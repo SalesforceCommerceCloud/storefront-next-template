@@ -23,7 +23,6 @@ import {
 } from '@/lib/shopper-context/server-utils.server';
 import { getLogger } from '@/lib/logger.server';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
-
 /**
  * Server-side middleware to update shopper context based on URL query parameters and cookies.
  * Runs after auth middleware to ensure USID is available.

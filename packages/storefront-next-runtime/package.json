@@ -164,6 +164,12 @@
         "default": "./dist/security-react.js"
       }
     },
+    "./share-preview": {
+      "import": {
+        "types": "./dist/share-preview.d.ts",
+        "default": "./dist/share-preview.js"
+      }
+    },
     "./otel": {
       "import": {
         "types": "./dist/otel.d.ts",
