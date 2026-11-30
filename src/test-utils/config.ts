@@ -388,6 +388,7 @@ export const mockBuildConfig: Config = {
                         wishlist_viewed: true,
                         wishlist_item_merged: false,
                         wishlist_merged: false,
+                        order_placed: false,
                     },
                 },
             },
