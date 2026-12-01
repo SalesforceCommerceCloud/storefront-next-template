@@ -193,6 +193,19 @@ PUBLIC__app__pages__navigation__maxDepth=2
 
 ---
 
+### pages.navigation.categoryRow
+
+Type: `boolean` | Default: `true` (grocery only; other verticals ignore it)
+
+Grocery header layout. `true` shows the department bar in a second row under the logo, search and cart. `false` keeps the header to one row and moves the same links into a "Departments" dropdown next to the logo. Mobile is unchanged.
+
+```bash
+# One-row header
+PUBLIC__app__pages__navigation__categoryRow=false
+```
+
+---
+
 ### pages.home.featuredProductsCount
 
 Type: `number` | Default: `12`

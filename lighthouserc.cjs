@@ -63,17 +63,22 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // Raised again after merging the trusted-agent work with main's store-qualified pricing: every tier grew 0.5-3 KB
 // (CI medians, home: fashion 419766, foundations 418961, footwear 426560, furniture 424040, cosmetic 424204,
 // luxury 429608, grocery 428811), and each tier keeps ~1.5 KB headroom. Fashion and foundations share the default tier.
-// Grocery raised again for the department bar (CI median 430438 B against the 430400 B ceiling): +1.5 KB headroom.
+// Grocery raised again for the one-row header's Departments dropdown (pages.navigation.categoryRow), whose Radix
+// dropdown-menu code ships in the shared header chunk: CI median 439097 B against the 430400 B ceiling, so the tier rises ~10 KB.
+// Non-grocery tiers raised after merging main (the department bar and the other changes that landed with it grew
+// the shared chunks; this PR adds no runtime code outside the grocery overlay). CI, identical across all seven runs,
+// home: fashion 421304, footwear 428186, cosmetic 425931, luxury 431319; PDP: fashion 499007, foundations 498463,
+// footwear 517091, luxury 502671. Each tier keeps ~1.5 KB headroom; the furniture home tier shares cosmetic's.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 431200
+        ? 432800
         : vertical === 'footwear'
-          ? 428100
+          ? 429700
           : vertical === 'grocery'
-            ? 431900
+            ? 440600
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 425800
-              : 421300;
+              ? 427400
+              : 422800;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -101,12 +106,12 @@ const homeScriptSizeLimit =
 // (CI, all seven runs: footwear 515112 B, foundations 496600 B, grocery 498627 B, fashion 497228 B). Those four
 // tiers rise by ~1.5 KB; cosmetic, furniture and luxury still pass and are untouched.
 // Cosmetic PDP drift (CI, all seven runs: 502102 B against the 501500 B ceiling) raises its tier by ~2.1 KB.
-// Grocery PDP (CI median 500103 B against 500100 B) picks up the department bar's shared header code: +1.6 KB.
+// Grocery PDP (CI median 500199 B against 500100 B) picks up the same header dropdown code, so its tier rises ~1.6 KB.
 const productScriptSizeLimit =
     vertical === 'footwear'
-        ? 516600
+        ? 518600
         : vertical === 'luxury'
-          ? 501400
+          ? 504200
           : vertical === 'furniture'
             ? 514700
             : vertical === 'cosmetic'
@@ -114,8 +119,8 @@ const productScriptSizeLimit =
               : vertical === 'grocery'
                 ? 501700
                 : vertical === 'foundations'
-                  ? 498100
-                  : 498700;
+                  ? 499900
+                  : 500500;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 const cartScriptSizeLimit = vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : 535000;
 /**

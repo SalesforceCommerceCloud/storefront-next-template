@@ -516,6 +516,11 @@ export type AppConfig = {
         navigation: {
             rootCategoryId: string;
             maxDepth: number;
+            /**
+             * Grocery only: show the department bar in a second header row. When `false`, the header stays
+             * one row and the departments move into a "Departments" dropdown. Default: `true`.
+             */
+            categoryRow?: boolean;
         };
         home: {
             featuredProductsCount: number;
