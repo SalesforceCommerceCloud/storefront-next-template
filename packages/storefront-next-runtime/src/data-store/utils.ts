@@ -23,6 +23,7 @@ import {
     DataStoreUnavailableError,
 } from '@salesforce/mrt-utilities/data-store';
 import { siteContext } from '../site-context';
+import { supportsDataStore } from '../runtime/capabilities';
 import { type DataStoreLogger, getDataStoreLogger } from './logger-context';
 import { getDataStoreTracer } from './tracer-context';
 import { readDataStoreCache, writeDataStoreCache } from './entry-cache';
@@ -167,6 +168,12 @@ export function createDataStoreMiddleware<T>(options: DataStoreMiddlewareOptions
     const transform = options.transform ?? ((value: Record<string, unknown>) => value as T);
 
     const dataStoreMiddleware: MiddlewareFunction<Response> = async ({ context }, next) => {
+        // The MRT data store is an MRT-only AWS-backed service. On the Cloudflare
+        // runtime there's no AWS access — fall through and let downstream
+        // SCAPI calls handle whatever the data-store entry would have shaped.
+        if (!supportsDataStore()) {
+            return next();
+        }
         const resolvedEntryKey = typeof entryKey === 'function' ? entryKey(context) : entryKey;
         const result = await loadDataStoreEntry({
             entryKey: resolvedEntryKey,
@@ -209,6 +216,18 @@ export function createLazyDataStoreMiddleware<T>(options: DataStoreMiddlewareOpt
     const transform = options.transform ?? ((value: Record<string, unknown>) => value as T);
 
     const lazyMiddleware: MiddlewareFunction<Response> = async ({ context }, next) => {
+        // The MRT data store is an MRT-only AWS-backed service; the Cloudflare runtime has no AWS
+        // access. Mirror the eager factory's supportsDataStore() short-circuit — but register a no-op loader
+        // that resolves to null rather than skipping registration, so readLazyDataStoreEntry hands
+        // callers the missing state (they fall back to static config) without attempting an
+        // unreachable DataStore fetch, and without tripping the "no loader wired" warning that
+        // flags a genuine misconfiguration.
+        if (!supportsDataStore()) {
+            const noopLoader: LazyDataStoreLoader<T> = () => Promise.resolve(null);
+            context.set(contextKey as unknown as DataStoreContextKey<LazyDataStoreLoader<T>>, noopLoader);
+            return next();
+        }
+
         let pending: Promise<T | null> | undefined;
 
         const loader: LazyDataStoreLoader<T> = () => {

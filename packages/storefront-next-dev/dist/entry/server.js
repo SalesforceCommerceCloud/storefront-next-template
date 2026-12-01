@@ -1,3 +1,4 @@
+import { getRuntime } from "@salesforce/storefront-next-runtime/runtime";
 import { SpanStatusCode, context, trace } from "@opentelemetry/api";
 import { ATTR_HTTP_REQUEST_METHOD, ATTR_HTTP_ROUTE, ATTR_SERVICE_NAME, ATTR_URL_PATH } from "@opentelemetry/semantic-conventions";
 import { siteContext } from "@salesforce/storefront-next-runtime/site-context";
@@ -409,14 +410,19 @@ const platformInstrumentation = {
 * Composes a server entry module with platform-level features.
 *
 * - Spreads all app module properties to forward unknown/future exports
-* - Wraps the default handler for platform-level processing
+* - Wraps the default handler for platform-level processing; on a runtime whose renderer is `web` (Cloudflare) it routes
+*   rendering to the SDK's web handler instead of the app's (Node-only) handler
 * - Prepends a platform instrumentation to instrumentations
 */
 function composeServerEntry(appModule) {
 	if (process.env.NODE_ENV !== "production" && "unstable_instrumentations" in appModule && !("instrumentations" in appModule)) console.warn("[storefront-next] entry.server exports `unstable_instrumentations`, which React Router 7.18 no longer reads. Rename the export to `instrumentations` or it will not register.");
 	return {
 		...appModule,
-		default(request, statusCode, headers, context$1, loadContext) {
+		async default(request, statusCode, headers, context$1, loadContext) {
+			if (getRuntime().capabilities.renderer === "web") {
+				const { default: handleCloudflareRequest } = await import("./server.cloudflare.js");
+				return handleCloudflareRequest(request, statusCode, headers, context$1, loadContext);
+			}
 			return appModule.default(request, statusCode, headers, context$1, loadContext);
 		},
 		instrumentations: [platformInstrumentation, ...appModule.instrumentations ?? []]

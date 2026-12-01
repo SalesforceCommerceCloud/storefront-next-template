@@ -508,6 +508,12 @@
             }
         },
         {
+            "files": ["**/src/cloudflare/local.ts"],
+            "rules": {
+                "no-console": "off"
+            }
+        },
+        {
             "files": ["**/*.config.{js,ts}", "**/scripts/**/*.{js,ts}"],
             "rules": {
                 "no-console": "off"
@@ -539,6 +545,22 @@
                 "jsx-a11y/click-events-have-key-events": "off",
                 "jsx-a11y/no-static-element-interactions": "off",
                 "jsx-a11y/aria-role": "off"
+            }
+        },
+        {
+            "files": [
+                "**/src/cloudflare/**/*.{test,spec}.{ts,tsx}",
+                "**/src/runtimes/**/*.{test,spec}.{ts,tsx}",
+                "**/src/runtime/**/*.{test,spec}.{ts,tsx}",
+                "**/src/commands/cloudflare/**/*.{test,spec}.{ts,tsx}",
+                "**/src/scapi-client/cloudflare-scapi-fetch.{test,spec}.{ts,tsx}",
+                "**/src/scapi-client/createOpenApiFetchClient.{test,spec}.{ts,tsx}",
+                "**/src/scapi-client/tiered-promise.{test,spec}.{ts,tsx}"
+            ],
+            "rules": {
+                "typescript/require-await": "off",
+                "typescript/no-non-null-assertion": "off",
+                "typescript/no-floating-promises": "off"
             }
         },
         {
@@ -617,6 +639,11 @@
                                 "name": "react-router",
                                 "importNames": ["Link", "NavLink", "useNavigate"],
                                 "message": "Import Link/NavLink from \"@/components/link\" and useNavigate from \"@/hooks/use-navigate\" for multi-site URL prefixing."
+                            },
+                            {
+                                "name": "@salesforce/storefront-next-runtime/cloudflare",
+                                "importNames": ["getCloudflareContext"],
+                                "message": "Storefront code must not branch on the runtime. Ask the runtime for a capability (e.g. supportsDataStore) or let the SDK handle it transparently."
                             },
                             {
                                 "name": "react-router",

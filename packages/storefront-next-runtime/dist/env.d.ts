@@ -26,6 +26,8 @@
  * A real bundle ID (e.g. `'42'`) identifies a deployed environment; unset,
  * empty, or `'local'` identifies local `pnpm dev` / `pnpm preview`.
  *
+ * A deployed platform context also counts as remote.
+ *
  * @returns `true` when `BUNDLE_ID` is set and not `'local'` (deployed, real
  * HTTPS); `false` for local development and `pnpm preview`.
  */

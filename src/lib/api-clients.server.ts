@@ -23,6 +23,8 @@ import {
     createBasketHelpers,
     defaultQuerySerializer,
     BUILT_IN_CLIENT_DEFAULTS,
+    resolvePlatformFetch,
+    supportsFetchCancellation,
     SLAS_AUTH_ENDPOINTS,
     type OperationMap,
     type Middleware,
@@ -362,6 +364,9 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * would arm a fresh timer for every caller of a deduped fetch, which is wasteful and produces N log lines per
  * underlying timeout event.
  *
+ * Not applied where the runtime cannot cancel an in-flight fetch (see `supportsFetchCancellation`; e.g. the Cloudflare
+ * runtime's `fetchScapi` RPC has no signal surface): a timer there would log a timeout without aborting the call.
+ *
  * # Logging
  *
  * On timeout, emits exactly one `warn`-level log via the request-scoped logger:
@@ -398,7 +403,7 @@ export function createTimeoutFetch(
     baseFetch: typeof fetch,
     timeoutMs: number | null
 ): typeof fetch {
-    if (timeoutMs == null) {
+    if (timeoutMs == null || !supportsFetchCancellation()) {
         return baseFetch;
     }
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
@@ -440,14 +445,14 @@ export function createTimeoutFetch(
  *   https://developer.salesforce.com/docs/commerce/commerce-api/guide/throttle-rates.html:
  *   - `sfdc_load` — system capacity in use, integer 0–100 (percent). Present only on origin-backed responses.
  *   - `sfdc_load_status` — `WARN` at 80% capacity, `THROTTLE` at 90%. Present on both the advertised (still-served)
- *     responses and the synthetic 503 the edge worker returns when it actually sheds a request.
+ *     responses and the synthetic 503 the Cloudflare worker returns when it actually sheds a request.
  *
  *   The log **level is driven by HTTP status, not the header value**: a load signal on a served response (non-503)
  *   logs at `warn` (the request still succeeded); the shed `503` logs at `error`. On the shed 503 `sfdc_load` is
  *   absent (the worker generates the 503 itself and has no origin load value to copy through), so `load` is `null`.
  *
  *   Load shedding is **per-realm** and is **not applied** to checkout (Shopper Baskets/Orders) or OCI. `shopper/auth`
- *   (SLAS) does participate in edge load shedding and can emit `WARN`/`THROTTLE`; SLAS additionally has its own
+ *   (SLAS) does participate in Cloudflare load shedding and can emit `WARN`/`THROTTLE`; SLAS additionally has its own
  *   per-tenant token rate limits with no advance signal.
  *
  * - **Rate limiting** (resolve path). An HTTP `429` logs at `warn`, with the raw `Retry-After` header value recorded
@@ -455,7 +460,7 @@ export function createTimeoutFetch(
  *
  * # Composition order
  *
- * Designed to sit *innermost* (closest to `globalThis.fetch`) so every real network response is observed once. Cache
+ * Designed to sit *innermost* (closest to the network fetch) so every real network response is observed once. Cache
  * hits served from `createDedupedFetch` do **not** re-emit a log — observation happens once per actual fetch.
  *
  * # Logging
@@ -540,6 +545,12 @@ const getSlasClientSecret = (): string | undefined => {
  * deduped promise rejects with a `TimeoutError`. When the env var is unset (or invalid) the wrapper is a no-op.
  * See `createTimeoutFetch`.
  *
+ * # Cloudflare routing
+ *
+ * The network fetch is resolved by the runtime (`resolvePlatformFetch`): the platform's `fetchScapi` where one is
+ * registered, `globalThis.fetch` otherwise. The hard timeout applies only where the runtime can cancel a fetch. Both
+ * apply to built-in and custom-API clients alike.
+ *
  * ## Lifetime
  *
  * The registry is a module-local `WeakMap<RouterContextProvider, Map>`. Cache entries are dropped when:
@@ -584,9 +595,11 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     const redirectUri = callback && isAbsoluteURL(callback) ? callback : `${appOrigin}${callback || ''}`;
 
     const responseCredentials = new WeakMap<Response, string | null>();
-    const onAuthTokenInvalid = (response: Response) => {
+    // `response` is absent when the failure is detected before a request is sent (no access token in the
+    // session); `url` then names the request that would have been sent.
+    const onAuthTokenInvalid = (response: Response | undefined, url: string | undefined = response?.url) => {
         if (context.get(trustedAgentContext)?.lifecycle.mode === 'active') requireTrustedAgentReauthorization(context);
-        const failedCredential = responseCredentials.get(response);
+        const failedCredential = response ? responseCredentials.get(response) : undefined;
         // Storage is cleared during refresh; credential hashes remain request-scoped.
         const recovery = context.get(completedLoginRecoveryContext);
         if (
@@ -606,7 +619,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                 authStorage.set('error', AUTH_TOKEN_INVALID_ERROR);
                 // Recorded for the recovery audit log; the API name only, never the path (it carries IDs).
                 if (!context.get(authTokenInvalidApiContext)) {
-                    context.set(authTokenInvalidApiContext, getScapiApiName(response.url));
+                    context.set(authTokenInvalidApiContext, url ? getScapiApiName(url) : null);
                 }
             }
         } catch {
@@ -614,12 +627,16 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
         }
     };
 
+    // The runtime picks the network call: the platform's `fetchScapi` when one is registered, else `globalThis.fetch`
+    // (read at call time, so late stubs/polyfills are honored).
+    const networkFetch = resolvePlatformFetch((input, init) => globalThis.fetch(input, init));
+
     const originBoundFetch: typeof globalThis.fetch = (input, init) => {
         const requestUrl = input instanceof Request ? input.url : input instanceof URL ? input.href : String(input);
         if (new URL(requestUrl).origin !== scapiOrigin) {
             return Promise.reject(new Error('SCAPI request origin does not match the configured origin'));
         }
-        return globalThis.fetch(input, init);
+        return networkFetch(input, init);
     };
 
     // Wrap the base fetch so every SCAPI request participates in request-scoped GET/HEAD deduplication and
@@ -631,6 +648,8 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     //     MRT-provided `MRT_REQUEST_TIMEOUT` env var.
     //   - dedupe outermost: identical concurrent reads collapse to one underlying fetch and one timer, then
     //     receive cloned copies of the resolved response.
+    // `createTimeoutFetch` is a pass-through where the runtime has no cancellation surface (e.g. Cloudflare's
+    // `fetchScapi`), leaving `dedupe(healthObserver(fetchScapi))` there.
     // See `createHealthObserverFetch`, `createTimeoutFetch`, and `createDedupedFetch`.
     const dedupedFetch = createDedupedFetch(
         context,
@@ -710,6 +729,12 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             if (!isSlasAuthEndpoint && !request.headers.has('Authorization')) {
                 if (!session) {
                     throw new Error('No session found');
+                }
+                // A failed mint leaves no access token. Go straight to auth recovery
+                // instead of sending `Bearer undefined` for the platform to reject.
+                if (!session.accessToken) {
+                    onAuthTokenInvalid(undefined, request.url);
+                    throw new AuthTokenInvalidError('No access token in session');
                 }
                 request.headers.set('Authorization', `Bearer ${session.accessToken}`);
             }
@@ -875,6 +900,15 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     let shopperLoginOverridden = false;
     let shopperBasketsV2Overridden = false;
 
+    // Cache config is keyed by `clientKey.operation`, so custom keys must be unique.
+    const seenKeys = new Set<string>();
+    for (const { key } of customClients as readonly CustomClientConfigEntry[]) {
+        if (seenKeys.has(key)) {
+            throw new Error(`Duplicate custom client key '${key}' in customClients registry.`);
+        }
+        seenKeys.add(key);
+    }
+
     for (const {
         key,
         basePath,
@@ -889,7 +923,10 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             createOpenApiFetchClient({ baseUrl: expectedBaseUrl, ...clientOptions }),
             ops,
             supportsLocale ? globalParams : globalParamsWithoutLocale,
-            serviceAccount ? {} : { onAuthTokenInvalid }
+            {
+                ...(serviceAccount ? {} : { onAuthTokenInvalid }),
+                clientKey: key,
+            }
         );
 
         if (key in BUILT_IN_CLIENT_DEFAULTS) {

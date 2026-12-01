@@ -1,6 +1,6 @@
 import { parse } from "@babel/parser";
 import { Project } from "ts-morph";
-import { Plugin, ResolvedConfig } from "vite";
+import { Plugin, PluginOption, ResolvedConfig } from "vite";
 
 //#region src/plugins/pageDesignerPreloadManifest.d.ts
 
@@ -70,9 +70,62 @@ interface EventInstrumentationValidatorConfig {
 //#region src/storefront-next-targets.d.ts
 
 /**
+ * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
+ * Cloudflare Workers target. Selected via the `runtime` arg or the `RUNTIME_TARGET` env var
+ * (the CLI's `sfnext cloudflare dev` / `sfnext cloudflare push` set it to `cloudflare` automatically).
+ */
+type StorefrontNextRuntime = 'mrt' | 'cloudflare';
+/**
  * Configuration options for the Storefront Next Vite plugin.
  */
 interface StorefrontNextTargetsConfig {
+  /**
+   * Runtime target. `'mrt'` (default) composes the Managed Runtime plugin set; `'cloudflare'`
+   * swaps in the Cloudflare Workers plugin set (Cloudflare Vite plugin, worker-friendly
+   * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR). When unset, falls back to the
+   * optional `RUNTIME_TARGET` env var (`mrt` | `cloudflare`, set by `sfnext cloudflare dev` /
+   * `sfnext cloudflare push`); when that is also unset, defaults to `'mrt'`. Any other value throws.
+   *
+   * @default 'mrt' (or value of RUNTIME_TARGET env var)
+   */
+  runtime?: StorefrontNextRuntime;
+  /**
+   * Project root passed to the Cloudflare plugin set. Ignored on MRT.
+   * Defaults to `process.cwd()` — usually correct.
+   *
+   * @default process.cwd()
+   */
+  root?: string;
+  /**
+   * Cloudflare-target options. Ignored on MRT.
+   */
+  cloudflare?: {
+    /**
+     * Extra packages to add to `ssr.noExternal` on the Cloudflare build. Useful when a
+     * customer-authored package imports a workspace-only dependency that the Workers
+     * runtime can't `require` at runtime.
+     *
+     * @default []
+     */
+    passthrough?: string[];
+    /**
+     * Override the local emulator's persist-state directory used in `vite dev`.
+     * Default: `<root>/node_modules/.sfnext/cloudflare/state` (gitignored, auto-wiped on
+     * `rm -rf node_modules`). Pass `false` to disable persistence entirely.
+     */
+    persistStatePath?: string | false;
+  };
+  /**
+   * Vite's `ConfigEnv.command` (`'build'` or `'serve'`), when available.
+   * Only meaningful on the Cloudflare target, where it picks between the
+   * build-time and dev-time Cloudflare config. The common
+   * `defineConfig({ plugins: [...] })` object-literal form of a Vite
+   * config can't supply this — pass it through from the functional
+   * `defineConfig(({ command }) => ({ plugins: [storefrontNextTargets({
+   * runtime: 'cloudflare', command })] }))` form instead for an exact match.
+   * Omitting it falls back to a `NODE_ENV`-based guess. Ignored on MRT.
+   */
+  command?: 'build' | 'serve';
   /**
    * Enable human-readable chunk file names for easier debugging in production builds.
    * When enabled, chunk files will be named based on their source location
@@ -118,24 +171,39 @@ interface StorefrontNextTargetsConfig {
 }
 /**
  * Storefront Next Vite plugin that powers the React Router app.
- * Supports building and optimizing for the managed runtime environment.
+ *
+ * Composes one of two plugin sets based on {@link StorefrontNextTargetsConfig.runtime}:
+ *
+ *   - `'mrt'` (default) — Managed Runtime build: lambda adapter,
+ *     workspace-mode proxy plugin, platform entry, etc.
+ *   - `'cloudflare'` — Cloudflare Workers build: the Cloudflare Vite plugin
+ *     with in-memory Cloudflare config, worker-friendly `define` / `resolve`
+ *     / `ssr` settings, SSR `manualChunks` scrub.
+ *
+ * The shared plugins (i18n, action-hooks, component-loaders, target
+ * placeholders, middleware registry) are the same on both targets and
+ * compose into both sets.
  *
  * @param config - Configuration options for the plugin
- * @returns {Plugin[]} An array of Vite plugins for Storefront Next functionality
+ * @returns An array of Vite plugins. Typed `Plugin[]` for the MRT target (the default); the Cloudflare
+ *   target returns `PluginOption[]` because the Cloudflare plugin set can include async plugin options.
  *
  * @example
- * // With default options
+ * // Default (MRT)
  * export default defineConfig({
  *   plugins: [storefrontNextTargets()]
  * })
  *
  * @example
- * // Disable readable chunk names
+ * // Cloudflare (or rely on RUNTIME_TARGET=cloudflare from `sfnext cloudflare dev` / `sfnext cloudflare push`)
  * export default defineConfig({
- *   plugins: [storefrontNextTargets({ readableChunkNames: false })]
+ *   plugins: [storefrontNextTargets({ runtime: 'cloudflare' })]
  * })
  */
-declare function storefrontNextTargets(config?: StorefrontNextTargetsConfig): Plugin[];
+declare function storefrontNextTargets(config?: Omit<StorefrontNextTargetsConfig, 'runtime'> & {
+  runtime?: 'mrt';
+}): Plugin[];
+declare function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
 //#endregion
 //#region src/plugins/transformTargets.d.ts
 declare function transformTargetPlaceholderPlugin(): {
@@ -319,7 +387,6 @@ declare function hybridProxyPlugin(options: HybridProxyPluginOptions): Plugin;
 declare function shouldRouteToNext(pathname: string, routingRules?: string): boolean;
 //#endregion
 //#region src/types.d.ts
-
 /**
  * Managed Runtime SSR Configuration
  * Defines which files are server-only vs shared between server and client

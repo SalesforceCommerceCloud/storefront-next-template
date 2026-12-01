@@ -1,4 +1,4 @@
-import { a as LoaderNames, n as ComponentModule, r as ComponentRegistryOptions, t as ComponentId } from "./types3.js";
+import { a as LoaderNames, n as ComponentModule, r as ComponentRegistryOptions, t as ComponentId } from "./types4.js";
 
 //#region src/design/registry/registry.d.ts
 

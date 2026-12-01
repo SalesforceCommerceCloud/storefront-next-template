@@ -1,19 +1,6 @@
+import { n as isCloudflareRemote } from "./cloudflare-wire.js";
+
 //#region src/env/index.ts
-/**
-* Copyright 2026 Salesforce, Inc.
-*
-* Licensed under the Apache License, Version 2.0 (the "License");
-* you may not use this file except in compliance with the License.
-* You may obtain a copy of the License at
-*
-*     http://www.apache.org/licenses/LICENSE-2.0
-*
-* Unless required by applicable law or agreed to in writing, software
-* distributed under the License is distributed on an "AS IS" BASIS,
-* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-* See the License for the specific language governing permissions and
-* limitations under the License.
-*/
 /**
 * Runtime environment detection.
 *
@@ -51,12 +38,14 @@ const LOCAL_BUNDLE_ID = "local";
 * A real bundle ID (e.g. `'42'`) identifies a deployed environment; unset,
 * empty, or `'local'` identifies local `pnpm dev` / `pnpm preview`.
 *
+* A deployed platform context also counts as remote.
+*
 * @returns `true` when `BUNDLE_ID` is set and not `'local'` (deployed, real
 * HTTPS); `false` for local development and `pnpm preview`.
 */
 function isRemote() {
 	const id = typeof window === "undefined" ? process.env.BUNDLE_ID : window._BUNDLE_ID;
-	return Boolean(id) && id !== LOCAL_BUNDLE_ID;
+	return Boolean(id) && id !== LOCAL_BUNDLE_ID || isCloudflareRemote();
 }
 
 //#endregion

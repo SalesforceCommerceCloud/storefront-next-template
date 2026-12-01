@@ -35,8 +35,12 @@ async function workspace(files: Record<string, string>): Promise<{ dir: string; 
     return { dir, run };
 }
 
-const status = async (app: ReturnType<typeof createApp>, query = '') =>
-    (await app.request(`/api/status${query}`)).json();
+type StatusBody = { status: string; phase?: string; runId?: string };
+
+// Cast instead of relying on `any`: the Cloudflare worker sources pull in @cloudflare/workers-types,
+// which types `Response.json()` as `Promise<unknown>` for the whole program.
+const status = async (app: ReturnType<typeof createApp>, query = ''): Promise<StatusBody> =>
+    (await app.request(`/api/status${query}`)).json() as Promise<StatusBody>;
 
 describe('audit server edges', () => {
     it('derives run status from the event log and the result file', async () => {

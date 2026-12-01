@@ -1,4 +1,4 @@
-//#region src/design/registry/types.d.ts
+//#region src/config/types.d.ts
 /**
  * Copyright 2026 Salesforce, Inc.
  *
@@ -14,63 +14,75 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-/* ==================== Framework Agnostic Types ==================== */
-
 /**
- * Unique identifier for a component type.
+ * Baseline configuration shapes for templates that have a notion of sites,
+ * locales, and URL prefixes. These are opt-in helpers, not enforced contracts —
+ * `BaseConfig<App>` is generic over the template's `App` shape, so a template
+ * with a different shopper model (e.g. B2B, OMS-only) can define its own types
+ * and ignore the ones below.
+ *
+ * For richer runtime shapes used by the site context middleware (with
+ * cookie-based detection, site/locale aliases, etc.) see
+ * `@salesforce/storefront-next-runtime/site-context`.
  */
-type ComponentId = string;
+type Locale = {
+  id: string;
+  preferredCurrency: string;
+};
+type Site = {
+  cookies?: {
+    domain?: string;
+  };
+  defaultCurrency: string;
+  defaultLocale: string;
+  domain?: string;
+  id: string;
+  name?: string;
+  alias?: string;
+  supportedCurrencies: string[];
+  supportedLocales: Array<Locale>;
+};
 /**
- * Loader and fallback function names for external invocation.
+ * Build-time SEO route settings keyed directly by Commerce site ID.
+ *
+ * These values mirror Business Manager URL settings. They affect the compiled
+ * React Router manifest and therefore require a rebuild and deployment when
+ * changed.
  */
-interface LoaderNames {
-  /** Server-side loader function name */
-  loader?: string;
-  /** Client-side loader function name */
-  clientLoader?: string;
-  /** Fallback component function name */
-  fallback?: string;
-}
-/**
- * Shape of a dynamically imported component module.
- * This is what import.meta.glob() returns for each component.
- */
-interface ComponentModule<TProps, TFrameworkComponent = unknown> {
-  /** The main component export */
-  default: TFrameworkComponent;
-  /** Optional fallback component for Suspense boundaries */
-  fallback?: TFrameworkComponent;
-  /** Any additional exports (loaders, etc.) */
-  [key: string]: unknown;
-}
-/**
- * Framework adapter interface.
- * Each framework implements this to provide framework-specific behavior.
- */
-interface FrameworkAdapter<TProps, TFrameworkComponent = unknown> {
+type SeoRoutesConfig = Record<string, {
+  product: {
+    /** Static path segment without leading or trailing slashes. */
+    prefix: string;
+  };
+  category: {
+    /** Static path segment without leading or trailing slashes. */
+    prefix: string;
+    /** Determines whether the category path ends in an ID or is entirely slug-based. */
+    mode: 'id-suffix' | 'slug-path';
+  };
+  /** Optional BM-mirrored prefix for standalone content URLs. */
+  content?: {
+    /** Static path segment without leading or trailing slashes. */
+    prefix: string;
+  };
+}>;
+type Url = {
   /**
-   * Creates a lazy-loaded component from an importer function.
+   * URL path prefix using React Router param syntax — interpolated by the
+   * template's URL builder. Templates with site/locale routing typically use
+   * something like `'/:siteId/:localeId'`; templates without routing params
+   * can omit this field.
    */
-  createLazyComponent(importer: () => Promise<ComponentModule<TProps, TFrameworkComponent>>): TFrameworkComponent;
-
+  prefix?: string;
   /**
-   * Decorates a component with design-time capabilities.
-   * Each framework adapter implements its own decoration logic.
+   * Query parameters to append to URLs, using `:param` syntax — interpolated
+   * by the template's URL builder. Pair shape with `prefix` above.
    */
-  decorateComponent(component: TFrameworkComponent): TFrameworkComponent;
-}
-/**
- * Configuration options for ComponentRegistry.
- * Framework agnostic with adapter injection.
- */
-interface ComponentRegistryOptions<TProps, TFrameworkComponent> {
-  /**
-   * Framework adapter for framework-specific operations.
-   * The adapter handles all framework-specific behavior including decoration.
-   */
-  adapter: FrameworkAdapter<TProps, TFrameworkComponent>;
-}
+  search?: string;
+  excludeRoutes?: string[];
+  /** Per-site SEO routes compiled into the React Router manifest at build time. */
+  seoRoutes?: SeoRoutesConfig;
+};
 //#endregion
-export { LoaderNames as a, FrameworkAdapter as i, ComponentModule as n, ComponentRegistryOptions as r, ComponentId as t };
+export { Url as i, SeoRoutesConfig as n, Site as r, Locale as t };
 //# sourceMappingURL=types3.d.ts.map

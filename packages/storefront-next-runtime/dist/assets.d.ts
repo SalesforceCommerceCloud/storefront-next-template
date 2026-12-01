@@ -17,6 +17,8 @@
 /**
  * Return the runtime URL prefix for emitted client bundle resources.
  *
+ * In the edge build, this is the edge asset root. Otherwise:
+ *
  * In the browser, the Managed Runtime-aware Scripts integration injects the
  * authoritative bundle path. During SSR, the path is derived from
  * `MRT_ENV_BASE_PATH` and `BUNDLE_ID`. Local development and preview default to

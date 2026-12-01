@@ -1,7 +1,8 @@
-import path, { relative, resolve } from "node:path";
+import { createRequire } from "node:module";
+import path, { isAbsolute, relative, resolve } from "node:path";
 import fs from "fs-extra";
 import chalk from "chalk";
-import { createRequire } from "module";
+import { createRequire as createRequire$1 } from "module";
 import path$1, { basename, dirname, join, relative as relative$1, resolve as resolve$1 } from "path";
 import { fileURLToPath } from "url";
 import { parse } from "@babel/parser";
@@ -15,6 +16,9 @@ import { spawnSync } from "child_process";
 import fs$1, { existsSync as existsSync$1, readFileSync as readFileSync$1 } from "node:fs";
 import { deadCodeElimination, findReferencedIdentifiers } from "babel-dead-code-elimination";
 import { normalizePath } from "vite";
+import { fileURLToPath as fileURLToPath$1 } from "node:url";
+import { readFile } from "node:fs/promises";
+import process$1 from "node:process";
 import httpProxy from "http-proxy";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "zlib";
 import { extractPrefixParamValues, stripPathPrefix } from "@salesforce/storefront-next-runtime/site-context";
@@ -362,22 +366,22 @@ const MODULE_TO_PATCH = "react-router";
 * @returns {Plugin} A Vite plugin for patching react-router components
 */
 const patchReactRouterPlugin = () => {
-	let isTestMode = false;
+	let isTestMode$1 = false;
 	let isDevMode = false;
 	return {
 		name: "storefront-next:patch-react-router",
 		enforce: "pre",
 		config(_config, { mode }) {
-			isTestMode = mode === "test";
+			isTestMode$1 = mode === "test";
 			isDevMode = mode === "development";
 		},
 		configEnvironment(name) {
-			if (isTestMode) return;
+			if (isTestMode$1) return;
 			if (isDevMode) return;
 			if (name === "ssr") return { resolve: { noExternal: ["react-router"] } };
 		},
 		resolveId(id, importer) {
-			if (isTestMode || isDevMode) return null;
+			if (isTestMode$1 || isDevMode) return null;
 			if (id === MODULE_TO_PATCH) {
 				if (importer === VIRTUAL_MODULE_ID || importer?.includes("storefront-next-dev")) return null;
 				return VIRTUAL_MODULE_ID;
@@ -385,7 +389,7 @@ const patchReactRouterPlugin = () => {
 			return null;
 		},
 		load(id) {
-			if (isTestMode || isDevMode) return null;
+			if (isTestMode$1 || isDevMode) return null;
 			if (id === VIRTUAL_MODULE_ID) return `
                     export * from 'react-router';
                     export { Scripts } from '@salesforce/storefront-next-dev/react-router/Scripts';
@@ -888,7 +892,7 @@ function formatWithProjectBiome(content, filePath) {
 */
 function resolveBiomeBin(filePath) {
 	for (const fromPath of [filePath, HERE]) try {
-		const req = createRequire(fromPath);
+		const req = createRequire$1(fromPath);
 		const biomePkgJson = req.resolve("@biomejs/biome/package.json");
 		const { bin } = req(biomePkgJson);
 		return join(dirname(biomePkgJson), bin.biome);
@@ -1705,7 +1709,8 @@ export * from ${JSON.stringify(toPosixPath(appEntryImportPath))};
 *
 * The plugin supports two modes:
 * - **Non-ejected:** No entry files in the app directory. The generated code
-*   imports SDK default entries from `@salesforce/storefront-next-dev/entry/defaults/`.
+*   imports the SDK / RR default entry (overridable via
+*   {@link PlatformEntryPluginOptions.defaultServerEntry}).
 * - **Ejected:** Customer has created their own entry file(s). The generated code
 *   imports the customer's file (with a `?platform-passthrough` query to avoid
 *   circular imports) and wraps it with the platform layer.
@@ -1714,8 +1719,8 @@ export * from ${JSON.stringify(toPosixPath(appEntryImportPath))};
 * features ship via `npm update` by modifying the composition functions, without
 * changes to the plugin or customer code.
 */
-function platformEntryPlugin() {
-	let isTestMode = false;
+function platformEntryPlugin(options = {}) {
+	let isTestMode$1 = false;
 	let serverEntryFilePath;
 	let clientEntryFilePath;
 	let appDirectory;
@@ -1725,10 +1730,10 @@ function platformEntryPlugin() {
 		name: "storefront-next:platform-entry",
 		enforce: "pre",
 		config(_config, { mode }) {
-			isTestMode = mode === "test";
+			isTestMode$1 = mode === "test";
 		},
 		configResolved(config) {
-			if (isTestMode) return;
+			if (isTestMode$1) return;
 			const ctx = config.__reactRouterPluginContext;
 			if (!ctx) return;
 			appDirectory = ctx.reactRouterConfig.appDirectory;
@@ -1738,15 +1743,15 @@ function platformEntryPlugin() {
 			userClientEntryPath = findUserEntry(appDirectory, "entry.client");
 		},
 		load(id) {
-			if (isTestMode || !serverEntryFilePath || !clientEntryFilePath || !appDirectory) return null;
+			if (isTestMode$1 || !serverEntryFilePath || !clientEntryFilePath || !appDirectory) return null;
 			if (id.includes(PASSTHROUGH_QUERY)) return null;
 			const idWithoutQuery = id.split("?")[0];
-			if (path.normalize(idWithoutQuery) === path.normalize(serverEntryFilePath)) return generateServerEntryCode(userServerEntryPath ? userServerEntryPath + PASSTHROUGH_QUERY : serverEntryFilePath + PASSTHROUGH_QUERY);
+			if (path.normalize(idWithoutQuery) === path.normalize(serverEntryFilePath)) return generateServerEntryCode((userServerEntryPath ?? options.defaultServerEntry ?? serverEntryFilePath) + PASSTHROUGH_QUERY);
 			if (path.normalize(idWithoutQuery) === path.normalize(clientEntryFilePath)) return generateClientEntryCode(userClientEntryPath ? userClientEntryPath + PASSTHROUGH_QUERY : clientEntryFilePath + PASSTHROUGH_QUERY);
 			return null;
 		},
 		configureServer(server) {
-			if (isTestMode || !appDirectory) return;
+			if (isTestMode$1 || !appDirectory) return;
 			const appDir = appDirectory;
 			const watcher = server.watcher;
 			const checkEntryChange = (filePath) => {
@@ -2021,15 +2026,15 @@ function removeLeadingEslintDisableComment(path$2) {
 */
 function componentLoadersPlugin(config = {}) {
 	const { componentPath = "src/components" } = config;
-	let isTestMode = false;
+	let isTestMode$1 = false;
 	return {
 		name: "storefrontnext:component-loaders",
 		enforce: "pre",
 		configResolved(resolvedConfig) {
-			isTestMode = resolvedConfig.mode === "test";
+			isTestMode$1 = resolvedConfig.mode === "test";
 		},
 		transform(code, id) {
-			if (isTestMode) return null;
+			if (isTestMode$1) return null;
 			if (!id.includes(componentPath)) return null;
 			if (!/\.[mc]?[jt]sx?$/.test(id)) return null;
 			if (/\.(test|spec|stories)\.[jt]sx?$/.test(id)) return null;
@@ -2325,27 +2330,580 @@ function compiledRoutesPlugin() {
 }
 
 //#endregion
-//#region src/storefront-next-targets.ts
+//#region src/runtimes/cloudflare/config-loader.ts
 /**
-* Storefront Next Vite plugin that powers the React Router app.
-* Supports building and optimizing for the managed runtime environment.
+* Pinned compatibility date. Bumped via SDK releases — customers don't
+* override this. Internal to this module's own `'build'`- and `'dev'`-
+* mode Cloudflare runtime config assembly below; `cloudflare push` no longer builds a
+* config payload of its own — the platform it uploads to rejects that
+* field outright.
 *
-* @param config - Configuration options for the plugin
-* @returns {Plugin[]} An array of Vite plugins for Storefront Next functionality
-*
-* @example
-* // With default options
-* export default defineConfig({
-*   plugins: [storefrontNextTargets()]
-* })
-*
-* @example
-* // Disable readable chunk names
-* export default defineConfig({
-*   plugins: [storefrontNextTargets({ readableChunkNames: false })]
-* })
+* Not authoritative for deployed bundles: the platform's bundle upload
+* and shim set the actual deployed compatibility date. This
+* constant only ever drives `sfnext cloudflare dev`'s local Cloudflare emulator
+* and build-mode's throwaway, never-written-to-disk config (see
+* `stripOutputConfigWriters` in `./vite.ts`). Do not change this value
+* without the platform team's sign-off.
 */
+const COMPATIBILITY_DATE = "2025-04-14";
+/**
+* Pinned compatibility flags. `nodejs_compat` is required by the Cloudflare
+* runtime (SCAPI client + session tooling both pull Node-style shims).
+* Not authoritative for deployed bundles, for the same reason as
+* {@link COMPATIBILITY_DATE}.
+*/
+const COMPATIBILITY_FLAGS = ["nodejs_compat"];
+/**
+* Constant config `name` used in `'build'` mode, where no realm
+* identity is available (and none is needed — the build-time Cloudflare runtime
+* config exists only to satisfy the Cloudflare Vite plugin's static
+* analysis, not to describe a specific deployment).
+*/
+const BUILD_MODE_WORKER_NAME = "sfnext-cloudflare";
+/**
+* Environment-variable prefixes emitted into the config `vars`. Anything
+* not under these prefixes is considered platform-internal and never
+* baked into the user Cloudflare bundle.
+*
+* - `PUBLIC_` / `PUBLIC__` — template config + client-exposed flags.
+* - `SCAPI_`               — `SCAPI_PROXY_HOST` full-origin SCAPI/SLAS base URL override.
+*/
+const ALLOWED_VAR_PREFIXES = [
+	"PUBLIC_",
+	"PUBLIC__",
+	"SCAPI_"
+];
+/**
+* Exact-match allowed env vars (prefix-allowlist would be too broad).
+*
+* - `DIS_HOST`     — DIS host override.
+* - `NODE_ENV`     — runtime env marker.
+*/
+const ALLOWED_VAR_EXACT = [
+	"DIS_HOST",
+	"NODE_ENV",
+	"SFNEXT_CLOUDFLARE_LOCAL_CACHE"
+];
+const REQUIRED_ENV_VARS = [
+	{
+		name: "PUBLIC__app__commerce__api__organizationId",
+		description: "SFCC organization id — used to derive the realm's unique identifier",
+		example: "'f_ecom_acme_001'"
+	},
+	{
+		name: "PUBLIC__app__commerce__api__clientId",
+		description: "SLAS public client id",
+		example: "'1d763261-6522-4913-9d52-5d947d3b94c4'"
+	},
+	{
+		name: "PUBLIC__app__defaultSiteId",
+		description: "default SFCC site id",
+		example: "'RefArch'"
+	}
+];
+/**
+* SFCC short code — required in `'dev'` mode unless `SCAPI_PROXY_HOST` is
+* set. A `SCAPI_PROXY_HOST` origin already stands in for the derived
+* `https://<shortCode>.api.commercecloud.salesforce.com` default, so no
+* short code is needed in that case. Kept out of {@link REQUIRED_ENV_VARS}
+* so `loadWorkerConfig` can apply that conditional check instead of a flat
+* presence test.
+*/
+const SHORT_CODE_VAR = {
+	name: "PUBLIC__app__commerce__api__shortCode",
+	description: "SFCC short code",
+	example: "'zzrf_001'"
+};
+/**
+* Load and assemble the Cloudflare runtime configuration in-memory.
+*
+* The env vars below are **`'dev'`-mode-only requirements** — `'build'`
+* mode (see {@link LoadWorkerConfigOptions.mode}) reads none of them and
+* never throws.
+*
+* @env PUBLIC__app__commerce__api__organizationId — required in `'dev'`
+*   mode. Used to derive the config `name` as `sfnext-<realm-slug>` and
+*   to populate `vars`. Example: `'f_ecom_acme_001'`.
+* @env PUBLIC__app__commerce__api__shortCode — required in `'dev'` mode
+*   unless `SCAPI_PROXY_HOST` is set. Echoed into `vars`.
+* @env PUBLIC__app__commerce__api__clientId — required in `'dev'` mode. Echoed into `vars`.
+* @env PUBLIC__app__defaultSiteId — required in `'dev'` mode. Echoed into `vars`.
+* @env SCAPI_PROXY_HOST — optional, `'dev'` mode only. Full SCAPI/SLAS
+*   base origin (scheme + host, no path, query, or trailing slash) that
+*   stands in for the derived
+*   `https://<shortCode>.api.commercecloud.salesforce.com` default. When
+*   set, `PUBLIC__app__commerce__api__shortCode` is not required. Echoed
+*   into `vars`. Example: `'https://acme-001.api.commercecloud.salesforce.com'`.
+* @env DIS_HOST — optional, `'dev'` mode only. DIS image host override. Echoed when set.
+* @env NODE_ENV — optional, `'dev'` mode only. Runtime env marker. Echoed when set.
+* @env PUBLIC_* / PUBLIC__* / SCAPI_* — `'dev'` mode only. Any additional
+*   variables under these prefixes are echoed verbatim into `vars`.
+* @env SFNEXT_CLOUDFLARE_DUMP_CONFIG — optional debugging flag, both modes.
+*   When truthy, logs the resolved Cloudflare runtime config to stderr before
+*   returning.
+*
+* @throws In `'dev'` mode, if any required env var is missing — including
+*   the short code, unless `SCAPI_PROXY_HOST` is set. Never throws in
+*   `'build'` mode.
+*/
+async function loadWorkerConfig(opts) {
+	const { cwd, mode } = opts;
+	if (mode === "build") {
+		const workerConfig$1 = {
+			name: BUILD_MODE_WORKER_NAME,
+			main: resolveDefaultWorkerEntry(),
+			compatibility_date: COMPATIBILITY_DATE,
+			compatibility_flags: [...COMPATIBILITY_FLAGS],
+			observability: {
+				enabled: true,
+				head_sampling_rate: 1
+			},
+			vars: {}
+		};
+		if (isTruthyEnv(process$1.env.SFNEXT_CLOUDFLARE_DUMP_CONFIG)) {
+			const label = `[sfnext-cloudflare] resolved Cloudflare runtime config (mode=${mode}):`;
+			process$1.stderr.write(`${label}\n${JSON.stringify(workerConfig$1, null, 2)}\n`);
+		}
+		return { workerConfig: workerConfig$1 };
+	}
+	const mergedEnv = { ...await readEnvFile(path.resolve(cwd, ".env")) };
+	for (const [k, v] of Object.entries(process$1.env)) if (typeof v === "string") mergedEnv[k] = v;
+	const missing = (typeof mergedEnv.SCAPI_PROXY_HOST === "string" && mergedEnv.SCAPI_PROXY_HOST.length > 0 ? REQUIRED_ENV_VARS : [...REQUIRED_ENV_VARS, SHORT_CODE_VAR]).filter((v) => {
+		const val = mergedEnv[v.name];
+		return typeof val !== "string" || val.length === 0;
+	});
+	if (missing.length > 0) {
+		const lines = missing.map((v) => `  - ${v.name} (${v.description}, e.g. ${v.example})`);
+		throw new Error([
+			"Missing required environment variables for Cloudflare config:",
+			...lines,
+			"",
+			"Set these in your .env (or export them in your shell) before running `sfnext cloudflare dev` / `sfnext cloudflare push`."
+		].join("\n"));
+	}
+	const orgId = mergedEnv.PUBLIC__app__commerce__api__organizationId;
+	const workerName = `sfnext-${realmSlug(orgId)}`;
+	const vars = {};
+	for (const [k, v] of Object.entries(mergedEnv)) {
+		if (!isAllowedVar(k)) continue;
+		vars[k] = v;
+	}
+	for (const [target, source$1] of [["COMMERCE_API_ORG_ID", "PUBLIC__app__commerce__api__organizationId"], ["COMMERCE_API_SHORT_CODE", "PUBLIC__app__commerce__api__shortCode"]]) {
+		if (typeof vars[target] === "string" && vars[target]) continue;
+		const sourceValue = vars[source$1];
+		if (typeof sourceValue === "string" && sourceValue) vars[target] = sourceValue;
+	}
+	const workerConfig = {
+		name: workerName,
+		main: resolveDefaultWorkerEntry(),
+		compatibility_date: COMPATIBILITY_DATE,
+		compatibility_flags: [...COMPATIBILITY_FLAGS],
+		observability: {
+			enabled: true,
+			head_sampling_rate: 1
+		},
+		vars
+	};
+	if (mode === "dev") {
+		workerConfig.durable_objects = { bindings: [{
+			name: "LOCAL_SCAPI_CACHE",
+			class_name: "ScapiCache"
+		}] };
+		workerConfig.migrations = [{
+			tag: "v1",
+			new_sqlite_classes: ["ScapiCache"]
+		}];
+	}
+	if (isTruthyEnv(process$1.env.SFNEXT_CLOUDFLARE_DUMP_CONFIG)) {
+		const label = `[sfnext-cloudflare] resolved Cloudflare runtime config (mode=${mode}):`;
+		process$1.stderr.write(`${label}\n${JSON.stringify(workerConfig, null, 2)}\n`);
+	}
+	return { workerConfig };
+}
+/**
+* Resolve the absolute filesystem path of the SDK-hosted default Cloudflare
+* entry. Strategy:
+*
+*   1. Resolve via `createRequire` so we honor the customer project's
+*      `node_modules` layout (pnpm, workspaces, hoisted or nested).
+*   2. Walk up from this module's own location for SDK-local dev where
+*      the require hook can't resolve a self-import.
+*/
+function resolveDefaultWorkerEntry() {
+	const subpath = "@salesforce/storefront-next-dev/cloudflare/worker/default-entry";
+	try {
+		return createRequire(import.meta.url).resolve(subpath);
+	} catch {}
+	let here = path.dirname(fileURLToPath$1(import.meta.url));
+	for (let depth = 0; depth < 6; depth++) {
+		const dist = path.resolve(here, "dist", "cloudflare", "worker", "default-entry.js");
+		if (existsSync$1(dist)) return dist;
+		const src = path.resolve(here, "src", "runtimes", "cloudflare", "worker", "default-entry.ts");
+		if (existsSync$1(src)) return src;
+		const parent = path.dirname(here);
+		if (parent === here) break;
+		here = parent;
+	}
+	throw new Error(`Unable to resolve SDK default Cloudflare runtime entry "${subpath}". Ensure \`@salesforce/storefront-next-dev\` is installed in the project.`);
+}
+/**
+* Parse a `.env` file with a minimal KEY=VALUE reader. Returns an empty
+* object if the file doesn't exist (it's optional). Only entries whose
+* keys pass `isAllowedVar()` are returned — the file may contain
+* platform-internal vars we don't want baked into the Cloudflare bundle.
+*/
+async function readEnvFile(filePath) {
+	if (!existsSync$1(filePath)) return {};
+	const raw = await readFile(filePath, "utf-8");
+	const out = {};
+	const lines = raw.split(/\r?\n/);
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (line.length === 0) continue;
+		if (line.startsWith("#")) continue;
+		const eq = line.indexOf("=");
+		if (eq < 1) continue;
+		const key = line.slice(0, eq).trim();
+		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+		if (!isAllowedVar(key)) continue;
+		let value = line.slice(eq + 1).trim();
+		if (value.startsWith("\"") && value.endsWith("\"") && value.length >= 2 || value.startsWith("'") && value.endsWith("'") && value.length >= 2) value = value.slice(1, -1);
+		else {
+			const hashIdx = value.indexOf(" #");
+			if (hashIdx !== -1) value = value.slice(0, hashIdx).trim();
+		}
+		out[key] = value;
+	}
+	return out;
+}
+/**
+* Whether a given env-var key is allowed to surface in the config `vars`.
+*/
+function isAllowedVar(key) {
+	if (ALLOWED_VAR_EXACT.includes(key)) return true;
+	return ALLOWED_VAR_PREFIXES.some((p) => key.startsWith(p));
+}
+/**
+* Loose truthy check for env-var strings. `'0'`, `'false'`, `'no'`,
+* `'off'`, and the empty string are all falsy; anything else is truthy.
+*/
+function isTruthyEnv(value) {
+	if (typeof value !== "string" || value.length === 0) return false;
+	const v = value.trim().toLowerCase();
+	return v !== "0" && v !== "false" && v !== "no" && v !== "off";
+}
+/**
+* Derive a DNS-safe realm slug from an SFCC organization id.
+*
+*   `f_ecom_acme_001`  → `acme-001`
+*   `zzrf_001`         → `zzrf-001`
+*   `ACME.SomeSite`    → `acme-somesite`
+*/
+function realmSlug(orgId) {
+	let s = orgId.trim();
+	if (s.startsWith("f_ecom_")) s = s.slice(7);
+	s = s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+	s = s.replace(/-+/g, "-");
+	s = s.replace(/^-|-$/g, "");
+	return s || "storefront";
+}
+
+//#endregion
+//#region src/runtimes/cloudflare/vite.ts
+/**
+* Root URL path the platform serves the uploaded client tree from
+* (e.g. `/assets/<file>.js`). Intended to be sourced later from the platform's
+* Cloudflare contract entry (`build.assetBasePath`); it is shaped so only the source
+* of this value changes.
+*/
+const ASSET_BASE_PATH = "/";
+/**
+* `process.env.NODE_ENV` substitution. Without it, library code reading
+* `process.env.NODE_ENV` keeps the development branches active, adding
+* ~250 KB of React-DOM-dev / React-Router-dev to the cold-start bundle.
+*/
+function defineFlags(mode) {
+	const nodeEnv = mode === "production" ? "production" : mode === "test" ? "test" : "development";
+	return {
+		__DEV__: `${mode !== "production"}`,
+		__TEST__: `${mode === "test"}`,
+		"process.env.NODE_ENV": JSON.stringify(nodeEnv),
+		__SFNEXT_ASSET_BASE_PATH__: JSON.stringify(ASSET_BASE_PATH)
+	};
+}
+/**
+* Aliases the Cloudflare build needs. The customer's `@/*` and `@/config/server`
+* mappings flow from their own `tsconfig.json` via `vite-tsconfig-paths`
+* — we don't redeclare them here. The only Cloudflare-specific alias is
+* the React DOM `server.edge` swap.
+*/
+function resolveAliases() {
+	return { "react-dom/server": "react-dom/server.edge" };
+}
+/** SSR config block for the Cloudflare build. */
+function ssrConfig(noExternal) {
+	const conditions = [
+		"workerd",
+		"worker",
+		"production",
+		"import",
+		"module",
+		"default"
+	];
+	return {
+		noExternal: ["@salesforce/storefront-next-runtime", ...noExternal],
+		target: "webworker",
+		resolve: {
+			conditions,
+			externalConditions: conditions
+		}
+	};
+}
+/**
+* Wrap the Cloudflare Vite plugin so it loads dynamically — the dep is
+* an optional peer of `storefront-next-dev`, so this code path only
+* triggers when the customer has installed the Cloudflare build deps.
+*
+* The string-built specifier prevents `tsc --noEmit` on the SDK from
+* trying to resolve the plugin module specifier at type-check time.
+* The actual import happens in the customer project where the dep is
+* installed.
+*/
+async function loadVitePlugin(config, persistState) {
+	const plugins = (await import(["@cloudflare", "vite-plugin"].join("/"))).cloudflare({
+		viteEnvironment: { name: "ssr" },
+		config,
+		...persistState !== void 0 ? { persistState } : {}
+	});
+	return [{
+		...plugins[0],
+		enforce: "pre"
+	}, ...plugins.slice(1).map(stripOutputConfigWriters)];
+}
+/**
+* Disable the Cloudflare plugin's `output-config` write hooks.
+*
+* The plugin emits three on-disk artifacts our pipeline doesn't use:
+*
+*   1. a deploy redirect file under the project root (via
+*      `writeBundle`). We don't run a separate deploy tool
+*      from the project root; `sfnext cloudflare dev` / `sfnext cloudflare push`
+*      wrap the whole pipeline.
+*   2. a runtime config JSON under `build/server/` (via
+*      `generateBundle`) — duplicates
+*      the compatibility payload `loadWorkerConfig` already assembles
+*      internally from `COMPATIBILITY_DATE` / `COMPATIBILITY_FLAGS`
+*      (`config-loader.ts`); `sfnext cloudflare push` never reads this file,
+*      and the platform it uploads to rejects that config field outright.
+*   3. `build/client/.assetsignore` (via `generateBundle`) — tells a
+*      generic asset uploader to skip generated config / dev-vars files. We
+*      never produce those (no `configPath` passed) and our own
+*      asset-collection logic ignores non-static files explicitly.
+*
+* Nulling both hooks on this one plugin removes every vendor-specific
+* artifact from disk while leaving the other 14 plugins (RSC, dev,
+* preview, virtual modules, nodejs-compat, etc.) untouched. The Cloudflare
+* bundle (`build/server/index.js`) is emitted by Vite's normal build
+* pipeline — not this plugin — so dropping these hooks doesn't affect
+* the actual bundle.
+*/
+function stripOutputConfigWriters(plugin) {
+	if (plugin.name !== "vite-plugin-cloudflare:output-config") return plugin;
+	return {
+		...plugin,
+		generateBundle: void 0,
+		writeBundle: void 0
+	};
+}
+/**
+* Inner config plugin that contributes `define`, `resolve.alias`,
+* `optimizeDeps`, `ssr`, `envPrefix`, and `build.sourcemap`.
+*
+* Lives on the `config()` hook (not `configResolved`) so Vite folds
+* these values into its own defaults via `mergeConfig`. `mode` is read
+* from the `ConfigEnv` Vite passes the hook.
+*/
+function cloudflareBaseConfigPlugin(options) {
+	const { passthrough } = options;
+	const browserAsyncHooks = resolveBrowserAsyncHooksStub();
+	return {
+		name: "sfnext-cloudflare:base-config",
+		enforce: "pre",
+		config(_config, env) {
+			const { mode } = env;
+			return {
+				build: { sourcemap: true },
+				envPrefix: [
+					"VITE_",
+					"PUBLIC_",
+					"PUBLIC__"
+				],
+				define: defineFlags(mode),
+				resolve: {
+					alias: resolveAliases(),
+					dedupe: [
+						"react",
+						"react-dom",
+						"react-router"
+					]
+				},
+				optimizeDeps: {
+					include: ["react-router"],
+					exclude: ["sonner", "lucide-react"]
+				},
+				ssr: ssrConfig(passthrough)
+			};
+		},
+		resolveId(source$1, _importer, opts) {
+			if (source$1 !== "node:async_hooks") return null;
+			if (opts?.ssr) return null;
+			return browserAsyncHooks;
+		}
+	};
+}
+/**
+* Configure the SSR build environment for the Cloudflare runtime target.
+*
+* Two pieces:
+*
+*   1. Force `format: 'es'` + `inlineDynamicImports: true` on the SSR
+*      rollup output. React Router pre-configures the SSR env for Node
+*      (CJS), but our SSR build IS the Cloudflare bundle — the Cloudflare runtime refuses
+*      anything other than ESM. Without this, the entry exits with
+*      `ReferenceError: exports is not defined` at request time.
+*   2. Strip the MRT preset's locale-aware `manualChunks` from SSR.
+*      `inlineDynamicImports: true` (forced by the Cloudflare bundler) is
+*      incompatible with `manualChunks`, so Rollup rejects the combo.
+*      Client build keeps the chunking behavior intact.
+*/
+function scrubSsrManualChunks() {
+	const stripManualChunks = (output) => {
+		if (!output) return;
+		if (Array.isArray(output)) {
+			for (const o of output) delete o.manualChunks;
+			return;
+		}
+		delete output.manualChunks;
+	};
+	return {
+		name: "sfnext-cloudflare:scrub-ssr-manual-chunks",
+		apply: "build",
+		configEnvironment(name, envConfig) {
+			if (!name.toLowerCase().includes("ssr")) return;
+			stripManualChunks(envConfig.build?.rollupOptions?.output);
+			envConfig.build = envConfig.build ?? {};
+			envConfig.build.rollupOptions = envConfig.build.rollupOptions ?? {};
+			envConfig.build.rollupOptions.output = {
+				...envConfig.build.rollupOptions.output,
+				format: "es",
+				inlineDynamicImports: true
+			};
+		}
+	};
+}
+/**
+* Absolute path to the SDK's Cloudflare `entry.server` default, used by
+* `platformEntryPlugin` when the customer hasn't ejected. tsdown bundles
+* `src/runtimes/cloudflare/vite.ts` into `dist/index.js`; the Cloudflare entry sibling lands
+* at `dist/entry/server.cloudflare.js`. Resolved off `import.meta.url` so the
+* path tracks the SDK install location wherever pnpm hoists it.
+*/
+function resolveDefaultServerEntry() {
+	return fileURLToPath$1(new URL("./entry/server.cloudflare.js", import.meta.url));
+}
+/**
+* Absolute path to the browser-side `node:async_hooks` stub (alongside
+* `entry/server.cloudflare.js` in `dist/`). The Cloudflare Vite plugin aliases the
+* bare specifier to this file for the client environment only —
+* The Cloudflare runtime's nodejs_compat resolves the real module on the server, but
+* the client bundle would otherwise emit a bare `node:async_hooks`
+* import that the browser fails to fetch (NAME_NOT_RESOLVED / CORS).
+*/
+function resolveBrowserAsyncHooksStub() {
+	return fileURLToPath$1(new URL("./cloudflare/browser-stubs/async-hooks.js", import.meta.url));
+}
+/** Resolve the persist-state path for the Cloudflare Vite plugin. */
+function resolvePersistState(persistStatePath, root) {
+	if (persistStatePath === false) return false;
+	const configured = persistStatePath ?? "node_modules/.sfnext/cloudflare/state";
+	return { path: isAbsolute(configured) ? configured : resolve(root, configured) };
+}
+/**
+* Detect whether the current process is running under Vitest. Used to
+* skip the Cloudflare Vite plugin (which depends on a fully-resolved
+* Cloudflare runtime config and the optional Cloudflare Vite plugin peer dep)
+* when {@link storefrontNextTargets} is called inside `vitest.config.ts`
+* or unit tests. Vitest sets `VITEST=true` before evaluating the config
+* file; we also check `NODE_ENV=test` so non-standard test runners that
+* only flip `NODE_ENV` still work.
+*/
+function isTestMode() {
+	return process.env.VITEST === "true" || process.env.NODE_ENV === "test";
+}
+/**
+* Resolve which `loadWorkerConfig` mode to use for the Cloudflare Vite
+* plugin's Cloudflare runtime config: `'build'` during `react-router build`,
+* `'dev'` for `react-router dev` / `sfnext cloudflare dev`.
+*
+* Vite's own `ConfigEnv.command` (`'build'` vs `'serve'`) is the
+* authoritative signal for this, so callers that have it in hand should
+* pass it straight through. The one path that doesn't is the common
+* `defineConfig({ plugins: [...] })` object-literal form of a Vite
+* config — there, `storefrontNextTargets()` runs at module-evaluation
+* time, before Vite has told anyone what command it's running. Falls
+* back to `NODE_ENV === 'production'` when `command` is omitted; a
+* customer using the functional `defineConfig(({ command }) => ({...}))`
+* form can thread the real value through
+* `storefrontNextTargets({ command })` for an exact match instead.
+*/
+function resolveWorkerConfigMode(command) {
+	if (command) return command === "build" ? "build" : "dev";
+	return process.env.NODE_ENV === "production" ? "build" : "dev";
+}
+/**
+* Cloudflare plugin set composed by {@link storefrontNextTargets} when
+* `runtime === 'cloudflare'` (or `RUNTIME_TARGET=cloudflare`). Internal — customers
+* never call this directly.
+*
+* @param root          Project root (usually `process.cwd()`).
+* @param passthrough   Extra packages to add to `ssr.noExternal`.
+* @param persistStatePath  local Cloudflare emulator persist-state directory; `false` disables.
+* @param command       Vite's `ConfigEnv.command`, when the caller has it (see
+*                      {@link resolveWorkerConfigMode}). Omit to fall back to a
+*                      `NODE_ENV`-based guess.
+*/
+function cloudflarePlugins(options) {
+	const { root, passthrough = [], persistStatePath, command } = options;
+	const persistState = resolvePersistState(persistStatePath, root);
+	const plugins = [cloudflareBaseConfigPlugin({ passthrough }), platformEntryPlugin({ defaultServerEntry: resolveDefaultServerEntry() })];
+	if (!isTestMode()) plugins.push((async () => {
+		const { workerConfig } = await loadWorkerConfig({
+			cwd: root,
+			mode: resolveWorkerConfigMode(command)
+		});
+		return loadVitePlugin(workerConfig, persistState);
+	})());
+	plugins.push(scrubSsrManualChunks());
+	return plugins;
+}
+
+//#endregion
+//#region src/storefront-next-targets.ts
+const RUNTIME_TARGETS = ["mrt", "cloudflare"];
+/**
+* Resolve the runtime target. Explicit arg wins; otherwise read `RUNTIME_TARGET`; when neither is
+* set, default to `'mrt'`. A set-but-unknown value throws rather than silently building for MRT.
+*
+* @env RUNTIME_TARGET - optional. `mrt` (default when unset) or `cloudflare`. Example: `cloudflare`.
+*/
+function resolveRuntime(arg) {
+	const raw = arg ?? process.env.RUNTIME_TARGET;
+	if (raw === void 0 || raw === "") return "mrt";
+	if (RUNTIME_TARGETS.includes(raw)) return raw;
+	throw new Error(`Unknown runtime target "${raw}" (from ${arg ? "`runtime` option" : "RUNTIME_TARGET"}). Expected one of: ${RUNTIME_TARGETS.join(", ")}.`);
+}
 function storefrontNextTargets(config = {}) {
+	const runtime = resolveRuntime(config.runtime);
 	const { readableChunkNames = false, staticRegistry = {
 		componentPath: "",
 		registryPath: ""
@@ -2353,8 +2911,22 @@ function storefrontNextTargets(config = {}) {
 		configPath: "config.server.ts",
 		scanPaths: ["src"],
 		failOnMissing: false
-	} } = config;
-	const plugins = [
+	}, root = process.cwd(), cloudflare, command } = config;
+	const plugins = runtime === "cloudflare" ? [
+		baseConfigPlugin(),
+		i18nPlugin(),
+		...cloudflarePlugins({
+			root,
+			passthrough: cloudflare?.passthrough ?? [],
+			persistStatePath: cloudflare?.persistStatePath,
+			command
+		}),
+		transformTargetPlaceholderPlugin(),
+		actionHooksPlugin(),
+		watchConfigFilesPlugin(),
+		buildMiddlewareRegistryPlugin(),
+		compiledRoutesPlugin()
+	] : [
 		baseConfigPlugin(),
 		...process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : [],
 		i18nPlugin(),

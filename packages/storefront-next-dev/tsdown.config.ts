@@ -200,6 +200,15 @@ export default defineConfig([
             'commands/scapi/remove': 'src/commands/scapi/remove.ts',
             // Locales commands
             'commands/locales/aggregate-extensions': 'src/commands/locales/aggregate-extensions.ts',
+            // Cloudflare commands (customer-facing)
+            'commands/cloudflare/dev': 'src/commands/cloudflare/dev.ts',
+            'commands/cloudflare/push': 'src/commands/cloudflare/push.ts',
+            'commands/cloudflare/status': 'src/commands/cloudflare/status.ts',
+            'commands/cloudflare/versions': 'src/commands/cloudflare/versions.ts',
+            'commands/cloudflare/activate': 'src/commands/cloudflare/activate.ts',
+            'commands/cloudflare/rollback': 'src/commands/cloudflare/rollback.ts',
+            'commands/cloudflare/prune': 'src/commands/cloudflare/prune.ts',
+            'commands/cloudflare/clear-cache': 'src/commands/cloudflare/clear-cache.ts',
             // Site audit commands
             'commands/audit/prepare': 'src/commands/audit/prepare.ts',
             'commands/audit/finalize': 'src/commands/audit/finalize.ts',
@@ -251,6 +260,61 @@ export default defineConfig([
         format: ['esm'],
         dts: true,
         outDir: 'dist/entry',
+        clean: false,
+        external: [/node_modules/],
+        hash: false,
+    },
+    // 7c. Web-standard default server entry ( renderToReadableStream).
+    //     Used by `platformEntryPlugin({ defaultServerEntry: ... })` when
+    //     the customer hasn't ejected `app/entry.server.tsx`. `platform:
+    //     'neutral'` so `react-dom/server` resolves through the customer's
+    //     Vite graph (which aliases it to `react-dom/server.edge`); never
+    //     bundle a concrete server impl into the SDK output.
+    {
+        entry: {
+            'server.cloudflare': 'src/runtimes/cloudflare/server.cloudflare.tsx',
+        },
+        platform: 'neutral',
+        format: ['esm'],
+        dts: true,
+        outDir: 'dist/entry',
+        clean: false,
+        external: [/node_modules/],
+        hash: false,
+    },
+    // 8. Cloudflare worker entries — bundled into the customer's user worker
+    //    via the Cloudflare config `main`. The default-entry references
+    //    `virtual:react-router/server-build` which the customer's Vite
+    //    plugin resolves; createCloudflareWorker is the factory customers can
+    //    import to author their own Cloudflare entry module.
+    {
+        entry: {
+            'createCloudflareWorker': 'src/runtimes/cloudflare/worker/createCloudflareWorker.ts',
+            'default-entry': 'src/runtimes/cloudflare/worker/default-entry.ts',
+            index: 'src/runtimes/cloudflare/worker/index.ts',
+        },
+        platform: 'neutral',
+        format: ['esm'],
+        dts: true,
+        outDir: 'dist/cloudflare/worker',
+        clean: false,
+        external: [/node_modules/],
+        hash: false,
+    },
+    // 9. Browser-side stubs aliased into the customer's client bundle
+    //    by the Cloudflare Vite plugin. Currently just a `node:async_hooks`
+    //    stub so the SDK's static `import 'node:async_hooks'` (used by
+    //    the Cloudflare-context registry) doesn't leak the bare specifier
+    //    into the browser, where it triggers NAME_NOT_RESOLVED on
+    //    fetch.
+    {
+        entry: {
+            'async-hooks': 'src/runtimes/cloudflare/browser-stubs/async-hooks.ts',
+        },
+        platform: 'browser',
+        format: ['esm'],
+        dts: true,
+        outDir: 'dist/cloudflare/browser-stubs',
         clean: false,
         external: [/node_modules/],
         hash: false,

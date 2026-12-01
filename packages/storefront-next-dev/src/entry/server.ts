@@ -25,6 +25,8 @@
  *
  * Current platform behaviors:
  * - OpenTelemetry instrumentation for request lifecycle tracing
+ * - Runtime-aware rendering: on the Cloudflare runtime the request is rendered by the SDK's Cloudflare
+ *   handler, so the app's entry only has to implement its Node (MRT) rendering path
  *
  * Future additions:
  * - loadContext enrichment (correlation IDs, platform metadata)
@@ -33,13 +35,15 @@
  */
 
 import type { ServerEntryModule } from 'react-router';
+import { getRuntime } from '@salesforce/storefront-next-runtime/runtime';
 import { platformInstrumentation } from '../otel/react-router/instrumentation';
 
 /**
  * Composes a server entry module with platform-level features.
  *
  * - Spreads all app module properties to forward unknown/future exports
- * - Wraps the default handler for platform-level processing
+ * - Wraps the default handler for platform-level processing; on a runtime whose renderer is `web` (Cloudflare) it routes
+ *   rendering to the SDK's web handler instead of the app's (Node-only) handler
  * - Prepends a platform instrumentation to instrumentations
  */
 export function composeServerEntry(appModule: ServerEntryModule): ServerEntryModule {
@@ -61,7 +65,12 @@ export function composeServerEntry(appModule: ServerEntryModule): ServerEntryMod
         // Spread all properties first so unknown/future exports pass through
         ...appModule,
         // Override the exports the platform layer enhances
-        default(request, statusCode, headers, context, loadContext) {
+        async default(request, statusCode, headers, context, loadContext) {
+            if (getRuntime().capabilities.renderer === 'web') {
+                // Lazy: Node renders never need the web renderer.
+                const { default: handleCloudflareRequest } = await import('../runtimes/cloudflare/server.cloudflare');
+                return handleCloudflareRequest(request, statusCode, headers, context, loadContext);
+            }
             return appModule.default(request, statusCode, headers, context, loadContext);
         },
         instrumentations: [platformInstrumentation, ...(appModule.instrumentations ?? [])],

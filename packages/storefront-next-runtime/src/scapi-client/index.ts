@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 export * from 'openapi-fetch';
-export { default as createOpenApiFetchClient } from 'openapi-fetch';
+export { createOpenApiFetchClient } from './createOpenApiFetchClient';
+export { resolvePlatformFetch } from './cloudflare-scapi-fetch';
+export { supportsFetchCancellation } from '../runtime/capabilities';
 export type * from './types';
 export * from './createClients';
 export * from './createClient';
@@ -74,6 +76,7 @@ export type {
     SocialGetAuthorizationUrlOptions,
     SocialAuthorizationUrlResult,
     SocialExchangeCodeOptions,
+    AuthAdapter,
 } from './auth';
 export type { OperationMethodsOnly, ProxyClient, OperationMap, OperationInfo, MergeClients } from './proxy-types';
 export { defaultQuerySerializer } from './defaultQuerySerializer';

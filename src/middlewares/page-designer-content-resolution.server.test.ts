@@ -25,6 +25,7 @@ import {
     DataStoreNotFoundError,
     DataStoreUnavailableError,
     DataStoreServiceError,
+    supportsDataStore,
 } from '@salesforce/storefront-next-runtime/data-store';
 import { mockSiteObject } from '@/test-utils/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
@@ -54,6 +55,9 @@ vi.mock('@salesforce/storefront-next-runtime/data-store', async (importOriginal)
     const original = await importOriginal<typeof import('@salesforce/storefront-next-runtime/data-store')>();
     return {
         ...original,
+        // Default: the Data Store is reachable — keeps every existing test's registration path
+        // intact. Only the unavailable-store tests below flip this to false.
+        supportsDataStore: vi.fn(() => true),
         DataStore: {
             getDataStore: vi.fn(() => ({ getEntry: mockGetEntry })),
         },
@@ -69,6 +73,7 @@ vi.mock('@salesforce/storefront-next-runtime/design/data', async (importOriginal
 });
 
 const mockedResolveContent = vi.mocked(resolvePage);
+const mockedSupportsDataStore = vi.mocked(supportsDataStore);
 
 /**
  * Helper: creates a mock page Data Store entry with the given object deflate-compressed
@@ -206,6 +211,10 @@ describe('pageDesignerResolutionMiddleware', () => {
         mockGetEntry.mockReset();
         mockResolveQualifiers.mockReset();
         mockedResolveContent.mockReset();
+        // Reset the edge gate to its default (NOT edge) so a test that flips
+        // it to true cannot leak into the next test. clearAllMocks() clears
+        // call history but does not restore the factory's default impl.
+        mockedSupportsDataStore.mockReturnValue(true);
         DataStore._testDocumentClient = null;
         DataStore._testLogMRTError = null;
     });
@@ -262,6 +271,86 @@ describe('pageDesignerResolutionMiddleware', () => {
             await pageDesignerResolutionMiddleware({ context } as any, next);
 
             expect(Array.from(registry.entries())).toHaveLength(1);
+        });
+
+        it('should NOT register any SCAPI factory when feature flag is enabled but the Data Store is unavailable (edge)', async () => {
+            // The MRT/AWS-backed resolver depends on infrastructure that
+            // does not exist on the edge, so the `&& supportsDataStore()` gate must
+            // suppress registration even with the flag on. PAGE_RESOLUTION_DEBUG
+            // is off by default, so the debug else-if does not fire — the
+            // registry stays empty — while next() still runs so the request
+            // proceeds to the SCAPI client unchanged.
+            mockedSupportsDataStore.mockReturnValue(false);
+
+            const context = createTestContext({
+                appConfig: { features: { mrtBasedPageDesignerResolution: true } } as any,
+            });
+            const registry = new ScapiMiddlewareRegistry();
+            context.set(scapiMiddlewareContext, registry);
+
+            const next = vi.fn().mockResolvedValue(new Response());
+            await pageDesignerResolutionMiddleware({ context } as any, next);
+
+            expect(Array.from(registry.entries())).toHaveLength(0);
+            expect(next).toHaveBeenCalled();
+        });
+
+        it('should register the SCAPI factory when feature flag is enabled and the Data Store is available', async () => {
+            // Guards against a regression where the added `supportsDataStore()` term
+            // accidentally suppresses registration in the normal MRT path.
+            const context = createTestContext({
+                appConfig: { features: { mrtBasedPageDesignerResolution: true } } as any,
+            });
+            const registry = new ScapiMiddlewareRegistry();
+            context.set(scapiMiddlewareContext, registry);
+
+            const next = vi.fn().mockResolvedValue(new Response());
+            await pageDesignerResolutionMiddleware({ context } as any, next);
+
+            const entries = Array.from(registry.entries());
+            expect(entries).toHaveLength(1);
+            expect(entries[0].clients).toEqual(['shopperExperience']);
+            expect(typeof entries[0].factory).toBe('function');
+            expect(next).toHaveBeenCalled();
+        });
+
+        it('should not register the factory when feature flag is disabled regardless of edge state', async () => {
+            // Truth-table completeness: the flag is the dominant gate — edge
+            // state cannot force registration on when the flag is off.
+            for (const edge of [false, true]) {
+                mockedSupportsDataStore.mockReturnValue(!edge);
+
+                const context = createTestContext({
+                    appConfig: { features: { mrtBasedPageDesignerResolution: false } } as any,
+                });
+                const registry = new ScapiMiddlewareRegistry();
+                context.set(scapiMiddlewareContext, registry);
+
+                const next = vi.fn().mockResolvedValue(new Response());
+                await pageDesignerResolutionMiddleware({ context } as any, next);
+
+                expect(Array.from(registry.entries())).toHaveLength(0);
+                expect(next).toHaveBeenCalled();
+            }
+        });
+
+        it('does not double-register on the edge when the middleware runs twice on the same request', async () => {
+            // Edge-dimension analogue of the idempotency test: repeated
+            // invocations must not open a duplicate-key registration path
+            // (e.g. via the debug else-if) when running on the edge.
+            mockedSupportsDataStore.mockReturnValue(false);
+
+            const context = createTestContext({
+                appConfig: { features: { mrtBasedPageDesignerResolution: true } } as any,
+            });
+            const registry = new ScapiMiddlewareRegistry();
+            context.set(scapiMiddlewareContext, registry);
+
+            const next = vi.fn().mockResolvedValue(new Response());
+            await pageDesignerResolutionMiddleware({ context } as any, next);
+            await pageDesignerResolutionMiddleware({ context } as any, next);
+
+            expect(Array.from(registry.entries())).toHaveLength(0);
         });
 
         it('should return an onRequest handler from factory when feature flag is enabled', async () => {

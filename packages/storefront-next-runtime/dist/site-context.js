@@ -1,4 +1,5 @@
 import "./modeDetection.js";
+import "./cloudflare-wire.js";
 import "./env2.js";
 import "./cookie-domain2.js";
 import { a as serializeContextCookies, c as buildUrl, d as stripPathPrefix, f as resolveLocaleDetectionConfig, h as useSite, i as resolveSiteContext, l as extractPrefixParamValues, m as SiteProvider, n as createSiteSettings, o as siteContext, p as resolveSiteDetectionConfig, r as getSiteContextCookies, s as requestToLocaleMap, t as createSiteContextMiddleware, u as resolvePrefix } from "./site-context2.js";

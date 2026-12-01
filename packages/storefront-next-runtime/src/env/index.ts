@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { isCloudflareRemote } from '../scapi-client/cloudflare-wire';
+
 /**
  * Runtime environment detection.
  *
@@ -53,10 +55,12 @@ const LOCAL_BUNDLE_ID = 'local';
  * A real bundle ID (e.g. `'42'`) identifies a deployed environment; unset,
  * empty, or `'local'` identifies local `pnpm dev` / `pnpm preview`.
  *
+ * A deployed platform context also counts as remote.
+ *
  * @returns `true` when `BUNDLE_ID` is set and not `'local'` (deployed, real
  * HTTPS); `false` for local development and `pnpm preview`.
  */
 export function isRemote(): boolean {
     const id = typeof window === 'undefined' ? process.env.BUNDLE_ID : (window as { _BUNDLE_ID?: string })._BUNDLE_ID;
-    return Boolean(id) && id !== LOCAL_BUNDLE_ID;
+    return (Boolean(id) && id !== LOCAL_BUNDLE_ID) || isCloudflareRemote();
 }

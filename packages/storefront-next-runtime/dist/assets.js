@@ -25,12 +25,15 @@ function getServerBasePath() {
 /**
 * Return the runtime URL prefix for emitted client bundle resources.
 *
+* In the edge build, this is the edge asset root. Otherwise:
+*
 * In the browser, the Managed Runtime-aware Scripts integration injects the
 * authoritative bundle path. During SSR, the path is derived from
 * `MRT_ENV_BASE_PATH` and `BUNDLE_ID`. Local development and preview default to
 * the `local` bundle ID.
 */
 function getClientBundlePath() {
+	if (typeof __SFNEXT_ASSET_BASE_PATH__ === "string") return __SFNEXT_ASSET_BASE_PATH__.endsWith("/") ? __SFNEXT_ASSET_BASE_PATH__ : `${__SFNEXT_ASSET_BASE_PATH__}/`;
 	const browserWindow = typeof window === "undefined" ? void 0 : window;
 	if (browserWindow?._BUNDLE_PATH) return browserWindow._BUNDLE_PATH.endsWith("/") ? browserWindow._BUNDLE_PATH : `${browserWindow._BUNDLE_PATH}/`;
 	return `${browserWindow ? browserWindow._BASE_PATH ?? "" : getServerBasePath()}/mobify/bundle/${(browserWindow ? browserWindow._BUNDLE_ID : process.env.BUNDLE_ID) || LOCAL_BUNDLE_ID}/client/`;

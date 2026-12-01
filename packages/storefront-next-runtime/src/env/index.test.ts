@@ -15,6 +15,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isRemote } from './index';
+import { markLocalCloudflareContext, registerCloudflareContextGetter } from '../scapi-client/cloudflare-wire';
+import type { CloudflarePlatformContext } from '../cloudflare/types';
 
 describe('isRemote', () => {
     const origBundleId = process.env.BUNDLE_ID;
@@ -79,6 +81,45 @@ describe('isRemote', () => {
         vi.stubGlobal('window', browserWindow);
         expect(isRemote()).toBe(false);
         browserWindow._BUNDLE_ID = 'abc123';
+        expect(isRemote()).toBe(true);
+    });
+});
+
+describe('isRemote with a Cloudflare context', () => {
+    const origBundleId = process.env.BUNDLE_ID;
+
+    afterEach(() => {
+        registerCloudflareContextGetter(() => undefined);
+        vi.unstubAllGlobals();
+        if (origBundleId === undefined) {
+            delete process.env.BUNDLE_ID;
+        } else {
+            process.env.BUNDLE_ID = origBundleId;
+        }
+    });
+
+    it('returns true for an unmarked Cloudflare context without a BUNDLE_ID', () => {
+        vi.stubGlobal('window', undefined);
+        delete process.env.BUNDLE_ID;
+        registerCloudflareContextGetter(() => ({}) as CloudflarePlatformContext);
+        expect(isRemote()).toBe(true);
+    });
+
+    it('returns false for a marked (local) Cloudflare context without a real BUNDLE_ID', () => {
+        vi.stubGlobal('window', undefined);
+        delete process.env.BUNDLE_ID;
+        const ctx = {} as CloudflarePlatformContext;
+        markLocalCloudflareContext(ctx);
+        registerCloudflareContextGetter(() => ctx);
+        expect(isRemote()).toBe(false);
+    });
+
+    it('returns true for a marked Cloudflare context when BUNDLE_ID is real', () => {
+        vi.stubGlobal('window', undefined);
+        process.env.BUNDLE_ID = '42';
+        const ctx = {} as CloudflarePlatformContext;
+        markLocalCloudflareContext(ctx);
+        registerCloudflareContextGetter(() => ctx);
         expect(isRemote()).toBe(true);
     });
 });

@@ -1,12 +1,24 @@
 import "./modeDetection.js";
+import "./cloudflare-wire.js";
 import "./env2.js";
 import "./cookie-domain2.js";
+import { n as getRuntime } from "./runtime2.js";
 import { o as siteContext } from "./site-context2.js";
 import "./apply-url-config.js";
 import { createContext } from "react-router";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { DataStore, DataStore as DataStore$1, DataStoreNotFoundError, DataStoreNotFoundError as DataStoreNotFoundError$1, DataStoreServiceError, DataStoreServiceError as DataStoreServiceError$1, DataStoreUnavailableError, DataStoreUnavailableError as DataStoreUnavailableError$1 } from "@salesforce/mrt-utilities/data-store";
 
+//#region src/runtime/capabilities.ts
+/**
+* Whether the MRT Data Store (an AWS-backed service) is reachable from the current runtime.
+* `false` on the Cloudflare runtime, which has no AWS access.
+*/
+function supportsDataStore() {
+	return getRuntime().capabilities.dataStore;
+}
+
+//#endregion
 //#region src/data-store/logger-context.ts
 function formatMessage(message, metadata) {
 	if (!metadata) return message;
@@ -377,6 +389,7 @@ function createDataStoreMiddleware(options) {
 	const { entryKey, context: contextKey, onUnavailable = "throw", fallbackValue } = options;
 	const transform = options.transform ?? ((value) => value);
 	const dataStoreMiddleware$1 = async ({ context }, next) => {
+		if (!supportsDataStore()) return next();
 		const result = await loadDataStoreEntry({
 			entryKey: typeof entryKey === "function" ? entryKey(context) : entryKey,
 			context,
@@ -411,6 +424,11 @@ function createLazyDataStoreMiddleware(options) {
 	const { entryKey, context: contextKey, onUnavailable = "throw", fallbackValue } = options;
 	const transform = options.transform ?? ((value) => value);
 	const lazyMiddleware = async ({ context }, next) => {
+		if (!supportsDataStore()) {
+			const noopLoader = () => Promise.resolve(null);
+			context.set(contextKey, noopLoader);
+			return next();
+		}
 		let pending;
 		const loader = () => {
 			if (!pending) pending = loadDataStoreEntry({
@@ -1151,5 +1169,5 @@ const dataStoreMiddlewareLazy = [
 ];
 
 //#endregion
-export { AlternateSourceValue, DataStore, DataStoreNotFoundError, DataStoreServiceError, DataStoreUnavailableError, createDataStoreContext, createDataStoreMiddleware, createLazyDataStoreMiddleware, createShopperConfigurationsLoaderMiddleware, dataStoreLoggerContext, dataStoreMiddleware, dataStoreMiddlewareLazy, dataStoreTracerContext, getCustomGlobalPreferences, getCustomGlobalPreferencesLazy, getDataStoreEntry, getDataStoreLogger, getDataStoreTracer, getGcpApiKey, getGcpApiKeyLazy, getGcpPreferences, getGcpPreferencesLazy, getLoginPreferences, getLoginPreferencesLazy, getSitePreferences, getSitePreferencesLazy, getSitesFromDataStoreLazy, readLazyDataStoreEntry, readShopperConfigurations, shopperConfigurationsLoaderContext, sitesMiddlewareLazy };
+export { AlternateSourceValue, DataStore, DataStoreNotFoundError, DataStoreServiceError, DataStoreUnavailableError, createDataStoreContext, createDataStoreMiddleware, createLazyDataStoreMiddleware, createShopperConfigurationsLoaderMiddleware, dataStoreLoggerContext, dataStoreMiddleware, dataStoreMiddlewareLazy, dataStoreTracerContext, getCustomGlobalPreferences, getCustomGlobalPreferencesLazy, getDataStoreEntry, getDataStoreLogger, getDataStoreTracer, getGcpApiKey, getGcpApiKeyLazy, getGcpPreferences, getGcpPreferencesLazy, getLoginPreferences, getLoginPreferencesLazy, getSitePreferences, getSitePreferencesLazy, getSitesFromDataStoreLazy, readLazyDataStoreEntry, readShopperConfigurations, shopperConfigurationsLoaderContext, sitesMiddlewareLazy, supportsDataStore };
 //# sourceMappingURL=data-store.js.map

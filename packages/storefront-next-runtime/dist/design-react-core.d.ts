@@ -1,5 +1,5 @@
-import { r as ShopperExperience } from "./types2.js";
-import { i as FrameworkAdapter, n as ComponentModule } from "./types3.js";
+import { r as ShopperExperience } from "./types.js";
+import { i as FrameworkAdapter, n as ComponentModule } from "./types4.js";
 import { g as IsomorphicConfiguration, r as ClientApi } from "./index.js";
 import { a as RegionDecoratorProps, i as PageUpdateMode, n as ComponentDecoratorProps, t as useDesignContext } from "./DesignContext.js";
 import React$1, { JSX, PropsWithChildren } from "react";

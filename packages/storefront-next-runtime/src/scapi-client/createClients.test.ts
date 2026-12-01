@@ -17,6 +17,8 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { createCommerceApiClients, type Clients } from './createClients';
 import { ApiError } from './ApiError';
 import type { Middleware } from 'openapi-fetch';
+import { runWithCloudflareContext } from '../cloudflare/registry';
+import type { CloudflarePlatformContext } from '../cloudflare/types';
 
 describe('createCommerceApiClients', () => {
     const baseUrl = 'https://test.commercecloud.salesforce.com';
@@ -862,6 +864,130 @@ describe('createCommerceApiClients', () => {
             const url = request instanceof Request ? request.url : String(request);
             // Without proxyHost, org ID should remain as-is
             expect(url).toContain('/organizations/f_ecom_zzzz_s01/');
+        });
+    });
+
+    describe('Cloudflare auth wiring', () => {
+        /**
+         * Minimal `CloudflarePlatformContext` stub — only the auth RPC methods are
+         * exercised here, so the rest of the interface is cast away.
+         */
+        function makeFakeCloudflareContext(): { [K in keyof CloudflarePlatformContext]: Mock } {
+            return {
+                getClients: vi.fn(),
+                fetchScapi: vi.fn(),
+                loginGuestUser: vi.fn().mockResolvedValue({ access_token: 'guest-tok' }),
+                refreshToken: vi.fn().mockResolvedValue({ access_token: 'refreshed-tok' }),
+                loginRegisteredUser: vi.fn().mockResolvedValue({ access_token: 'reg-tok' }),
+                getSocialAuthorizationUrl: vi.fn().mockResolvedValue({ url: 'u', codeVerifier: 'cv' }),
+                exchangeSocialCode: vi.fn().mockResolvedValue({ access_token: 'soc-tok' }),
+                authorizePasswordless: vi.fn().mockResolvedValue({ ok: true }),
+                exchangePasswordlessToken: vi.fn().mockResolvedValue({ access_token: 'pw-tok' }),
+                requestPasswordReset: vi.fn().mockResolvedValue({ ok: true }),
+                resetPassword: vi.fn().mockResolvedValue({ ok: true }),
+                logout: vi.fn().mockResolvedValue({}),
+                getSiteId: vi.fn(),
+                getLocale: vi.fn(),
+                getCurrency: vi.fn(),
+                getCorrelationId: vi.fn(),
+                getAppConfig: vi.fn(),
+                getOrgId: vi.fn(),
+                getScapiDomain: vi.fn(),
+                getScapiShortCode: vi.fn(),
+            };
+        }
+
+        it('forwards the per-request resolved siteId to every Cloudflare auth RPC that needs it', async () => {
+            const fakeCloudflare = makeFakeCloudflareContext();
+
+            await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                const clients = createCommerceApiClients({ ...defaultConfig, siteId: 'CloudflareSite' });
+
+                await clients.auth.loginAsGuest({ usid: 'u-1' });
+                expect(fakeCloudflare.loginGuestUser).toHaveBeenCalledWith({ siteId: 'CloudflareSite', usid: 'u-1' });
+
+                await clients.auth.refreshToken({ refreshToken: 'rt-1' });
+                expect(fakeCloudflare.refreshToken).toHaveBeenCalledWith('rt-1', { siteId: 'CloudflareSite' });
+
+                await clients.auth.loginWithCredentials({ username: 'u', password: 'p' });
+                expect(fakeCloudflare.loginRegisteredUser).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                await clients.auth.logout({ accessToken: 'a', refreshToken: 'r' });
+                expect(fakeCloudflare.logout).toHaveBeenCalledWith({
+                    accessToken: 'a',
+                    refreshToken: 'r',
+                    siteId: 'CloudflareSite',
+                });
+
+                await clients.auth.social.getAuthorizationUrl({ hint: 'google' });
+                expect(fakeCloudflare.getSocialAuthorizationUrl).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                await clients.auth.social.exchangeCode({
+                    code: 'c',
+                    codeVerifier: 'cv',
+                    redirectUri,
+                });
+                expect(fakeCloudflare.exchangeSocialCode).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                await clients.auth.passwordless.authorize({ userId: 'u@x', mode: 'email' });
+                expect(fakeCloudflare.authorizePasswordless).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                await clients.auth.password.requestReset({ userId: 'u@x', mode: 'email' });
+                expect(fakeCloudflare.requestPasswordReset).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                await clients.auth.password.reset({ userId: 'u@x', token: 't', newPassword: 'np' });
+                expect(fakeCloudflare.resetPassword).toHaveBeenCalledWith(
+                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                );
+
+                // No siteId — the underlying SLAS call has no channel_id.
+                await clients.auth.passwordless.exchangeToken({ pwdlessLoginToken: 'plt', loginId: 'u@x' });
+                expect(fakeCloudflare.exchangePasswordlessToken).toHaveBeenCalledWith({
+                    pwdlessLoginToken: 'plt',
+                    loginId: 'u@x',
+                });
+            });
+        });
+
+        describe('Cloudflare SCAPI fetch wiring', () => {
+            it('routes a built-in GET call through fetchScapi instead of the configured fetch when a Cloudflare context is registered', async () => {
+                const fakeCloudflare = makeFakeCloudflareContext();
+                fakeCloudflare.fetchScapi.mockResolvedValue(
+                    new Response(JSON.stringify({ id: 'product123' }), {
+                        status: 200,
+                        headers: { 'content-type': 'application/json' },
+                    })
+                );
+                const mockFetch = vi.fn();
+
+                await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig, fetch: mockFetch });
+
+                    await clients.shopperProducts.getProduct({
+                        params: {
+                            path: { organizationId: 'org123', id: 'product123' },
+                            query: { siteId: 'RefArch' },
+                        },
+                    });
+                });
+
+                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+                const [path] = fakeCloudflare.fetchScapi.mock.calls[0] as [string];
+                expect(path).toContain('/organizations/org123/products/product123');
+                // The configured `fetch` is ignored on Cloudflare — this is what `resolvePlatformFetch`
+                // guarantees for built-in clients, matching the custom-client behavior.
+                expect(mockFetch).not.toHaveBeenCalled();
+            });
         });
     });
 });

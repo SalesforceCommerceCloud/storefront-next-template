@@ -21,6 +21,12 @@ export default defineConfig({
                 'src/utils.ts',
                 'src/types.ts',
                 'src/cli.ts',
+                // `default-entry.ts` imports `virtual:react-router/server-build` —
+                // a virtual module provided only by the customer's Vite RR plugin
+                // graph. It cannot be resolved outside Vite, so the file isn't
+                // unit-testable in isolation. Coverage is enforced on the
+                // factory it composes (`createCloudflareWorker`).
+                'src/runtimes/cloudflare/worker/default-entry.ts',
                 'dist/**',
                 'node_modules/**',
             ],

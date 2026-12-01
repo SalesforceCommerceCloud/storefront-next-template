@@ -3511,13 +3511,20 @@ describe('auth middleware (server)', () => {
             });
 
             it('stage 1: revokes a registered session with SLAS logout before destroying it', async () => {
-                const { response } = await run('1', { next: registeredTokenRejected() });
-                const tokens = getMockTokenResponse();
-                expect(mockAuth.logout).toHaveBeenCalledWith({
-                    accessToken: tokens.access_token,
-                    refreshToken: tokens.refresh_token,
-                });
-                expect(response?.headers.get('x-sfnext-auth-recovery')).toBe('session-cleared');
+                // The mock JWT's `exp` derives from Date.now(); freeze it so the token minted by `run()` and the
+                // expected token below cannot straddle a second boundary.
+                vi.useFakeTimers({ toFake: ['Date'] });
+                try {
+                    const { response } = await run('1', { next: registeredTokenRejected() });
+                    const tokens = getMockTokenResponse();
+                    expect(mockAuth.logout).toHaveBeenCalledWith({
+                        accessToken: tokens.access_token,
+                        refreshToken: tokens.refresh_token,
+                    });
+                    expect(response?.headers.get('x-sfnext-auth-recovery')).toBe('session-cleared');
+                } finally {
+                    vi.useRealTimers();
+                }
             });
 
             it('stage 1: a failed SLAS logout still destroys the session and redirects to login', async () => {

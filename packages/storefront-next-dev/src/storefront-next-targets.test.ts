@@ -13,8 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import type { PluginOption } from 'vite';
 import { storefrontNextTargets, type StorefrontNextTargetsConfig } from './storefront-next-targets';
+
+/**
+ * Extract `.name` from each plugin entry. The return type is
+ * `PluginOption[]` which includes `false | null | undefined | Promise`
+ * — on the MRT path every entry is a synchronous Plugin object, so we
+ * narrow with a runtime guard and cast cleanly for assertion.
+ */
+function pluginNames(plugins: PluginOption[]): string[] {
+    return plugins
+        .filter(
+            (p): p is { name: string } =>
+                typeof p === 'object' && p !== null && 'name' in p && typeof (p as { name?: unknown }).name === 'string'
+        )
+        .map((p) => p.name);
+}
 
 describe('storefrontNextTargets', () => {
     // TODO: Refactor these tests to be less fragile by:
@@ -31,9 +47,12 @@ describe('storefrontNextTargets', () => {
         const targets = storefrontNextTargets();
         expect(Array.isArray(targets)).toBe(true);
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
-        targets.forEach((target) => {
+        // Every MRT-runtime entry is a real Plugin object (no async/false branches).
+        for (const target of targets) {
+            expect(target).toBeTypeOf('object');
+            expect(target).not.toBeNull();
             expect(target).toHaveProperty('name');
-        });
+        }
     });
 
     it('should return an array of targets with empty config', () => {
@@ -46,7 +65,7 @@ describe('storefrontNextTargets', () => {
         process.env.SCAPI_PROXY_HOST = 'https://scw:25010';
         const targets = storefrontNextTargets();
         expect(targets.length).toBe(BASE_PLUGIN_COUNT + 1);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).toContain('storefront-next-workspace');
         delete process.env.SCAPI_PROXY_HOST;
     });
@@ -54,12 +73,12 @@ describe('storefrontNextTargets', () => {
     it('should not include workspace plugin when SCAPI_PROXY_HOST is not set', () => {
         delete process.env.SCAPI_PROXY_HOST;
         const targets = storefrontNextTargets();
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefront-next-workspace');
     });
 
     it('should not install a fulfillment contributors plugin', () => {
-        const targetNames = storefrontNextTargets().map((target) => target.name);
+        const targetNames = pluginNames(storefrontNextTargets());
 
         expect(targetNames).not.toContain('storefront-next:fulfillment-contributors');
     });
@@ -67,20 +86,26 @@ describe('storefrontNextTargets', () => {
     it('should not include readableChunkFileNames when readableChunkNames is false', () => {
         const targets = storefrontNextTargets({ readableChunkNames: false });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefront-next:readable-chunk-file-names');
     });
 
     it('should include readableChunkFileNames when readableChunkNames is true', () => {
         const targets = storefrontNextTargets({ readableChunkNames: true });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT + 1);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).toContain('storefront-next:readable-chunk-file-names');
     });
 
     it('should have all required targets in correct order', () => {
         const targets = storefrontNextTargets({ readableChunkNames: true });
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
+        // Drop unrelated indices: the reorder below tracks the new shared/
+        // mrt-only/static/event/readable composition. baseConfig and i18n
+        // are still first; managed-runtime / RR fixes / platform entry
+        // moved into the mrt-only block; ssrSourcemapFix runs at the end
+        // of the mrt block; transform / action / watch / middleware sit
+        // in the shared block AFTER mrt-only.
 
         // Check order and presence (workspace plugin excluded without SCAPI_PROXY_HOST)
         expect(targetNames[0]).toBe('storefront-next:base-config');
@@ -110,7 +135,7 @@ describe('storefrontNextTargets', () => {
     it('should not include eventInstrumentationValidator when explicitly disabled', () => {
         const targets = storefrontNextTargets({ eventInstrumentationValidator: false });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT - 1);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefrontnext:event-instrumentation-validator');
     });
 
@@ -122,7 +147,7 @@ describe('storefrontNextTargets', () => {
             },
         });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT + 2);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).toContain('storefrontnext:static-registry');
         expect(targetNames).toContain('storefrontnext:component-loaders');
     });
@@ -134,7 +159,7 @@ describe('storefrontNextTargets', () => {
             } as any,
         });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefrontnext:static-registry');
     });
 
@@ -145,7 +170,222 @@ describe('storefrontNextTargets', () => {
             } as any,
         });
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
-        const targetNames = targets.map((t) => t.name);
+        const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefrontnext:static-registry');
+    });
+
+    describe('cloudflare runtime', () => {
+        it('omits MRT-only plugins when runtime is cloudflare', () => {
+            const targets = storefrontNextTargets({ runtime: 'cloudflare' });
+            const names = pluginNames(targets);
+            expect(names).not.toContain('storefront-next:managed-runtime-bundle');
+            expect(names).not.toContain('storefront-next:patch-react-router');
+            expect(names).not.toContain('storefront-next:fix-react-router-manifest-urls');
+            expect(names).not.toContain('storefront-next:ssr-sourcemap-fix');
+            expect(names).not.toContain('storefront-next-workspace');
+        });
+
+        it('includes shared and Cloudflare-specific plugins when runtime is cloudflare', () => {
+            const targets = storefrontNextTargets({ runtime: 'cloudflare' });
+            const names = pluginNames(targets);
+            expect(names).toContain('storefront-next:base-config');
+            expect(names).toContain('storefront-next:i18n');
+            expect(names).toContain('storefront-next:transform-target-placeholder');
+            expect(names).toContain('storefront-next:action-hooks');
+            expect(names).toContain('sfnext-cloudflare:base-config');
+            expect(names).toContain('sfnext-cloudflare:scrub-ssr-manual-chunks');
+            // Wraps RR's entry.server with the Cloudflare default — the plugin
+            // composes platform features into either the customer's eject
+            // or the SDK-shipped Cloudflare default.
+            expect(names).toContain('storefront-next:platform-entry');
+        });
+
+        it('reads RUNTIME_TARGET env var as fallback', () => {
+            process.env.RUNTIME_TARGET = 'cloudflare';
+            try {
+                const targets = storefrontNextTargets();
+                const names = pluginNames(targets);
+                expect(names).toContain('sfnext-cloudflare:base-config');
+                expect(names).not.toContain('storefront-next:managed-runtime-bundle');
+            } finally {
+                delete process.env.RUNTIME_TARGET;
+            }
+        });
+
+        it('explicit runtime arg wins over RUNTIME_TARGET env var', () => {
+            process.env.RUNTIME_TARGET = 'cloudflare';
+            try {
+                const targets = storefrontNextTargets({ runtime: 'mrt' });
+                const names = pluginNames(targets);
+                expect(names).toContain('storefront-next:managed-runtime-bundle');
+                expect(names).not.toContain('sfnext-cloudflare:base-config');
+            } finally {
+                delete process.env.RUNTIME_TARGET;
+            }
+        });
+
+        it('throws on a set-but-unknown RUNTIME_TARGET', () => {
+            process.env.RUNTIME_TARGET = 'edge';
+            try {
+                expect(() => storefrontNextTargets()).toThrow(/Unknown runtime target "edge"/);
+            } finally {
+                delete process.env.RUNTIME_TARGET;
+            }
+        });
+
+        it('defaults to mrt when neither arg nor env is set', () => {
+            delete process.env.RUNTIME_TARGET;
+            const targets = storefrontNextTargets();
+            const names = pluginNames(targets);
+            expect(names).toContain('storefront-next:managed-runtime-bundle');
+            expect(names).not.toContain('sfnext-cloudflare:base-config');
+        });
+    });
+
+    /**
+     * Plugin-order regression suite. The Cloudflare Vite plugin must be
+     * resolved into the "pre" ordering bucket so it runs ahead of
+     * `@react-router/dev`'s plugin regardless of where the customer
+     * places `storefrontNext()` in their `vite.config.ts` plugin array.
+     *
+     * Without this guarantee, the canonical template (which puts
+     * `reactRouter()` BEFORE `storefrontNext()` because the MRT plugin
+     * set reads RR's plugin context) would fail the Cloudflare build with a
+     * missing Vite-manifest error.
+     *
+     * The Cloudflare Vite plugin is gated off under Vitest by `isTestMode()`
+     * inside `Cloudflare/vite.ts` so it never actually loads here. To exercise
+     * the contract we resolve the load helper directly and verify the
+     * `enforce: 'pre'` flag is applied to the wrapped plugin.
+     */
+    describe('Cloudflare runtime — Cloudflare Vite plugin ordering', () => {
+        it('wraps the Cloudflare Vite plugin with enforce: "pre" so it runs before reactRouter()', async () => {
+            // Mock the Cloudflare Vite plugin module so the test never touches the
+            // real peer dep (which may not be installed in CI). The real
+            // the plugin factory returns an *array* of ~15 plugins (the named
+            // orchestrator first, then RSC/dev/preview/etc.); our mock
+            // mirrors that shape so the wrapper's `enforce: 'pre'` tag
+            // lands on the first entry where the assertion looks for it.
+            vi.doMock('@cloudflare/vite-plugin', () => ({
+                cloudflare: (opts: unknown) => [
+                    { name: 'vite-plugin-cloudflare', options: opts },
+                    { name: 'vite-plugin-cloudflare:nodejs-compat' },
+                ],
+            }));
+
+            // Re-import after the mock is registered. `vite-loader` is
+            // dynamically importing the spec, so module-level caching of
+            // the real plugin doesn't apply.
+            const { cloudflarePlugins } = await import('./runtimes/cloudflare/vite');
+
+            // Skip the test-mode gate inside `cloudflarePlugins` by clearing
+            // the markers temporarily so the Cloudflare Vite plugin actually
+            // gets composed into the returned array. We restore on exit.
+            const previousVitest = process.env.VITEST;
+            const previousNodeEnv = process.env.NODE_ENV;
+            delete process.env.VITEST;
+            delete process.env.NODE_ENV;
+
+            // Avoid hitting the Cloudflare config loader's env-var validation by
+            // populating the required keys for the duration of the test.
+            const required: Record<string, string> = {
+                PUBLIC__app__commerce__api__organizationId: 'f_ecom_test_001',
+                PUBLIC__app__commerce__api__shortCode: 'test_001',
+                PUBLIC__app__commerce__api__clientId: '00000000-0000-0000-0000-000000000000',
+                PUBLIC__app__defaultSiteId: 'RefArch',
+            };
+            const previous: Record<string, string | undefined> = {};
+            for (const [k, v] of Object.entries(required)) {
+                previous[k] = process.env[k];
+                process.env[k] = v;
+            }
+
+            try {
+                const plugins = cloudflarePlugins({ root: process.cwd(), persistStatePath: false });
+                // The Cloudflare Vite plugin entry is an async IIFE that
+                // resolves to `Plugin[]` (the real plugin returns ~15
+                // sub-plugins; Vite's `asyncFlatten` would unwrap them at
+                // runtime). Resolve + flatten so we can assert against the
+                // orchestrator entry.
+                const awaited = (await Promise.all(plugins.map(async (p) => p))) as unknown[];
+                const resolved = awaited.flat(10);
+                const cloudflarePlugin = resolved.find((p): p is { name: string; enforce?: string } => {
+                    if (typeof p !== 'object' || p === null) return false;
+                    const candidate = p as { name?: unknown };
+                    return typeof candidate.name === 'string' && candidate.name === 'vite-plugin-cloudflare';
+                });
+                expect(cloudflarePlugin).toBeDefined();
+                expect(cloudflarePlugin?.enforce).toBe('pre');
+            } finally {
+                if (previousVitest !== undefined) process.env.VITEST = previousVitest;
+                if (previousNodeEnv !== undefined) process.env.NODE_ENV = previousNodeEnv;
+                for (const [k, v] of Object.entries(previous)) {
+                    if (v === undefined) delete process.env[k];
+                    else process.env[k] = v;
+                }
+                vi.doUnmock('@cloudflare/vite-plugin');
+                vi.resetModules();
+            }
+        });
+
+        /**
+         * `command` threads from {@link StorefrontNextTargetsConfig} down to
+         * `Cloudflare/vite.ts`'s `resolveWorkerConfigMode()`, which picks the
+         * `loadWorkerConfig` mode for the Cloudflare Vite plugin's
+         * config. `'build'` skips required-env validation entirely;
+         * `'serve'` (or omitting `command`, which falls back to the
+         * `NODE_ENV` guess) validates and throws when the required
+         * `PUBLIC__*` vars are absent. Exercised here with zero
+         * required vars set, so the two modes are distinguishable
+         * purely by whether the Cloudflare Vite plugin promise resolves
+         * or rejects.
+         */
+        it('threads `command` through to pick build vs. dev mode for the Cloudflare runtime config', async () => {
+            vi.doMock('@cloudflare/vite-plugin', () => ({
+                cloudflare: (opts: unknown) => [{ name: 'vite-plugin-cloudflare', options: opts }],
+            }));
+
+            const previousVitest = process.env.VITEST;
+            const previousNodeEnv = process.env.NODE_ENV;
+            delete process.env.VITEST;
+            delete process.env.NODE_ENV;
+
+            const requiredKeys = [
+                'PUBLIC__app__commerce__api__organizationId',
+                'PUBLIC__app__commerce__api__shortCode',
+                'PUBLIC__app__commerce__api__clientId',
+                'PUBLIC__app__defaultSiteId',
+            ];
+            const previous: Record<string, string | undefined> = {};
+            for (const k of requiredKeys) {
+                previous[k] = process.env[k];
+                delete process.env[k];
+            }
+
+            try {
+                const buildPlugins = storefrontNextTargets({
+                    runtime: 'cloudflare',
+                    command: 'build',
+                    cloudflare: { persistStatePath: false },
+                });
+                await expect(Promise.all(buildPlugins.map(async (p) => p))).resolves.toBeDefined();
+
+                const servePlugins = storefrontNextTargets({
+                    runtime: 'cloudflare',
+                    command: 'serve',
+                    cloudflare: { persistStatePath: false },
+                });
+                await expect(Promise.all(servePlugins.map(async (p) => p))).rejects.toThrow();
+            } finally {
+                if (previousVitest !== undefined) process.env.VITEST = previousVitest;
+                if (previousNodeEnv !== undefined) process.env.NODE_ENV = previousNodeEnv;
+                for (const [k, v] of Object.entries(previous)) {
+                    if (v === undefined) delete process.env[k];
+                    else process.env[k] = v;
+                }
+                vi.doUnmock('@cloudflare/vite-plugin');
+                vi.resetModules();
+            }
+        });
     });
 });

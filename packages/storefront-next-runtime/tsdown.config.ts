@@ -34,6 +34,9 @@ export default defineConfig([
             'routing-app-wrapper': 'src/routing/app-wrapper.tsx',
             workspace: 'src/workspace/index.ts',
             i18n: 'src/i18n/index.ts',
+            runtime: 'src/runtime/runtime.ts',
+            cloudflare: 'src/cloudflare/index.ts',
+            'cloudflare-cache': 'src/cloudflare/cache.ts',
             security: 'src/security/index.ts',
             'share-preview': 'src/share-preview/index.ts',
             otel: 'src/otel/index.ts',
@@ -44,7 +47,7 @@ export default defineConfig([
         dts: true,
         outDir: 'dist',
         clean: true,
-        external: ['node:fs', 'node:fs/promises', 'node:path', 'node:url', 'node:crypto', 'jiti'],
+        external: ['node:fs', 'node:fs/promises', 'node:path', 'node:url', 'node:crypto', 'jiti', 'cloudflare:workers'],
         alias: {
             '@/*': 'src/*',
         },

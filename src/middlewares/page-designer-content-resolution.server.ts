@@ -31,6 +31,7 @@ import {
     DataStoreNotFoundError,
     DataStoreUnavailableError,
     DataStoreServiceError,
+    supportsDataStore,
 } from '@salesforce/storefront-next-runtime/data-store';
 import type { ShopperExperience, Middleware, Clients } from '@/scapi';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
@@ -71,7 +72,7 @@ const GET_COMPONENT_PATH_RE = /\/components\/([^/?]+)$/;
  * Presence-only response header set when a Page Designer `getPage`
  * response was synthesized from the MRT manifest cache. Absent when the
  * request fell through to SCAPI and the response came from ECOM. Mirrors
- * the cache-status header convention (`X-Cache-Hit`, `Cf-Cache-Status`)
+ * the cache-status header convention (e.g. `X-Cache-Hit`)
  * so observability tooling can tell at a glance which path served the response.
  */
 const PAGE_MANIFEST_HIT_HEADER = 'x-page-manifest-hit';
@@ -162,7 +163,9 @@ export const pageDesignerResolutionMiddleware: MiddlewareFunction<Response> = as
 
     const registry = getScapiMiddlewareRegistry(context);
 
-    if (config.features.mrtBasedPageDesignerResolution) {
+    // MRT-based resolution reads the MRT Data Store. Where it isn't reachable, let the SCAPI
+    // calls pass through to ECOM.
+    if (config.features.mrtBasedPageDesignerResolution && supportsDataStore()) {
         registry.register('page-designer-content-resolution', {
             clients: ['shopperExperience'],
             factory: createContentResolutionMiddleware,

@@ -19,6 +19,10 @@ vi.mock('../otel/react-router/instrumentation', () => ({
     platformInstrumentation: { handler: vi.fn(), route: vi.fn() },
 }));
 
+const mockCloudflareHandler = vi.hoisted(() => vi.fn());
+vi.mock('../runtimes/cloudflare/server.cloudflare', () => ({ default: mockCloudflareHandler }));
+
+import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/runtime';
 import { composeServerEntry } from './server';
 import type { ServerEntryModule, EntryContext, AppLoadContext } from 'react-router';
 
@@ -50,6 +54,42 @@ describe('composeServerEntry', () => {
 
         // Should delegate to the app's default handler with the same arguments
         expect(mockDefault).toHaveBeenCalledWith(request, 200, headers, context, loadContext);
+    });
+
+    describe('renderer selection', () => {
+        afterEach(() => {
+            registerRuntime(undefined);
+        });
+
+        it('delegates rendering to the SDK web handler when the renderer is "web" and bypasses the app handler', async () => {
+            const cloudflareResponse = new Response('edge');
+            mockCloudflareHandler.mockResolvedValueOnce(cloudflareResponse);
+            mockDefault.mockClear();
+            const composed = composeServerEntry(createMockModule());
+
+            const request = new Request('http://example.com/test');
+            const headers = new Headers();
+            const context = {} as EntryContext;
+            const loadContext = {} as AppLoadContext;
+
+            registerRuntime(Runtime.CLOUDFLARE);
+            const response = await composed.default(request, 200, headers, context, loadContext);
+
+            expect(response).toBe(cloudflareResponse);
+            expect(mockCloudflareHandler).toHaveBeenCalledWith(request, 200, headers, context, loadContext);
+            expect(mockDefault).not.toHaveBeenCalled();
+        });
+
+        it("keeps using the app handler when the renderer is 'node'", async () => {
+            mockCloudflareHandler.mockClear();
+            registerRuntime(Runtime.MRT);
+            const composed = composeServerEntry(createMockModule());
+
+            await composed.default(new Request('http://example.com/'), 200, new Headers(), {} as EntryContext, {});
+
+            expect(mockCloudflareHandler).not.toHaveBeenCalled();
+            expect(mockDefault).toHaveBeenCalled();
+        });
     });
 
     it('should pass through handleDataRequest', () => {

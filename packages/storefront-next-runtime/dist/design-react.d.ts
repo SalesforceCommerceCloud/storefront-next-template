@@ -1,4 +1,4 @@
-import "./types2.js";
+import "./types.js";
 import "./index.js";
 import { n as ComponentDecoratorProps, o as RegionDesignMetadata, r as ComponentDesignMetadata, t as useDesignContext } from "./DesignContext.js";
 import React from "react";

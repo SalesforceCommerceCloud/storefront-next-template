@@ -38,10 +38,13 @@ import { createClient, type GlobalRequestParameters } from './createClient';
 import { defaultQuerySerializer } from './defaultQuerySerializer';
 import type { ProxyClient } from './proxy-types';
 import { createAuthHelpers, type AuthNamespace } from './auth';
+import { createAdapterAuthHelpers, type AuthAdapter } from './auth/adapter';
 import { createBasketHelpers, type BasketHelpersNamespace } from './basket';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
 import { BUILT_IN_CLIENT_DEFAULTS } from './built-in-clients';
 import { getWorkspaceSlasOrgId } from '../workspace';
+import { getCloudflareContext } from './cloudflare-wire';
+import { resolvePlatformFetch } from './cloudflare-scapi-fetch';
 
 /**
  * Configuration for creating Commerce API clients.
@@ -142,6 +145,16 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         ...rest
     } = config;
 
+    const registeredContext = getCloudflareContext();
+    // openapi-fetch's `ClientOptions.fetch` is typed narrower (`(input: Request) => ...`) than the
+    // `typeof fetch` `resolvePlatformFetch` expects, but every real caller supplies a full
+    // fetch-compatible function (the narrower type only exists because openapi-fetch always calls
+    // it with a `Request`) — widening here is safe and matches the type `effectiveFetch` already
+    // had before this call existed.
+    const effectiveFetch = resolvePlatformFetch(customFetch as typeof fetch | undefined);
+    const effectiveAuth: AuthAdapter | undefined = registeredContext || undefined;
+    const effectiveClientSecret = registeredContext ? undefined : clientSecret;
+
     // In workspace environments (proxyHost set), SLAS auth endpoints use the org ID
     // without the 'f_ecom_' prefix, but product/search APIs need the full org ID.
     // We pass the stripped org ID to the SDK and use middleware to rewrite for non-SLAS endpoints.
@@ -160,7 +173,7 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
     }
 
     const clientOptions = {
-        ...(customFetch ? { fetch: customFetch } : {}),
+        ...(effectiveFetch ? { fetch: effectiveFetch } : {}),
         querySerializer: querySerializer || defaultQuerySerializer,
         ...rest,
     };
@@ -357,17 +370,19 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         allClients.forEach((client) => client.use(workspaceOrgIdMiddleware));
     }
 
-    // Create auth helpers namespace
-    const auth = createAuthHelpers({
+    const standardAuth = createAuthHelpers({
         shopperLoginClient: shopperLogin,
         clientId,
-        clientSecret,
+        clientSecret: effectiveClientSecret,
         redirectUri,
         organizationId,
         siteId,
         baseUrl,
         proxyHost,
     });
+    const auth: AuthNamespace = effectiveAuth
+        ? createAdapterAuthHelpers(effectiveAuth, { redirectUri, siteId, webAuthn: standardAuth.webAuthn })
+        : standardAuth;
     const basket = createBasketHelpers({ shopperBasketsClient: shopperBasketsV2 });
 
     return {

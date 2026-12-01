@@ -3,7 +3,8 @@ import { i as printShutdownMessage, n as printServerConfig, r as printServerInfo
 import "../logger2.js";
 import "../config.js";
 import "../ts-import.js";
-import { n as initBasePathEnv, r as loadProjectConfig, t as createServer } from "../server.js";
+import { n as initBasePathEnv, t as createServer } from "../server.js";
+import { t as loadProjectConfig } from "../config2.js";
 import { i as commonFlags } from "../flags.js";
 import { Command, Flags } from "@oclif/core";
 import { execSync } from "child_process";

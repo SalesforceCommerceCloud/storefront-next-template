@@ -31,6 +31,9 @@ import type { OperationMap, ProxyClient } from './proxy-types';
 import { ApiError, type ErrorDetail } from './ApiError';
 import { AuthTokenInvalidError } from './AuthTokenInvalidError';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
+import { createTieredPromise, type TieredPromise, type ScapiCacheTier, type TierOverride } from './tiered-promise';
+import { getCacheOperationOverride } from './cache-config';
+import { createTierChannelMiddleware } from './tier-channel';
 
 /**
  * Optional hooks for client behavior.
@@ -38,6 +41,16 @@ import { SLAS_AUTH_ENDPOINTS } from './constants';
 export interface CreateClientOptions {
     /** Callback invoked when an auth token is deemed invalid */
     onAuthTokenInvalid?: (response: Response) => void;
+    /**
+     * Client family key — qualifies operation names for cache-config
+     * lookup. The runtime builds the operation cache key as
+     * `${clientKey}.${operationName}` and consults
+     * `getCacheOperationOverride()` for it. Built-in clients pass the
+     * SCAPI family (`'shopper-products'`); custom clients pass their
+     * registry key (`'loyalty'` etc.). Omit when no operation-level
+     * cache overrides should apply (legacy callers).
+     */
+    clientKey?: string;
 }
 
 /**
@@ -203,105 +216,50 @@ export function createClient<TClient extends Client<any, any>, TOperations exten
                 // Reconstruct the full path from base + suffix
                 const path = base + suffix;
 
-                // Return an async function that calls the HTTP method and handles errors
+                // Per-operation cache config (config.server.ts →
+                // commerce.api.scapiCache.operationDefaults). Looked up by qualified
+                // `clientKey.operationName` key — `clientKey` is the
+                // SCAPI family for built-ins, the customClients
+                // registry key for custom APIs. Per-call chainable
+                // (`.shared()`, `.realtime()`, etc.) wins over this
+                // default; this op default wins over the family
+                // default.
+                const operationKey = options?.clientKey ? `${options.clientKey}.${prop}` : undefined;
+
+                // Return a function that produces a TieredPromise. The
+                // fetch is DEFERRED inside the launcher — calling
+                // `clients.x.y({...}).realtime()` must reach the tier
+                // method BEFORE the outbound request has been
+                // dispatched, otherwise the tier/TTL override would
+                // have nothing left to attach itself to.
                 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
-                return async function (this: any, callOptions?: any) {
-                    // Get the HTTP method function (GET, POST, etc.)
-                    const httpMethod = method.toUpperCase();
-                    // oxlint-disable-next-line @typescript-eslint/no-explicit-any
-                    const clientMethod = (target as any)[httpMethod];
+                return function (this: any, callOptions?: any): TieredPromise<unknown> {
+                    return createTieredPromise(
+                        async (tier: ScapiCacheTier | undefined, tierOverrides?: TierOverride) => {
+                            // Apply op-level override only when the
+                            // caller didn't chain. Per-call chainable
+                            // wins.
+                            const opOverride = operationKey ? getCacheOperationOverride(operationKey) : undefined;
+                            const effectiveTier = tier ?? opOverride?.tier;
+                            const effectiveOverrides =
+                                tier !== undefined || tierOverrides !== undefined
+                                    ? tierOverrides
+                                    : opOverride
+                                      ? { freshMs: opOverride.freshMs, staleMs: opOverride.staleMs }
+                                      : undefined;
 
-                    if (typeof clientMethod !== 'function') {
-                        throw new Error(
-                            `Client method ${httpMethod} not found. This is likely a bug in the proxy client.`
-                        );
-                    }
-
-                    // Build request options with global params (organizationId, siteId) applied as defaults
-                    const mergedOptions = buildRequestOptions(callOptions, globalParams);
-
-                    // Call the HTTP method with the path and merged options
-                    // The path is bound, options are passed from the operation call
-                    // openapi-fetch returns { data, error, response }
-                    // Only pass options if they're defined (maintains backward compatibility)
-                    const result =
-                        mergedOptions !== undefined
-                            ? await clientMethod.call(target, path, mergedOptions)
-                            : await clientMethod.call(target, path);
-
-                    // If there's an error, throw ApiError with the parsed error from openapi-fetch
-                    // openapi-fetch classifies non-2xx responses as errors, but OAuth authorize
-                    // operations explicitly return 303. Manual navigation must remain observable
-                    // by server auth helpers rather than following Account Manager or throwing.
-                    const manualAuthorizationRedirect =
-                        mergedOptions?.redirect === 'manual' &&
-                        result.response.status === 303 &&
-                        /\/oauth2\/(?:authorize|login|trusted-agent\/authorize)$/.test(path);
-                    if (result.error !== undefined && !manualAuthorizationRedirect) {
-                        const response = result.response;
-
-                        // OTP and WebAuthn register/authenticate endpoints return 401 for invalid
-                        // OTP/credential, not invalid tokens. Don't treat those 401s as auth token
-                        // invalidation.
-                        if (
-                            response.status === 401 &&
-                            !isTokenInvalidExemptResponse(response.url) &&
-                            !isOtpEndpoint(response.url)
-                        ) {
-                            options?.onAuthTokenInvalid?.(response);
-                            throw new AuthTokenInvalidError();
+                            return executeOperation({
+                                target,
+                                method,
+                                path,
+                                callOptions,
+                                globalParams,
+                                options,
+                                tier: effectiveTier,
+                                tierOverrides: effectiveOverrides,
+                            });
                         }
-
-                        // openapi-fetch has already parsed the response body into result.error
-                        // Don't try to clone/read the response again as the body is already consumed
-                        const parsedError = result.error;
-
-                        // Convert to ErrorDetail structure
-                        let body: ErrorDetail;
-                        if (
-                            parsedError &&
-                            typeof parsedError === 'object' &&
-                            'type' in parsedError &&
-                            'title' in parsedError &&
-                            'detail' in parsedError
-                        ) {
-                            // Valid ErrorDetail response - use it directly
-                            body = parsedError as ErrorDetail;
-                        } else {
-                            // Non-ErrorDetail response (string, HTML, or other format)
-                            // Create a generic ErrorDetail with helpful defaults
-                            body = {
-                                type: 'Unknown Error',
-                                title: response.statusText || 'API Error',
-                                detail: `The API returned a ${response.status} error. See rawBody for details.`,
-                            };
-                        }
-
-                        // Try to stringify the error for rawBody
-                        let rawBody: string;
-                        try {
-                            rawBody = typeof parsedError === 'string' ? parsedError : JSON.stringify(parsedError);
-                        } catch {
-                            rawBody = String(parsedError);
-                        }
-
-                        // Throw a typed ApiError with all response details
-                        throw new ApiError({
-                            status: response.status,
-                            statusText: response.statusText,
-                            headers: response.headers,
-                            body,
-                            rawBody,
-                            url: response.url,
-                            method: httpMethod,
-                        });
-                    }
-
-                    // On success, return { data, response } without the error property
-                    return {
-                        data: result.data,
-                        response: result.response,
-                    };
+                    );
                 };
             }
 
@@ -320,4 +278,123 @@ export function createClient<TClient extends Client<any, any>, TOperations exten
             return undefined;
         },
     }) as ProxyClient<TClient, TOperations>;
+}
+
+/**
+ * Execute one operation call. Extracted from the proxy `get` trap so
+ * the per-call TieredPromise launcher can defer the fetch and attach
+ * the tier/TTL override onto the tier channel (see `tier-channel.ts`)
+ * before dispatch.
+ */
+
+async function executeOperation(args: {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    target: any;
+    method: string;
+    path: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    callOptions: any;
+    globalParams?: GlobalRequestParameters;
+    options?: CreateClientOptions;
+    tier: ScapiCacheTier | undefined;
+    tierOverrides?: TierOverride;
+}): Promise<{ data: unknown; response: Response }> {
+    const { target, method, path, callOptions, globalParams, options, tier, tierOverrides } = args;
+
+    // Get the HTTP method function (GET, POST, etc.)
+    const httpMethod = method.toUpperCase();
+
+    const clientMethod = target[httpMethod];
+
+    if (typeof clientMethod !== 'function') {
+        throw new Error(`Client method ${httpMethod} not found. This is likely a bug in the proxy client.`);
+    }
+
+    // Build request options with global params (organizationId, siteId)
+    // applied as defaults, then attach a request-level middleware that
+    // stamps the chosen tier/TTL onto the tier channel when the caller
+    // chose one. This never touches a header or the SCAPI wire — see
+    // `tier-channel.ts` for why.
+    let mergedOptions = buildRequestOptions(callOptions, globalParams);
+    if (tier !== undefined || tierOverrides !== undefined) {
+        const channelMiddleware = createTierChannelMiddleware({
+            ...(tier !== undefined && { tier }),
+            ...(tierOverrides?.freshMs !== undefined && { freshMs: tierOverrides.freshMs }),
+            ...(tierOverrides?.staleMs !== undefined && { staleMs: tierOverrides.staleMs }),
+        });
+        mergedOptions = {
+            ...(mergedOptions ?? {}),
+            middleware: [...(mergedOptions?.middleware ?? []), channelMiddleware],
+        };
+    }
+
+    const result =
+        mergedOptions !== undefined
+            ? await clientMethod.call(target, path, mergedOptions)
+            : await clientMethod.call(target, path);
+
+    // If there's an error, throw ApiError with the parsed error from openapi-fetch
+    // openapi-fetch classifies non-2xx responses as errors, but OAuth authorize
+    // operations explicitly return 303. Manual navigation must remain observable
+    // by server auth helpers rather than following Account Manager or throwing.
+    const manualAuthorizationRedirect =
+        mergedOptions?.redirect === 'manual' &&
+        result.response.status === 303 &&
+        /\/oauth2\/(?:authorize|login|trusted-agent\/authorize)$/.test(path);
+    if (result.error !== undefined && !manualAuthorizationRedirect) {
+        const response = result.response;
+
+        // OTP and WebAuthn register/authenticate endpoints return 401 for invalid
+        // OTP/credential, not invalid tokens. Don't treat those 401s as auth token
+        // invalidation.
+        if (response.status === 401 && !isTokenInvalidExemptResponse(response.url) && !isOtpEndpoint(response.url)) {
+            options?.onAuthTokenInvalid?.(response);
+            throw new AuthTokenInvalidError();
+        }
+
+        // openapi-fetch has already parsed the response body into result.error
+        // Don't try to clone/read the response again as the body is already consumed
+        const parsedError = result.error;
+
+        // Convert to ErrorDetail structure
+        let body: ErrorDetail;
+        if (
+            parsedError &&
+            typeof parsedError === 'object' &&
+            'type' in parsedError &&
+            'title' in parsedError &&
+            'detail' in parsedError
+        ) {
+            body = parsedError as ErrorDetail;
+        } else {
+            body = {
+                type: 'Unknown Error',
+                title: response.statusText || 'API Error',
+                detail: `The API returned a ${response.status} error. See rawBody for details.`,
+            };
+        }
+
+        let rawBody: string;
+        try {
+            rawBody = typeof parsedError === 'string' ? parsedError : JSON.stringify(parsedError);
+        } catch {
+            rawBody = String(parsedError);
+        }
+
+        throw new ApiError({
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+            body,
+            rawBody,
+            url: response.url,
+            method: httpMethod,
+        });
+    }
+
+    // On success, return { data, response } without the error property
+    return {
+        data: result.data,
+        response: result.response,
+    };
 }

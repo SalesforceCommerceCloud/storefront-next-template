@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { Plugin } from 'vite';
+import type { Plugin, PluginOption } from 'vite';
 import { fixReactRouterManifestUrlsPlugin } from './plugins/fixReactRouterManifestUrls';
 import { readableChunkFileNamesPlugin } from './plugins/readableChunkFileNames';
 import { managedRuntimeBundlePlugin } from './plugins/managedRuntimeBundle';
@@ -34,11 +34,89 @@ import { ssrSourcemapFixPlugin } from './plugins/ssrSourcemapFix';
 import { i18nPlugin } from './plugins/i18n';
 import { baseConfigPlugin } from './plugins/baseConfig';
 import { compiledRoutesPlugin } from './plugins/compiledRoutes';
+import { cloudflarePlugins } from './runtimes/cloudflare/vite';
+
+/**
+ * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
+ * Cloudflare Workers target. Selected via the `runtime` arg or the `RUNTIME_TARGET` env var
+ * (the CLI's `sfnext cloudflare dev` / `sfnext cloudflare push` set it to `cloudflare` automatically).
+ */
+export type StorefrontNextRuntime = 'mrt' | 'cloudflare';
+
+const RUNTIME_TARGETS: readonly StorefrontNextRuntime[] = ['mrt', 'cloudflare'];
+
+/**
+ * Resolve the runtime target. Explicit arg wins; otherwise read `RUNTIME_TARGET`; when neither is
+ * set, default to `'mrt'`. A set-but-unknown value throws rather than silently building for MRT.
+ *
+ * @env RUNTIME_TARGET - optional. `mrt` (default when unset) or `cloudflare`. Example: `cloudflare`.
+ */
+function resolveRuntime(arg?: StorefrontNextRuntime): StorefrontNextRuntime {
+    const raw: string | undefined = arg ?? process.env.RUNTIME_TARGET;
+    if (raw === undefined || raw === '') return 'mrt';
+    if ((RUNTIME_TARGETS as readonly string[]).includes(raw)) return raw as StorefrontNextRuntime;
+    throw new Error(
+        `Unknown runtime target "${raw}" (from ${arg ? '`runtime` option' : 'RUNTIME_TARGET'}). ` +
+            `Expected one of: ${RUNTIME_TARGETS.join(', ')}.`
+    );
+}
 
 /**
  * Configuration options for the Storefront Next Vite plugin.
  */
 export interface StorefrontNextTargetsConfig {
+    /**
+     * Runtime target. `'mrt'` (default) composes the Managed Runtime plugin set; `'cloudflare'`
+     * swaps in the Cloudflare Workers plugin set (Cloudflare Vite plugin, worker-friendly
+     * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR). When unset, falls back to the
+     * optional `RUNTIME_TARGET` env var (`mrt` | `cloudflare`, set by `sfnext cloudflare dev` /
+     * `sfnext cloudflare push`); when that is also unset, defaults to `'mrt'`. Any other value throws.
+     *
+     * @default 'mrt' (or value of RUNTIME_TARGET env var)
+     */
+    runtime?: StorefrontNextRuntime;
+
+    /**
+     * Project root passed to the Cloudflare plugin set. Ignored on MRT.
+     * Defaults to `process.cwd()` — usually correct.
+     *
+     * @default process.cwd()
+     */
+    root?: string;
+
+    /**
+     * Cloudflare-target options. Ignored on MRT.
+     */
+    cloudflare?: {
+        /**
+         * Extra packages to add to `ssr.noExternal` on the Cloudflare build. Useful when a
+         * customer-authored package imports a workspace-only dependency that the Workers
+         * runtime can't `require` at runtime.
+         *
+         * @default []
+         */
+        passthrough?: string[];
+
+        /**
+         * Override the local emulator's persist-state directory used in `vite dev`.
+         * Default: `<root>/node_modules/.sfnext/cloudflare/state` (gitignored, auto-wiped on
+         * `rm -rf node_modules`). Pass `false` to disable persistence entirely.
+         */
+        persistStatePath?: string | false;
+    };
+
+    /**
+     * Vite's `ConfigEnv.command` (`'build'` or `'serve'`), when available.
+     * Only meaningful on the Cloudflare target, where it picks between the
+     * build-time and dev-time Cloudflare config. The common
+     * `defineConfig({ plugins: [...] })` object-literal form of a Vite
+     * config can't supply this — pass it through from the functional
+     * `defineConfig(({ command }) => ({ plugins: [storefrontNextTargets({
+     * runtime: 'cloudflare', command })] }))` form instead for an exact match.
+     * Omitting it falls back to a `NODE_ENV`-based guess. Ignored on MRT.
+     */
+    command?: 'build' | 'serve';
+
     /**
      * Enable human-readable chunk file names for easier debugging in production builds.
      * When enabled, chunk files will be named based on their source location
@@ -87,24 +165,41 @@ export interface StorefrontNextTargetsConfig {
 
 /**
  * Storefront Next Vite plugin that powers the React Router app.
- * Supports building and optimizing for the managed runtime environment.
+ *
+ * Composes one of two plugin sets based on {@link StorefrontNextTargetsConfig.runtime}:
+ *
+ *   - `'mrt'` (default) — Managed Runtime build: lambda adapter,
+ *     workspace-mode proxy plugin, platform entry, etc.
+ *   - `'cloudflare'` — Cloudflare Workers build: the Cloudflare Vite plugin
+ *     with in-memory Cloudflare config, worker-friendly `define` / `resolve`
+ *     / `ssr` settings, SSR `manualChunks` scrub.
+ *
+ * The shared plugins (i18n, action-hooks, component-loaders, target
+ * placeholders, middleware registry) are the same on both targets and
+ * compose into both sets.
  *
  * @param config - Configuration options for the plugin
- * @returns {Plugin[]} An array of Vite plugins for Storefront Next functionality
+ * @returns An array of Vite plugins. Typed `Plugin[]` for the MRT target (the default); the Cloudflare
+ *   target returns `PluginOption[]` because the Cloudflare plugin set can include async plugin options.
  *
  * @example
- * // With default options
+ * // Default (MRT)
  * export default defineConfig({
  *   plugins: [storefrontNextTargets()]
  * })
  *
  * @example
- * // Disable readable chunk names
+ * // Cloudflare (or rely on RUNTIME_TARGET=cloudflare from `sfnext cloudflare dev` / `sfnext cloudflare push`)
  * export default defineConfig({
- *   plugins: [storefrontNextTargets({ readableChunkNames: false })]
+ *   plugins: [storefrontNextTargets({ runtime: 'cloudflare' })]
  * })
  */
-export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}): Plugin[] {
+export function storefrontNextTargets(
+    config?: Omit<StorefrontNextTargetsConfig, 'runtime'> & { runtime?: 'mrt' }
+): Plugin[];
+export function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
+export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}): Plugin[] | PluginOption[] {
+    const runtime = resolveRuntime(config.runtime);
     const {
         readableChunkNames = false,
         staticRegistry = {
@@ -116,25 +211,55 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
             scanPaths: ['src'],
             failOnMissing: false,
         },
+        root = process.cwd(),
+        cloudflare,
+        command,
     } = config;
 
-    const plugins: Plugin[] = [
-        baseConfigPlugin(),
-        ...(process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : []),
-        i18nPlugin(),
-        managedRuntimeBundlePlugin(),
-        fixReactRouterManifestUrlsPlugin(),
-        patchReactRouterPlugin(),
-        platformEntryPlugin(),
-        transformTargetPlaceholderPlugin(),
-        actionHooksPlugin(),
-        watchConfigFilesPlugin(),
-        buildMiddlewareRegistryPlugin(),
-        ssrSourcemapFixPlugin(),
-        compiledRoutesPlugin(),
-    ];
+    // Plugin composition. Two paths:
+    //   - MRT preserves the canonical order (baseConfig, i18n,
+    //     managed-runtime, RR manifest fixes, platform entry, then the
+    //     shared transform / action-hooks / watch / middleware / ssr
+    //     fixups). Several entries depend on each other's order
+    //     (patchReactRouter before platformEntry, etc.).
+    //   - Cloudflare replaces the MRT-only entries (managed-runtime-bundle,
+    //     fixRRManifest, patchRR, platformEntry, ssrSourcemapFix,
+    //     workspace) with the Cloudflare Vite plugin set; the shared
+    //     entries stay in the same relative order.
+    const plugins: PluginOption[] =
+        runtime === 'cloudflare'
+            ? [
+                  baseConfigPlugin(),
+                  i18nPlugin(),
+                  ...cloudflarePlugins({
+                      root,
+                      passthrough: cloudflare?.passthrough ?? [],
+                      persistStatePath: cloudflare?.persistStatePath,
+                      command,
+                  }),
+                  transformTargetPlaceholderPlugin(),
+                  actionHooksPlugin(),
+                  watchConfigFilesPlugin(),
+                  buildMiddlewareRegistryPlugin(),
+                  compiledRoutesPlugin(),
+              ]
+            : [
+                  baseConfigPlugin(),
+                  ...(process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : []),
+                  i18nPlugin(),
+                  managedRuntimeBundlePlugin(),
+                  fixReactRouterManifestUrlsPlugin(),
+                  patchReactRouterPlugin(),
+                  platformEntryPlugin(),
+                  transformTargetPlaceholderPlugin(),
+                  actionHooksPlugin(),
+                  watchConfigFilesPlugin(),
+                  buildMiddlewareRegistryPlugin(),
+                  ssrSourcemapFixPlugin(),
+                  compiledRoutesPlugin(),
+              ];
 
-    // Add static registry plugin if enabled
+    // Add static registry plugin if enabled (both targets)
     if (staticRegistry?.componentPath && staticRegistry?.registryPath) {
         plugins.push(staticRegistryPlugin(staticRegistry));
 

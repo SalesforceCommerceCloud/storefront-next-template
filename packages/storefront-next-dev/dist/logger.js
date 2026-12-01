@@ -140,7 +140,7 @@ function printServerInfo(mode, port, startTime, projectDir) {
 * Print server configuration details (commerce API, static serving, and compression).
 */
 function printServerConfig(config) {
-	const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId } = config;
+	const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId, localCacheEnabled } = config;
 	console.log(`  ${chalk.bold("Environment Configuration:")}`);
 	if (shortCode) {
 		console.log(`      ${chalk.dim("Short Code:      ")}${chalk.dim(shortCode)}`);
@@ -149,6 +149,10 @@ function printServerConfig(config) {
 	}
 	if (enableStaticServing) console.log(`    ${chalk.bold("Static:          ")} ${chalk.dim("enabled")}`);
 	if (enableCompression) console.log(`    ${chalk.bold("Compression:     ")} ${chalk.dim("enabled")}`);
+	if (localCacheEnabled !== void 0) {
+		const status = localCacheEnabled ? `${chalk.green("enabled")} ${chalk.dim("(SFNEXT_CLOUDFLARE_LOCAL_CACHE=true)")}` : `${chalk.yellow("disabled")} ${chalk.dim("(default; set SFNEXT_CLOUDFLARE_LOCAL_CACHE=true to engage)")}`;
+		console.log(`    ${chalk.bold("SCAPI Cache:     ")} ${status}`);
+	}
 	const localUrl = `http://localhost:${port}`;
 	const networkAddress = process.env.SHOW_NETWORK === "true" ? getNetworkAddress() : void 0;
 	const networkUrl = networkAddress ? `http://${networkAddress}:${port}` : void 0;

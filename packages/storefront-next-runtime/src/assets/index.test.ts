@@ -65,4 +65,26 @@ describe('getClientBundlePath', () => {
         vi.stubGlobal('window', {});
         expect(getClientBundlePath()).toBe('/mobify/bundle/local/client/');
     });
+
+    describe('edge build', () => {
+        it('returns the edge asset root on the server regardless of MRT settings', () => {
+            vi.stubGlobal('__SFNEXT_ASSET_BASE_PATH__', '/');
+            vi.stubGlobal('window', undefined);
+            process.env.BUNDLE_ID = '140';
+            process.env.MRT_ENV_BASE_PATH = '/shop';
+            expect(getClientBundlePath()).toBe('/');
+        });
+
+        it('returns the edge asset root in the browser regardless of injected paths', () => {
+            vi.stubGlobal('__SFNEXT_ASSET_BASE_PATH__', '/');
+            vi.stubGlobal('window', { _BUNDLE_PATH: '/shop/mobify/bundle/60/client/', _BASE_PATH: '/shop' });
+            expect(getClientBundlePath()).toBe('/');
+        });
+
+        it('normalizes a trailing slash', () => {
+            vi.stubGlobal('__SFNEXT_ASSET_BASE_PATH__', '/static');
+            vi.stubGlobal('window', undefined);
+            expect(getClientBundlePath()).toBe('/static/');
+        });
+    });
 });

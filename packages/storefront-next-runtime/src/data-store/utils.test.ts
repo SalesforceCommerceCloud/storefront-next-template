@@ -32,8 +32,13 @@ import { type DataStoreLogger, dataStoreLoggerContext } from './logger-context';
 import { dataStoreTracerContext } from './tracer-context';
 import { getSitePreferences, sitePreferencesContext } from './middleware/custom-site-preferences';
 import { siteContext } from '../site-context';
+import { Runtime, registerRuntime } from '../runtime/runtime';
 
 type MiddlewareNext = Parameters<MiddlewareFunction<Response>>[1];
+
+afterEach(() => {
+    registerRuntime(undefined);
+});
 
 describe('createDataStoreMiddleware', () => {
     let context: RouterContextProvider;
@@ -468,6 +473,92 @@ describe('createDataStoreMiddleware', () => {
         }
     });
 
+    // The MRT data store is AWS-backed and unavailable on the Cloudflare runtime, so the eager middleware
+    // short-circuits with `if (!supportsDataStore()) return next()` before touching DynamoDB. We enter a real edge
+    // runtime (the descriptor supportsDataStore() reads) rather than
+
+    it('skips the data-store entry load and calls next() when running inside an edge context', async () => {
+        const send = vi.fn();
+        DataStore._testDocumentClient = { send } as unknown as typeof DataStore._testDocumentClient;
+
+        const middleware = createDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+        });
+
+        registerRuntime(Runtime.CLOUDFLARE);
+        await middleware(
+            {
+                request: new Request('https://example.com'),
+                context,
+                params: {},
+                pattern: '',
+                url: new URL('https://example.com'),
+            },
+            next as MiddlewareNext
+        );
+
+        expect(send).not.toHaveBeenCalled();
+        expect(context.get(sitePreferencesContext)).toBeUndefined();
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('does not even resolve the entry key function on the edge', async () => {
+        const send = vi.fn();
+        DataStore._testDocumentClient = { send } as unknown as typeof DataStore._testDocumentClient;
+
+        let keyResolved = false;
+        const middleware = createDataStoreMiddleware({
+            entryKey: () => {
+                keyResolved = true;
+                return 'site-preferences';
+            },
+            context: sitePreferencesContext,
+        });
+
+        registerRuntime(Runtime.CLOUDFLARE);
+        await middleware(
+            {
+                request: new Request('https://example.com'),
+                context,
+                params: {},
+                pattern: '',
+                url: new URL('https://example.com'),
+            },
+            next as MiddlewareNext
+        );
+
+        expect(keyResolved).toBe(false);
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('still loads the entry and populates context on MRT (no edge context)', async () => {
+        const send = vi.fn().mockResolvedValue({
+            Item: { value: { enabled: true, title: 'Site Prefs' } },
+        });
+        DataStore._testDocumentClient = { send } as unknown as typeof DataStore._testDocumentClient;
+
+        const middleware = createDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+        });
+
+        await middleware(
+            {
+                request: new Request('https://example.com'),
+                context,
+                params: {},
+                pattern: '',
+                url: new URL('https://example.com'),
+            },
+            next as MiddlewareNext
+        );
+
+        expect(context.get(sitePreferencesContext)).toEqual({ enabled: true, title: 'Site Prefs' });
+        expect(send).toHaveBeenCalled();
+        expect(next).toHaveBeenCalledOnce();
+    });
+
     describe('fallbackValue callback', () => {
         const preferencesContext = createDataStoreContext<Record<string, unknown>>();
         let warnSpy: ReturnType<typeof vi.spyOn>;
@@ -675,6 +766,43 @@ describe('createLazyDataStoreMiddleware', () => {
         // state — it must surface loudly rather than silently degrade to a no-op.
         expect(value).toBeNull();
         expect(warnSpy).toHaveBeenCalledOnce();
+        warnSpy.mockRestore();
+    });
+
+    it('short-circuits to null on read inside an edge context without touching the data store', async () => {
+        // The MRT data store has no edge access, so the lazy factory mirrors the eager
+        // createDataStoreMiddleware supportsDataStore() guard: on edge it registers a no-op loader that
+        // resolves to null (callers fall back to static config) and never issues a DataStore fetch.
+        const sendMock = vi.fn().mockResolvedValue({ Item: { value: { enabled: true } } });
+        DataStore._testDocumentClient = {
+            send: sendMock,
+        } as unknown as typeof DataStore._testDocumentClient;
+
+        const middleware = createLazyDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+        });
+
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        registerRuntime(Runtime.CLOUDFLARE);
+        const value = await (async () => {
+            await middleware(
+                {
+                    request: new Request('https://example.com'),
+                    context,
+                    params: {},
+                    pattern: '',
+                    url: new URL('https://example.com'),
+                },
+                next as MiddlewareNext
+            );
+            return readLazyDataStoreEntry(context, sitePreferencesContext);
+        })();
+
+        expect(value).toBeNull();
+        expect(sendMock).not.toHaveBeenCalled();
+        // The no-op loader is still registered, so no misleading "loader not wired" warning fires.
+        expect(warnSpy).not.toHaveBeenCalled();
         warnSpy.mockRestore();
     });
 });

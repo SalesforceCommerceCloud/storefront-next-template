@@ -17,6 +17,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import {
+    runWithCloudflareContext,
+    type CloudflarePlatformContext,
+} from '@salesforce/storefront-next-runtime/cloudflare';
+import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/runtime';
+import {
+    AUTH_TOKEN_INVALID_ERROR,
     authContext,
     authStorageContext,
     authTokenInvalidApiContext,
@@ -39,16 +45,43 @@ const scapiMocks = vi.hoisted(() => {
     const mockUse = vi.fn();
     const mockBuiltInUse = vi.fn();
     const mockCustomUse = vi.fn();
-    const mockCreateClient = vi.fn(() => ({
+    // Params typed as unknown[] so `.mock.calls[n]` is a readable tuple —
+    // the custom-client tests inspect the 4th arg (`{ onAuthTokenInvalid, clientKey }`).
+    const mockCreateClient = vi.fn((..._args: unknown[]) => ({
         use: mockCustomUse,
         getLoyaltyPoints: vi.fn(),
     }));
-    const mockCreateOpenApiFetchClient = vi.fn(() => ({}));
+    // Params typed as unknown[] so `.mock.calls[n]` is a readable tuple — the
+    // Cloudflare-routing test inspects the 1st arg's `fetch`.
+    const mockCreateOpenApiFetchClient = vi.fn((..._args: unknown[]) => ({}));
     const mockClients = {
         use: mockUse,
         shopperBasketsV2: {},
         shopperProducts: { use: mockBuiltInUse },
     };
+
+    // Canonical single-`loyalty` registry every existing test expects, plus a
+    // live-swappable holder so individual tests can override the registry
+    // (e.g. to exercise the duplicate-key guard) without leaking into others.
+    // Element type mirrors CustomClientConfigEntry so overrides with other
+    // ops/keys typecheck (inference alone would pin `ops` to `getLoyaltyPoints`).
+    type CustomClientEntry = {
+        key: string;
+        basePath: string;
+        ops: Record<string, { m: string; b: string; s: string }>;
+        locale: boolean;
+        orgPrefix: boolean;
+    };
+    const defaultCustomClients: CustomClientEntry[] = [
+        {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+        },
+    ];
+    const customClientsHolder = { current: [...defaultCustomClients] };
 
     return {
         mockUse,
@@ -57,19 +90,17 @@ const scapiMocks = vi.hoisted(() => {
         mockCreateClient,
         mockCreateOpenApiFetchClient,
         mockClients,
+        defaultCustomClients,
+        customClientsHolder,
     };
 });
 
+// Getter-backed so `createApiClients` re-reads the live holder on every call —
+// each test can swap `customClientsHolder.current` and the next invocation sees it.
 vi.mock('@/scapi/custom-clients', () => ({
-    customClients: [
-        {
-            key: 'loyalty',
-            basePath: '/custom/loyalty/v1',
-            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
-            locale: true,
-            orgPrefix: true,
-        },
-    ],
+    get customClients() {
+        return scapiMocks.customClientsHolder.current;
+    },
 }));
 
 // Mock dependencies
@@ -118,29 +149,50 @@ const createMockContextProvider = (): RouterContextProvider => {
     } as unknown as RouterContextProvider;
 };
 
-// Mock the createCommerceApiClients function
-vi.mock('@salesforce/storefront-next-runtime/scapi', () => ({
-    BUILT_IN_CLIENT_DEFAULTS: {
-        shopperProducts: { basePath: '/product/shopper-products/v1', supportsLocale: true },
-    },
-    createCommerceApiClients: vi.fn(() => scapiMocks.mockClients),
-    createClient: scapiMocks.mockCreateClient,
-    createOpenApiFetchClient: scapiMocks.mockCreateOpenApiFetchClient,
-    defaultQuerySerializer: vi.fn(),
-    SLAS_AUTH_ENDPOINTS: [
-        '/oauth2/token',
-        '/oauth2/authorize',
-        '/oauth2/logout',
-        '/oauth2/login',
-        '/oauth2/passwordless',
-        '/oauth2/password',
-        '/oauth2/session-bridge',
-        '/oauth2/trusted-agent',
-        '/oauth2/trusted-system',
-        '/oauth2/revoke',
-        '/oauth2/introspect',
-    ],
-}));
+// Mock the createCommerceApiClients function. `resolvePlatformFetch` is spread through from
+// the real module (via `importOriginal`) rather than mocked — `api-clients.server.ts` calls it
+// directly while constructing `dedupedFetch`, so a plain object mock without it would make that
+// call `undefined(...)` and throw for every test. Using the real implementation also lets the
+// Cloudflare-routing tests below register a real Cloudflare context and observe real resolution behavior.
+vi.mock('@salesforce/storefront-next-runtime/scapi', async (importOriginal) => {
+    const actual = await importOriginal<typeof vi.importActual>();
+    return {
+        ...actual,
+        BUILT_IN_CLIENT_DEFAULTS: {
+            shopperProducts: { basePath: '/product/shopper-products/v1', supportsLocale: true },
+        },
+        createCommerceApiClients: vi.fn(() => scapiMocks.mockClients),
+        createClient: scapiMocks.mockCreateClient,
+        createOpenApiFetchClient: scapiMocks.mockCreateOpenApiFetchClient,
+        defaultQuerySerializer: vi.fn(),
+        SLAS_AUTH_ENDPOINTS: [
+            '/oauth2/token',
+            '/oauth2/authorize',
+            '/oauth2/logout',
+            '/oauth2/login',
+            '/oauth2/passwordless',
+            '/oauth2/password',
+            '/oauth2/session-bridge',
+            '/oauth2/trusted-agent',
+            '/oauth2/trusted-system',
+            '/oauth2/revoke',
+            '/oauth2/introspect',
+        ],
+    };
+});
+
+/** Runs `createApiClients` inside a registered Cloudflare context (synchronous body). */
+const withCloudflare = <T>(fn: () => T): Promise<T> => {
+    registerRuntime(Runtime.CLOUDFLARE);
+    return runWithCloudflareContext(
+        {} as unknown as CloudflarePlatformContext,
+        () => new Promise<T>((resolve) => resolve(fn()))
+    );
+};
+
+afterEach(() => {
+    registerRuntime(undefined);
+});
 
 describe('createApiClients', () => {
     let mockContextProvider: RouterContextProvider;
@@ -203,6 +255,10 @@ describe('createApiClients', () => {
         scapiMocks.mockCustomUse.mockClear();
         scapiMocks.mockCreateClient.mockClear();
         scapiMocks.mockCreateOpenApiFetchClient.mockClear();
+
+        // Reset the custom-clients registry to the canonical single-`loyalty`
+        // entry so a per-test override cannot bleed into the next test.
+        scapiMocks.customClientsHolder.current = [...scapiMocks.defaultCustomClients];
     });
 
     afterEach(() => {
@@ -343,6 +399,102 @@ describe('createApiClients', () => {
                     onAuthTokenInvalid: expect.any(Function),
                 })
             );
+        });
+
+        it('passes the registry key as clientKey off Cloudflare too (runtime-agnostic)', () => {
+            createApiClients(mockContextProvider);
+
+            const opts = scapiMocks.mockCreateClient.mock.calls[0][3] as Record<string, unknown>;
+            expect(opts).toHaveProperty('clientKey', 'loyalty');
+        });
+
+        it('passes the registry key as clientKey on Cloudflare', async () => {
+            await withCloudflare(() => createApiClients(mockContextProvider));
+
+            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+                expect.any(Object),
+                expect.any(Object),
+                expect.any(Object),
+                expect.objectContaining({
+                    onAuthTokenInvalid: expect.any(Function),
+                    clientKey: 'loyalty',
+                })
+            );
+        });
+
+        it('derives clientKey from the entry key for a non-loyalty custom client on Cloudflare', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'reviews',
+                    basePath: '/custom/reviews/v1',
+                    ops: { getReviews: { m: 'GET', b: '/products/{productId}', s: '/reviews' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            const clients = await withCloudflare(() => createApiClients(mockContextProvider));
+
+            expect(clients).toHaveProperty('reviews');
+            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+                expect.any(Object),
+                expect.any(Object),
+                expect.any(Object),
+                expect.objectContaining({ clientKey: 'reviews' })
+            );
+        });
+
+        it('throws when the customClients registry contains a duplicate key', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/loyalty/v1',
+                    ops: { a: { m: 'GET', b: '/x', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/other/v1',
+                    ops: { b: { m: 'GET', b: '/y', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            expect(() => createApiClients(mockContextProvider)).toThrow(/Duplicate custom client key 'loyalty'/);
+            await expect(withCloudflare(() => createApiClients(mockContextProvider))).rejects.toThrow(
+                /Duplicate custom client key 'loyalty'/
+            );
+        });
+
+        it('does not throw for a registry with distinct keys', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/loyalty/v1',
+                    ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+                {
+                    key: 'reviews',
+                    basePath: '/custom/reviews/v1',
+                    ops: { getReviews: { m: 'GET', b: '/products/{productId}', s: '/reviews' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            await expect(withCloudflare(() => createApiClients(mockContextProvider))).resolves.toBeDefined();
+
+            // One createClient per registry entry, each with its own clientKey.
+            expect(scapiMocks.mockCreateClient).toHaveBeenCalledTimes(2);
+            const clientKeys = scapiMocks.mockCreateClient.mock.calls.map(
+                (call) => (call[3] as { clientKey?: string }).clientKey
+            );
+            expect(clientKeys).toContain('loyalty');
+            expect(clientKeys).toContain('reviews');
         });
 
         it('registers synthetic-response middleware before client bookkeeping and classification', () => {
@@ -670,6 +822,78 @@ describe('createApiClients', () => {
                 await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toThrow('No session found');
             });
 
+            it('flags auth recovery and throws AuthTokenInvalidError instead of sending `Bearer undefined` when the session has no access token', async () => {
+                const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toMatchObject({
+                    name: 'AuthTokenInvalidError',
+                });
+
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
+            });
+
+            it('on Cloudflare, flags auth recovery and throws AuthTokenInvalidError when the session has no access token', async () => {
+                const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                registerRuntime(Runtime.CLOUDFLARE);
+
+                await runWithCloudflareContext({} as unknown as CloudflarePlatformContext, async () => {
+                    await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toMatchObject({
+                        name: 'AuthTokenInvalidError',
+                    });
+                });
+
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
+            });
+
+            it('on Cloudflare, the AuthTokenInvalidError propagates through the real client chain without a network fetch', async () => {
+                const actual = await vi.importActual<typeof import('@salesforce/storefront-next-runtime/scapi')>(
+                    '@salesforce/storefront-next-runtime/scapi'
+                );
+                const stubFetch = vi.fn(() => new Response('{}', { status: 200 }));
+                const fetchScapi = vi.fn(() => new Response('{}', { status: 200 }));
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                registerRuntime(Runtime.CLOUDFLARE);
+
+                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
+                    const openApiClient = actual.createOpenApiFetchClient<Record<string, never>>({
+                        baseUrl: 'https://kv7kzm78.api.commercecloud.salesforce.com',
+                        fetch: stubFetch as unknown as typeof fetch,
+                    });
+                    openApiClient.use(authMiddleware as never);
+                    const client = actual.createClient(
+                        openApiClient as never,
+                        { getTest: { m: 'GET', b: '/api', s: '/test' } },
+                        undefined,
+                        { onAuthTokenInvalid: vi.fn() }
+                    ) as unknown as { getTest: () => Promise<unknown> };
+
+                    const error = await client.getTest().catch((e: unknown) => e);
+
+                    expect(error).toBeInstanceOf(Error);
+                    expect((error as Error).name).toBe('AuthTokenInvalidError');
+                });
+
+                expect(stubFetch).not.toHaveBeenCalled();
+                expect(fetchScapi).not.toHaveBeenCalled();
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
+            });
+
             it('should preserve existing request headers', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test', {
                     headers: {
@@ -839,6 +1063,68 @@ describe('createApiClients', () => {
                 expect(result.headers.get('Authorization')).toBeNull();
                 expect(result.headers.get('sfdc_dwsid')).toBeNull();
             });
+        });
+    });
+
+    describe('Cloudflare routing', () => {
+        it('passes the same dedupedFetch to createCommerceApiClients and to every custom client built via createOpenApiFetchClient', () => {
+            createApiClients(mockContextProvider);
+
+            // Both the built-in clients and every custom-API client in the registry loop receive
+            // the exact same wrapped fetch — this is what lets Cloudflare routing apply uniformly
+            // without this file (or the SDK) branching per client.
+            const builtInFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch;
+            const customFetchArg = scapiMocks.mockCreateOpenApiFetchClient.mock.calls[0]?.[0];
+            const customFetch = (customFetchArg as { fetch: unknown }).fetch;
+            expect(builtInFetch).toBe(customFetch);
+        });
+
+        it('routes the shared dedupedFetch through fetchScapi when a Cloudflare context is registered, and dedupe still collapses duplicate in-request calls', async () => {
+            const fetchScapi = vi.fn(
+                () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+            );
+            const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+            // Wire a logger so the dedupe cache-hit log has somewhere to go instead of falling
+            // back to a real console logger.
+            mockContextProvider.set(loggerContext, { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never);
+
+            // `resolvePlatformFetch` reads the registered Cloudflare context synchronously while
+            // `createApiClients` builds `dedupedFetch` — the context must be active for this call.
+            // `createApiClients` itself is synchronous; the `Promise.resolve()` return just
+            // satisfies `runWithCloudflareContext`'s `() => Promise<T>` signature.
+            registerRuntime(Runtime.CLOUDFLARE);
+            await runWithCloudflareContext(fakeCloudflare, () => {
+                createApiClients(mockContextProvider);
+                return Promise.resolve();
+            });
+
+            const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+
+            // Two concurrent identical GET calls collapse to one real call — proving dedupe still
+            // applies — and that one real call reached the platform's `fetchScapi` RPC rather than
+            // `globalThis.fetch`, proving the custom-API (and built-in) Cloudflare bypass is fixed.
+            const [a, b] = await Promise.all([
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y'),
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y'),
+            ]);
+
+            expect(fetchScapi).toHaveBeenCalledOnce();
+            expect(a.status).toBe(200);
+            expect(b.status).toBe(200);
+        });
+
+        it('does not route through fetchScapi when no Cloudflare context is registered', async () => {
+            const stubFetch = vi.fn(
+                () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+            );
+            vi.stubGlobal('fetch', stubFetch);
+
+            createApiClients(mockContextProvider);
+
+            const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+            await dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y');
+
+            expect(stubFetch).toHaveBeenCalledOnce();
         });
     });
 });
@@ -1390,6 +1676,15 @@ describe('createTimeoutFetch', () => {
         // Identity check: a null timeout yields the very same function.
         expect(wrapped).toBe(baseFetch);
         expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('returns baseFetch unchanged on Cloudflare, where the runtime cannot cancel an in-flight fetch', async () => {
+        const ctx = makeContext();
+        const baseFetch = vi.fn();
+        const wrapped = await withCloudflare(() =>
+            createTimeoutFetch(ctx, baseFetch as unknown as typeof globalThis.fetch, 15_000)
+        );
+        expect(wrapped).toBe(baseFetch);
     });
 
     describe('input validation (fail-open with warning)', () => {

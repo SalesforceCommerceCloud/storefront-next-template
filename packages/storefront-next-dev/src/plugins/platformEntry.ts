@@ -102,6 +102,29 @@ interface ReactRouterPluginContext {
 }
 
 /**
+ * Options for {@link platformEntryPlugin}.
+ */
+export interface PlatformEntryPluginOptions {
+    /**
+     * Override the default server-entry path used when the customer hasn't
+     * ejected `app/entry.server.tsx`.
+     *
+     * The default behavior (no override) re-uses RR's `entry.server.node.tsx`
+     * default — fine on Node/MRT, broken on the Cloudflare runtime (the node default uses
+     * `renderToPipeableStream` and `node:stream`, neither available on the
+     * edge). Edge target callers pass `defaultServerEntry` pointing at the
+     * SDK's `entry/server.cloudflare` build, which uses `renderToReadableStream`
+     * from `react-dom/server.edge`.
+     *
+     * Must be an absolute filesystem path. The file is imported via the
+     * usual `?platform-passthrough` query to keep the entry's own
+     * dependencies resolving in the customer's graph (so
+     * `react-dom/server` lands on the alias the edge config installs).
+     */
+    defaultServerEntry?: string;
+}
+
+/**
  * Vite plugin that composes platform-level features into React Router entry files.
  *
  * This plugin uses the `load` hook to replace entry file contents with generated
@@ -112,7 +135,8 @@ interface ReactRouterPluginContext {
  *
  * The plugin supports two modes:
  * - **Non-ejected:** No entry files in the app directory. The generated code
- *   imports SDK default entries from `@salesforce/storefront-next-dev/entry/defaults/`.
+ *   imports the SDK / RR default entry (overridable via
+ *   {@link PlatformEntryPluginOptions.defaultServerEntry}).
  * - **Ejected:** Customer has created their own entry file(s). The generated code
  *   imports the customer's file (with a `?platform-passthrough` query to avoid
  *   circular imports) and wraps it with the platform layer.
@@ -121,7 +145,7 @@ interface ReactRouterPluginContext {
  * features ship via `npm update` by modifying the composition functions, without
  * changes to the plugin or customer code.
  */
-export function platformEntryPlugin(): Plugin {
+export function platformEntryPlugin(options: PlatformEntryPluginOptions = {}): Plugin {
     let isTestMode = false;
     let serverEntryFilePath: string | undefined;
     let clientEntryFilePath: string | undefined;
@@ -166,14 +190,16 @@ export function platformEntryPlugin(): Plugin {
             const idWithoutQuery = id.split('?')[0];
 
             if (path.normalize(idWithoutQuery) === path.normalize(serverEntryFilePath)) {
-                // Always use the passthrough query on the original entry file path.
+                // Always use the passthrough query on the resolved entry file path.
                 // This ensures imports within the entry file (e.g., @react-router/node,
-                // isbot) resolve in the app's dependency context, not the SDK's.
-                // For ejected entries, this points to the user's file.
-                // For non-ejected entries, this points to React Router's default.
-                const appEntryPath = userServerEntryPath
-                    ? userServerEntryPath + PASSTHROUGH_QUERY
-                    : serverEntryFilePath + PASSTHROUGH_QUERY;
+                // isbot, react-dom/server) resolve in the app's dependency context,
+                // not the SDK's. Three branches:
+                //
+                //   1. customer ejected → use the customer's file
+                //   2. caller passed `defaultServerEntry` (Cloudflare runtime) → use it
+                //   3. neither → fall back to RR's default (`entry.server.node.tsx`)
+                const baseEntry = userServerEntryPath ?? options.defaultServerEntry ?? serverEntryFilePath;
+                const appEntryPath = baseEntry + PASSTHROUGH_QUERY;
 
                 return generateServerEntryCode(appEntryPath);
             }

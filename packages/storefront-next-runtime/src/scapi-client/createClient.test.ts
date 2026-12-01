@@ -13,11 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createClient } from './createClient';
 import { ApiError } from './ApiError';
 import { AuthTokenInvalidError } from './AuthTokenInvalidError';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
+import { readTierChannelOverride, type TierChannelOverride } from './tier-channel';
+import { setCacheOverrides } from './cache-config';
 import type { Client } from 'openapi-fetch';
 import type { OperationMap } from './proxy-types';
 
@@ -80,6 +82,26 @@ type MockPaths = {
         };
     };
 };
+
+/**
+ * Tier/TTL overrides no longer travel as headers (see `tier-channel.ts`) —
+ * `executeOperation` attaches a request-level middleware to
+ * `callOptions.middleware` instead. `mockClient.GET` never actually runs
+ * `openapi-fetch`'s middleware pipeline, so to read back what the proxy
+ * attached we build a throwaway `Request`, run every captured middleware's
+ * `onRequest` against it (mirroring what `openapi-fetch` itself does), and
+ * read the resulting override off the channel.
+ */
+function getTierOverride(mockClient: Client<MockPaths>, callIndex = 0): TierChannelOverride | undefined {
+    const callArgs = (mockClient.GET as any).mock.calls[callIndex];
+    const callOptions = callArgs?.[1];
+    const middleware: { onRequest: (ctx: { request: Request }) => void }[] = callOptions?.middleware ?? [];
+    const request = new Request('https://example.com/test');
+    for (const m of middleware) {
+        m.onRequest({ request });
+    }
+    return readTierChannelOverride(request);
+}
 
 describe('createClient', () => {
     let mockClient: Client<MockPaths>;
@@ -815,6 +837,222 @@ describe('createClient', () => {
                     query: { siteId: 'test-site' },
                 },
             });
+        });
+    });
+
+    describe('operation-level cache overrides', () => {
+        afterEach(() => {
+            // Clear all overrides between tests
+            setCacheOverrides({});
+        });
+
+        it('should apply operation override tier when no per-call chainable is used', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared' },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            expect(getTierOverride(mockClient)?.tier).toBe('shared');
+        });
+
+        it('should let per-call chainable .shared() win over operation override', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'session' },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } }).shared();
+
+            expect(getTierOverride(mockClient)?.tier).toBe('shared');
+        });
+
+        it('should let per-call chainable .realtime() win over operation override', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 60_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } }).realtime();
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('realtime');
+            // realtime should not pass freshMs/staleMs — chainable had no overrides
+            expect(override?.freshMs).toBeUndefined();
+            expect(override?.staleMs).toBeUndefined();
+        });
+
+        it('should pass freshMs and staleMs from operation override as tier overrides', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 120_000, staleMs: 600_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('shared');
+            expect(override?.freshMs).toBe(120_000);
+            expect(override?.staleMs).toBe(600_000);
+        });
+
+        it('should fall through to family defaults when no operation override exists', async () => {
+            // Set a family-level override but no op-level override for getTest
+            setCacheOverrides({
+                familyDefaults: {
+                    'shopper-products': { freshMs: 30_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            // No operation override → no tier-channel middleware stamped by the proxy
+            // handler. (Family defaults are applied downstream in the cache-key layer,
+            // not here.)
+            expect(getTierOverride(mockClient)).toBeUndefined();
+        });
+
+        it('should resolve custom API client keys with qualified operation keys', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'loyalty.getTest': { tier: 'segment', freshMs: 30_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'loyalty',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('segment');
+            expect(override?.freshMs).toBe(30_000);
+        });
+
+        it('should not apply operation overrides when clientKey is omitted', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 60_000 },
+                },
+            });
+
+            // No clientKey → legacy caller, no qualified lookup
+            const proxyClient = createClient(mockClient, mockOperations) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            expect(getTierOverride(mockClient)).toBeUndefined();
+        });
+
+        it('should apply only freshMs when staleMs is not in the operation override', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 45_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('shared');
+            expect(override?.freshMs).toBe(45_000);
+            expect(override?.staleMs).toBeUndefined();
+        });
+
+        it('should use per-call chainable TTL overrides over operation override TTLs', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 60_000, staleMs: 300_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            // Chainable wins: caller uses .shared() with their own freshMs
+            await proxyClient.getTest({ params: { path: { id: '123' } } }).shared({ freshMs: 10_000 });
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('shared');
+            expect(override?.freshMs).toBe(10_000);
+            // staleMs not passed by the caller, so it should be undefined
+            expect(override?.staleMs).toBeUndefined();
+        });
+
+        it('should handle operation override with tier only (no freshMs/staleMs)', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'session' },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+
+            const override = getTierOverride(mockClient);
+            expect(override?.tier).toBe('session');
+            expect(override?.freshMs).toBeUndefined();
+            expect(override?.staleMs).toBeUndefined();
+        });
+
+        it('should correctly qualify different operations under the same client key', async () => {
+            setCacheOverrides({
+                operationDefaults: {
+                    'shopper-products.getTest': { tier: 'shared', freshMs: 120_000 },
+                    'shopper-products.listUsers': { tier: 'segment', freshMs: 30_000 },
+                },
+            });
+
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                clientKey: 'shopper-products',
+            }) as any;
+
+            await proxyClient.getTest({ params: { path: { id: '123' } } });
+            await proxyClient.listUsers();
+
+            // First call — getTest
+            const getTestOverride = getTierOverride(mockClient, 0);
+            expect(getTestOverride?.tier).toBe('shared');
+            expect(getTestOverride?.freshMs).toBe(120_000);
+
+            // Second call — listUsers
+            const listUsersOverride = getTierOverride(mockClient, 1);
+            expect(listUsersOverride?.tier).toBe('segment');
+            expect(listUsersOverride?.freshMs).toBe(30_000);
         });
     });
 });
