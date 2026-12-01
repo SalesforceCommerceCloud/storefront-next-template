@@ -625,6 +625,17 @@ export type AppConfig = {
                 /** viewType the swatch builder reads for color thumbnails. Default: `'swatch'`. */
                 swatch?: string;
             };
+            /**
+             * Request per-price-book `tieredPrices` and `priceRanges` (SCAPI `perPricebook=true`) on
+             * search hits. Off by default: no out-of-the-box listing component reads them, and they can add
+             * noticeably to the response (about 16% on the reference catalog's 24-hit category page). Enable when a customized tile or loader needs them.
+             */
+            perPricebook?: boolean;
+            /**
+             * Request `pageMetaTags` (SCAPI `expand=page_meta_tags`) on search results. Off by default:
+             * listing pages build their own meta tags and never read this field.
+             */
+            pageMetaTags?: boolean;
         };
     };
     siteAliasMap?: Record<string, string>;

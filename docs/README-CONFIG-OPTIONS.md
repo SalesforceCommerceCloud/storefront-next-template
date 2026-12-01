@@ -1487,6 +1487,38 @@ for the full pattern.
 
 ---
 
+### search.products.perPricebook
+
+Type: `boolean` Optional | Default: `false`
+
+Sends `perPricebook=true` on listing searches (`fetchSearchProducts`), which adds per-price-book `tieredPrices` and `priceRanges` to each hit and its `variants`. No out-of-the-box tile, price or JSON-LD code reads these on search hits, and they can add noticeably to the response (about 16% on the reference catalog's 24-hit category page), so they're off by default. `price`, `priceMax`, `variants[].price` and `productPromotions` are unaffected. Enable it if a customized tile or loader reads the per-price-book data. PDP, cart and wishlist requests set their own parameters and aren't affected.
+
+Example:
+
+```bash
+PUBLIC__app__search__products__perPricebook=true
+```
+
+---
+
+### search.products.pageMetaTags
+
+Type: `boolean` Optional | Default: `false`
+
+Adds `page_meta_tags` to the listing search `expand`. Category and search pages build their own meta tags and never read `pageMetaTags` from the search result. Enable it only if your customization does.
+
+Example:
+
+```bash
+PUBLIC__app__search__products__pageMetaTags=true
+```
+
+A single call can pass `perPricebook: true` in the `fetchSearchProducts` parameters. Passing `expand` replaces the whole default list (promotions, variations, prices, images, custom properties), so prefer `search.products.pageMetaTags` for meta tags.
+
+If your project already overrides `search.products`, the new keys are simply undefined and behave as `false`.
+
+---
+
 ## performance
 
 Performance optimization configuration.

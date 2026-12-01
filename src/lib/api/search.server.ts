@@ -53,6 +53,11 @@ export const fetchSearchProducts = async (
     // drift. SCAPI ignores `imgTypes` unless `expand` includes `images` and `allImages=true`.
     const viewTypes = Object.values(images).filter(Boolean);
     const imgTypes = viewTypes.length ? [...new Set(viewTypes)].join(',') : undefined;
+    // Opt-in payload expansions. No out-of-the-box listing consumer reads per-price-book
+    // `tieredPrices`/`priceRanges` or `pageMetaTags` on search hits (tile prices come from
+    // `price`/`priceMax`/`variants[].price`/`productPromotions`), so both are off by default to keep
+    // the SCAPI response and the serialized loader data small. See README-CONFIG-OPTIONS.md.
+    const { perPricebook = false, pageMetaTags = false } = appConfig?.search?.products ?? {};
 
     const params: QueryParameters = {
         q: '',
@@ -64,13 +69,13 @@ export const fetchSearchProducts = async (
             'variations', // <-- TTL = 900s
             'prices', // <-- TTL = 900s
             'images', // <-- TTL = 900s
-            'page_meta_tags',
+            ...(pageMetaTags ? ['page_meta_tags' as const] : []),
             'custom_properties',
             ...getSeoSlugExpansion(appConfig.url?.seoRoutes),
         ],
         allImages: true,
         allVariationProperties: true,
-        perPricebook: true,
+        ...(perPricebook && { perPricebook: true }),
         ...(imgTypes && { imgTypes }),
         ...(parameters || {}),
         currency: parameters?.currency ?? context.get(siteContext)?.currency,

@@ -611,6 +611,10 @@ export default defineConfig<Config>(
                         tile: 'medium',
                         swatch: 'swatch',
                     },
+                    // Opt-in SCAPI payload expansions for listing searches. Off by default because no
+                    // out-of-the-box tile reads them; see README-CONFIG-OPTIONS.md (search.products.perPricebook).
+                    perPricebook: false,
+                    pageMetaTags: false,
                 },
             },
             // Performance optimization settings

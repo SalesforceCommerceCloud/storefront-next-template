@@ -83,21 +83,47 @@ describe('', () => {
                         sort: 'best-matches',
                         limit: 24,
                         offset: 0,
-                        expand: ['promotions', 'variations', 'prices', 'images', 'page_meta_tags', 'custom_properties'],
+                        expand: ['promotions', 'variations', 'prices', 'images', 'custom_properties'],
                         refine: ['orderable_only=true'],
                         currency: 'EUR',
                         allImages: true,
                         allVariationProperties: true,
-                        perPricebook: true,
                         imgTypes: 'medium,swatch',
                     }),
                 },
             });
+            expect(mockProductSearch.mock.calls[0][0].params.query).not.toHaveProperty('perPricebook');
             expect(result).toEqual(mockResult);
         });
 
-        it('retains native tier and price-book metadata for downstream consumers', async () => {
+        it('requests per-price-book data and page meta tags only when configured', async () => {
+            const mockContext = createTestContext({
+                currency: 'GBP',
+                appConfig: { search: { products: { perPricebook: true, pageMetaTags: true } } } as never,
+            });
+            mockProductSearch.mockResolvedValue({ data: { hits: [], total: 0 } });
+
+            await fetchSearchProducts(mockContext, { q: 'shirt' });
+
+            const query = mockProductSearch.mock.calls[0][0].params.query;
+            expect(query.perPricebook).toBe(true);
+            expect(query.expand).toContain('page_meta_tags');
+        });
+
+        it('lets a single call opt back into per-price-book data via parameters', async () => {
             const mockContext = createTestContext({ currency: 'GBP' });
+            mockProductSearch.mockResolvedValue({ data: { hits: [], total: 0 } });
+
+            await fetchSearchProducts(mockContext, { q: 'shirt', perPricebook: true });
+
+            expect(mockProductSearch.mock.calls[0][0].params.query.perPricebook).toBe(true);
+        });
+
+        it('retains native tier and price-book metadata for downstream consumers when enabled', async () => {
+            const mockContext = createTestContext({
+                currency: 'GBP',
+                appConfig: { search: { products: { perPricebook: true } } } as never,
+            });
             const nativeHit = {
                 productId: 'native-variant',
                 price: 10,
