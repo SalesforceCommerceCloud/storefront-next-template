@@ -16,6 +16,16 @@
 import { vi, expect, test, describe, afterEach } from 'vitest';
 import type { ReactNode } from 'react';
 
+const mockNavigationRoot = {
+    id: 'root',
+    categories: [
+        { id: 'offers', name: 'Offers', slug: 'offers', c_showInMenu: true },
+        { id: 'fruit-veg', name: 'Fruit & Veg', slug: 'fruit-veg', c_showInMenu: true },
+        { id: 'bakery', name: 'Bakery', slug: 'bakery', c_showInMenu: true },
+        { id: 'recipes', name: 'Recipes', slug: 'recipes', c_showInMenu: true },
+    ],
+};
+
 type MockFormProps = React.PropsWithChildren<Record<string, unknown>>;
 type MockLinkProps = React.PropsWithChildren<{ to?: string; href?: string; [key: string]: unknown }>;
 
@@ -37,6 +47,8 @@ vi.mock('react-router', async () => ({
     useFetchers: () => [],
     useMatches: () => [{ id: 'root', pathname: '/', params: {}, handle: {} }],
 
+    // Navigation categories for verticals whose header reads the `_app` layout data (grocery department bar).
+    useRouteLoaderData: (routeId: string) => (routeId === 'routes/_app' ? { root: mockNavigationRoot } : undefined),
     useNavigate: () => () => {},
     useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
     useNavigation: () => ({
@@ -51,8 +63,6 @@ vi.mock('react-router', async () => ({
         navigate: vi.fn(),
         state: { location: { pathname: '/', search: '', hash: '', state: null } },
     })),
-    Await: ({ children }: { resolve: Promise<unknown>; children: (data: unknown) => ReactNode }) =>
-        children([]),
     Link: (props: MockLinkProps) => {
         const { to, href, children, ...rest } = props ?? {};
         return (
@@ -61,10 +71,18 @@ vi.mock('react-router', async () => ({
             </a>
         );
     },
-    // Synthesize Await's resolved value so the snapshot captures the
-    // empty-state baseline instead of the suspended fallback.
-    Await: ({ children }: { resolve: Promise<unknown>; children: (data: unknown) => ReactNode }) =>
-        children([]),
+    NavLink: (props: MockLinkProps) => {
+        const { to, href, children, end: _end, caseSensitive: _caseSensitive, ...rest } = props ?? {};
+        return (
+            <a href={to ?? href} {...rest}>
+                {children}
+            </a>
+        );
+    },
+    // Synthesize Await's resolved value so the snapshot captures the settled state instead of the suspended
+    // fallback. A plain-object `resolve` (the mocked navigation root) passes through; real promises resolve to [].
+    Await: ({ resolve, children }: { resolve: unknown; children: (data: unknown) => ReactNode }) =>
+        children(resolve && typeof (resolve as Promise<unknown>).then !== 'function' ? resolve : []),
 }));
 vi.mock('@/components/toast', () => ({
     useToast: () => ({

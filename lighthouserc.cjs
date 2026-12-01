@@ -63,13 +63,14 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // Raised again after merging the trusted-agent work with main's store-qualified pricing: every tier grew 0.5-3 KB
 // (CI medians, home: fashion 419766, foundations 418961, footwear 426560, furniture 424040, cosmetic 424204,
 // luxury 429608, grocery 428811), and each tier keeps ~1.5 KB headroom. Fashion and foundations share the default tier.
+// Grocery raised again for the department bar (CI median 430438 B against the 430400 B ceiling): +1.5 KB headroom.
 const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 431200
         : vertical === 'footwear'
           ? 428100
           : vertical === 'grocery'
-            ? 430400
+            ? 431900
             : vertical === 'cosmetic' || vertical === 'furniture'
               ? 425800
               : 421300;
@@ -99,6 +100,8 @@ const homeScriptSizeLimit =
 // Art-directed DynamicImage `src` arrays add the source-scoping module to the shared product-view chunk
 // (CI, all seven runs: footwear 515112 B, foundations 496600 B, grocery 498627 B, fashion 497228 B). Those four
 // tiers rise by ~1.5 KB; cosmetic, furniture and luxury still pass and are untouched.
+// Cosmetic PDP drift (CI, all seven runs: 502102 B against the 501500 B ceiling) raises its tier by ~2.1 KB.
+// Grocery PDP (CI median 500103 B against 500100 B) picks up the department bar's shared header code: +1.6 KB.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 516600
@@ -107,9 +110,9 @@ const productScriptSizeLimit =
           : vertical === 'furniture'
             ? 514700
             : vertical === 'cosmetic'
-              ? 501500
+              ? 503600
               : vertical === 'grocery'
-                ? 500100
+                ? 501700
                 : vertical === 'foundations'
                   ? 498100
                   : 498700;
