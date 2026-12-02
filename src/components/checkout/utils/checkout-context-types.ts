@@ -16,38 +16,16 @@
 import { createContext } from 'react';
 import type { ShopperCustomers } from '@/scapi';
 import type { ShipmentDistribution } from './checkout-distribution';
+import type { CHECKOUT_STEPS, CheckoutStep, CustomerProfile } from '@/lib/checkout/checkout-types';
 
-export const CHECKOUT_STEPS = {
-    CONTACT_INFO: 0,
-    PICKUP: 1,
-    SHIPPING_ADDRESS: 2,
-    SHIPPING_OPTIONS: 3,
-    PAYMENT: 4,
-    PLACE_ORDER: 5,
-} as const;
-
-export type CheckoutStep = (typeof CHECKOUT_STEPS)[keyof typeof CHECKOUT_STEPS];
-
-/**
- * Action intent values for checkout form submissions
- * Maps to the checkout step keys in camelCase format
- */
-export const CHECKOUT_ACTION_INTENTS = {
-    CONTACT_INFO: 'contactInfo',
-    SHIPPING_ADDRESS: 'shippingAddress',
-    SHIPPING_OPTIONS: 'shippingOptions',
-    PAYMENT: 'payment',
-} as const;
-
-export type CheckoutActionIntent = (typeof CHECKOUT_ACTION_INTENTS)[keyof typeof CHECKOUT_ACTION_INTENTS];
-
-export interface CustomerProfile {
-    customer?: ShopperCustomers.schemas['Customer'];
-    addresses: ShopperCustomers.schemas['CustomerAddress'][];
-    paymentInstruments: ShopperCustomers.schemas['CustomerPaymentInstrument'][];
-    preferredShippingAddress?: ShopperCustomers.schemas['CustomerAddress'];
-    preferredBillingAddress?: ShopperCustomers.schemas['CustomerAddress'];
-}
+// Re-exported for existing consumers. Single source of truth: @/lib/checkout/checkout-types
+export {
+    CHECKOUT_STEPS,
+    CHECKOUT_ACTION_INTENTS,
+    type CheckoutStep,
+    type CheckoutActionIntent,
+    type CustomerProfile,
+} from '@/lib/checkout/checkout-types';
 
 export interface CheckoutContextValue {
     step: CheckoutStep;

@@ -41,7 +41,7 @@ import {
     updateCustomerContactInfo,
 } from '@/lib/api/customer.server';
 import { getAddressBookFromCustomer, getPaymentMethodsFromCustomer } from '@/lib/customer/profile-utils';
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
 import { getLogger } from '@/lib/logger.server';

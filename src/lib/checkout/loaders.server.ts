@@ -30,7 +30,7 @@ import type {
     // @sfdc-extension-line SFDC_EXT_BOPIS
     ShopperStores,
 } from '@/scapi';
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import type { SessionData } from '@/lib/api/types';
 import { getAuth } from '@/middlewares/auth.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
