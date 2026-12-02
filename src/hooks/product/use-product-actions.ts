@@ -18,6 +18,8 @@ import { useLocation } from 'react-router';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useNavigate } from '@/hooks/use-navigate';
 import { useTranslation } from 'react-i18next';
+import { notifyProductAdded } from '@/hooks/added-to-cart-store';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { ShopperProducts, ShopperBasketsV2 } from '@/scapi';
 import { useToast } from '@/components/toast';
 import { resourceRoutes } from '@/route-paths';
@@ -201,6 +203,12 @@ export function useProductActions({
 
     // Toast notifications
     const { addToast } = useToast();
+    const appConfig = useConfig();
+    const addedToCartToastEnabled = appConfig.features?.addedToCartToast?.enabled ?? false;
+    const getProductImageUrl = () =>
+        product.imageGroups?.find((g) => g.viewType === 'small')?.images?.[0]?.link ??
+        product.imageGroups?.[0]?.images?.[0]?.link ??
+        null;
     // @sfdc-extension-line SFDC_EXT_BOPIS
     const { t: tBopis } = useTranslation('extBopis');
     const cartFetcher = useItemFetcher({ itemId, componentName: 'product-cart-actions' });
@@ -603,7 +611,12 @@ export function useProductActions({
             setIsAddingToOrUpdatingCart(false);
             // Only open mini cart for add to cart action, not edit cart
             if (!itemId) {
-                if (openMiniCartOnAdd) {
+                if (addedToCartToastEnabled) {
+                    notifyProductAdded({
+                        name: product.name || t('common:product'),
+                        imageUrl: getProductImageUrl(),
+                    });
+                } else if (openMiniCartOnAdd) {
                     setMiniCartOpen(true);
                 } else {
                     addToast(t('product:addedToCart', { productName: product.name || t('common:product') }), 'success');
@@ -633,7 +646,14 @@ export function useProductActions({
             // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
             updateBasket(basketData);
             setIsAddingToOrUpdatingCart(false);
-            setMiniCartOpen(true);
+            if (addedToCartToastEnabled) {
+                notifyProductAdded({
+                    name: product.name || t('common:product'),
+                    imageUrl: getProductImageUrl(),
+                });
+            } else {
+                setMiniCartOpen(true);
+            }
         } else if (multipleItemsFetcher.data?.success === false) {
             addToast(t('product:failedToAddItemsToCart', { error: multipleItemsFetcher.data.error?.message }), 'error');
             setIsAddingToOrUpdatingCart(false);
@@ -654,7 +674,14 @@ export function useProductActions({
             // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
             updateBasket(basketData);
             setIsAddingToOrUpdatingCart(false);
-            setMiniCartOpen(true);
+            if (addedToCartToastEnabled) {
+                notifyProductAdded({
+                    name: product.name || t('common:product'),
+                    imageUrl: getProductImageUrl(),
+                });
+            } else {
+                setMiniCartOpen(true);
+            }
         } else if (bundleFetcher.data?.success === false) {
             addToast(t('product:failedToAddBundleToCart', { error: bundleFetcher.data.error?.message }), 'error');
             setIsAddingToOrUpdatingCart(false);

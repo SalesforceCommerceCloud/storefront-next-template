@@ -47,6 +47,10 @@ const defaultClientAuth: PublicSessionData = {
 };
 import { mockConfig, mockBuildConfig, mockSiteObject } from '@/test-utils/config';
 import serverConfig from '@/config/server';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { STORE_RECOVER_COOKIE, getStoreRecoverCookieName } from '@/extensions/store-locator/lib/late-auth-recovery';
+import { getCookieNameWithSiteId } from '@/lib/cookie-utils.server';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 // ErrorBoundary creates its own isolated i18next instance from errorTranslations —
 // it does not use the global i18next singleton, so getTranslation() would return key strings here.
 // Importing the JSON directly is the correct source of truth for the translated path assertion.
@@ -1250,6 +1254,60 @@ describe('root.tsx', () => {
                 release({ selectedStoreInfo: resolvedStore, store: null, error: null });
                 await pending;
             }
+        });
+
+        describe('late-401 recover flag', () => {
+            // Holds the selected-store read, runs the loader with the given recover cookie, and reports whether
+            // the loader returned (true) or kept awaiting the read (false) before the read was released.
+            async function loaderReturnsWhileReadHeld(cookie: string): Promise<boolean> {
+                const { resolveSelectedStore } = await import(
+                    '@/extensions/store-locator/lib/resolve-selected-store.server'
+                );
+                let release!: (value: Awaited<ReturnType<typeof resolveSelectedStore>>) => void;
+                vi.mocked(resolveSelectedStore).mockReturnValueOnce(
+                    new Promise((resolve) => {
+                        release = resolve;
+                    })
+                );
+                let returned = false;
+                const pending = loader({
+                    context: createLoaderContext(),
+                    request: new Request('http://localhost/', { headers: { cookie } }),
+                    url: new URL('http://localhost/'),
+                    params: {},
+                    pattern: '/',
+                }).then((result) => {
+                    returned = true;
+                    return result;
+                });
+                try {
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                    return returned;
+                } finally {
+                    release({ selectedStoreInfo: resolvedStore, store: null, error: null });
+                    await pending;
+                }
+            }
+
+            it('uses the cookie name the server resolves for the active site', () => {
+                expect(getStoreRecoverCookieName(mockSiteObject.id)).toBe(
+                    getCookieNameWithSiteId(STORE_RECOVER_COOKIE, createLoaderContext())
+                );
+            });
+
+            it('awaits the selected-store read when the flag is set for the active site', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${getStoreRecoverCookieName(mockSiteObject.id)}=1`)).toBe(
+                    false
+                );
+            });
+
+            it('does not await the read for a flag set by another site on the same host', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${getStoreRecoverCookieName('OtherSite')}=1`)).toBe(true);
+            });
+
+            it('does not await the read for the legacy unsuffixed flag', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${STORE_RECOVER_COOKIE}=1`)).toBe(true);
+            });
         });
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         it('should return clientAuth and other loader data', async () => {

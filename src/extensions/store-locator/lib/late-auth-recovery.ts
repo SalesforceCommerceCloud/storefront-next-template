@@ -48,16 +48,30 @@ export const subscribeLateAuthRecovery = (listener: () => void): (() => void) =>
 /** `recovering` shows a loading state; `failed` means the single retry ran and is terminal for this page session. */
 export const getLateAuthRecoveryPhase = (): Phase => phase;
 
-/** Retry once per page session. Returns false when a retry already ran or is running. */
-export async function startLateAuthRecovery(revalidate: () => Promise<void>): Promise<boolean> {
+/**
+ * Site-namespaced flag name, `<name>_<siteId>`: the same format `getCookieNameWithSiteId` gives the server,
+ * so the flag set for one site is not seen by another site on the same host. Keep this in step with
+ * `COOKIE_NAMESPACE_EXCLUSIONS` (the server returns excluded names bare); the root loader test pins the two together.
+ */
+export const getStoreRecoverCookieName = (siteId: string): string => `${STORE_RECOVER_COOKIE}_${siteId}`;
+
+/**
+ * Retry once per page session. Returns false when a retry already ran or is running.
+ *
+ * The state is module-level, not per-site, so it also covers a second site in the same page session. That is safe
+ * because the site switcher does a full page load, which resets this module; a flow that moved between sites without
+ * one would need the state keyed by `siteId`.
+ */
+export async function startLateAuthRecovery(revalidate: () => Promise<void>, siteId: string): Promise<boolean> {
     if (phase !== 'idle' || typeof document === 'undefined') return false;
     setPhase('recovering');
+    const name = getStoreRecoverCookieName(siteId);
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `${STORE_RECOVER_COOKIE}=1; Path=/; Max-Age=60; SameSite=Lax${secure}`;
+    document.cookie = `${name}=1; Path=/; Max-Age=60; SameSite=Lax${secure}`;
     try {
         await revalidate();
     } finally {
-        document.cookie = `${STORE_RECOVER_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+        document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
         // One retry per page session, whatever the outcome (also when `revalidate` throws, e.g. a flaky network).
         // Dependent reads (pickup inventory) can 401 later; a reset here would let them start a second retry.
         setPhase('failed');

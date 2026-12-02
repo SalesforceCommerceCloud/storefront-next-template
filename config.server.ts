@@ -393,6 +393,14 @@ export default defineConfig<Config>(
                 },
                 // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
                 newArrivalsCategory: 'newarrivals',
+                // TODO: finalize flag name before release
+                tabBar: {
+                    enabled: false,
+                },
+                // TODO: finalize flag name before release
+                addedToCartToast: {
+                    enabled: false,
+                },
             },
             // Guest Order Lookup configuration
             // Allows guests to look up past orders using order number + email + access-code verification.

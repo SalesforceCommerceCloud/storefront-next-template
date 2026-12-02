@@ -396,6 +396,14 @@ export type AppConfig = {
          * homepage. Falls back to `'new-arrivals'` when omitted.
          */
         newArrivalsCategory?: string;
+        // TODO: finalize flag name before release
+        tabBar?: {
+            enabled: boolean;
+        };
+        // TODO: finalize flag name before release
+        addedToCartToast?: {
+            enabled: boolean;
+        };
     };
     guestOrderLookup: {
         enabled: boolean;

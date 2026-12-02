@@ -409,7 +409,8 @@ export default function CartContent({
                     <div
                         ref={syncMobileSummarySpacer}
                         data-testid="sf-cart-mobile-summary-panel"
-                        className="bg-background border-t border-border fixed bottom-0 left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
+                        className="bg-background border-t border-border fixed left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
+                        style={{ bottom: 'var(--tab-bar-height, 0px)' }}>
                         <OrderSummaryMobileAccordion
                             basket={basket}
                             defaultExpanded={false}

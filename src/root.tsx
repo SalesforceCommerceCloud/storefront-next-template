@@ -294,7 +294,9 @@ export const loader = async ({
     const cookies = parseAllCookies(request.headers.get('cookie'));
     // The auth middleware namespaces its guard cookie by site, so read it under the same name.
     const recoveryStage = getAuthRecoveryStage(cookies[getCookieNameWithSiteId(COOKIE_AUTH_RECOVERY_GUARD, context)]);
-    if (cookies[STORE_RECOVER_COOKIE] && recoveryStage === 0) await selectedStoreResolution;
+    // The recover flag is namespaced by site too, so a flag set for another site on this host is ignored.
+    if (cookies[getCookieNameWithSiteId(STORE_RECOVER_COOKIE, context)] && recoveryStage === 0)
+        await selectedStoreResolution;
     const homeStorePromptDismissed = context.get(homeStorePromptDismissedContext) ?? false;
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 

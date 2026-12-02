@@ -177,6 +177,8 @@ const EXCLUDED_COMPONENTS = new Set([
     'appointment-scheduling/components/AppointmentAffordance',
     'appointment-scheduling/components/AppointmentLocator',
     'appointment-scheduling/components/AppointmentWizard',
+    // Plain data array (TabBarItem[]); the visual rendering is covered by the tab-bar/index story.
+    'tab-bar/default-items',
 ]);
 const STORY_ALIASES = new Map([
     ['fulfillment/cart-delivery-option', 'bopis/components/delivery-options/cart-delivery-option'],

@@ -171,7 +171,9 @@ export default function CartSkeleton({
                 fixed-bottom bar on `md:hidden`. Match position so the skeleton occupies the
                 same screen real estate (the `pb-32 md:pb-0` above reserves the spacer).
             */}
-            <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-background border-t border-border">
+            <div
+                className="md:hidden fixed left-0 right-0 z-50 bg-background border-t border-border"
+                style={{ bottom: 'var(--tab-bar-height, 0px)' }}>
                 <div className="px-4 py-4 flex items-center justify-between border-b border-border">
                     <Skeleton className="h-5 w-44" />
                     <Skeleton className="h-5 w-4" />

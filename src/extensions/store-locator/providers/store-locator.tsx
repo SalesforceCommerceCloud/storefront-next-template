@@ -67,9 +67,11 @@ const SelectionResolutionContext = createContext<SelectionSource | null>(null);
 // oxlint-disable-next-line react-refresh/only-export-components
 export function useLateAuthRecovery(): () => void {
     const router = useContext(UNSAFE_DataRouterContext)?.router;
+    const { site } = useSite();
+    const siteId = site.id;
     return useCallback(() => {
-        if (router) void startLateAuthRecovery(() => router.revalidate());
-    }, [router]);
+        if (router) void startLateAuthRecovery(() => router.revalidate(), siteId);
+    }, [router, siteId]);
 }
 
 function RecoverOnAuthError({ authError }: { authError: boolean }) {

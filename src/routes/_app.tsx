@@ -20,7 +20,7 @@ import StoreEntryGate from '@/extensions/store-locator/components/store-entry-ga
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { Route } from './+types/_app';
 import { usePageUIConfig, mainPaddingDataAttributes } from '@/lib/routes/page-ui-config';
-import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { type ShopperProducts } from '@/scapi';
 import { fetchCategory, fetchCategoriesByIds } from '@/lib/api/categories.server';
 import { getLogger } from '@/lib/logger.server';
@@ -37,6 +37,8 @@ import {
     fetchComponentWithComponentData,
     type ComponentWithComponentData,
 } from '@/lib/page-designer/component-loader.server';
+import TabBar from '@/components/tab-bar';
+import AddedToCartToast from '@/components/added-to-cart-toast';
 
 type LoaderData = {
     root: Promise<ShopperProducts.schemas['Category']>;
@@ -193,6 +195,10 @@ export default function DefaultLayout({
     // changes it. The actual read stays lazy, fired by the first product intent.
     useWishlistSession(useAuth()?.customerId ?? null);
 
+    const config = useConfig();
+    const tabBarEnabled = config.features?.tabBar?.enabled ?? false;
+    const addedToCartToastEnabled = config.features?.addedToCartToast?.enabled ?? false;
+
     // <WishlistMergeToast> stays at the app shell — it reads URL params and a one-time
     // cookie set by the post-login redirect target, not wishlist state.
     return (
@@ -222,6 +228,8 @@ export default function DefaultLayout({
                 {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
             </main>
             <Footer />
+            {tabBarEnabled && <TabBar />}
+            {addedToCartToastEnabled && <AddedToCartToast />}
         </>
     );
 }

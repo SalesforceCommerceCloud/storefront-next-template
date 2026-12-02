@@ -69,16 +69,21 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // the shared chunks; this PR adds no runtime code outside the grocery overlay). CI, identical across all seven runs,
 // home: fashion 421304, footwear 428186, cosmetic 425931, luxury 431319; PDP: fashion 499007, foundations 498463,
 // footwear 517091, luxury 502671. Each tier keeps ~1.5 KB headroom; the furniture home tier shares cosmetic's.
+// Baseline drift on main since the tiers above were set: every vertical's home tier (and cosmetic, furniture and
+// grocery PDP) landed 0.3-1.9 KB over its ceiling on PRs unrelated to this one (fashion home reads 423202 and 423192 on
+// two other open PRs). CI, identical across all seven runs, on this PR: home: fashion 423244, cosmetic 427993, furniture
+// 427900, footwear 429999, grocery 442424, luxury 433375; PDP: cosmetic 504209, furniture 515525, grocery 502121.
+// Each tier now keeps ~1.5 KB headroom over its measured value. The store-recover cookie fix adds ~50 B to the root chunk.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 432800
+        ? 434900
         : vertical === 'footwear'
-          ? 429700
+          ? 431500
           : vertical === 'grocery'
-            ? 440600
+            ? 444000
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 427400
-              : 422800;
+              ? 429500
+              : 424700;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -113,11 +118,11 @@ const productScriptSizeLimit =
         : vertical === 'luxury'
           ? 504200
           : vertical === 'furniture'
-            ? 514700
+            ? 517000
             : vertical === 'cosmetic'
-              ? 503600
+              ? 505700
               : vertical === 'grocery'
-                ? 501700
+                ? 503600
                 : vertical === 'foundations'
                   ? 499900
                   : 500500;
