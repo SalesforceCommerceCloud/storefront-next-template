@@ -245,6 +245,138 @@ exports[`StoreDetails stories snapshot > Default story renders and matches snaps
 </div>
 `;
 
+exports[`StoreDetails stories snapshot > MapImageLoadError story renders and matches snapshot 1`] = `
+<div
+  class="grid grid-cols-2 gap-2 break-words min-w-0 md:grid-cols-[260px_1fr_auto]"
+>
+  <div
+    class="col-span-2 md:col-span-1"
+  >
+    <div
+      class="text-sm font-semibold text-left"
+    >
+      Downtown Store
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-2"
+  >
+    <div
+      class="text-sm text-muted-foreground text-left"
+    >
+      <div>
+        123 Main Street
+      </div>
+      <div>
+        San Francisco, CA 94102
+      </div>
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
+  >
+    <div
+      class="text-muted-foreground text-left text-xs flex items-center gap-1"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-map-pin size-4"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+        />
+        <circle
+          cx="12"
+          cy="10"
+          r="3"
+        />
+      </svg>
+      2.50 km away
+    </div>
+  </div>
+  <img
+    alt=""
+    class="col-span-2 aspect-video w-full max-w-sm self-start rounded-md bg-muted object-cover md:col-span-2 md:col-start-2"
+    decoding="async"
+    loading="lazy"
+    src="data:image/png;base64,AAAA"
+  />
+  <div
+    class="col-span-2 md:col-span-2 md:col-start-2"
+  >
+    <div
+      class="w-full"
+      data-orientation="vertical"
+      data-slot="accordion"
+    >
+      <div
+        class="border-b last:border-b-0 border-none"
+        data-orientation="vertical"
+        data-slot="accordion-item"
+        data-state="closed"
+      >
+        <h3
+          class="flex"
+          data-orientation="vertical"
+          data-state="closed"
+        >
+          <button
+            aria-controls="radix-_r_d_"
+            aria-expanded="false"
+            class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none hover:underline focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 text-sm font-semibold text-primary hover:text-primary/80 py-2 px-0"
+            data-orientation="vertical"
+            data-radix-collection-item=""
+            data-slot="accordion-trigger"
+            data-state="closed"
+            id="radix-_r_c_"
+            type="button"
+          >
+            Store Details
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-chevron-down text-muted-foreground pointer-events-none size-4 shrink-0 translate-y-0.5 transition-transform duration-200"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m6 9 6 6 6-6"
+              />
+            </svg>
+          </button>
+        </h3>
+        <div
+          aria-labelledby="radix-_r_c_"
+          class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
+          data-orientation="vertical"
+          data-slot="accordion-content"
+          data-state="closed"
+          hidden=""
+          id="radix-_r_d_"
+          role="region"
+          style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
+        />
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
 exports[`StoreDetails stories snapshot > MobileLayout story renders and matches snapshot 1`] = `
 <div
   class="grid grid-cols-2 gap-2 break-words min-w-0"
@@ -361,6 +493,138 @@ exports[`StoreDetails stories snapshot > MobileLayout story renders and matches 
           data-state="closed"
           hidden=""
           id="radix-_r_7_"
+          role="region"
+          style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
+        />
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`StoreDetails stories snapshot > WithMapImage story renders and matches snapshot 1`] = `
+<div
+  class="grid grid-cols-2 gap-2 break-words min-w-0 md:grid-cols-[260px_1fr_auto]"
+>
+  <div
+    class="col-span-2 md:col-span-1"
+  >
+    <div
+      class="text-sm font-semibold text-left"
+    >
+      Downtown Store
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-2"
+  >
+    <div
+      class="text-sm text-muted-foreground text-left"
+    >
+      <div>
+        123 Main Street
+      </div>
+      <div>
+        San Francisco, CA 94102
+      </div>
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
+  >
+    <div
+      class="text-muted-foreground text-left text-xs flex items-center gap-1"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-map-pin size-4"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+        />
+        <circle
+          cx="12"
+          cy="10"
+          r="3"
+        />
+      </svg>
+      2.50 km away
+    </div>
+  </div>
+  <img
+    alt=""
+    class="col-span-2 aspect-video w-full max-w-sm self-start rounded-md bg-muted object-cover md:col-span-2 md:col-start-2"
+    decoding="async"
+    loading="lazy"
+    src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='640' height='360' fill='%23dbe4ee'/><path d='M0 240 L640 120' stroke='%23fff' stroke-width='14'/><circle cx='320' cy='180' r='14' fill='%23c0392b'/></svg>"
+  />
+  <div
+    class="col-span-2 md:col-span-2 md:col-start-2"
+  >
+    <div
+      class="w-full"
+      data-orientation="vertical"
+      data-slot="accordion"
+    >
+      <div
+        class="border-b last:border-b-0 border-none"
+        data-orientation="vertical"
+        data-slot="accordion-item"
+        data-state="closed"
+      >
+        <h3
+          class="flex"
+          data-orientation="vertical"
+          data-state="closed"
+        >
+          <button
+            aria-controls="radix-_r_9_"
+            aria-expanded="false"
+            class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none hover:underline focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 text-sm font-semibold text-primary hover:text-primary/80 py-2 px-0"
+            data-orientation="vertical"
+            data-radix-collection-item=""
+            data-slot="accordion-trigger"
+            data-state="closed"
+            id="radix-_r_8_"
+            type="button"
+          >
+            Store Details
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-chevron-down text-muted-foreground pointer-events-none size-4 shrink-0 translate-y-0.5 transition-transform duration-200"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m6 9 6 6 6-6"
+              />
+            </svg>
+          </button>
+        </h3>
+        <div
+          aria-labelledby="radix-_r_8_"
+          class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
+          data-orientation="vertical"
+          data-slot="accordion-content"
+          data-state="closed"
+          hidden=""
+          id="radix-_r_9_"
           role="region"
           style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
         />
@@ -531,6 +795,131 @@ exports[`StoreDetails stories snapshot > WithoutDistance story renders and match
       </div>
       <div>
         San Francisco, CA 94103
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`StoreDetails stories snapshot > WithoutMapImage story renders and matches snapshot 1`] = `
+<div
+  class="grid grid-cols-2 gap-2 break-words min-w-0 md:grid-cols-[260px_1fr_auto]"
+>
+  <div
+    class="col-span-2 md:col-span-1"
+  >
+    <div
+      class="text-sm font-semibold text-left"
+    >
+      Downtown Store
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-2"
+  >
+    <div
+      class="text-sm text-muted-foreground text-left"
+    >
+      <div>
+        123 Main Street
+      </div>
+      <div>
+        San Francisco, CA 94102
+      </div>
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
+  >
+    <div
+      class="text-muted-foreground text-left text-xs flex items-center gap-1"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-map-pin size-4"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+        />
+        <circle
+          cx="12"
+          cy="10"
+          r="3"
+        />
+      </svg>
+      2.50 km away
+    </div>
+  </div>
+  <div
+    class="col-span-2 md:col-span-2 md:col-start-2"
+  >
+    <div
+      class="w-full"
+      data-orientation="vertical"
+      data-slot="accordion"
+    >
+      <div
+        class="border-b last:border-b-0 border-none"
+        data-orientation="vertical"
+        data-slot="accordion-item"
+        data-state="closed"
+      >
+        <h3
+          class="flex"
+          data-orientation="vertical"
+          data-state="closed"
+        >
+          <button
+            aria-controls="radix-_r_b_"
+            aria-expanded="false"
+            class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start justify-between gap-4 rounded-ui text-left transition-all outline-none hover:underline focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 text-sm font-semibold text-primary hover:text-primary/80 py-2 px-0"
+            data-orientation="vertical"
+            data-radix-collection-item=""
+            data-slot="accordion-trigger"
+            data-state="closed"
+            id="radix-_r_a_"
+            type="button"
+          >
+            Store Details
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-chevron-down text-muted-foreground pointer-events-none size-4 shrink-0 translate-y-0.5 transition-transform duration-200"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m6 9 6 6 6-6"
+              />
+            </svg>
+          </button>
+        </h3>
+        <div
+          aria-labelledby="radix-_r_a_"
+          class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
+          data-orientation="vertical"
+          data-slot="accordion-content"
+          data-state="closed"
+          hidden=""
+          id="radix-_r_b_"
+          role="region"
+          style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
+        />
       </div>
     </div>
   </div>

@@ -95,6 +95,26 @@ vi.mock('@/extensions/store-locator/hooks/use-store-locator-list', () => ({
 }));
 
 describe('StoreLocatorList', () => {
+    test('shows the map image only for stores that provide one, keeping the radios selectable', () => {
+        const withImage = { ...baseState.storesPaginated[0], image: 'https://example.com/maps/a.png' };
+        const state = {
+            ...baseState,
+            selectionPending: false,
+            selectionBlocked: false,
+            chooserStoreInfo: null,
+            storesPaginated: [withImage, baseState.storesPaginated[1]],
+        };
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => state as unknown as ReturnType<typeof useStoreLocatorList>
+        );
+        render(<StoreLocatorList />);
+
+        const images = document.querySelectorAll('img');
+        expect(images).toHaveLength(1);
+        expect(images[0]).toHaveAttribute('src', 'https://example.com/maps/a.png');
+        expect(screen.getAllByRole('radio')).toHaveLength(2);
+    });
+
     test('retains focus while saving, guards click/space/arrow selection, then restores Radix keyboard selection', async () => {
         const state = {
             ...baseState,

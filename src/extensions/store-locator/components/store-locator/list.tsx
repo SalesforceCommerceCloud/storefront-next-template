@@ -170,6 +170,7 @@ export default function StoreLocatorList(): ReactElement | null {
                                             showStoreHours={true}
                                             showPhone={true}
                                             showEmail={true}
+                                            showMap={true}
                                             id={`store-info-${instanceId}-${s.id}`}
                                         />
                                         {eligibility?.[s.id]?.status && (

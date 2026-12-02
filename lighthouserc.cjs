@@ -74,16 +74,21 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // two other open PRs). CI, identical across all seven runs, on this PR: home: fashion 423244, cosmetic 427993, furniture
 // 427900, footwear 429999, grocery 442424, luxury 433375; PDP: cosmetic 504209, furniture 515525, grocery 502121.
 // Each tier now keeps ~1.5 KB headroom over its measured value. The store-recover cookie fix adds ~50 B to the root chunk.
+// Main drift from the TabBar and AddedToCartToast merge (#3157, W-25025284): main's Lighthouse run for it (6a13eea1b)
+// and this PR measure within ~75 B of each other, so the store map target (+~230 B gz, store-locator chunk only) is not
+// the cause. CI, identical across all seven runs, home: fashion 425355, foundations 424721, cosmetic 430077,
+// furniture 430188, footwear 432333, luxury 435576, grocery 445044; PDP: fashion 501944, foundations 501614,
+// cosmetic 506380, furniture 517923, footwear 520128, luxury 505867, grocery 504864. Each tier keeps ~1.5 KB headroom.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 434900
+        ? 437100
         : vertical === 'footwear'
-          ? 431500
+          ? 433900
           : vertical === 'grocery'
-            ? 444000
+            ? 446600
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 429500
-              : 424700;
+              ? 431700
+              : 426900;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -114,18 +119,18 @@ const homeScriptSizeLimit =
 // Grocery PDP (CI median 500199 B against 500100 B) picks up the same header dropdown code, so its tier rises ~1.6 KB.
 const productScriptSizeLimit =
     vertical === 'footwear'
-        ? 518600
+        ? 521700
         : vertical === 'luxury'
-          ? 504200
+          ? 507400
           : vertical === 'furniture'
-            ? 517000
+            ? 519500
             : vertical === 'cosmetic'
-              ? 505700
+              ? 507900
               : vertical === 'grocery'
-                ? 503600
+                ? 506400
                 : vertical === 'foundations'
-                  ? 499900
-                  : 500500;
+                  ? 503200
+                  : 503500;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 const cartScriptSizeLimit = vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : 535000;
 /**
