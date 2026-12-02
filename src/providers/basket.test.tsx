@@ -19,7 +19,6 @@ import { renderToString } from 'react-dom/server';
 import { memo, useLayoutEffect, type PropsWithChildren } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import type { ShopperBasketsV2 } from '@/scapi';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import BasketProvider, {
     BasketCookieReconciler,
     useBasket,
@@ -32,7 +31,7 @@ import BasketProvider, {
 } from './basket';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
 import { useBasketItemState } from '@/hooks/use-basket-item-state';
-import { BASKET_COOKIE_NAME } from '@/lib/basket/cookie';
+import { BASKET_COOKIE_NAME, type BasketSnapshot } from '@/lib/basket/cookie';
 
 type MockFetcher = {
     load: ReturnType<typeof vi.fn>;

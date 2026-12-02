@@ -25,5 +25,4 @@ export {
     DEFAULT_CAPABILITIES_VERSION,
     resolveWidgetScriptSrc,
 } from './embedded-agent.utils';
-export type { EmbeddedAgentConfig } from './embedded-agent.utils';
 /* oxlint-enable react-refresh/only-export-components */

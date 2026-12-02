@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 import type { Plugin } from 'vite';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /**
  * Vite plugin contributing the baseline Vite config required by the
@@ -33,7 +36,8 @@ import type { Plugin } from 'vite';
  *   React Router dev plugin resolves a single shared instance on the client.
  *   It also pre-bundles the React-importing entry points of the runtime SDK
  *   (`/config`, `/security/react`, `/site-context`, `/design/react/core`,
- *   `/routing/app-wrapper`, `/i18n/client`). Without this, Vite optimizes the
+ *   `/routing/app-wrapper`, and `/i18n/client` when its optional peers are installed).
+ *   Without this, Vite optimizes the
  *   app's own React first, then *discovers* these SDK subpaths the first time a
  *   component imports them at request time, triggers a dep re-optimization, and
  *   forces a full-page reload. During that window the SDK's React hooks
@@ -63,7 +67,31 @@ import type { Plugin } from 'vite';
  */
 export const baseConfigPlugin = (): Plugin => ({
     name: 'storefront-next:base-config',
-    config() {
+    config({ root }) {
+        const packageJsonUrl = pathToFileURL(resolve(root ?? process.cwd(), 'package.json'));
+        const projectRequire = createRequire(packageJsonUrl);
+        const hasDependency = (name: string): boolean => {
+            try {
+                projectRequire.resolve(name);
+                return true;
+            } catch (err) {
+                if (err instanceof Error && 'code' in err && err.code === 'MODULE_NOT_FOUND') {
+                    return false;
+                }
+                throw err;
+            }
+        };
+        const hasI18next = hasDependency('i18next');
+        const hasLanguageDetector = hasDependency('i18next-browser-languagedetector');
+        const optionalI18n: string[] = [];
+        if (hasI18next && hasLanguageDetector && hasDependency('react-i18next')) {
+            optionalI18n.push('@salesforce/storefront-next-runtime/i18n/client');
+        }
+        if (hasLanguageDetector) optionalI18n.push('i18next-browser-languagedetector');
+        if (hasI18next && hasDependency('remix-i18next/middleware')) {
+            optionalI18n.push('remix-i18next/middleware');
+        }
+
         return {
             environments: {
                 client: {
@@ -94,20 +122,7 @@ export const baseConfigPlugin = (): Plugin => ({
                     '@salesforce/storefront-next-runtime/site-context',
                     '@salesforce/storefront-next-runtime/design/react/core',
                     '@salesforce/storefront-next-runtime/routing/app-wrapper',
-                    '@salesforce/storefront-next-runtime/i18n/client',
-                    // i18n peer deps that the runtime SDK imports *internally* and the
-                    // template does NOT import directly from its own source. Vite's
-                    // initial crawl scans the app's source graph, so a dep used only
-                    // inside the SDK is discovered late — the first time the SDK module
-                    // executes — triggering a re-optimize + reload (the same reload that
-                    // transiently duplicates React). `react-i18next` does NOT need listing
-                    // here because the template imports it directly in many components, so
-                    // the initial crawl already finds it.
-                    //   - i18next-browser-languagedetector: imported by `/i18n/client`.
-                    //   - remix-i18next/middleware: imported by the SDK's `/i18n` barrel
-                    //     (createI18nMiddleware), which the template reaches via getTranslation.
-                    'i18next-browser-languagedetector',
-                    'remix-i18next/middleware',
+                    ...optionalI18n,
                 ],
             },
             ssr: {

@@ -17,7 +17,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
 import { FulfillmentOptionDropdown } from '../fulfillment-option-dropdown';
-import { FULFILLMENT_OPTION_IDS } from '../types';
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
 
 const options = [
     {

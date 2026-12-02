@@ -25,6 +25,8 @@ const {
     mockResolve,
     mockDirname,
     mockFileURLToPath,
+    mockPathToFileURL,
+    mockFindPackageJSON,
     mockPathExists,
     mockReaddir,
     mockJoin,
@@ -38,6 +40,8 @@ const {
         mockResolve: vi.fn(),
         mockDirname: vi.fn((path: string) => path),
         mockFileURLToPath: vi.fn((url: string) => url),
+        mockPathToFileURL: vi.fn((path: string) => new URL(`file://${path}`)),
+        mockFindPackageJSON: vi.fn(),
         mockPathExists: vi.fn(),
         mockReaddir: vi.fn(),
         mockJoin: vi.fn((...args: string[]) => args.join('/')),
@@ -71,8 +75,11 @@ vi.mock('path', () => {
 vi.mock('url', () => {
     return {
         fileURLToPath: mockFileURLToPath,
+        pathToFileURL: mockPathToFileURL,
     };
 });
+
+vi.mock('node:module', () => ({ findPackageJSON: mockFindPackageJSON }));
 
 import { managedRuntimeBundlePlugin } from './managedRuntimeBundle';
 
@@ -91,6 +98,7 @@ describe('managedRuntimeBundlePlugin', () => {
         vi.clearAllMocks();
         mockResolve.mockImplementation((...args: string[]) => args.join('/'));
         mockJoin.mockImplementation((...args: string[]) => args.join('/'));
+        mockFindPackageJSON.mockReturnValue('/project/package.json');
 
         // Default behavior: assume mrt directory doesn't exist, but entry file does
         // This matches the implicit behavior expected by existing tests that rely on fallback
@@ -501,6 +509,7 @@ describe('managedRuntimeBundlePlugin', () => {
             callHook(plugin.configResolved, mockConfig);
             await callHook(plugin.buildApp);
 
+            expect(mockFindPackageJSON).toHaveBeenCalledWith(new URL('file:///project/'));
             expect(mockReadJson).toHaveBeenCalledWith('/project/package.json');
             expect(mockWriteJson).toHaveBeenCalledWith('/build/package.json', originalPackageJson, { spaces: 2 });
 
@@ -510,6 +519,51 @@ describe('managedRuntimeBundlePlugin', () => {
             } else {
                 delete process.env.MRT_BUNDLE_TYPE;
             }
+        });
+
+        it('should use the owning package manifest for a nested build root', async () => {
+            const plugin = managedRuntimeBundlePlugin();
+            const mockConfig = {
+                root: '/project/src/verticals/minimal',
+                mode: 'production',
+                __reactRouterPluginContext: {
+                    reactRouterConfig: { buildDirectory: '/build' },
+                },
+            } as unknown as ResolvedConfig;
+            mockReadJson.mockResolvedValue({ name: 'owning-project', type: 'module' });
+
+            callHook(plugin.configResolved, mockConfig);
+            await callHook(plugin.buildApp);
+
+            const rootUrl = new URL('file:///project/src/verticals/minimal/');
+            expect(mockFindPackageJSON).toHaveBeenCalledWith(rootUrl);
+            expect(mockReadJson).toHaveBeenCalledWith('/project/package.json');
+            expect(mockWriteJson).toHaveBeenCalledWith(
+                '/build/package.json',
+                { name: 'owning-project' },
+                { spaces: 2 }
+            );
+        });
+
+        it('should explain a missing owning package manifest before reading it', async () => {
+            const plugin = managedRuntimeBundlePlugin();
+            const mockConfig = {
+                root: '/project',
+                mode: 'production',
+                __reactRouterPluginContext: {
+                    reactRouterConfig: { buildDirectory: '/build' },
+                },
+            } as unknown as ResolvedConfig;
+            mockFindPackageJSON.mockReturnValue(undefined);
+            mockReadJson.mockResolvedValue({});
+
+            callHook(plugin.configResolved, mockConfig);
+
+            await expect(callHook(plugin.buildApp)).rejects.toThrow(
+                'Cannot find package.json for build root "/project". ' +
+                    'Add a package.json to the owning project before building.'
+            );
+            expect(mockReadJson).not.toHaveBeenCalled();
         });
 
         it('should remove type field from package.json', async () => {

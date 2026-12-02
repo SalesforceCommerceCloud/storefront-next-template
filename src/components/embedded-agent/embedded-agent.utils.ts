@@ -15,6 +15,7 @@
  */
 
 import { createLogger } from '@/lib/logger';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
 
 const logger = createLogger();
 
@@ -32,23 +33,6 @@ export const DEFAULT_CAPABILITIES_VERSION = '66';
  * `/p/shoes/running/SKU-1`. Capture the FINAL path segment so slugged URLs work.
  */
 export const DEFAULT_PRODUCT_ID_PATTERN = '/p/(?:[^?#]*/)?([^/?#]+)';
-
-export interface EmbeddedAgentConfig {
-    enabled: string | boolean;
-    scrt2Url: string;
-    orgId: string;
-    esDeveloperName: string;
-    placeholder?: string;
-    persistSession?: boolean;
-    enableLogging?: boolean;
-    cc_embeddedWidgetCdnVersion?: string;
-    embeddedWidgetSourceUrl?: string;
-    capabilitiesVersion?: string;
-    /** Query-string key the widget should read the product id from (e.g. "pid"). */
-    productIdParam?: string;
-    /** Overrides `DEFAULT_PRODUCT_ID_PATTERN`. Regex, capture group 1 = product id. */
-    productIdPattern?: string;
-}
 
 export function isEmbeddedAgentEnabled(enabled: string | boolean | undefined): boolean {
     return enabled === true || enabled === 'true';

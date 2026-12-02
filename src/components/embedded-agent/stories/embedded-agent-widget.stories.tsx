@@ -18,7 +18,7 @@ import { useEffect, type ReactElement } from 'react';
 import { expect, waitFor, within } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
 import { EmbeddedAgentWidget } from '../embedded-agent-widget';
-import type { EmbeddedAgentConfig } from '../embedded-agent.utils';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
 
 const CUSTOM_ELEMENT = 'inline-agent-widget';
 

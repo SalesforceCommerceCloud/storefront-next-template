@@ -15,10 +15,11 @@
  */
 
 import { createLogger } from '@/lib/logger';
+import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 
 const logger = createLogger();
 
-import { resolveWidgetTheme, type CommerceClientTheme } from './cimulate-theme';
+import { resolveWidgetTheme } from './cimulate-theme';
 
 const onClient = typeof window !== 'undefined';
 

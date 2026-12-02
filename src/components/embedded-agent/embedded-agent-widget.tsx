@@ -16,13 +16,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/providers/auth';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
 import { loadInlineAgentWidget } from './load-inline-agent-widget';
 import {
     DEFAULT_CAPABILITIES_VERSION,
     DEFAULT_PRODUCT_ID_PATTERN,
     isEmbeddedAgentConfigured,
     resolveWidgetScriptSrc,
-    type EmbeddedAgentConfig,
 } from './embedded-agent.utils';
 
 /** Stable value-key so pdp-questions dep tracks content, not identity. */

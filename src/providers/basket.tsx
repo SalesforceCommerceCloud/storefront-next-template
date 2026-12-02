@@ -26,11 +26,10 @@ import {
 } from 'react';
 import { useFetchers } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
 import { useScapiFetcherEffect } from '@/hooks/use-scapi-fetcher-effect';
 import { BasketItemStateProvider } from '@/providers/basket-item-state';
-import { parseBasketCookie } from '@/lib/basket/cookie';
+import { parseBasketCookie, type BasketSnapshot } from '@/lib/basket/cookie';
 import type { BasketRefreshResult } from '@/lib/basket/refresh';
 
 // Cookie changes are not observable via an event; the store returns a noop unsubscribe and relies on existing

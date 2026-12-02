@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { ShopperBasketsV2 } from '@/scapi';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 
 /** A background read returns cookie text for publication only after the client accepts its revision. */
 export type BasketRefreshResult =

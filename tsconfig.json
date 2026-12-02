@@ -36,6 +36,7 @@
         "src/verticals/foundations/**/*",
         "src/verticals/furniture/**/*",
         "src/verticals/luxury/**/*",
+        "src/verticals/minimal/**/*",
         "lint-plugins/**/*",
         "e2e/**/*",
         "**/*-snapshot.tsx",

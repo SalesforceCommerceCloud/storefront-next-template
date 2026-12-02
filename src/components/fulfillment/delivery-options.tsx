@@ -31,9 +31,9 @@ import { useFulfillmentOptions } from '@/components/fulfillment/use-fulfillment-
 import {
     createFulfillmentSelection,
     type FulfillmentOptionContributor,
-    type FulfillmentOptionId,
     type SelectedFulfillmentOption,
 } from '@/components/fulfillment/types';
+import type { FulfillmentOptionId } from '@/types/fulfillment';
 import { isSiteOutOfStock } from '@/lib/product/inventory-utils';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY

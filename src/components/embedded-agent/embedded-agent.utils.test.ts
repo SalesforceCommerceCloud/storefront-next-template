@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, test } from 'vitest';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
 
 import {
     DEFAULT_CAPABILITIES_VERSION,
@@ -24,7 +25,6 @@ import {
     isEmbeddedAgentEnabled,
     parsePdpQuestions,
     resolveWidgetScriptSrc,
-    type EmbeddedAgentConfig,
 } from './embedded-agent.utils';
 
 const validConfig: EmbeddedAgentConfig = {

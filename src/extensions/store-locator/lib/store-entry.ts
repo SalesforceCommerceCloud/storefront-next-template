@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { FulfillmentOptionId } from '@/components/fulfillment/types';
+import { FULFILLMENT_OPTION_IDS, type FulfillmentOptionId } from '@/types/fulfillment';
 
 export type FulfillmentMode = FulfillmentOptionId;
 
@@ -37,5 +37,5 @@ export type StoreEntryEligibility = {
 };
 
 export function isFulfillmentMode(value: unknown): value is FulfillmentMode {
-    return value === 'pickup' || value === 'delivery';
+    return Object.values(FULFILLMENT_OPTION_IDS).some((id) => id === value);
 }

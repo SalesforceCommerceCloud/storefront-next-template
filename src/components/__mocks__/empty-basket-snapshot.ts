@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import emptyBasket from './empty-basket';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 
 const emptyBasketSnapshot: BasketSnapshot = {
     basketId: emptyBasket.basketId ?? '',

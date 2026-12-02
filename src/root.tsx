@@ -61,7 +61,8 @@ import {
     getPublicSessionData,
 } from '@/middlewares/auth.utils';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
-import createBasketMiddleware, { basketResourceContext, type BasketSnapshot } from '@/middlewares/basket.server';
+import createBasketMiddleware, { basketResourceContext } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';

@@ -33,7 +33,8 @@ import {
 } from '@/scapi';
 
 // Middlewares
-import { getBasket, getBasketSnapshot, type BasketSnapshot } from '@/middlewares/basket.server';
+import { getBasket, getBasketSnapshot } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 
 // Cart orchestrators
 import { fetchProductsInBasket } from '@/lib/cart/basket-products.server';

@@ -15,7 +15,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { resolveWidgetTheme, type CommerceClientTheme } from './cimulate-theme';
+import type { CommerceClientTheme } from '@/types/commerce-client-theme';
+import { resolveWidgetTheme } from './cimulate-theme';
 
 describe('resolveWidgetTheme', () => {
     it('defaults to the widget Commerce recipe without host color overrides', () => {

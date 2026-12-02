@@ -1,10 +1,10 @@
-import { createRequire } from "node:module";
+import { createRequire, findPackageJSON } from "node:module";
 import path, { isAbsolute, relative, resolve } from "node:path";
 import fs from "fs-extra";
 import chalk from "chalk";
 import { createRequire as createRequire$1 } from "module";
 import path$1, { basename, dirname, join, relative as relative$1, resolve as resolve$1 } from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
 import { generate } from "@babel/generator";
@@ -15,8 +15,8 @@ import { Node, Project, ts } from "ts-morph";
 import { spawnSync } from "child_process";
 import fs$1, { existsSync as existsSync$1, readFileSync as readFileSync$1 } from "node:fs";
 import { deadCodeElimination, findReferencedIdentifiers } from "babel-dead-code-elimination";
+import { fileURLToPath as fileURLToPath$1, pathToFileURL as pathToFileURL$1 } from "node:url";
 import { normalizePath } from "vite";
-import { fileURLToPath as fileURLToPath$1 } from "node:url";
 import { readFile } from "node:fs/promises";
 import process$1 from "node:process";
 import httpProxy from "http-proxy";
@@ -315,7 +315,8 @@ const managedRuntimeBundlePlugin = () => {
 				if (files.includes(mapFile)) await fs.copy(path$1.join(mrtDir, mapFile), path$1.resolve(buildDirectory, mapFile));
 			}
 		}
-		const packageJsonPath = path$1.resolve(resolvedConfig.root, "package.json");
+		const packageJsonPath = findPackageJSON(pathToFileURL(`${resolvedConfig.root}/`));
+		if (!packageJsonPath) throw new Error(`Cannot find package.json for build root "${resolvedConfig.root}". Add a package.json to the owning project before building.`);
 		const buildPackageJsonPath = path$1.resolve(buildDirectory, "package.json");
 		const packageJson = await fs.readJson(packageJsonPath);
 		delete packageJson.type;
@@ -2200,7 +2201,8 @@ function i18nPlugin(config) {
 *   React Router dev plugin resolves a single shared instance on the client.
 *   It also pre-bundles the React-importing entry points of the runtime SDK
 *   (`/config`, `/security/react`, `/site-context`, `/design/react/core`,
-*   `/routing/app-wrapper`, `/i18n/client`). Without this, Vite optimizes the
+*   `/routing/app-wrapper`, and `/i18n/client` when its optional peers are installed).
+*   Without this, Vite optimizes the
 *   app's own React first, then *discovers* these SDK subpaths the first time a
 *   component imports them at request time, triggers a dep re-optimization, and
 *   forces a full-page reload. During that window the SDK's React hooks
@@ -2230,7 +2232,23 @@ function i18nPlugin(config) {
 */
 const baseConfigPlugin = () => ({
 	name: "storefront-next:base-config",
-	config() {
+	config({ root }) {
+		const projectRequire = createRequire(pathToFileURL$1(resolve(root ?? process.cwd(), "package.json")));
+		const hasDependency = (name) => {
+			try {
+				projectRequire.resolve(name);
+				return true;
+			} catch (err) {
+				if (err instanceof Error && "code" in err && err.code === "MODULE_NOT_FOUND") return false;
+				throw err;
+			}
+		};
+		const hasI18next = hasDependency("i18next");
+		const hasLanguageDetector = hasDependency("i18next-browser-languagedetector");
+		const optionalI18n = [];
+		if (hasI18next && hasLanguageDetector && hasDependency("react-i18next")) optionalI18n.push("@salesforce/storefront-next-runtime/i18n/client");
+		if (hasLanguageDetector) optionalI18n.push("i18next-browser-languagedetector");
+		if (hasI18next && hasDependency("remix-i18next/middleware")) optionalI18n.push("remix-i18next/middleware");
 		return {
 			environments: { client: { build: { rollupOptions: { output: { hoistTransitiveImports: false } } } } },
 			resolve: { dedupe: [
@@ -2246,9 +2264,7 @@ const baseConfigPlugin = () => ({
 				"@salesforce/storefront-next-runtime/site-context",
 				"@salesforce/storefront-next-runtime/design/react/core",
 				"@salesforce/storefront-next-runtime/routing/app-wrapper",
-				"@salesforce/storefront-next-runtime/i18n/client",
-				"i18next-browser-languagedetector",
-				"remix-i18next/middleware"
+				...optionalI18n
 			] },
 			ssr: { noExternal: ["@salesforce/storefront-next-runtime"] }
 		};

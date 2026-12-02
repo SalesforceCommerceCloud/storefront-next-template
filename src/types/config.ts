@@ -21,7 +21,7 @@
  * pages, features, engagement, etc. `Config` wraps it in `BaseConfig<AppConfig>`
  * which adds `metadata` and `runtime` sections.
  */
-import type { CommerceClientTheme } from '@/components/cimulate/cimulate-theme';
+import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 import type { BaseConfig, Url } from '@salesforce/storefront-next-runtime/config';
 import type { ConsentCategory } from '@salesforce/storefront-next-runtime/events';
 import type { SecurityConfig } from '@salesforce/storefront-next-runtime/security';
@@ -30,7 +30,7 @@ import type { EngagementAdapterConfig } from '@/lib/adapters';
 // so a value import here would create a runtime cycle. Erased at emit by
 // verbatimModuleSyntax; do not promote to `import { ClientAppConfig }`.
 import type { ClientAppConfig } from '@/lib/app-config-client';
-import type { EmbeddedAgentConfig } from '@/components/embedded-agent';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
 
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import type { StoreEntryConfig } from '@/extensions/store-locator/lib/store-entry';

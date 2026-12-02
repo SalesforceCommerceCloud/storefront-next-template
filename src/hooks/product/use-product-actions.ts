@@ -33,11 +33,9 @@ import { setMiniCartOpen } from '@/hooks/mini-cart-store';
 import { useItemFetcher } from '@/hooks/use-item-fetcher';
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { hasPurchasablePrice } from '@/lib/product/price-utils';
-import {
-    // @sfdc-extension-line SFDC_EXT_BOPIS
-    FULFILLMENT_OPTION_IDS,
-    type SelectedFulfillmentOption,
-} from '@/components/fulfillment/types';
+// @sfdc-extension-line SFDC_EXT_BOPIS
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
+import { type SelectedFulfillmentOption } from '@/components/fulfillment/types';
 import { useAnalytics } from '../use-analytics';
 import {
     getEffectiveStockLevel,

@@ -13,8 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import { parseCookie } from '@/lib/cookie';
+
+// Cookie-safe snapshot of a basket used before full hydration.
+// All fields must remain ASCII so the client cookie decoder's ASCII-only shortcut stays valid.
+export type BasketSnapshot = {
+    basketId: string;
+    totalItemCount: number;
+    uniqueProductCount: number;
+    /** ISO-8601 timestamp from SCAPI's `basket.lastModified`. Empty string when absent. Must be ASCII. */
+    lastModified: string;
+    authContextVersion?: string;
+    [key: string]: unknown;
+};
 
 // Shared between the basket middleware (server) and BasketProvider (client).
 // Kept in a neutral module to avoid a server → client import cycle.

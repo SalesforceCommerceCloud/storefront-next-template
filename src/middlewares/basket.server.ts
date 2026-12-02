@@ -17,7 +17,7 @@ import { createContext, createCookie, type MiddlewareFunction, type RouterContex
 import { AuthTokenInvalidError, type ShopperBasketsV2 } from '@/scapi';
 import { onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { BASKET_COOKIE_NAME, validateBasketSnapshot } from '@/lib/basket/cookie';
+import { BASKET_COOKIE_NAME, validateBasketSnapshot, type BasketSnapshot } from '@/lib/basket/cookie';
 import { getCookieConfig, createCookie as createSiteCookie } from '@/lib/cookie-utils.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
@@ -53,18 +53,6 @@ export type BasketSnapshotOptions = {
      * Optional calculator for custom snapshot fields.
      */
     calculateSnapshot?: BasketSnapshotCalculator;
-};
-
-// Cookie-safe snapshot of a basket used before full hydration.
-// All fields must remain ASCII so the client cookie decoder's ASCII-only shortcut stays valid.
-export type BasketSnapshot = {
-    basketId: string;
-    totalItemCount: number;
-    uniqueProductCount: number;
-    /** ISO-8601 timestamp from SCAPI's `basket.lastModified`. Empty string when absent. Must be ASCII. */
-    lastModified: string;
-    authContextVersion?: string;
-    [key: string]: unknown;
 };
 
 // Request-scoped basket resource with optional hydration.

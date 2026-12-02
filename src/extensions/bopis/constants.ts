@@ -15,9 +15,9 @@
  */
 
 // Constants
-export { FULFILLMENT_OPTION_IDS as DELIVERY_OPTIONS } from '@/components/fulfillment/types';
+export { FULFILLMENT_OPTION_IDS as DELIVERY_OPTIONS } from '@/types/fulfillment';
 
-export type { FulfillmentOptionId as DeliveryOption } from '@/components/fulfillment/types';
+export type { FulfillmentOptionId as DeliveryOption } from '@/types/fulfillment';
 
 export { PICKUP_SHIPPING_METHOD_ID } from '@/lib/shipping/pickup-method';
 

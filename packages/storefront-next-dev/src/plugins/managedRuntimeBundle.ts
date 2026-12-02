@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 import type { Plugin, ResolvedConfig } from 'vite';
+import { findPackageJSON } from 'node:module';
 import path from 'path';
 import fs from 'fs-extra';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { getMrtEntryFile } from '../mrt/utils';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +81,13 @@ export const managedRuntimeBundlePlugin = (): Plugin => {
             }
         }
 
-        const packageJsonPath = path.resolve(resolvedConfig.root, 'package.json');
+        const packageJsonPath = findPackageJSON(pathToFileURL(`${resolvedConfig.root}/`));
+        if (!packageJsonPath) {
+            throw new Error(
+                `Cannot find package.json for build root "${resolvedConfig.root}". ` +
+                    'Add a package.json to the owning project before building.'
+            );
+        }
         const buildPackageJsonPath = path.resolve(buildDirectory, 'package.json');
 
         const packageJson = await fs.readJson(packageJsonPath);

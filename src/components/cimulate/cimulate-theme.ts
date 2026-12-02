@@ -14,74 +14,7 @@
  * limitations under the License.
  */
 
-/** Theme recipes supported by Commerce Client widget 1.57.0+. Resolution belongs to the widget. */
-export interface CommerceClientTheme {
-    preset?: 'legacy' | 'commerce';
-    density?: 'compact' | 'comfortable';
-    shape?: 'sharp' | 'soft' | 'round';
-    elevation?: 'flat' | 'raised';
-    tokens?: Partial<Record<CommerceClientThemeToken, string | 0>>;
-    /** Host-only launcher label. Blank keeps a static icon with the widget's accessible name. */
-    fabIconLabel?: string;
-    // Existing flat theme fields remain supported by the widget.
-    primaryColor?: string;
-    secondaryColor?: string;
-    fontColor?: string;
-    fontFamily?: string;
-    backgroundColor?: string;
-    borderColor?: string;
-    inputBorderColor?: string;
-    borderRadius?: string | 0;
-}
-
-export type CommerceClientThemeToken =
-    | 'primary'
-    | 'secondary'
-    | 'text'
-    | 'fontFamily'
-    | 'surface'
-    | 'border'
-    | 'inputBorder'
-    | 'canvas'
-    | 'muted'
-    | 'subtle'
-    | 'outline'
-    | 'foreground'
-    | 'onPrimary'
-    | 'focus'
-    | 'variantSelection'
-    | 'variantSelectionHover'
-    | 'variantSelectionText'
-    | 'variantSelectionBorder'
-    | 'variantSelectionHoverBorder'
-    | 'loaderStart'
-    | 'loaderEnd'
-    | 'sendIdleBackground'
-    | 'sendIdleForeground'
-    | 'sendBackground'
-    | 'sendHoverBackground'
-    | 'productFontFamily'
-    | 'cardRadius'
-    | 'controlRadius'
-    | 'composerRadius'
-    | 'chipRadius'
-    | 'mediaRadius'
-    | 'transcriptPadding'
-    | 'mobileTranscriptPadding'
-    | 'cardPadding'
-    | 'transcriptGap'
-    | 'carouselGap'
-    | 'headerHeight'
-    | 'controlSize'
-    | 'cardShadow'
-    | 'headerShadow'
-    | 'launcherShadow'
-    | 'launcherAnimation'
-    | 'headerBackground'
-    | 'headerText'
-    | 'headerFontSize'
-    | 'headerFontWeight'
-    | 'headerFontFamily';
+import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 
 /** Default new integrations to Commerce without changing existing flat theme objects. */
 export function resolveWidgetTheme(theme?: CommerceClientTheme): CommerceClientTheme {

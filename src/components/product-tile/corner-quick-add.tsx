@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getEffectiveStockLevel } from '@/lib/product/inventory-utils';
 // @sfdc-extension-line SFDC_EXT_BOPIS
-import { FULFILLMENT_OPTION_IDS } from '@/components/fulfillment/types';
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
 
 type Product = ShopperProducts.schemas['Product'];
 

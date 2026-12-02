@@ -24,7 +24,7 @@ import { invalidateAuthenticatedCommerce } from '@/lib/auth/commerce-context.ser
 import { createApiClients } from '@/lib/api-clients.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getCookieConfig } from '@/lib/cookie-utils.server';
-import { validateBasketSnapshot } from '@/lib/basket/cookie';
+import { validateBasketSnapshot, type BasketSnapshot } from '@/lib/basket/cookie';
 import createBasketMiddleware, {
     basketMetadataContext,
     basketResourceContext,
@@ -33,7 +33,6 @@ import createBasketMiddleware, {
     getBasket,
     getBasketSnapshot,
     updateBasketResource,
-    type BasketSnapshot,
     refreshBasket,
 } from './basket.server';
 
