@@ -703,6 +703,9 @@
         }
     },
     "account": {
+        "groceryOrders": {
+            "option": "Option"
+        },
         "title": "Détails du compte",
         "subtitle": "Gérez vos informations personnelles",
         "myAccount": "Mon compte",

@@ -679,6 +679,7 @@ export function OrderDetails({ order, productsById, omsMetaData }: OrderDetailsP
                                                         items={items}
                                                         productsById={productsById}
                                                         orderNo={order.orderNo}
+                                                        orderCurrency={order.currency}
                                                         submittedReviewLineKeys={submittedReviewLineKeys}
                                                         onOrderLineReviewSubmitted={handleOrderLineReviewSubmitted}
                                                         lineActions={
@@ -686,6 +687,7 @@ export function OrderDetails({ order, productsById, omsMetaData }: OrderDetailsP
                                                                 ? (item, productData) => (
                                                                       <ReorderLineAction
                                                                           item={item}
+                                                                          orderNo={order.orderNo}
                                                                           productData={productData}
                                                                       />
                                                                   )
@@ -737,7 +739,17 @@ export function OrderDetails({ order, productsById, omsMetaData }: OrderDetailsP
                         <div className="space-y-4">
                             <h2 className="text-lg font-semibold">{t('orders.orderSummary')}</h2>
                             <UITarget targetId="sfcc.myAccount.orderDetails.tax">
-                                <OrderSummary basket={order} showCartItems={false} showHeading={false} />
+                                <OrderSummary
+                                    basket={order}
+                                    showCartItems={false}
+                                    showHeading={false}
+                                    productsByItemId={Object.fromEntries(
+                                        (order.productItems ?? []).flatMap((item) => {
+                                            const product = item.productId ? productsById[item.productId] : undefined;
+                                            return product ? [[item.itemId ?? product.id, product] as const] : [];
+                                        })
+                                    )}
+                                />
                             </UITarget>
                             <PaymentMethodCard payments={paymentMethodDisplays} />
                             {allowReorders && <ReorderOrderButton orderNo={orderNo} />}

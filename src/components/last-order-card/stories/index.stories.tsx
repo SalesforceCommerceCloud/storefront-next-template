@@ -16,8 +16,18 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { LastOrderCard, LastOrderCardSkeleton } from '../index';
 import type { Order } from '@/components/account/order-list';
-import { ConfigWrapper, mockSiteObject, mockLocale } from '@/test-utils/config';
+import { createConfigWrapper, mockConfig, mockSiteObject, mockLocale } from '@/test-utils/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
+
+const ConfigWrapper = createConfigWrapper({
+    app: {
+        ...mockConfig,
+        pages: {
+            ...mockConfig.pages,
+            orderDetail: { ...mockConfig.pages.orderDetail, allowReorders: true },
+        },
+    },
+});
 
 const PRODUCT_IDS = [
     'banana',
@@ -42,7 +52,7 @@ const PRODUCT_IDS = [
     'onion',
 ];
 
-function makeItems(count: number): Order['productItems'] {
+function makeItems(count: number): NonNullable<Order['productItems']> {
     return PRODUCT_IDS.slice(0, count).map((id) => ({
         productId: id,
         quantity: 1,
@@ -59,7 +69,7 @@ const twentyOneItemOrder: Order = {
     total: 88.29,
     currency: mockSiteObject.defaultCurrency,
     itemCount: 21,
-    productItems: makeItems(20),
+    productItems: makeItems(20).map((item, index) => ({ ...item, quantity: index === 0 ? 2 : 1 })),
 };
 
 const fewItemOrder: Order = {
@@ -105,7 +115,7 @@ const meta: Meta<typeof LastOrderCard> = {
 export default meta;
 type Story = StoryObj<typeof LastOrderCard>;
 
-/** Twenty-one line items: nine image tiles visible, +11 overflow. */
+/** Twenty product lines contain twenty-one sales units: nine image tiles, +11 overflow. */
 export const Default: Story = {
     args: {
         order: twentyOneItemOrder,

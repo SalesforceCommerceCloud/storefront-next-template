@@ -35,6 +35,9 @@ function productFixture(
     return {
         id,
         name,
+        unit: 'ea',
+        minOrderQuantity: 1,
+        stepQuantity: 1,
         imageGroups,
         variationAttributes: [],
         variationValues: {},

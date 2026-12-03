@@ -342,7 +342,7 @@ describe('OrderDetails', () => {
         expect(screen.getByTestId('sf-order-summary')).toBeInTheDocument();
         expect(screen.getByText(t('cart:summary.subtotal'))).toBeInTheDocument();
         expect(screen.getByText(t('cart:summary.total'))).toBeInTheDocument();
-        expect(screen.getByText(/71\.38/)).toBeInTheDocument();
+        expect(screen.getByText('£71.38')).toBeInTheDocument();
     });
 
     test('renders Shipment 1 header', () => {

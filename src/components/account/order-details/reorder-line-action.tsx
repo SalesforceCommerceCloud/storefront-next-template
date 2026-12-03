@@ -29,6 +29,8 @@ import type { ShopperOrders, ShopperProducts } from '@/scapi';
 type OrderItem = ShopperOrders.schemas['ProductItem'];
 
 interface ReorderLineActionProps {
+    /** Shared parents pass the order identity to vertical overrides that require it. */
+    orderNo?: string;
     item: OrderItem;
     productData?: ShopperProducts.schemas['Product'];
 }

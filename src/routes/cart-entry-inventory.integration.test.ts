@@ -21,13 +21,14 @@ import { createTestContext } from '@/lib/test-utils';
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
 import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { createFormDataRequest } from '@/test-utils/request-helpers';
-import { action as reorder } from './action.cart-reorder';
+import { action as reorder } from '@/routes/action.cart-reorder';
 import { action as bonus } from './action.bonus-product-add';
 import type { ShopperBasketsV2 } from '@/scapi';
 
 const state = vi.hoisted(() => ({
     basket: { basketId: 'basket' } as ShopperBasketsV2.schemas['Basket'],
     stock: 3 as number | undefined,
+    catalogStock: 3,
     localEnabled: true,
     orderItems: [{ productId: 'sku', quantity: 2 }],
     availability: vi.fn(),
@@ -48,9 +49,12 @@ vi.mock('@/lib/api/products.server', () => ({
     fetchProductsByIds: () => [
         {
             id: 'sku',
+            unit: 'ea',
+            minOrderQuantity: 1,
+            stepQuantity: 1,
             c_localInventoryId: 'list-A',
-            inventory: { id: 'list-A', orderable: true, ats: 3, stockLevel: 3 },
-            inventories: [{ id: 'list-A', orderable: true, ats: 3, stockLevel: 3 }],
+            inventory: { id: 'list-A', orderable: true, ats: state.catalogStock, stockLevel: state.catalogStock },
+            inventories: [{ id: 'list-A', orderable: true, ats: state.catalogStock, stockLevel: state.catalogStock }],
         },
     ],
 }));
@@ -68,6 +72,10 @@ function context() {
     const siteId = ctx.get(siteContext)?.site.id ?? 'RefArchGlobal';
     ctx.set(appConfigContext, {
         ...config,
+        pages: {
+            ...config.pages,
+            orderDetail: { ...config.pages.orderDetail, allowReorders: true },
+        },
         features: {
             ...config.features,
             localInventory: { enabled: state.localEnabled, inventoryListsBySite: { [siteId]: ['list-A'] } },
@@ -88,6 +96,7 @@ function context() {
 beforeEach(() => {
     vi.clearAllMocks();
     state.stock = 3;
+    state.catalogStock = 3;
     state.localEnabled = true;
     state.orderItems = [{ productId: 'sku', quantity: 2 }];
     state.basket = {
@@ -142,15 +151,29 @@ for (const [name, action] of [
             expect(state.add).not.toHaveBeenCalled();
         });
         it('aggregates demand with an existing duplicate SKU', async () => {
+            // A newer native availability read must enforce its own stock budget,
+            // even when the earlier catalog snapshot still reports enough stock.
+            state.catalogStock = 10;
             state.basket.productItems = [{ itemId: 'existing', productId: 'sku', quantity: 2, inventoryId: 'list-A' }];
             const response = await invoke();
             expect(response.init?.status).toBe(422);
+            expect(response.data.error?.code).toBe('OUT_OF_STOCK');
+            expect(state.availability).toHaveBeenCalledWith({
+                params: { query: { productIds: ['sku'], inventoryIds: ['list-A'] } },
+            });
             expect(state.add).not.toHaveBeenCalled();
         });
         it('aggregates duplicate lines within the incoming batch', async () => {
+            // A newer native availability read must enforce its own stock budget,
+            // even when the earlier catalog snapshot still reports enough stock.
+            state.catalogStock = 10;
             state.orderItems.push({ productId: 'sku', quantity: 2 });
             const response = await invoke(true);
             expect(response.init?.status).toBe(422);
+            expect(response.data.error?.code).toBe('OUT_OF_STOCK');
+            expect(state.availability).toHaveBeenCalledWith({
+                params: { query: { productIds: ['sku'], inventoryIds: ['list-A'] } },
+            });
             expect(state.add).not.toHaveBeenCalled();
         });
         it('does not mistake an inventory API failure for unavailable stock', async () => {

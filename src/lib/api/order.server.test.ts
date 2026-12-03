@@ -24,6 +24,7 @@ import {
     fetchCustomerOrders,
     fetchOrderedProductIds,
     fetchLastOrder,
+    fetchGuestOrderProducts,
 } from './order.server';
 
 vi.mock('@/lib/api-clients.server', () => ({
@@ -520,7 +521,7 @@ describe('transformOrderForList', () => {
             orderDate: '',
             status: 'created',
             returnStatus: undefined,
-            total: 0,
+            total: undefined,
             currency: undefined,
             itemCount: 0,
             productItems: undefined,
@@ -568,7 +569,7 @@ describe('transformOrderForList', () => {
         expect(transformOrderForList(scapiOrder).returnStatus).toBeUndefined();
     });
 
-    test('defaults quantity to 1 when undefined', () => {
+    test('preserves an unavailable quantity when undefined', () => {
         const scapiOrder: ShopperCustomers.schemas['Order'] = {
             orderNo: 'ORD-100',
             productItems: [{ productId: 'prod-1', itemId: 'item-1' }],
@@ -576,7 +577,7 @@ describe('transformOrderForList', () => {
 
         const result = transformOrderForList(scapiOrder);
 
-        expect(result.productItems?.[0]?.quantity).toBe(1);
+        expect(result.productItems?.[0]?.quantity).toBeUndefined();
     });
 
     test('defaults productId to empty string when undefined', () => {
@@ -1251,4 +1252,119 @@ describe('fetchLastOrder', () => {
             'SCAPI error'
         );
     });
+});
+
+describe('native historical total preservation', () => {
+    test.each([undefined, 0, 12.34])('keeps returned orderTotal %s without inventing zero', (orderTotal) => {
+        const result = transformOrderForList({ orderTotal, currency: 'EUR' } as ShopperCustomers.schemas['Order']);
+        expect(result.total).toBe(orderTotal);
+        expect(result.currency).toBe('EUR');
+    });
+});
+
+test('preserves the native bonus marker for Grocery paid-line counts', () => {
+    const result = transformOrderForList({
+        productItems: [
+            { productId: 'paid', quantity: 0.5 },
+            { productId: 'gift', quantity: 1, bonusProductLineItem: true },
+        ],
+    } as ShopperCustomers.schemas['Order']);
+    expect(result.productItems?.[0]).not.toHaveProperty('bonusProductLineItem');
+    expect(result.productItems?.[1]).toMatchObject({ productId: 'gift', bonusProductLineItem: true });
+});
+
+describe('large native order product hydration', () => {
+    test.each([
+        'detail',
+        'history',
+        'guest',
+    ] as const)('hydrates all 80 products for %s within the native batch limit', async (flow) => {
+        const items = Array.from({ length: 80 }, (_, i) => ({ productId: `p${i}`, quantity: 0.5 }));
+        const order = { orderNo: 'LARGE', productItems: items };
+        const getProducts = vi.fn(({ params: { query } }) => {
+            if (query.ids.length > 24) throw new Error('Native ids limit exceeded');
+            return Promise.resolve({ data: { data: query.ids.map((id: string) => ({ id, unit: 'lb' })) } });
+        });
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperOrders: { getOrder: vi.fn().mockResolvedValue({ data: order }) },
+            shopperCustomers: { getCustomerOrders: vi.fn().mockResolvedValue({ data: { data: [order] } }) },
+            shopperProducts: { getProducts },
+        } as never);
+        const context = createTestContext({ currency: 'GBP' });
+        if (flow === 'detail') {
+            const result = await fetchOrderWithProducts(context, 'LARGE').orderDataPromise;
+            expect(Object.keys(result.productsById)).toHaveLength(80);
+        } else if (flow === 'history') {
+            const result = await fetchCustomerOrders(context, 'customer');
+            expect(result.orders[0].productItems?.every((item) => item.unit === 'lb')).toBe(true);
+        } else {
+            const result = await fetchGuestOrderProducts(
+                context,
+                items.map((item) => item.productId)
+            );
+            expect(Object.keys(result)).toHaveLength(80);
+        }
+        expect(getProducts).toHaveBeenCalledTimes(4);
+    });
+});
+
+test('does not fabricate a missing saved quantity in order-list data', () => {
+    const result = transformOrderForList({
+        productItems: [{ productId: 'missing-quantity' }],
+    } as ShopperCustomers.schemas['Order']);
+    expect(result.productItems?.[0].quantity).toBeUndefined();
+});
+
+test('keeps a weighed line beyond last-order thumbnails classified as an estimate', async () => {
+    const items = Array.from({ length: 10 }, (_, index) => ({ productId: `p${index}`, quantity: 1 }));
+    const getProducts = vi.fn(({ params: { query } }) =>
+        Promise.resolve({ data: { data: query.ids.map((id: string) => ({ id, unit: id === 'p9' ? 'kg' : 'ea' })) } })
+    );
+    vi.mocked(createApiClients).mockReturnValue({
+        shopperCustomers: {
+            getCustomerOrders: vi
+                .fn()
+                .mockResolvedValue({ data: { data: [{ orderNo: 'MIXED', productItems: items }] } }),
+        },
+        shopperProducts: { getProducts },
+    } as never);
+    const result = await fetchLastOrder(createTestContext({ currency: 'GBP' }), 'owned', { imageLimit: 9 });
+    expect(result?.productItems?.[9].unit).toBe('kg');
+    expect(getProducts.mock.calls[0][0].params.query.ids).toHaveLength(9);
+    expect(getProducts.mock.calls[1][0].params.query).toMatchObject({ ids: ['p9'], expand: [] });
+});
+
+test('a failed product batch preserves successful batches for order history', async () => {
+    const getProducts = vi
+        .fn()
+        .mockResolvedValueOnce({ data: { data: [{ id: 'p0', unit: 'kg' }] } })
+        .mockRejectedValueOnce(new Error('batch unavailable'));
+    vi.mocked(createApiClients).mockReturnValue({ shopperProducts: { getProducts } } as never);
+    const products = await fetchGuestOrderProducts(
+        createTestContext(),
+        Array.from({ length: 25 }, (_, i) => `p${i}`)
+    );
+    expect(getProducts).toHaveBeenCalledTimes(2);
+    expect(products.p0?.unit).toBe('kg');
+    expect(products.p24).toBeUndefined();
+});
+
+test('requests native option labels in the existing batch only when an order has saved options', async () => {
+    const getProducts = vi
+        .fn()
+        .mockResolvedValue({ data: { data: [{ id: 'p', options: [{ id: 'cut', name: 'Preparation' }] }] } });
+    const getOrder = vi.fn().mockResolvedValue({
+        data: { productItems: [{ productId: 'p', optionItems: [{ optionId: 'cut', optionValueId: 'thick' }] }] },
+    });
+    vi.mocked(createApiClients).mockReturnValue({
+        shopperProducts: { getProducts },
+        shopperOrders: { getOrder },
+    } as never);
+    const result = await fetchOrderWithProducts(createTestContext(), 'OWN').orderDataPromise;
+    expect(getProducts).toHaveBeenCalledWith(
+        expect.objectContaining({
+            params: { query: expect.objectContaining({ ids: ['p'], expand: ['images', 'variations', 'options'] }) },
+        })
+    );
+    expect(result.productsById.p?.options?.[0].name).toBe('Preparation');
 });

@@ -1048,6 +1048,9 @@
             "mergeSuccess": "Your saved items were added to your account wishlist.",
             "mergePartial": "Some saved items could not be added because they are no longer available."
         },
+        "groceryOrders": {
+            "option": "Option"
+        },
         "orders": {
             "empty": "You haven't placed an order yet. Once you place an order the details will show up here.",
             "continueShopping": "Continue Shopping",

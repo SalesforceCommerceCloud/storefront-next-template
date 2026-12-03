@@ -52,6 +52,7 @@ const testOrders: Order[] = [
         status: 'completed',
         statusLabel: 'Completed',
         total: 150.0,
+        currency: 'USD',
         itemCount: 2,
         productItems: [
             { productId: 'prod-1', quantity: 1, imageUrl: '/images/item1.jpg', imageAlt: 'Item 1' },
@@ -64,6 +65,7 @@ const testOrders: Order[] = [
         status: 'new',
         statusLabel: 'New',
         total: 75.5,
+        currency: 'USD',
         itemCount: 1,
         productItems: [{ productId: 'prod-3', quantity: 1, imageUrl: '/images/item3.jpg', imageAlt: 'Item 3' }],
     },
@@ -73,6 +75,7 @@ const testOrders: Order[] = [
         status: 'cancelled',
         statusLabel: 'Cancelled',
         total: 200.0,
+        currency: 'USD',
         itemCount: 3,
         productItems: [
             { productId: 'prod-4', quantity: 2, imageUrl: '/images/item4.jpg', imageAlt: 'Item 4' },

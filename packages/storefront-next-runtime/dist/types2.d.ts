@@ -1,5 +1,5 @@
 import { i as ShopperLogin } from "./types.js";
-import * as react_router24 from "react-router";
+import * as react_router2 from "react-router";
 import "openapi-fetch";
 
 //#region src/scapi-client/auth/types.d.ts
@@ -321,7 +321,7 @@ interface CloudflarePlatformContext {
  * SDK-hosted Cloudflare entry under `import.meta.env.DEV`). Template loaders and
  * middleware read it via `context.get(cloudflareContextKey)`.
  */
-declare const cloudflareContextKey: react_router24.RouterContext<CloudflarePlatformContext | null>;
+declare const cloudflareContextKey: react_router2.RouterContext<CloudflarePlatformContext | null>;
 //#endregion
 export { cloudflareContextKey as n, AuthResponse as r, CloudflarePlatformContext as t };
 //# sourceMappingURL=types2.d.ts.map

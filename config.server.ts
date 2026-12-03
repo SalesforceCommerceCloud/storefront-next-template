@@ -413,6 +413,7 @@ export default defineConfig<Config>(
                 cooldownSeconds: 60,
                 allowedFields: [
                     'orderNo',
+                    'currency',
                     'creationDate',
                     'status',
                     'orderTotal',
@@ -430,6 +431,12 @@ export default defineConfig<Config>(
                     'productItems.quantity',
                     'productItems.price',
                     'productItems.priceAfterItemDiscount',
+                    'productItems.priceAfterOrderDiscount',
+                    // Preserve repeat intent and promotional classification after guest redaction.
+                    // Option free text stays excluded unless the merchant explicitly allows it.
+                    'productItems.optionItems.optionId',
+                    'productItems.optionItems.optionValueId',
+                    'productItems.bonusProductLineItem',
                     'productItems.priceAdjustments',
                     'productItems.bonusDiscountLineItemId',
                     'productItems.bundledProducts',

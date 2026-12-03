@@ -20,6 +20,8 @@ import type { ShopperOrders, ShopperProducts } from '@/scapi';
 import { GuestOrderDetails, type GuestOrderDetailsProps } from './guest-order-details';
 import { ConfigWrapper, mockLocale, mockSiteObject } from '@/test-utils/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
+import config from '../../../config.server';
+import { redactOrder } from '@/lib/order/redact';
 
 function renderGuestOrderDetails(props: GuestOrderDetailsProps) {
     const router = createMemoryRouter(
@@ -253,4 +255,59 @@ describe('GuestOrderDetails', () => {
 
         expect(screen.getByText(/order summary/i)).toBeInTheDocument();
     });
+    it('passes the persisted order currency to native line prices when browsing currency differs', () => {
+        renderGuestOrderDetails({
+            order: {
+                orderNo: 'OWN-ORDER',
+                currency: 'EUR',
+                orderTotal: 6,
+                productItems: [
+                    {
+                        itemId: 'line',
+                        productId: 'native-product',
+                        productName: 'Native product',
+                        optionItems: [{ optionId: 'cut', optionValueId: 'thick', itemText: 'Thick cut' }],
+                        shipmentId: 'me',
+                        quantity: 1,
+                        basePrice: 6,
+                        price: 6,
+                    },
+                ],
+                shipments: [{ shipmentId: 'me' }],
+            },
+            productsById: {},
+        });
+        expect(screen.getAllByText('€6.00').length).toBeGreaterThan(0);
+        expect(screen.queryByText('$6.00')).not.toBeInTheDocument();
+        expect(screen.getByText('Thick cut')).toBeVisible();
+    });
+});
+
+it('displays persisted native amounts and saved option IDs after actual default redaction', () => {
+    const order = redactOrder(
+        {
+            orderNo: 'OWN-REDACTED',
+            currency: 'EUR',
+            orderTotal: 3.2,
+            productItems: [
+                {
+                    itemId: 'line',
+                    productId: 'native-product',
+                    productName: 'Native product',
+                    shipmentId: 'me',
+                    quantity: 0.5,
+                    price: 4,
+                    priceAfterItemDiscount: 4,
+                    priceAfterOrderDiscount: 3.2,
+                    optionItems: [{ optionId: 'cut', optionValueId: 'thick', itemText: 'Private option free text' }],
+                },
+            ],
+            shipments: [{ shipmentId: 'me' }],
+        },
+        config.app.guestOrderLookup.allowedFields
+    );
+    renderGuestOrderDetails({ order, productsById: { 'native-product': { id: 'native-product', unit: 'kg' } } });
+    expect(screen.getByText('thick')).toBeVisible();
+    expect(screen.getAllByText('€3.20').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Private option free text')).not.toBeInTheDocument();
 });

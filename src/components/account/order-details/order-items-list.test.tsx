@@ -30,7 +30,7 @@ const mockSite = mockSiteObject;
 const { t } = getTranslation();
 
 describe('OrderItemsList', () => {
-    const renderOrderItemsList = (items: any[], productsById: Record<string, any> = {}) => {
+    const renderOrderItemsList = (items: any[], productsById: Record<string, any> = {}, orderCurrency?: string) => {
         const router = createMemoryRouter(
             [
                 {
@@ -42,7 +42,11 @@ describe('OrderItemsList', () => {
                                 locale={mockLocale}
                                 language={mockSiteObject.defaultLocale}
                                 currency={mockSiteObject.defaultCurrency}>
-                                <OrderItemsList items={items} productsById={productsById} />
+                                <OrderItemsList
+                                    items={items}
+                                    productsById={productsById}
+                                    orderCurrency={orderCurrency}
+                                />
                             </SiteProvider>
                         </ConfigWrapper>
                     ),
@@ -52,6 +56,25 @@ describe('OrderItemsList', () => {
         );
         return render(<RouterProvider router={router} />);
     };
+
+    test('uses an explicitly supplied persisted order currency rather than the browsing currency', () => {
+        renderOrderItemsList(
+            [
+                {
+                    itemId: 'native-line',
+                    productId: 'native-product',
+                    productName: 'Native product',
+                    quantity: 1,
+                    basePrice: 6,
+                    price: 6,
+                },
+            ],
+            {},
+            'EUR'
+        );
+        expect(screen.getByText('€6.00')).toBeInTheDocument();
+        expect(screen.queryByText('$6.00')).not.toBeInTheDocument();
+    });
 
     test('renders empty fallback when no items', () => {
         renderOrderItemsList([]);

@@ -16,8 +16,18 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { createMemoryRouter, RouterProvider, useInRouterContext } from 'react-router';
 import { OrderItemsList } from '../order-items-list';
-import { ConfigWrapper, mockLocale, mockSiteObject } from '@/test-utils/config';
+import { createConfigWrapper, mockConfig, mockLocale, mockSiteObject } from '@/test-utils/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
+
+const ConfigWrapper = createConfigWrapper({
+    app: {
+        ...mockConfig,
+        pages: {
+            ...mockConfig.pages,
+            orderDetail: { ...mockConfig.pages.orderDetail, allowReorders: true },
+        },
+    },
+});
 
 const mockSite = mockSiteObject;
 
@@ -60,6 +70,7 @@ const meta: Meta<typeof OrderItemsList> = {
             return <RouterProvider router={router} />;
         },
     ],
+    args: { orderCurrency: 'GBP', orderNo: 'STORY-ORIGINAL-ORDER' },
     argTypes: {
         items: { control: false },
         productsById: { control: false },
@@ -76,7 +87,8 @@ const defaultItems = [
         productName: 'Sweater',
         quantity: 3,
         basePrice: 61.99,
-        price: 61.99,
+        // Native extended pre-discount amount for three units; the saved item discount is below.
+        price: 185.97,
         priceAfterItemDiscount: 61.99,
         shipmentId: 'me',
     },
@@ -86,6 +98,9 @@ const defaultProductsById = {
     '701643108633M': {
         id: '701643108633M',
         name: 'Sweater',
+        unit: 'ea',
+        minOrderQuantity: 1,
+        stepQuantity: 1,
         imageGroups: [
             {
                 viewType: 'small',
@@ -143,6 +158,9 @@ export const MultipleItems: Story = {
                 shipmentId: 'me',
             },
         ],
-        productsById: {},
+        productsById: {
+            'prod-1': { id: 'prod-1', name: 'Product One', unit: 'ea', minOrderQuantity: 1, stepQuantity: 1 },
+            'prod-2': { id: 'prod-2', name: 'Product Two', unit: 'ea', minOrderQuantity: 1, stepQuantity: 1 },
+        },
     },
 };

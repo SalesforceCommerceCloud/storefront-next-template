@@ -85,7 +85,9 @@ export async function fetchGuestOrderResult({
                 .map((item) => item.productId)
                 .filter((id): id is string => typeof id === 'string' && id.length > 0);
             const [productsById, omsMetaData] = await Promise.all([
-                fetchGuestOrderProducts(context, productIds),
+                redactedOrder.productItems?.some((item) => Boolean(item.optionItems?.length))
+                    ? fetchGuestOrderProducts(context, productIds, { includeOptions: true })
+                    : fetchGuestOrderProducts(context, productIds),
                 fetchOmsMetaData(context),
             ]);
 
