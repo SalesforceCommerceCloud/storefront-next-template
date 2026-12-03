@@ -353,7 +353,6 @@ export type AppConfig = {
             apiKey: string;
         };
         mrtBasedPageDesignerResolution: boolean;
-        livePreview: boolean;
         // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
         appointment: {
             enabled: boolean;

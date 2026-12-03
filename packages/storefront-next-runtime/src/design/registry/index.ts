@@ -18,3 +18,4 @@
 
 // Core registry class
 export { ComponentRegistry } from './registry';
+export { collectClientComponentData } from './collectComponentData';

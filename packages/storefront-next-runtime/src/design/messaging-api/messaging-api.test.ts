@@ -172,6 +172,91 @@ describe('Messaging API', () => {
             });
         });
 
+        describe('client capabilities', () => {
+            it('defaults omitted capabilities to an empty object on ClientInitialized', async () => {
+                const initialized = new Promise<void>((resolve, reject) => {
+                    host.on('ClientInitialized', (event) => {
+                        try {
+                            expect(event.capabilities).toEqual({});
+                            resolve();
+                        } catch (error) {
+                            reject(error);
+                        }
+                    });
+                });
+
+                void makeClientConnectionPromise();
+                vi.advanceTimersByTime(1500);
+                void makeHostConnectionPromise(host);
+                vi.advanceTimersByTime(1500);
+
+                await initialized;
+            });
+
+            it('sends the capabilities supplied when the client is created', async () => {
+                client.disconnect();
+                client = createClientApi({
+                    emitter: clientEmitter,
+                    id: 'test-client',
+                    capabilities: { liveCanvas: true },
+                });
+
+                const initialized = new Promise<void>((resolve, reject) => {
+                    host.on('ClientInitialized', (event) => {
+                        try {
+                            expect(event.capabilities).toEqual({ liveCanvas: true });
+                            resolve();
+                        } catch (error) {
+                            reject(error);
+                        }
+                    });
+                });
+
+                void makeClientConnectionPromise();
+                vi.advanceTimersByTime(1500);
+                void makeHostConnectionPromise(host);
+                vi.advanceTimersByTime(1500);
+
+                await initialized;
+            });
+
+            it('propagates host capabilities on acknowledgement and a later configuration update', async () => {
+                const initialCapabilities = { liveCanvas: true };
+                const updatedCapabilities = { liveCanvas: false };
+
+                void makeClientConnectionPromise();
+                vi.advanceTimersByTime(1500);
+                void makeHostConnectionPromise(host, {
+                    configFactory: () =>
+                        Promise.resolve({
+                            components: {},
+                            componentTypes: {},
+                            labels: {},
+                            regions: {},
+                            capabilities: initialCapabilities,
+                        }),
+                });
+                vi.advanceTimersByTime(1500);
+                await vi.waitFor(() => expect(clientConfigs).toHaveLength(1));
+
+                expect(clientConfigs[0].capabilities).toEqual(initialCapabilities);
+
+                client.on('ClientConfigurationChanged', (config) => {
+                    clientConfigs.push(config);
+                });
+                host.setClientConfiguration({
+                    components: {},
+                    componentTypes: {},
+                    labels: {},
+                    regions: {},
+                    capabilities: updatedCapabilities,
+                });
+                await vi.waitFor(() => expect(clientConfigs).toHaveLength(2));
+
+                expect(clientConfigs[1].capabilities).toEqual(updatedCapabilities);
+            });
+        });
+
         describe('when an event is emitted on the client before the host', () => {
             it('should not emit the event', () => {
                 vi.spyOn(clientWindow, 'dispatchEvent');

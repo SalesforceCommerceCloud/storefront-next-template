@@ -138,7 +138,6 @@ export const mockBuildConfig: Config = {
                 enabled: false,
             },
             mrtBasedPageDesignerResolution: false,
-            livePreview: false,
             appointment: {
                 enabled: true,
                 provider: 'scapi',

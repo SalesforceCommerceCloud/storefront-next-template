@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export { PageDesignerProvider, usePageDesignerMode } from './PageDesignerProvider';
+export { PageDesignerProvider, usePageDesignerMode, useRegistry } from './PageDesignerProvider';
 export { PageDesignerPageMetadataProvider } from './PageDesignerPageMetadataProvider';
 export { useRegionContext } from './RegionContext';
 export { EmbeddedSubtreeProvider, useIsWithinEmbeddedSubtree } from './EmbeddedSubtreeContext';
@@ -21,7 +21,8 @@ export { createReactComponentDesignDecorator } from './ComponentDecorator';
 export { createReactRegionDesignDecorator } from './RegionDecorator';
 export { createReactAdapter } from './adapter';
 export { useDesignContext } from './DesignContext';
+export { useDesignCapabilities } from './useDesignCapabilities';
+export { useLiveClientData } from './useLiveClientData';
 export type { ReactDesignComponentType } from './adapter';
-export type { PageUpdateMode } from './component.types';
 export { RootComponentProvider, useIsRootComponent } from './RootComponentContext';
 export { usePreviewContext, type PreviewContextType } from './PreviewContext';

@@ -13,11 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Suspense, lazy, useEffect, useMemo, useState, createContext, useContext } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState, createContext, useContext, type JSX } from 'react';
 import { isDesignModeActive, isPreviewModeActive } from '../../modeDetection';
 import type { IsomorphicConfiguration } from '../../messaging-api';
-import type { PageUpdateMode } from './component.types';
 import { usePreviewContext } from './PreviewContext';
+import type { ComponentRegistry } from '../../registry';
 
 // Lazy load the context providers so that they are only loaded when needed and don't impact runtime performance
 const LazyDesignProvider = lazy(() =>
@@ -68,27 +68,32 @@ const PreviewRouteReporter = () => {
 type PageDesignerContextType = {
     isDesignMode: boolean;
     isPreviewMode: boolean;
+    registry: ComponentRegistry<unknown, unknown> | null;
 };
 
 // oxlint-disable-next-line react-refresh/only-export-components
 export const PageDesignerContext = createContext<PageDesignerContextType>({
     isDesignMode: false,
     isPreviewMode: false,
+    registry: null,
 });
 
 // Hook to access PageDesigner mode information
 // oxlint-disable-next-line react-refresh/only-export-components
 export const usePageDesignerMode = (): PageDesignerContextType => useContext(PageDesignerContext);
+// oxlint-disable-next-line react-refresh/only-export-components
+export const useRegistry = <TProps, TFramework>(): ComponentRegistry<TProps, TFramework> | null =>
+    useContext(PageDesignerContext).registry as ComponentRegistry<TProps, TFramework> | null;
 
 type PageDesignerProviderProps = {
     children: React.ReactNode;
     clientId: string;
     targetOrigin: string;
+    registry?: ComponentRegistry<unknown, unknown> | null;
     usid?: string;
     clientLogger?: IsomorphicConfiguration['logger'];
     clientConnectionTimeout?: number;
     clientConnectionInterval?: number;
-    pageUpdateMode?: PageUpdateMode;
     mode?: 'EDIT' | 'PREVIEW';
 };
 
@@ -97,12 +102,12 @@ export const PageDesignerProvider = ({
     targetOrigin,
     clientId,
     usid,
-    pageUpdateMode,
     clientLogger = noopLogger,
     clientConnectionTimeout = 60_000,
     clientConnectionInterval = 1_000,
+    registry = null,
     mode,
-}: PageDesignerProviderProps): React.JSX.Element => {
+}: PageDesignerProviderProps): JSX.Element => {
     // Page Designer mode is sticky for the lifetime of the client-side session. `mode` (from the
     // host's loader) and `?mode=...` in the URL are only present on the initial load; internal
     // client-side navigations drop the query param, and the root loader re-runs and returns
@@ -124,8 +129,9 @@ export const PageDesignerProvider = ({
         () => ({
             isDesignMode: stickyMode === 'EDIT',
             isPreviewMode: stickyMode === 'PREVIEW',
+            registry,
         }),
-        [stickyMode]
+        [stickyMode, registry]
     );
     const { isDesignMode, isPreviewMode } = contextValue;
 
@@ -169,7 +175,6 @@ export const PageDesignerProvider = ({
                     targetOrigin={targetOrigin}
                     clientId={clientId}
                     usid={usid}
-                    pageUpdateMode={pageUpdateMode}
                     clientLogger={clientLogger}
                     clientConnectionTimeout={clientConnectionTimeout}
                     clientConnectionInterval={clientConnectionInterval}>

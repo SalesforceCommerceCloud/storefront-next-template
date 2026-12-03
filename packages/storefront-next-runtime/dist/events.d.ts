@@ -1,7 +1,7 @@
 import "./logger2.js";
 import { a as ShopperOrders, n as ShopperBasketsV2, o as ShopperProducts, s as ShopperSearch, t as ShopperBasketsV1 } from "./types.js";
 import "./types2.js";
-import "openapi-fetch";
+import "./index2.js";
 
 //#region src/events/types.d.ts
 

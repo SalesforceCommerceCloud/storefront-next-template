@@ -24,6 +24,8 @@ import type {
     RegionDesignMetadata,
     RegionDecoratorProps,
 } from '../react/core/component.types';
+import { createReactAdapter } from '../react/core/adapter';
+import { ComponentRegistry } from '../registry';
 import { PageDesignerProvider } from '../react/core/PageDesignerProvider';
 import { createTestBed } from './test-bed';
 import { createReactRegionDesignDecorator } from '../react/core/RegionDecorator';
@@ -31,6 +33,8 @@ import { ComponentContext } from '../react/core/ComponentContext';
 import { PageDesignerPageMetadataProvider } from '../react/core/PageDesignerPageMetadataProvider';
 import { beforeEach, expect, afterEach } from 'vitest';
 import type { RecursivePartial } from './types';
+
+const storyRegistry = new ComponentRegistry<unknown, unknown>({ adapter: createReactAdapter() });
 
 // Preload the dynamic context
 import '../react/context/DesignContext';
@@ -154,7 +158,7 @@ export function createComponentTestBed<TState extends Record<string, unknown>>(s
             afterHostCreatedFns.forEach((fn) => fn(host));
 
             const result = tlRender(
-                <PageDesignerProvider clientId="test1" targetOrigin="*">
+                <PageDesignerProvider clientId="test1" targetOrigin="*" registry={storyRegistry}>
                     <PageDesignerPageMetadataProvider page={TEST_PAGE}>
                         <ComponentContext.Provider value={{ componentId: 'test-parent', uuid: 'test-parent' }}>
                             <DecoratedRegion designMetadata={regionMetadata as RegionDesignMetadata}>

@@ -188,6 +188,10 @@ export interface ClientConfiguration extends IsomorphicConfiguration {
      * The keys that are forwarded from the host to the client.
      */
     forwardedKeys?: string[];
+    /**
+     * Capabilities that the client supports.
+     */
+    capabilities?: Domain.ClientAcknowledgedEvent['capabilities'];
 }
 
 export interface HostConfiguration extends IsomorphicConfiguration {

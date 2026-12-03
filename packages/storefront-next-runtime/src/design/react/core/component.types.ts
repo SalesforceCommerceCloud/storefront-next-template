@@ -15,13 +15,6 @@
  */
 import type React from 'react';
 
-/**
- * How the client applies page updates from the design layer.
- * - 'client': Page updates are applied in-browser without reloading the page.
- * - 'server': Page updates require a round trip to the server to render a new page.
- */
-export type PageUpdateMode = 'client' | 'server';
-
 export type ComponentVisibilityState = 'visible' | 'hidden';
 
 /**

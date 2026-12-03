@@ -30,7 +30,13 @@ import { Messenger } from './messenger';
  * @param _config - Configuration object for the client API (currently unused).
  * @returns {ClientApi} An instance of the ClientApi interface.
  */
-export function createClientApi({ emitter, id, forwardedKeys = [], logger }: ClientConfiguration): ClientApi {
+export function createClientApi({
+    emitter,
+    id,
+    forwardedKeys = [],
+    logger,
+    capabilities = {},
+}: ClientConfiguration): ClientApi {
     const messenger = new Messenger<ClientEventNameMapping, HostEventNameMapping>({
         source: 'client',
         id,
@@ -124,7 +130,11 @@ export function createClientApi({ emitter, id, forwardedKeys = [], logger }: Cli
                 throw new Error(`Timed out after waiting ${timeout}ms for host connection`);
             }
 
-            messenger.emit('ClientInitialized', { clientId: id, forwardedKeys, usid }, { requireRemoteId: false });
+            messenger.emit(
+                'ClientInitialized',
+                { clientId: id, forwardedKeys, usid, capabilities },
+                { requireRemoteId: false }
+            );
             connectionTimeoutId = setTimeout(() => checkInitialization(), interval) as unknown as number;
         };
 

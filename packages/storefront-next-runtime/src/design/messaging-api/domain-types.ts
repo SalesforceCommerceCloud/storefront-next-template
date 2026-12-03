@@ -110,6 +110,15 @@ export interface HostToClientConfiguration {
      * live preview can omit it.
      */
     page?: ShopperExperience.schemas['Page'];
+    /**
+     * Capabilities that the host supports.
+     */
+    capabilities?: {
+        /**
+         * Whether the host supports client-side updates.
+         */
+        liveCanvas?: boolean;
+    };
 }
 
 /**
@@ -233,6 +242,15 @@ export interface ClientInitializedEvent extends WithBaseEvent {
      * The user session ID.
      */
     usid?: string;
+    /**
+     * Capabilities that the client supports.
+     */
+    capabilities?: {
+        /**
+         * Whether the client supports client-side updates.
+         */
+        liveCanvas?: boolean;
+    };
     // Put any client-specific config here
 }
 

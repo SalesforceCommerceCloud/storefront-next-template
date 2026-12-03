@@ -1,10 +1,9 @@
+import "./collectComponentData.js";
 import "./messaging-api.js";
 import { a as useComponentDiscovery, n as useDesignSelector, r as useThrottledCallback } from "./DesignContext.js";
 import "./modeDetection.js";
 import "./PreviewContext.js";
-import { n as useDesignContext } from "./DesignContext2.js";
-import { i as useRegionContext, n as useIsWithinEmbeddedSubtree } from "./EmbeddedSubtreeContext.js";
-import { n as RootComponentResetProvider, r as useIsRootComponent } from "./RootComponentContext.js";
+import { f as useIsWithinEmbeddedSubtree, m as useRegionContext, n as RootComponentResetProvider, r as useIsRootComponent, s as useDesignContext } from "./core.js";
 import { a as useComponentType, n as useComponentContext, o as useNodeToTargetStore, r as DesignFrame, t as ComponentContext } from "./ComponentContext.js";
 import React, { useCallback, useRef } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";

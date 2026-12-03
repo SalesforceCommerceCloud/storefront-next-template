@@ -159,7 +159,7 @@ var Messenger = class {
 * @param _config - Configuration object for the client API (currently unused).
 * @returns {ClientApi} An instance of the ClientApi interface.
 */
-function createClientApi({ emitter, id, forwardedKeys = [], logger }) {
+function createClientApi({ emitter, id, forwardedKeys = [], logger, capabilities = {} }) {
 	const messenger = new Messenger({
 		source: "client",
 		id,
@@ -220,7 +220,8 @@ function createClientApi({ emitter, id, forwardedKeys = [], logger }) {
 			messenger.emit("ClientInitialized", {
 				clientId: id,
 				forwardedKeys,
-				usid
+				usid,
+				capabilities
 			}, { requireRemoteId: false });
 			connectionTimeoutId = setTimeout(() => checkInitialization(), interval);
 		};

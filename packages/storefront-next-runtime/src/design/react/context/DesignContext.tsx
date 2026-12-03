@@ -14,12 +14,16 @@
  * limitations under the License.
  */
 import React from 'react';
-import { createClientApi, type IsomorphicConfiguration, type HostToClientConfiguration } from '../../messaging-api';
+import {
+    createClientApi,
+    type IsomorphicConfiguration,
+    type HostToClientConfiguration,
+    type ClientAcknowledgedEvent,
+} from '../../messaging-api';
 import type { ShopperExperience } from '@/scapi-client/types';
 import { DesignStateProvider } from './DesignStateContext';
 import { DesignApp } from '../components/DesignApp';
 import { usePageDesignerMode } from '../core/PageDesignerProvider';
-import type { PageUpdateMode } from '../core/component.types';
 import { DesignContext, useDesignContext, type DesignContextType } from '../core/DesignContext';
 
 const noop = () => {
@@ -46,7 +50,6 @@ export const DesignProvider = ({
     usid,
     clientConnectionTimeout,
     clientConnectionInterval,
-    pageUpdateMode = 'server',
     clientLogger = noop,
 }: React.PropsWithChildren<{
     targetOrigin: string;
@@ -54,7 +57,6 @@ export const DesignProvider = ({
     usid?: string;
     clientConnectionTimeout?: number;
     clientConnectionInterval?: number;
-    pageUpdateMode?: PageUpdateMode;
     clientLogger?: IsomorphicConfiguration['logger'];
 }>): React.JSX.Element => {
     const { isDesignMode } = usePageDesignerMode();
@@ -62,11 +64,19 @@ export const DesignProvider = ({
     const [pageDesignerConfig, setPageDesignerConfig] = React.useState<HostToClientConfiguration | null>(null);
     const [clientPage, setClientPage] = React.useState<ShopperExperience.schemas['Page'] | null>(null);
     const clientPageRef = React.useRef<ShopperExperience.schemas['Page'] | null>(null);
+    const capabilities = React.useMemo(
+        () =>
+            ({
+                liveCanvas: true,
+            }) as ClientAcknowledgedEvent['capabilities'],
+        []
+    );
 
     const clientApi = React.useMemo(
         () =>
             createClientApi({
                 logger: clientLogger,
+                capabilities,
                 emitter: {
                     postMessage: (message) => window.parent.postMessage(message, targetOrigin),
                     addEventListener: (handler) => {
@@ -79,7 +89,7 @@ export const DesignProvider = ({
                 },
                 id: clientId,
             }),
-        [targetOrigin, clientId, clientLogger]
+        [targetOrigin, clientId, clientLogger, capabilities]
     );
 
     const resetState = React.useCallback(() => {
@@ -125,8 +135,8 @@ export const DesignProvider = ({
             clientApi,
             isConnected,
             pageDesignerConfig,
-            pageUpdateMode,
             clientPage,
+            capabilities,
             /**
              * Retained for backwards compatibility. Page Designer will ignore this in future versions.
              * @deprecated
@@ -135,14 +145,17 @@ export const DesignProvider = ({
                 // Dedup by page id, not object identity: upstream (`<Region>` →
                 // `<PageRegistration>`) rebuilds an equivalent page object on every
                 // render, so an identity check would re-apply + re-render forever.
-                if (pageUpdateMode === 'server' && page.id !== clientPageRef.current?.id) {
+                if (
+                    (!pageDesignerConfig?.capabilities?.liveCanvas || !capabilities?.liveCanvas) &&
+                    page.id !== clientPageRef.current?.id
+                ) {
                     clientPageRef.current = page;
                     setClientPage(page);
                     clientApi?.notifyClientPageChanged({ page });
                 }
             },
         }),
-        [isDesignMode, clientApi, isConnected, pageDesignerConfig, clientPage, setClientPage, pageUpdateMode]
+        [isDesignMode, clientApi, isConnected, pageDesignerConfig, clientPage, setClientPage, capabilities]
     );
 
     return (

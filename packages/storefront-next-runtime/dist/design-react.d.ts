@@ -1,6 +1,6 @@
 import "./types.js";
-import "./index.js";
-import { n as ComponentDecoratorProps, o as RegionDesignMetadata, r as ComponentDesignMetadata, t as useDesignContext } from "./DesignContext.js";
+import "./index3.js";
+import { a as RegionDesignMetadata, n as ComponentDecoratorProps, r as ComponentDesignMetadata, t as useDesignContext } from "./DesignContext.js";
 import React from "react";
 
 //#region src/design/react/components/page.types.d.ts

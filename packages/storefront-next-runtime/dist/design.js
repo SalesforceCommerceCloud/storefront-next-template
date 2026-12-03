@@ -1,3 +1,5 @@
+import { t as collectClientComponentData } from "./collectComponentData.js";
+
 //#region src/design/registry/registry.ts
 /**
 * Framework-agnostic ComponentRegistry manages component loading with static registration.
@@ -289,5 +291,5 @@ var ComponentRegistry = class {
 };
 
 //#endregion
-export { ComponentRegistry };
+export { ComponentRegistry, collectClientComponentData };
 //# sourceMappingURL=design.js.map

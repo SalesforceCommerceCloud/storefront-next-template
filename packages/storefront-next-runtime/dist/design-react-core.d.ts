@@ -1,25 +1,31 @@
+import "./logger2.js";
 import { r as ShopperExperience } from "./types.js";
-import { i as FrameworkAdapter, n as ComponentModule } from "./types4.js";
-import { g as IsomorphicConfiguration, r as ClientApi } from "./index.js";
-import { a as RegionDecoratorProps, i as PageUpdateMode, n as ComponentDecoratorProps, t as useDesignContext } from "./DesignContext.js";
+import "./types2.js";
+import { i as FrameworkAdapter, n as ComponentRegistry, r as ComponentModule } from "./index.js";
+import "./index2.js";
+import { T as ClientInitializedEvent, g as IsomorphicConfiguration, l as EventPayload, r as ClientApi } from "./index3.js";
+import { i as RegionDecoratorProps, n as ComponentDecoratorProps, t as useDesignContext } from "./DesignContext.js";
 import React$1, { JSX, PropsWithChildren } from "react";
 import * as react_jsx_runtime3 from "react/jsx-runtime";
 
 //#region src/design/react/core/PageDesignerProvider.d.ts
+
 type PageDesignerContextType = {
   isDesignMode: boolean;
   isPreviewMode: boolean;
+  registry: ComponentRegistry<unknown, unknown> | null;
 };
 declare const usePageDesignerMode: () => PageDesignerContextType;
+declare const useRegistry: <TProps, TFramework>() => ComponentRegistry<TProps, TFramework> | null;
 type PageDesignerProviderProps = {
   children: React.ReactNode;
   clientId: string;
   targetOrigin: string;
+  registry?: ComponentRegistry<unknown, unknown> | null;
   usid?: string;
   clientLogger?: IsomorphicConfiguration['logger'];
   clientConnectionTimeout?: number;
   clientConnectionInterval?: number;
-  pageUpdateMode?: PageUpdateMode;
   mode?: 'EDIT' | 'PREVIEW';
 };
 declare const PageDesignerProvider: ({
@@ -27,12 +33,12 @@ declare const PageDesignerProvider: ({
   targetOrigin,
   clientId,
   usid,
-  pageUpdateMode,
   clientLogger,
   clientConnectionTimeout,
   clientConnectionInterval,
+  registry,
   mode
-}: PageDesignerProviderProps) => React.JSX.Element;
+}: PageDesignerProviderProps) => JSX.Element;
 //#endregion
 //#region src/design/react/core/PageDesignerPageMetadataProvider.d.ts
 /**
@@ -122,6 +128,30 @@ declare class ReactAdapter<TProps> implements FrameworkAdapter<TProps, ReactDesi
  */
 declare function createReactAdapter<TProps>(): ReactAdapter<TProps>;
 //#endregion
+//#region src/design/react/core/useDesignCapabilities.d.ts
+type ClientCapabilities = NonNullable<EventPayload<ClientInitializedEvent>['capabilities']>;
+type DesignCapabilityStatus = 'supported' | 'unsupported' | 'unresolved';
+type DesignCapabilities = { [TKey in keyof ClientCapabilities]: DesignCapabilityStatus };
+/**
+ * Returns resolved capabilities for the whole design experience taking into
+ * account the capabilities of the host.
+ *
+ * This hook should be the only way capabilities are consumed in the design layer.
+ */
+declare function useDesignCapabilities(): DesignCapabilities;
+//#endregion
+//#region src/design/react/core/useLiveClientData.d.ts
+declare function useLiveClientData({
+  regionId,
+  isRoot
+}: {
+  regionId: string;
+  isRoot: boolean;
+}): {
+  page: ShopperExperience.schemas['Page'] | null;
+  data: Record<string, Promise<unknown>> | null;
+};
+//#endregion
 //#region src/design/react/core/RootComponentContext.d.ts
 /**
  * Marks the single component rendered directly beneath it as the design-canvas
@@ -164,5 +194,5 @@ interface PreviewContextType {
 }
 declare const usePreviewContext: () => PreviewContextType;
 //#endregion
-export { EmbeddedSubtreeProvider, PageDesignerPageMetadataProvider, PageDesignerProvider, type PageUpdateMode, type PreviewContextType, type ReactDesignComponentType, RootComponentProvider, createReactAdapter, createReactComponentDesignDecorator, createReactRegionDesignDecorator, useDesignContext, useIsRootComponent, useIsWithinEmbeddedSubtree, usePageDesignerMode, usePreviewContext, useRegionContext };
+export { EmbeddedSubtreeProvider, PageDesignerPageMetadataProvider, PageDesignerProvider, type PreviewContextType, type ReactDesignComponentType, RootComponentProvider, createReactAdapter, createReactComponentDesignDecorator, createReactRegionDesignDecorator, useDesignCapabilities, useDesignContext, useIsRootComponent, useIsWithinEmbeddedSubtree, useLiveClientData, usePageDesignerMode, usePreviewContext, useRegionContext, useRegistry };
 //# sourceMappingURL=design-react-core.d.ts.map

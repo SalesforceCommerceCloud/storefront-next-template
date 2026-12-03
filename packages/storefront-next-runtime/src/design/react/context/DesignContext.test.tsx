@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, fireEvent } from '@testing-library/react';
-import type { ClientApi, HostToClientConfiguration } from '../../messaging-api';
+import { createClientApi, type ClientApi, type HostToClientConfiguration } from '../../messaging-api';
 import type { ShopperExperience } from '@/scapi-client/types';
 import { DesignProvider, useDesignContext } from './DesignContext';
 
@@ -81,7 +81,7 @@ const Consumer = () => {
     return (
         <div>
             <span data-testid="connected">{String(ctx?.isConnected ?? false)}</span>
-            <span data-testid="mode">{ctx?.pageUpdateMode ?? 'none'}</span>
+            <span data-testid="client-capabilities">{JSON.stringify(ctx?.capabilities ?? null)}</span>
             <span data-testid="client-page">{ctx?.clientPage?.id ?? 'null'}</span>
             <span data-testid="live-page">{ctx?.pageDesignerConfig?.page?.id ?? 'null'}</span>
             <span data-testid="live-locale">{ctx?.pageDesignerConfig?.locale ?? 'null'}</span>
@@ -92,12 +92,18 @@ const Consumer = () => {
     );
 };
 
-const renderProvider = (pageUpdateMode: 'client' | 'server') =>
+const renderProvider = () =>
     render(
-        <DesignProvider targetOrigin="*" clientId="test-client" pageUpdateMode={pageUpdateMode}>
+        <DesignProvider targetOrigin="*" clientId="test-client">
             <Consumer />
         </DesignProvider>
     );
+
+const connectHost = (config: HostToClientConfiguration) => {
+    act(() => {
+        getConnectOptions().onHostConnected?.(config);
+    });
+};
 
 const getConnectOptions = () => hoisted.state.connectOptions as ClientConnectOptions;
 
@@ -120,26 +126,35 @@ describe('DesignProvider', () => {
     });
 
     it('connects the client on mount', () => {
-        renderProvider('client');
+        renderProvider();
 
         expect(hoisted.connect).toHaveBeenCalledTimes(1);
     });
 
-    it('never subscribes to the removed ClientPageChanged event', () => {
-        renderProvider('client');
+    it('advertises liveCanvas when creating the client', () => {
+        const { getByTestId } = renderProvider();
 
-        act(() => {
-            getConnectOptions().onHostConnected?.({ ...baseConfig, page: pageA });
-        });
+        expect(createClientApi).toHaveBeenCalledWith(
+            expect.objectContaining({
+                capabilities: { liveCanvas: true },
+            })
+        );
+        expect(getByTestId('client-capabilities').textContent).toBe(JSON.stringify({ liveCanvas: true }));
+    });
+
+    it('never subscribes to the removed ClientPageChanged event', () => {
+        renderProvider();
+
+        connectHost({ ...baseConfig, page: pageA });
 
         expect(hoisted.on).not.toHaveBeenCalledWith('ClientPageChanged', expect.any(Function));
     });
 
-    // The live page + locale ride along on the host configuration for both update
-    // modes; `pageUpdateMode` only gates the deprecated `setClientPage` setter.
-    describe.each(['client', 'server'] as const)('%s mode', (mode) => {
+    // The live page + locale ride along on the host configuration. Capability
+    // flags only gate the deprecated `setClientPage` setter.
+    describe('host configuration', () => {
         it('seeds pageDesignerConfig (page + locale) from the host connection event', () => {
-            const { getByTestId } = renderProvider(mode);
+            const { getByTestId } = renderProvider();
 
             act(() => {
                 getConnectOptions().onHostConnected?.({ ...baseConfig, page: pageA, locale: 'en-US' });
@@ -151,7 +166,7 @@ describe('DesignProvider', () => {
         });
 
         it('subscribes to ClientConfigurationChanged and updates the page + locale in place', () => {
-            const { getByTestId } = renderProvider(mode);
+            const { getByTestId } = renderProvider();
 
             // Subscription happens inside onHostConnected, not on mount.
             act(() => {
@@ -169,7 +184,7 @@ describe('DesignProvider', () => {
         });
 
         it('resets state when the host disconnects and requests a reconnect', () => {
-            const { getByTestId } = renderProvider(mode);
+            const { getByTestId } = renderProvider();
             const reconnect = vi.fn();
 
             act(() => {
@@ -188,8 +203,9 @@ describe('DesignProvider', () => {
     });
 
     describe('deprecated setClientPage setter', () => {
-        it('is ignored in client mode', () => {
-            const { getByTestId } = renderProvider('client');
+        it('is ignored when both client and host advertise liveCanvas', () => {
+            const { getByTestId } = renderProvider();
+            connectHost({ ...baseConfig, capabilities: { liveCanvas: true } });
 
             fireEvent.click(getByTestId('set-page'));
 
@@ -197,13 +213,37 @@ describe('DesignProvider', () => {
             expect(hoisted.notifyClientPageChanged).not.toHaveBeenCalled();
         });
 
-        it('applies and notifies the host in server mode', () => {
-            const { getByTestId } = renderProvider('server');
+        it('applies and notifies the host when the host does not advertise liveCanvas', () => {
+            const { getByTestId } = renderProvider();
+            connectHost({ ...baseConfig, capabilities: { liveCanvas: false } });
 
             fireEvent.click(getByTestId('set-page'));
 
             expect(getByTestId('client-page').textContent).toBe('deprecated-page');
             expect(hoisted.notifyClientPageChanged).toHaveBeenCalledWith({ page: deprecatedPage });
+        });
+
+        it('applies and notifies the host when the host has not published capabilities', () => {
+            const { getByTestId } = renderProvider();
+            connectHost(baseConfig);
+
+            fireEvent.click(getByTestId('set-page'));
+
+            expect(getByTestId('client-page').textContent).toBe('deprecated-page');
+            expect(hoisted.notifyClientPageChanged).toHaveBeenCalledWith({ page: deprecatedPage });
+        });
+
+        it('applies before the host connects and is suppressed after both sides advertise liveCanvas', () => {
+            const { getByTestId } = renderProvider();
+
+            fireEvent.click(getByTestId('set-page'));
+            expect(getByTestId('client-page').textContent).toBe('deprecated-page');
+            expect(hoisted.notifyClientPageChanged).toHaveBeenCalledTimes(1);
+
+            connectHost({ ...baseConfig, capabilities: { liveCanvas: true } });
+            fireEvent.click(getByTestId('set-page'));
+
+            expect(hoisted.notifyClientPageChanged).toHaveBeenCalledTimes(1);
         });
 
         // Regression: `<Region>` → `<PageRegistration>` rebuilds the page object on
@@ -233,10 +273,11 @@ describe('DesignProvider', () => {
             };
 
             const { getByTestId } = render(
-                <DesignProvider targetOrigin="*" clientId="test-client" pageUpdateMode="server">
+                <DesignProvider targetOrigin="*" clientId="test-client">
                     <Setter />
                 </DesignProvider>
             );
+            connectHost({ ...baseConfig, capabilities: {} });
 
             fireEvent.click(getByTestId('apply-first'));
             fireEvent.click(getByTestId('apply-second'));

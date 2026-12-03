@@ -369,7 +369,6 @@ export default defineConfig<Config>(
                     apiKey: '',
                 },
                 mrtBasedPageDesignerResolution: false,
-                livePreview: false,
                 /**
                  * @env PUBLIC__app__features__appointment__enabled - Optional. Default `false`.
                  *   Enables the appointment booking UI and resource routes.

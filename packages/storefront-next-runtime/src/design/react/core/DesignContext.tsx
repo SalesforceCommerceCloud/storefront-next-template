@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 import React from 'react';
-import { type ClientApi, type ClientAcknowledgedEvent, type EventPayload } from '../../messaging-api';
+import {
+    type ClientApi,
+    type ClientAcknowledgedEvent,
+    type EventPayload,
+    type ClientInitializedEvent,
+} from '../../messaging-api';
 import type { ShopperExperience } from '@/scapi-client/types';
-import type { PageUpdateMode } from '../core/component.types';
 
 /**
  * Type definition for the Design Context
@@ -35,8 +39,8 @@ export interface DesignContextType {
     clientPage: ShopperExperience.schemas['Page'] | null;
     /** Sets the client page data */
     setClientPage: (page: ShopperExperience.schemas['Page']) => void;
-    /** How the client applies page updates from the design layer. */
-    pageUpdateMode: PageUpdateMode;
+    /** Capabilities of this client */
+    capabilities: EventPayload<ClientInitializedEvent>['capabilities'];
 }
 
 export const DesignContext = React.createContext<DesignContextType | null>(null);

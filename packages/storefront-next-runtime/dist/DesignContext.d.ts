@@ -1,15 +1,9 @@
 import { r as ShopperExperience } from "./types.js";
-import { S as ClientAcknowledgedEvent, l as EventPayload, r as ClientApi } from "./index.js";
+import { S as ClientAcknowledgedEvent, T as ClientInitializedEvent, l as EventPayload, r as ClientApi } from "./index3.js";
 import React from "react";
 
 //#region src/design/react/core/component.types.d.ts
 
-/**
- * How the client applies page updates from the design layer.
- * - 'client': Page updates are applied in-browser without reloading the page.
- * - 'server': Page updates require a round trip to the server to render a new page.
- */
-type PageUpdateMode = 'client' | 'server';
 /**
  * Default component constructor interface.
  * Used to define default components that should be instantiated in a region.
@@ -126,10 +120,10 @@ interface DesignContextType {
   clientPage: ShopperExperience.schemas['Page'] | null;
   /** Sets the client page data */
   setClientPage: (page: ShopperExperience.schemas['Page']) => void;
-  /** How the client applies page updates from the design layer. */
-  pageUpdateMode: PageUpdateMode;
+  /** Capabilities of this client */
+  capabilities: EventPayload<ClientInitializedEvent>['capabilities'];
 }
 declare const useDesignContext: () => DesignContextType | null;
 //#endregion
-export { RegionDecoratorProps as a, PageUpdateMode as i, ComponentDecoratorProps as n, RegionDesignMetadata as o, ComponentDesignMetadata as r, useDesignContext as t };
+export { RegionDesignMetadata as a, RegionDecoratorProps as i, ComponentDecoratorProps as n, ComponentDesignMetadata as r, useDesignContext as t };
 //# sourceMappingURL=DesignContext.d.ts.map

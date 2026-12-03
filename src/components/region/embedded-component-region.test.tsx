@@ -54,14 +54,9 @@ vi.mock('@salesforce/storefront-next-runtime/design/react/core', async (importOr
     ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/design/react/core')>()),
     useRegionContext: vi.fn(() => ({})),
     usePageDesignerMode: vi.fn(() => ({ isDesignMode: false })),
-    useDesignContext: vi.fn(() => null),
+    useLiveClientData: vi.fn(() => ({ page: null, data: null })),
     PageDesignerPageMetadataProvider: vi.fn(({ children }: { children: React.ReactNode }) => <>{children}</>),
     EmbeddedSubtreeProvider: vi.fn(({ children }: { children: React.ReactNode }) => <>{children}</>),
-}));
-
-// <Region> (used by EmbeddedComponentRegion) reads `config.features.livePreview`.
-vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    useConfig: () => ({ features: { livePreview: true } }),
 }));
 
 const mockComponent: ComponentWithComponentData = {

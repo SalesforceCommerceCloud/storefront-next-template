@@ -51,7 +51,9 @@ vi.mock('../../modeDetection', () => ({
     isPreviewModeActive: vi.fn(() => false),
 }));
 
-import { PageDesignerProvider, PageDesignerContext, usePageDesignerMode } from './PageDesignerProvider';
+import { createReactAdapter } from './adapter';
+import { ComponentRegistry } from '../../registry';
+import { PageDesignerProvider, PageDesignerContext, usePageDesignerMode, useRegistry } from './PageDesignerProvider';
 import { isDesignModeActive, isPreviewModeActive } from '../../modeDetection';
 
 const asMock = <T,>(fn: T) => fn as unknown as ReturnType<typeof vi.fn>;
@@ -59,13 +61,16 @@ const asMock = <T,>(fn: T) => fn as unknown as ReturnType<typeof vi.fn>;
 const Child = () => <div data-testid="child">child</div>;
 
 const readContextValue = () => {
-    let seen: { isDesignMode: boolean; isPreviewMode: boolean } | undefined;
+    let seen: { isDesignMode: boolean; isPreviewMode: boolean; registry: unknown } | undefined;
     const Probe = () => {
         seen = useContext(PageDesignerContext);
         return null;
     };
     return { Probe, get: () => seen };
 };
+
+const testRegistry = new ComponentRegistry<unknown, unknown>({ adapter: createReactAdapter() });
+const replacementRegistry = new ComponentRegistry<unknown, unknown>({ adapter: createReactAdapter() });
 
 describe('PageDesignerProvider', () => {
     beforeEach(() => {
@@ -105,14 +110,34 @@ describe('PageDesignerProvider', () => {
                 </PageDesignerProvider>
             );
 
-            expect(seen).toEqual({ isDesignMode: false, isPreviewMode: false });
+            expect(seen).toEqual({ isDesignMode: false, isPreviewMode: false, registry: null });
+        });
+
+        it('uses the default null registry outside the provider when storefront mode renders no context', () => {
+            let seen: unknown;
+            const Probe = () => {
+                seen = useRegistry();
+                return null;
+            };
+
+            render(
+                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com">
+                    <Probe />
+                </PageDesignerProvider>
+            );
+
+            expect(seen).toBeNull();
         });
     });
 
     describe('mode from prop', () => {
         it('mounts DesignProvider when mode="EDIT"', async () => {
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="EDIT"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -123,7 +148,11 @@ describe('PageDesignerProvider', () => {
 
         it('mounts PreviewProvider when mode="PREVIEW"', async () => {
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -132,30 +161,60 @@ describe('PageDesignerProvider', () => {
             expect(screen.queryByTestId('design-provider')).toBeNull();
         });
 
+        it.each(['EDIT', 'PREVIEW'] as const)('allows mode="%s" without a registry', async (mode) => {
+            const { Probe, get } = readContextValue();
+            let registryFromHook: unknown;
+            const RegistryProbe = () => {
+                registryFromHook = useRegistry();
+                return null;
+            };
+
+            render(
+                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode={mode}>
+                    <Probe />
+                    <RegistryProbe />
+                    <Child />
+                </PageDesignerProvider>
+            );
+
+            expect(await screen.findByTestId(mode === 'EDIT' ? 'design-provider' : 'preview-provider')).toBeTruthy();
+            expect(screen.getByTestId('child')).toBeTruthy();
+            expect(get()).toEqual({ isDesignMode: mode === 'EDIT', isPreviewMode: mode === 'PREVIEW', registry: null });
+            expect(registryFromHook).toBeNull();
+        });
+
         it('exposes isDesignMode=true via context in EDIT mode', async () => {
             const { Probe, get } = readContextValue();
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="EDIT"
+                    registry={testRegistry}>
                     <Probe />
                 </PageDesignerProvider>
             );
 
             await screen.findByTestId('design-provider');
-            expect(get()).toEqual({ isDesignMode: true, isPreviewMode: false });
+            expect(get()).toEqual({ isDesignMode: true, isPreviewMode: false, registry: testRegistry });
         });
 
         it('exposes isPreviewMode=true via context in PREVIEW mode', async () => {
             const { Probe, get } = readContextValue();
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Probe />
                 </PageDesignerProvider>
             );
 
             await screen.findByTestId('preview-provider');
-            expect(get()).toEqual({ isDesignMode: false, isPreviewMode: true });
+            expect(get()).toEqual({ isDesignMode: false, isPreviewMode: true, registry: testRegistry });
         });
 
         it('plumbs messaging props (targetOrigin, clientId, usid, timeouts, logger) to PreviewProvider', async () => {
@@ -169,7 +228,8 @@ describe('PageDesignerProvider', () => {
                     clientLogger={clientLogger}
                     clientConnectionTimeout={45_000}
                     clientConnectionInterval={500}
-                    mode="PREVIEW">
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -184,6 +244,47 @@ describe('PageDesignerProvider', () => {
                 clientConnectionTimeout: 45_000,
                 clientConnectionInterval: 500,
             });
+            expect(props).not.toHaveProperty('registry');
+        });
+
+        it('replaces the exposed registry without changing an unchanged context identity', async () => {
+            const { Probe, get } = readContextValue();
+            const view = render(
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={testRegistry}
+                    mode="EDIT">
+                    <Probe />
+                </PageDesignerProvider>
+            );
+
+            await screen.findByTestId('design-provider');
+            const first = get();
+            expect(first?.registry).toBe(testRegistry);
+
+            view.rerender(
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={testRegistry}
+                    mode="EDIT">
+                    <Probe />
+                </PageDesignerProvider>
+            );
+            expect(get()).toBe(first);
+
+            view.rerender(
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={replacementRegistry}
+                    mode="EDIT">
+                    <Probe />
+                </PageDesignerProvider>
+            );
+            expect(get()?.registry).toBe(replacementRegistry);
+            expect(get()).not.toBe(first);
         });
     });
 
@@ -192,7 +293,10 @@ describe('PageDesignerProvider', () => {
             asMock(isDesignModeActive).mockReturnValue(true);
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -204,7 +308,10 @@ describe('PageDesignerProvider', () => {
             asMock(isPreviewModeActive).mockReturnValue(true);
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -216,7 +323,11 @@ describe('PageDesignerProvider', () => {
             asMock(isPreviewModeActive).mockReturnValue(true);
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="EDIT"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -229,7 +340,11 @@ describe('PageDesignerProvider', () => {
     describe('sticky mode latch', () => {
         it('keeps PreviewProvider mounted when the mode prop becomes undefined (client-side nav dropping ?mode=)', async () => {
             const { rerender } = render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -237,7 +352,11 @@ describe('PageDesignerProvider', () => {
             expect(await screen.findByTestId('preview-provider')).toBeTruthy();
 
             rerender(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode={undefined}>
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode={undefined}
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -248,7 +367,11 @@ describe('PageDesignerProvider', () => {
 
         it('keeps DesignProvider mounted when the mode prop becomes undefined', async () => {
             const { rerender } = render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="EDIT"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -256,7 +379,11 @@ describe('PageDesignerProvider', () => {
             expect(await screen.findByTestId('design-provider')).toBeTruthy();
 
             rerender(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode={undefined}>
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode={undefined}
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -267,7 +394,11 @@ describe('PageDesignerProvider', () => {
 
         it('does not fall back to URL detection on subsequent renders after the latch is set', async () => {
             const { rerender } = render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -280,7 +411,11 @@ describe('PageDesignerProvider', () => {
             asMock(isPreviewModeActive).mockReturnValue(false);
 
             rerender(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode={undefined}>
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode={undefined}
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -291,7 +426,11 @@ describe('PageDesignerProvider', () => {
 
         it('updates the latch when the mode prop changes from EDIT to PREVIEW', async () => {
             const { rerender } = render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="EDIT"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -300,7 +439,11 @@ describe('PageDesignerProvider', () => {
 
             act(() => {
                 rerender(
-                    <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                    <PageDesignerProvider
+                        clientId="test-client"
+                        targetOrigin="https://host.example.com"
+                        mode="PREVIEW"
+                        registry={testRegistry}>
                         <Child />
                     </PageDesignerProvider>
                 );
@@ -312,7 +455,10 @@ describe('PageDesignerProvider', () => {
 
         it('starts inactive when neither prop nor URL indicate a mode, then latches EDIT once the prop arrives', async () => {
             const { rerender } = render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -322,7 +468,11 @@ describe('PageDesignerProvider', () => {
 
             act(() => {
                 rerender(
-                    <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="EDIT">
+                    <PageDesignerProvider
+                        clientId="test-client"
+                        targetOrigin="https://host.example.com"
+                        mode="EDIT"
+                        registry={testRegistry}>
                         <Child />
                     </PageDesignerProvider>
                 );
@@ -338,7 +488,7 @@ describe('PageDesignerProvider', () => {
 
             expect(() =>
                 render(
-                    <PageDesignerProvider clientId="test-client" targetOrigin="" mode="PREVIEW">
+                    <PageDesignerProvider clientId="test-client" targetOrigin="" mode="PREVIEW" registry={testRegistry}>
                         <Child />
                     </PageDesignerProvider>
                 )
@@ -350,7 +500,7 @@ describe('PageDesignerProvider', () => {
         it('does not throw when no mode is active and targetOrigin is missing', () => {
             expect(() =>
                 render(
-                    <PageDesignerProvider clientId="test-client" targetOrigin="">
+                    <PageDesignerProvider clientId="test-client" targetOrigin="" registry={testRegistry}>
                         <Child />
                     </PageDesignerProvider>
                 )
@@ -379,7 +529,11 @@ describe('PageDesignerProvider', () => {
         it('reports the initial browser URL and subsequent Navigation API entries, preserving search and hash', () => {
             window.history.replaceState({}, '', '/shop/?mode=PREVIEW&pdToken=fake#home');
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -403,7 +557,11 @@ describe('PageDesignerProvider', () => {
             window.history.replaceState({}, '', '/shop/?mode=PREVIEW');
 
             render(
-                <PageDesignerProvider clientId="test-client" targetOrigin="https://host.example.com" mode="PREVIEW">
+                <PageDesignerProvider
+                    clientId="test-client"
+                    targetOrigin="https://host.example.com"
+                    mode="PREVIEW"
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );
@@ -420,7 +578,8 @@ describe('PageDesignerProvider', () => {
                 <PageDesignerProvider
                     clientId="test-client"
                     targetOrigin="https://host.example.com"
-                    mode={mode === 'EDIT' ? 'EDIT' : undefined}>
+                    mode={mode === 'EDIT' ? 'EDIT' : undefined}
+                    registry={testRegistry}>
                     <Child />
                 </PageDesignerProvider>
             );

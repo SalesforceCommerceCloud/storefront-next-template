@@ -1,5 +1,5 @@
 import { n as useDesignSelector } from "./DesignContext.js";
-import { n as useDesignContext } from "./DesignContext2.js";
+import { s as useDesignContext } from "./core.js";
 import React from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 

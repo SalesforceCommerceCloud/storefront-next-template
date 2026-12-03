@@ -20,11 +20,9 @@ import {
     PageDesignerProvider,
     PageDesignerPageMetadataProvider,
     createReactComponentDesignDecorator,
-    type PageUpdateMode,
 } from '@salesforce/storefront-next-runtime/design/react/core';
 import type { ComponentDesignMetadata } from '@salesforce/storefront-next-runtime/design/react';
 import type { HostApi, HostToClientConfiguration } from '@salesforce/storefront-next-runtime/design/messaging';
-import { ConfigProvider, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { PageDesignerInit } from '@/page-designer-init';
 import { PageDesignerHostProvider } from '@/test-utils/page-designer-host-provider';
 import { createPageDesignerHostMetadata } from '@/test-utils/page-designer-configuration';
@@ -1016,7 +1014,8 @@ function LivePropertyPanel({ componentIds }: { componentIds: string[] }) {
 /**
  * Connect-time host configuration. Stories seed their own page through
  * `<Region page={...}>`, so this config carries component and type metadata
- * but no `page` — `pageDesignerConfig.page` stays undefined and `<Region>`
+ * and live-canvas capabilities, but no `page` — `pageDesignerConfig.page` stays
+ * undefined and `<Region>`
  * falls through to its `page` prop. The LivePageSwitching story later pushes a
  * populated config (metadata and `page` together) via `host.setClientConfiguration(...)`.
  *
@@ -1037,6 +1036,7 @@ function hostConfigurationForPage(
     // No `page`: the rendered story still owns the initial page prop.
     const configuration: HostToClientConfiguration = {
         ...createPageDesignerHostMetadata(page),
+        capabilities: { liveCanvas: true },
         labels: {},
         regions: {},
     };
@@ -1051,21 +1051,17 @@ function hostConfigurationFor(factory: PageFactoryKey, localized: boolean): Host
 /**
  * Decorator component that sets URL search param for mode detection.
  *
- * `pageUpdateMode` maps to the `PageDesignerProvider` prop of the same name:
- * - 'server' (default) — page updates arrive as fresh loader data on reload.
- * - 'client' — the SDK subscribes to `ClientConfigurationChanged` and swaps the
- *   live page in-place without a route change. The LivePageSwitching story relies
- *   on this.
+ * The live page is selected from the acknowledged host configuration by the SDK.
+ * The LivePageSwitching story pushes a populated configuration (including `page`)
+ * via `host.setClientConfiguration(...)`.
  */
 function ModeDecorator({
     Story,
     mode,
-    pageUpdateMode = 'server',
     configuration,
 }: {
     Story: React.ComponentType;
     mode: DesignMode;
-    pageUpdateMode?: PageUpdateMode;
     configuration: HostToClientConfiguration;
 }) {
     const [currentMode, setCurrentMode] = React.useState<string | null>(null);
@@ -1098,7 +1094,7 @@ function ModeDecorator({
         <PageDesignerProvider
             clientId="storybook-client"
             targetOrigin="*"
-            pageUpdateMode={pageUpdateMode}
+            registry={registry}
             clientLogger={clientLogger}>
             <PageDesignerInit />
             <PageDesignerHostProvider expose={true} logEvents={true} configuration={configuration} />
@@ -1145,16 +1141,6 @@ Use the \`designMode\` parameter to control the mode:
                 defaultValue: { summary: 'design' },
             },
         },
-        pageUpdateMode: {
-            control: 'select',
-            options: ['server', 'client'],
-            description:
-                'Page-update behavior passed to PageDesignerProvider. `client` lets the SDK swap page data in-place on `ClientConfigurationChanged` without a route change; `server` expects a reload. Only the LivePageSwitching story depends on `client`.',
-            table: {
-                category: 'Page Designer',
-                defaultValue: { summary: 'server' },
-            },
-        },
         pageFactory: {
             control: 'select',
             options: ['default', 'empty', 'singleRegion', 'multipleRegions', 'nestedRegions'],
@@ -1198,7 +1184,6 @@ Use the \`designMode\` parameter to control the mode:
             context: {
                 args?: {
                     designMode?: DesignMode;
-                    pageUpdateMode?: PageUpdateMode;
                     pageFactory?: PageFactoryKey;
                     componentLocalized?: boolean;
                     hostConfiguration?: HostToClientConfiguration;
@@ -1206,14 +1191,12 @@ Use the \`designMode\` parameter to control the mode:
             }
         ) => {
             const mode = (context.args?.designMode as DesignMode) || 'design';
-            const pageUpdateMode = context.args?.pageUpdateMode ?? 'server';
             const pageFactory = context.args?.pageFactory ?? 'default';
             const componentLocalized = context.args?.componentLocalized ?? true;
             return (
                 <ModeDecorator
                     Story={Story}
                     mode={mode}
-                    pageUpdateMode={pageUpdateMode}
                     configuration={
                         context.args?.hostConfiguration ?? hostConfigurationFor(pageFactory, componentLocalized)
                     }
@@ -1227,7 +1210,6 @@ Use the \`designMode\` parameter to control the mode:
 export default meta;
 type StoryArgs = {
     designMode?: DesignMode;
-    pageUpdateMode?: PageUpdateMode;
     pageFactory?: PageFactoryKey;
     /** Stable connect-time metadata. Omit `page`; the story still seeds it. */
     hostConfiguration?: HostToClientConfiguration;
@@ -1604,8 +1586,8 @@ const livePreviewLayoutAConfiguration = hostConfigurationForPage('live-preview:A
  * `window.PageDesignerHost` (via `PageDesignerHostProvider expose={true}` in
  * `ModeDecorator`) and calls `setClientConfiguration` with the next page and
  * that page's component and type metadata. That emits the isomorphic
- * `ClientConfigurationChanged` event; in `pageUpdateMode='client'` the SDK's
- * `DesignContext` swaps the new configuration (page included) into
+ * `ClientConfigurationChanged` event. When client and host negotiate
+ * `liveCanvas`, the SDK swaps the new configuration (page included) into
  * `pageDesignerConfig`, and every `<Region>` re-reads it — no route change,
  * no reload, no new loader data.
  */
@@ -1629,6 +1611,7 @@ function LivePageSwitcher({
         const page = livePreviewLayouts[nextLayout].page;
         host.setClientConfiguration({
             ...createPageDesignerHostMetadata(page),
+            capabilities: { liveCanvas: true },
             labels: {},
             regions: {},
             page,
@@ -1677,29 +1660,6 @@ function LivePageSwitcher({
 }
 
 /**
- * Re-provides the ambient Storybook config with `features.livePreview` forced on
- * for the enclosed subtree.
- *
- * `<Region>` gates the live-page swap on `config.features.livePreview` — with it
- * off, the `ClientConfigurationChanged`-delivered page is discarded and the
- * region keeps rendering its `page` prop. The shared Storybook `mockConfig` sets
- * `livePreview: false`, so without this override the switch fires the event but
- * nothing swaps. In production the two are coupled (`root.tsx` derives
- * `pageUpdateMode='client'` from `livePreview`), so enabling the flag alongside
- * this story's `pageUpdateMode: 'client'` mirrors the real configuration rather
- * than inventing one. Inherits the ambient config and flips only the one flag.
- */
-function LivePreviewConfigProvider({ children }: { children: React.ReactNode }) {
-    const config = useConfig();
-    const livePreviewConfig = React.useMemo(
-        () => ({ ...config, features: { ...config.features, livePreview: true } }),
-        [config]
-    );
-
-    return <ConfigProvider config={livePreviewConfig}>{children}</ConfigProvider>;
-}
-
-/**
  * Renders the current live page through the real `<Region>` component and swaps
  * layouts on button click by emitting `ClientConfigurationChanged`. The story
  * seeds the initial page via `<Region page={...}>`; once the client is
@@ -1710,12 +1670,10 @@ function LivePageSwitchingStory() {
     const [activeLayout, setActiveLayout] = React.useState<LivePreviewLayoutKey>('A');
 
     return (
-        <LivePreviewConfigProvider>
-            <div style={{ padding: '2rem', maxWidth: '900px', margin: '0 auto' }}>
-                <LivePageSwitcher activeLayout={activeLayout} onSwitch={setActiveLayout} />
-                <Region page={livePreviewLayouts.A.page} regionId="main" />
-            </div>
-        </LivePreviewConfigProvider>
+        <div style={{ padding: '2rem', maxWidth: '900px', margin: '0 auto' }}>
+            <LivePageSwitcher activeLayout={activeLayout} onSwitch={setActiveLayout} />
+            <Region page={livePreviewLayouts.A.page} regionId="main" />
+        </div>
     );
 }
 
@@ -1727,14 +1685,13 @@ export const LivePageSwitching: Story = {
     tags: ['interaction'],
     args: {
         designMode: 'design',
-        pageUpdateMode: 'client',
         hostConfiguration: livePreviewLayoutAConfiguration,
     },
     render: () => <LivePageSwitchingStory />,
     parameters: {
         docs: {
             description: {
-                story: 'Renders a page through the real `<Region>` component and switches to a different page layout without a route change. Clicking "Switch layout" calls `host.setClientConfiguration` with the next page and its component and type metadata, which emits the isomorphic `ClientConfigurationChanged` event. Because `PageDesignerProvider` runs with `pageUpdateMode="client"`, the SDK swaps the new configuration (page included) into `pageDesignerConfig` and every `<Region>` re-reads it in place — the loader never re-runs.',
+                story: 'Renders a page through the real `<Region>` component and switches to a different page layout without a route change. Clicking "Switch layout" calls `host.setClientConfiguration` with the next page and its component and type metadata, which emits the isomorphic `ClientConfigurationChanged` event. When client and host negotiate `liveCanvas`, the SDK swaps the new configuration (page included) into `pageDesignerConfig` and every `<Region>` re-reads it in place — the loader never re-runs.',
             },
         },
     },

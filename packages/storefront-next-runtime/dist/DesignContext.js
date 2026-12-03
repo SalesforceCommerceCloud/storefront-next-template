@@ -1,5 +1,5 @@
 import { n as createClientApi } from "./messaging-api.js";
-import { i as usePageDesignerMode, n as useDesignContext, t as DesignContext } from "./DesignContext2.js";
+import { _ as usePageDesignerMode, a as useDesignCapabilities, o as DesignContext, s as useDesignContext } from "./core.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Fragment, jsx } from "react/jsx-runtime";
 
@@ -625,7 +625,37 @@ function useDragInteraction({ nodeToTargetMap }) {
 }
 
 //#endregion
+//#region src/design/react/utils/gateWhen.ts
+/**
+* Copyright 2026 Salesforce, Inc.
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+function gateWhen(gate, func) {
+	return function(...args) {
+		if (!gate) return;
+		return func.apply(this, args);
+	};
+}
+
+//#endregion
 //#region src/design/react/hooks/useComponentUpdateInteraction.ts
+function retainNameOverrides(updates) {
+	return Object.entries(updates).reduce((acc, [id, update]) => {
+		if (update.name !== void 0) acc[id] = { name: update.name };
+		return acc;
+	}, {});
+}
 function getComponentUpdatesFromComponents(components, seed = {}) {
 	return Object.entries(components).reduce((acc, [id, componentInfo]) => {
 		acc[id] = {};
@@ -648,13 +678,20 @@ function getComponentUpdatesFromComponents(components, seed = {}) {
 * @returns Component update state
 */
 function useComponentUpdateInteraction() {
+	const isLiveCanvasEnabled = useDesignCapabilities().liveCanvas === "supported";
+	const clientSupportsLiveCanvas = useDesignContext()?.capabilities?.liveCanvas === true;
 	const { state: componentUpdates } = useInteraction({
 		initialState: {},
 		eventHandlers: {
 			ClientConfigurationChanged: { handler: (event, setState) => {
-				setState((prev) => event.changeType === "replace" ? getComponentUpdatesFromComponents(event.components) : getComponentUpdatesFromComponents(event.components, prev));
+				const canUseIncomingLiveCanvas = clientSupportsLiveCanvas && event.capabilities?.liveCanvas === true;
+				setState((prev) => {
+					if (!canUseIncomingLiveCanvas) return event.changeType === "replace" ? {} : retainNameOverrides(prev);
+					return event.changeType === "replace" ? getComponentUpdatesFromComponents(event.components) : getComponentUpdatesFromComponents(event.components, prev);
+				});
 			} },
 			ClientAcknowledged: { handler: (event, setState) => {
+				if (!clientSupportsLiveCanvas || event.capabilities?.liveCanvas !== true) return;
 				setState(getComponentUpdatesFromComponents(event.components));
 			} },
 			ComponentReset: { handler: (event, setState) => {
@@ -682,7 +719,7 @@ function useComponentUpdateInteraction() {
 							updated.name = event.newValue;
 							break;
 						case "visibility":
-							updated.visibility = event.newValue;
+							if (isLiveCanvasEnabled) updated.visibility = event.newValue;
 							break;
 						default: break;
 					}
@@ -692,7 +729,7 @@ function useComponentUpdateInteraction() {
 					};
 				});
 			} },
-			ComponentPropertiesChanged: { handler: (event, setState) => {
+			ComponentPropertiesChanged: { handler: gateWhen(isLiveCanvasEnabled, (event, setState) => {
 				if (!event.properties) return;
 				setState((prev) => {
 					const changeType = event.changeType ?? "partial";
@@ -717,7 +754,7 @@ function useComponentUpdateInteraction() {
 						}
 					};
 				});
-			} }
+			}) }
 		}
 	});
 	return useMemoObject({ componentUpdates });
@@ -931,14 +968,16 @@ const noop = () => {};
 * @param clientId - Id for the client API
 * @returns JSX element wrapping children with design context
 */
-const DesignProvider = ({ children, targetOrigin, clientId, usid, clientConnectionTimeout, clientConnectionInterval, pageUpdateMode = "server", clientLogger = noop }) => {
+const DesignProvider = ({ children, targetOrigin, clientId, usid, clientConnectionTimeout, clientConnectionInterval, clientLogger = noop }) => {
 	const { isDesignMode } = usePageDesignerMode();
 	const [isConnected, setIsConnected] = React.useState(false);
 	const [pageDesignerConfig, setPageDesignerConfig] = React.useState(null);
 	const [clientPage, setClientPage] = React.useState(null);
 	const clientPageRef = React.useRef(null);
+	const capabilities = React.useMemo(() => ({ liveCanvas: true }), []);
 	const clientApi = React.useMemo(() => createClientApi({
 		logger: clientLogger,
+		capabilities,
 		emitter: {
 			postMessage: (message) => window.parent.postMessage(message, targetOrigin),
 			addEventListener: (handler) => {
@@ -951,7 +990,8 @@ const DesignProvider = ({ children, targetOrigin, clientId, usid, clientConnecti
 	}), [
 		targetOrigin,
 		clientId,
-		clientLogger
+		clientLogger,
+		capabilities
 	]);
 	const resetState = React.useCallback(() => {
 		setPageDesignerConfig(null);
@@ -992,10 +1032,10 @@ const DesignProvider = ({ children, targetOrigin, clientId, usid, clientConnecti
 		clientApi,
 		isConnected,
 		pageDesignerConfig,
-		pageUpdateMode,
 		clientPage,
+		capabilities,
 		setClientPage: (page) => {
-			if (pageUpdateMode === "server" && page.id !== clientPageRef.current?.id) {
+			if ((!pageDesignerConfig?.capabilities?.liveCanvas || !capabilities?.liveCanvas) && page.id !== clientPageRef.current?.id) {
 				clientPageRef.current = page;
 				setClientPage(page);
 				clientApi?.notifyClientPageChanged({ page });
@@ -1008,7 +1048,7 @@ const DesignProvider = ({ children, targetOrigin, clientId, usid, clientConnecti
 		pageDesignerConfig,
 		clientPage,
 		setClientPage,
-		pageUpdateMode
+		capabilities
 	]);
 	return /* @__PURE__ */ jsx(DesignContext.Provider, {
 		value: contextValue,

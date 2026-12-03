@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { useDesignCapabilities, useDesignContext } from '../core';
+import { gateWhen } from '../utils/gateWhen';
 import { useInteraction } from './useInteraction';
 import { useMemoObject } from './useMemoObject';
 import type { HostToClientConfiguration } from '@/design/messaging-api';
@@ -26,6 +28,18 @@ export interface ComponentUpdate {
 
 export interface ComponentUpdateInteraction {
     componentUpdates: Record<string, ComponentUpdate>;
+}
+
+function retainNameOverrides(updates: Record<string, ComponentUpdate>): Record<string, ComponentUpdate> {
+    return Object.entries(updates).reduce(
+        (acc, [id, update]) => {
+            if (update.name !== undefined) {
+                acc[id] = { name: update.name };
+            }
+            return acc;
+        },
+        {} as Record<string, ComponentUpdate>
+    );
 }
 
 function getComponentUpdatesFromComponents(
@@ -66,23 +80,45 @@ function getComponentUpdatesFromComponents(
  * @returns Component update state
  */
 export function useComponentUpdateInteraction(): ComponentUpdateInteraction {
+    const capabilities = useDesignCapabilities();
+    const isLiveCanvasEnabled = capabilities.liveCanvas === 'supported';
+    const clientSupportsLiveCanvas = useDesignContext()?.capabilities?.liveCanvas === true;
+
     const { state: componentUpdates } = useInteraction<Record<string, ComponentUpdate>, Record<string, never>>({
         initialState: {},
         eventHandlers: {
             ClientConfigurationChanged: {
                 handler: (event, setState) => {
+                    // Negotiate from the event itself: context still holds the
+                    // previous host configuration when this handler runs.
+                    const canUseIncomingLiveCanvas =
+                        clientSupportsLiveCanvas && event.capabilities?.liveCanvas === true;
+
                     // 'reconcile' (default): prior local edits win over the incoming
                     // config, so in-flight edits survive a live sync. 'replace': a
                     // clean slate that drops local overrides, like the handshake.
-                    setState((prev) =>
-                        event.changeType === 'replace'
+                    // When the incoming host or the client cannot use live canvas,
+                    // drop gated properties and visibility. Name overrides are
+                    // independent and survive a default reconcile.
+                    setState((prev) => {
+                        if (!canUseIncomingLiveCanvas) {
+                            return event.changeType === 'replace' ? {} : retainNameOverrides(prev);
+                        }
+
+                        return event.changeType === 'replace'
                             ? getComponentUpdatesFromComponents(event.components)
-                            : getComponentUpdatesFromComponents(event.components, prev)
-                    );
+                            : getComponentUpdatesFromComponents(event.components, prev);
+                    });
                 },
             },
             ClientAcknowledged: {
                 handler: (event, setState) => {
+                    // Host capabilities have not reached context yet.
+                    // Negotiate initial seeding from the acknowledgement.
+                    if (!clientSupportsLiveCanvas || event.capabilities?.liveCanvas !== true) {
+                        return;
+                    }
+
                     setState(getComponentUpdatesFromComponents(event.components));
                 },
             },
@@ -125,7 +161,9 @@ export function useComponentUpdateInteraction(): ComponentUpdateInteraction {
                                 break;
                             }
                             case 'visibility': {
-                                updated.visibility = event.newValue;
+                                if (isLiveCanvasEnabled) {
+                                    updated.visibility = event.newValue;
+                                }
                                 break;
                             }
                             default:
@@ -141,7 +179,7 @@ export function useComponentUpdateInteraction(): ComponentUpdateInteraction {
             },
             // Handle live property edits from the Visual Canvas
             ComponentPropertiesChanged: {
-                handler: (event, setState) => {
+                handler: gateWhen(isLiveCanvasEnabled, (event, setState) => {
                     if (!event.properties) {
                         return;
                     }
@@ -183,7 +221,7 @@ export function useComponentUpdateInteraction(): ComponentUpdateInteraction {
                             },
                         };
                     });
-                },
+                }),
             },
         },
     });
