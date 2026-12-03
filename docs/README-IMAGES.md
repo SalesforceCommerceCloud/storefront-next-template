@@ -179,7 +179,19 @@ The bracket syntax `[...]` marks optional URL segments that are stripped when no
 
 ### Responsive Widths
 
-The `widths` prop controls how wide each `<source>` requests its image from DIS. It determines the `sw` parameter value and the `sizes` attribute in the generated markup. It accepts three formats:
+The `widths` prop controls how wide each `<source>` requests its image from DIS. It determines the `sw` parameter value and the `sizes` attribute in the generated markup.
+
+**Sizing contract: each value is the CSS width of the image box at that breakpoint, not a list of candidate sizes.** `DynamicImage` writes the value into `sizes` and adds the 1x and 2x DIS renders to `srcset` itself, so the browser picks the right density.
+
+| Image box | Pass | Don't pass |
+| --- | --- | --- |
+| Fixed `size-9` thumbnail | `[36]` | `[36, 48, 72]`. From `md` up, the browser reads 72px and fetches up to 144px. |
+| Fluid grid cell (3 columns on mobile, 6 in a half-width column from `lg`) | `{ base: '33vw', sm: '25vw', lg: 82 }`. Inside a range, use the largest width the box reaches before the next breakpoint. | `[48, 64, 96]`. On mobile it undersizes the ~106px cell, so 2x screens get a blurry image. |
+| `object-cover` box taller than the image's aspect ratio | The width after cover scaling, e.g. `[160]` for a 4:3 image in a 120px-wide, ≥120px-tall box | The box width alone, which is blurry |
+
+`vw` values resolve against the next breakpoint. Measure the box in the layout that renders it, including padding, borders and column gaps. If you resize the box in CSS (for example through a token like `--swatch-image-tile-size`), update `widths` to match.
+
+`widths` accepts three formats:
 
 **Array of numbers** (interpreted as px):
 
@@ -476,6 +488,7 @@ replaceImageFormat('https://example.com/image.jpg?sw=460&q=60')
 - **Above the fold**: Set `priority="high"` and `loading="eager"` on hero and LCP-candidate images. This triggers React 19 SSR preloading.
 - **Below the fold**: Use the default `loading="lazy"`. Omit priority or set `priority="low"`.
 - **Always set `widths` or `heights`**: Without either, `<DynamicImage>` renders a plain `<img>` with no responsive sources. The browser downloads the full-size image regardless of viewport.
+- **Pass literal box widths**: Each `widths` entry is the rendered CSS width at that breakpoint. See the sizing contract under [Responsive Widths](#responsive-widths).
 - **Prefer vw for fluid layouts**: Use vw-based widths (e.g., `'50vw'`) when the image width scales with the viewport. Use px-based widths when the image has a fixed maximum size (e.g., product detail at `'680px'`).
 - **Set width/height on non-DynamicImage `<img>` elements**: Always include explicit `width` and `height` attributes on standard `<img>` elements to prevent Cumulative Layout Shift (CLS). `<DynamicImage>` handles this via its responsive `<picture>` and sizing attributes.
 - **Use `DynamicImageProvider` for grids**: Wrap product grids in a provider to control priority centrally rather than passing props through every tile.

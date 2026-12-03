@@ -27,8 +27,7 @@ import { useBasketUpdater } from '@/providers/basket';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 import { getBonusProductCountsForPromotion } from '@/lib/cart/bonus-product-utils';
 import { requiresVariantSelection, getPrimaryProductImageUrl, isRuleBasedPromotion } from '@/lib/product/product-utils';
-import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { toImageUrl } from '@/lib/images/dynamic-image';
+import DynamicImage from '@/components/dynamic-image';
 import { formatCurrency } from '@/lib/currency';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getPriceData } from '@/components/product-price/utils';
@@ -70,7 +69,6 @@ export default function BonusProductSelection({
     const { addToast } = useToast();
     const updateBasket = useBasketUpdater();
     const { t, i18n } = useTranslation();
-    const config = useConfig();
     const { currency } = useSite();
 
     // Track processed fetcher data to prevent duplicate toasts
@@ -226,18 +224,24 @@ export default function BonusProductSelection({
                             <div className="bg-muted/30 border border-border overflow-hidden">
                                 <div className="h-36 w-full relative">
                                     {item.imageUrl ? (
-                                        <img
-                                            src={toImageUrl({ src: item.imageUrl, config }) ?? item.imageUrl}
+                                        <DynamicImage
+                                            src={item.imageUrl}
                                             alt={
                                                 item.imageAlt ||
                                                 item.productName ||
                                                 t('common:productImageAlt') ||
                                                 'Product Image'
                                             }
+                                            // Literal CSS box width: the 220px card minus its `pl-3`, `px-4`
+                                            // and borders. The source is the `large` (800px) view type.
+                                            widths={[172]}
                                             loading="lazy"
-                                            className="absolute inset-0 h-full w-full object-cover"
-                                            onError={(e) => {
-                                                e.currentTarget.style.display = 'none';
+                                            className="absolute inset-0 h-full w-full"
+                                            imageProps={{
+                                                className: 'h-full w-full object-cover',
+                                                onError: (e) => {
+                                                    e.currentTarget.style.display = 'none';
+                                                },
                                             }}
                                         />
                                     ) : (

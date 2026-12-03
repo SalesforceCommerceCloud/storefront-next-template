@@ -117,7 +117,8 @@ export function LastOrderCard({
                                 {item.imageUrl ? (
                                     <DynamicImage
                                         src={item.imageUrl}
-                                        widths={[64, 96, 128, 192]}
+                                        // Literal CSS box width of the image inside the padded tile (`tileSize` minus `p-1.5`).
+                                        widths={compact ? [52] : [52, 68, 84]}
                                         imageProps={{ className: 'size-full object-contain' }}
                                         alt={item.imageAlt ?? item.productName ?? ''}
                                         className={cn('rounded-ui bg-background p-1.5', tileSize)}

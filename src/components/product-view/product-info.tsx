@@ -574,11 +574,20 @@ export default function ProductInfo({
                                                         <DynamicImage
                                                             src={value.image.disBaseLink || value.image.link || ''}
                                                             alt={value.image.alt || value.name}
-                                                            // Larger than the small fabric-tile swatches: the 4:3
-                                                            // option card fills its grid column, so request wider DIS
-                                                            // renders (up to ~512w @2x) to stay crisp on HiDPI. Capped
-                                                            // here because typical swatch-tile sources are ~533px wide.
-                                                            widths={[128, 192, 256]}
+                                                            // Literal CSS box width: the 4:3 thumb fills a 2-column
+                                                            // (base) / 3-column (sm+) grid cell of the PDP info
+                                                            // column, which is half the page from `lg`. From `lg` the
+                                                            // width follows the viewport (~14% of it) because some
+                                                            // verticals (furniture) uncap `.section-container`; the
+                                                            // 2xl value covers ~1920px. Capped layouts over-fetch
+                                                            // slightly rather than blur.
+                                                            widths={{
+                                                                base: '50vw',
+                                                                sm: '33vw',
+                                                                lg: '15vw',
+                                                                xl: '15vw',
+                                                                '2xl': 270,
+                                                            }}
                                                             className="absolute inset-0 h-full w-full"
                                                             imageProps={{ className: 'h-full w-full object-cover' }}
                                                         />
@@ -653,7 +662,8 @@ export default function ProductInfo({
                                     <DynamicImage
                                         src={image.disBaseLink || image.link || ''}
                                         alt={image.alt || valueName}
-                                        widths={[48, 64, 96]}
+                                        // Literal CSS box width of the `image` swatch tile (`--swatch-image-tile-size`, default 3rem).
+                                        widths={[48]}
                                         className="absolute inset-0 h-full w-full"
                                         imageProps={{ className: 'h-full w-full object-cover' }}
                                     />

@@ -312,7 +312,13 @@ describe('trusted agent auth middleware', () => {
         if (variant === 'tampered') cookies = `${cookieName(TAOB_COOKIES.session)}=tampered`;
         if (variant === 'duplicate') cookies += `; ${cookieName(TAOB_COOKIES.session)}=`;
         if (variant === 'orphan-token') cookies = `${cookieName(TAOB_COOKIES.accessToken)}=${makeToken()}`;
-        if (variant === 'wrong-token') cookies = cookies.replace(makeToken(), makeToken(undefined, 'other-customer'));
+        if (variant === 'wrong-token') {
+            // Match the token already in the cookies: `makeToken()` embeds the current second in `exp`, so
+            // calling it again can miss the stored token when the clock ticks between the two calls.
+            const stored = cookies.match(/eyJhbGciOiJFUzI1NiJ9\.[\w-]+\.signature/)?.[0];
+            expect(stored).toBeDefined();
+            cookies = cookies.replace(stored as string, makeToken(undefined, 'other-customer'));
+        }
         const { context } = makeContext();
         const { response, next } = await run(
             context,

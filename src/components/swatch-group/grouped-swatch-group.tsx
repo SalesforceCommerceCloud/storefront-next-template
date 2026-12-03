@@ -175,7 +175,8 @@ export const GroupedSwatchGroup = ({
                                     <DynamicImage
                                         src={image.disBaseLink || image.link || ''}
                                         alt={image.alt || shortLabel}
-                                        widths={[48, 64, 96]}
+                                        // Literal CSS box width: the tile fills a 3 / 4 / 6-column grid cell of the PDP info column.
+                                        widths={{ base: '33vw', sm: '25vw', lg: 82, xl: 104 }}
                                         className="absolute inset-0 h-full w-full"
                                         imageProps={{ className: 'h-full w-full object-cover' }}
                                     />

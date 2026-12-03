@@ -459,7 +459,9 @@ function ServiceCard({
                     src={image}
                     alt=""
                     className="h-full min-h-[7.5rem] w-full overflow-hidden [&_img]:h-full [&_img]:w-full [&_img]:object-cover"
-                    widths={[240, 480]}
+                    // The 7.5rem column is at least 7.5rem tall and the image uses `object-cover`, so a 4:3
+                    // source renders about 160px wide.
+                    widths={[160]}
                 />
             ) : null}
             <span className="flex min-w-0 flex-col justify-center p-3 sm:p-4">

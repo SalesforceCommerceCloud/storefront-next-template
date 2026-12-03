@@ -322,7 +322,8 @@ export default function ChildProductCard({
                                     <DynamicImage
                                         src={image.disBaseLink || image.link || ''}
                                         alt={image.alt || valueName}
-                                        widths={[48, 64, 96]}
+                                        // Literal CSS box width of the `image` swatch tile (`--swatch-image-tile-size`, default 3rem).
+                                        widths={[48]}
                                         className="absolute inset-0 h-full w-full"
                                         imageProps={{ className: 'h-full w-full object-cover' }}
                                     />
