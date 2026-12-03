@@ -80,6 +80,7 @@ let items: { productId: string }[];
 const patch = vi.fn();
 const create = vi.fn();
 const basketRead = vi.fn();
+const normalizeUUID = vi.fn(() => 'derived-customer');
 const storeRead = vi.fn();
 const defaultRead = vi.fn();
 const defaultWrite = vi.fn();
@@ -245,6 +246,7 @@ beforeEach(() => {
         accessToken: 'guest-token',
     } as ReturnType<typeof getAuth>);
     vi.mocked(createApiClients).mockReturnValue({
+        auth: { normalizeUUID },
         shopperContext: {
             updateShopperContext: patch,
             createShopperContext: create,
@@ -258,6 +260,38 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+});
+
+it('keeps store-selection ownership distinct for CCT guests', async () => {
+    const session = { userType: 'guest', authMode: 'client-context-token' } as const;
+    vi.mocked(getAuth).mockReturnValue({ ...session, usid: '12345678-1234-4123-8123-123456789abc' } as ReturnType<
+        typeof getAuth
+    >);
+    await runSelectionAction('A');
+    const first = JSON.parse(String(native.customQualifiers?.[STORE_SELECTION_QUALIFIER])).identityKey;
+    native = {};
+    vi.mocked(getAuth).mockReturnValue({ ...session, usid: '87654321-4321-4321-8321-cba987654321' } as ReturnType<
+        typeof getAuth
+    >);
+    await runSelectionAction('A');
+    const second = JSON.parse(String(native.customQualifiers?.[STORE_SELECTION_QUALIFIER])).identityKey;
+    expect(first).toBeTruthy();
+    expect(second).not.toBe(first);
+});
+
+it('requires confirmation when a CCT guest changes store with items in the basket', async () => {
+    const usid = '12345678-1234-4123-8123-123456789abc';
+    vi.mocked(getAuth).mockReturnValue({ usid, userType: 'guest', authMode: 'client-context-token' } as ReturnType<
+        typeof getAuth
+    >);
+    const selected = await runSelectionAction('A');
+    expect(selected.response.status).toBe(200);
+    items = [{ productId: 'sku' }];
+    basketRead.mockClear();
+    const { response } = await runSelectionAction('B', responseCookies(selected.response));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'STORE_CHANGE_CONFIRMATION_REQUIRED' });
+    expect(basketRead).toHaveBeenCalledWith({ params: { path: { customerId: 'derived-customer' } } });
 });
 
 let validationNamespace = 0;
@@ -1380,6 +1414,44 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
             return Response.json({ code: error.code }, { status: error.status });
         }
     }
+
+    it.each([false, true])('checks CCT guest baskets before login (has items: %s)', async (hasItems) => {
+        const usid = '12345678-1234-4123-8123-123456789abc';
+        vi.mocked(getAuth).mockReturnValue({
+            usid,
+            userType: 'guest',
+            authMode: 'client-context-token',
+        } as ReturnType<typeof getAuth>);
+        items = hasItems ? [{ productId: 'sku' }] : [];
+        await run(async (ctx) => {
+            expect(await prepareStoreSelectionForLogin(ctx)).toBe(hasItems);
+        });
+        expect(normalizeUUID).toHaveBeenCalledWith(usid);
+        expect(basketRead).toHaveBeenCalledWith({ params: { path: { customerId: 'derived-customer' } } });
+    });
+
+    it('does not use a customer ID when a CCT guest has no verified USID', async () => {
+        vi.mocked(getAuth).mockReturnValue({
+            usid: '12345678-1234-4123-8123-123456789abc',
+            userType: 'guest',
+            authMode: 'client-context-token',
+        } as ReturnType<typeof getAuth>);
+        await run(async (ctx) => {
+            vi.mocked(getAuth).mockReturnValue({
+                customerId: 'untrusted-customer',
+                userType: 'guest',
+                authMode: 'client-context-token',
+            } as ReturnType<typeof getAuth>);
+            normalizeUUID.mockClear();
+            basketRead.mockClear();
+            await expect(prepareStoreSelectionForLogin(ctx)).rejects.toMatchObject({
+                code: 'STORE_CONTEXT_AUTH_REQUIRED',
+                status: 401,
+            });
+        });
+        expect(normalizeUUID).not.toHaveBeenCalled();
+        expect(basketRead).not.toHaveBeenCalled();
+    });
 
     it('allows registered credential renewal without reading baskets with the old credential', async () => {
         registered();

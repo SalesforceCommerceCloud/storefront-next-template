@@ -15,19 +15,14 @@
  */
 import type { LoaderFunctionArgs } from 'react-router';
 import { getAuth } from '@/middlewares/auth.server';
-import { createApiClients } from '@/lib/api-clients.server';
+import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
 /** Return only the current server-verified identity; the response must never enter a shared cache. */
 export function loader({ context }: LoaderFunctionArgs): Response {
     const session = getAuth(context);
     const siteId = context.get(siteContext)?.site.id;
-    const customerId =
-        session.authMode === 'client-context-token'
-            ? session.usid
-                ? createApiClients(context).auth.normalizeUUID(session.usid)
-                : undefined
-            : session.customerId;
+    const customerId = getSessionCustomerId(context);
     return Response.json(
         {
             siteId,

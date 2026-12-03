@@ -20,6 +20,7 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
 import { getAuth } from '@/middlewares/auth.server';
+import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { hasUsableShopperSession } from '@/middlewares/auth.utils';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import type { ActionError } from '@/lib/error-codes';
@@ -35,14 +36,11 @@ type Product = ShopperProducts.schemas['Product'];
 
 /** Resolve the ID used by product-list operations from the current server session. */
 export function getWishlistCustomerId(context: LoaderFunctionArgs['context']): string | undefined {
-    const session = getAuth(context);
-    if (session.authMode === 'client-context-token') {
-        if (!session.usid) return undefined;
-        const customerId = createApiClients(context).auth.normalizeUUID(session.usid);
+    const customerId = getSessionCustomerId(context);
+    if (customerId && getAuth(context).authMode === 'client-context-token') {
         getLogger(context).debug('[CCT] wishlist: derived customer ID', { customerId });
-        return customerId;
     }
-    return session.customerId;
+    return customerId;
 }
 
 /** Derive an opaque wishlist owner from the authenticated server session. */

@@ -30,6 +30,7 @@ import {
 import { commerceContextErrorResponse, onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
 import { getAuth } from '@/middlewares/auth.server';
+import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { getSLASAccessTokenClaims } from '@/middlewares/auth.utils';
 import { getLogger } from '@/lib/logger.server';
 import { createApiClients } from '@/lib/api-clients.server';
@@ -136,11 +137,12 @@ type Context = Readonly<RouterContextProvider>;
 // Per-process optimization only: no shared-cache, native-readiness or write-order guarantee.
 const validatedStores = new BoundedCache<{ value?: SelectedStoreInfo; validatedAt: number }>(1000);
 
-// Stable through token refresh; never serialize a customer ID or credential.
+// Token refresh and signed USID renewal preserve the identity; only its hash is stored.
 function identityKey(context: Context): string {
-    const { customerId, userType } = getAuth(context);
+    const { authMode, customerId, usid, userType } = getAuth(context);
+    const identity = authMode === 'client-context-token' ? usid : customerId;
     return createHash('sha256')
-        .update(JSON.stringify([customerId, userType]))
+        .update(JSON.stringify([identity, userType]))
         .digest('hex');
 }
 
@@ -372,10 +374,11 @@ function qualifierPatch(context: Context, store: SelectedStoreInfo | null): Reco
 }
 
 async function hasBasketItems(context: Context): Promise<boolean> {
-    const { customerId } = getAuth(context);
+    const clients = createApiClients(context);
+    const customerId = getSessionCustomerId(context, clients);
     if (!customerId) throw new StoreSelectionError('STORE_CONTEXT_AUTH_REQUIRED', 401);
     // The native list cannot be bypassed by deleting the browser's basket cookie.
-    const { data } = await createApiClients(context).shopperCustomers.getCustomerBaskets({
+    const { data } = await clients.shopperCustomers.getCustomerBaskets({
         params: { path: { customerId } },
     });
     return data.baskets?.some((basket) => (basket.productItems?.length ?? 0) > 0) ?? false;
