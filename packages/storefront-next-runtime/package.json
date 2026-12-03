@@ -182,12 +182,6 @@
         "default": "./dist/cloudflare.js"
       }
     },
-    "./cloudflare/cache": {
-      "import": {
-        "types": "./dist/cloudflare-cache.d.ts",
-        "default": "./dist/cloudflare-cache.js"
-      }
-    },
     "./share-preview": {
       "import": {
         "types": "./dist/share-preview.d.ts",

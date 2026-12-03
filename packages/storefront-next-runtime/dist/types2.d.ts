@@ -1,5 +1,5 @@
 import { i as ShopperLogin } from "./types.js";
-import * as react_router27 from "react-router";
+import * as react_router5 from "react-router";
 import "openapi-fetch";
 
 //#region src/scapi-client/auth/types.d.ts
@@ -20,75 +20,6 @@ type AuthResponse = TokenResponse & {
   /** DemandWare Session ID extracted from Set-Cookie header (for hybrid storefronts) */
   dwsid?: string;
 };
-//#endregion
-//#region src/scapi-client/tiered-promise.d.ts
-/**
- * Copyright 2026 Salesforce, Inc.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-/**
- * TieredPromise — a deferred thenable returned by every SCAPI client
- * method call. Two call shapes:
- *
- * ```ts
- * // 1. Default tier — applies the platform's per-operation default:
- * const basket = await clients.shopperBaskets.getBasket({ ... });
- *
- * // 2. Per-call tier override — chain a tier method before awaiting:
- * const basket = await clients.shopperBaskets.getBasket({ ... }).realtime();
- *
- * // 3. Tier + TTL override:
- * const products = await clients.shopperProducts.getProduct({ ... })
- *     .shared({ freshMs: 60 * 60_000, staleMs: 4 * 60 * 60_000 });
- *
- * // 4. Segment — platform-derived personalization group, with an
- * //    optional TTL override. There is no caller-supplied group id;
- * //    cache-key material is exclusively server-resolved:
- * const promos = await clients.shopperPromotions.getPromotions({ ... })
- *     .segment();
- * const promos = await clients.shopperPromotions.getPromotions({ ... })
- *     .segment({ freshMs: 5 * 60_000 });
- * ```
- *
- * Aliases (read more naturally at the call site):
- *
- *   - `.regional(...)` ↔ `.shared(...)`
- *   - `.group(...)` ↔ `.segment(...)`
- *   - `.privateCache(...)` ↔ `.session(...)`
- *   - `.nocache()` ↔ `.realtime()`
- *
- * Key property: the underlying fetch is DEFERRED until either `.then()`
- * (implicit via `await`) or a tier method is called. This avoids the
- * classic `marker(await call())` bug where the request has already
- * left by the time the tier hint is applied.
- *
- * Memoization:
- *
- *   - `.then()` (or `await`) triggers the fetch with the platform
- *     default tier. Calling `.then()` multiple times returns the same
- *     resolved value without re-fetching.
- *   - A tier method triggers the fetch with the requested tier
- *     (and any TTL overrides).
- *   - Only ONE tier can be selected per call. Calling a second tier
- *     method (whether the same or different) after the first throws.
- *     Calling a tier method after awaiting throws for the same reason.
- */
-/**
- * SCAPI cache tier — narrowed form passed down to the edge cache.
- * The four buckets the platform supports.
- */
-type ScapiCacheTier = 'shared' | 'segment' | 'session' | 'realtime';
 //#endregion
 //#region src/cloudflare/types.d.ts
 /**
@@ -137,41 +68,6 @@ interface CloudflarePlatformContext {
     method?: string;
     body?: string;
     headers?: Record<string, string>;
-    /**
-     * Per-call cache tier override. Set by the SDK clients via
-     * the chainable `.shared()` / `.segment()` / `.session()` /
-     * `.realtime()` methods (and aliases `.regional()` /
-     * `.group()` / `.privateCache()` / `.nocache()`). Templates
-     * rarely set this directly. Options-only — there is no
-     * platform-side default tier a caller can widen, only
-     * narrow (e.g. force a normally-shared family to bypass
-     * cache for one call).
-     */
-    tier?: ScapiCacheTier;
-    /**
-     * Per-call TTL override — duration the entry serves
-     * without revalidation, in milliseconds. Honored for
-     * cacheable reads, clamped by the platform; the tier can
-     * only narrow, never widen. Ignored outright for the
-     * shopper-private families (orders, customers, baskets,
-     * context, consents, payments) and non-GET calls. Supplied
-     * alone (no `staleMs`), `staleMs` defaults to this same
-     * (clamped) value — no extra stale-while-revalidate runway
-     * is appended. A value `<= 0` means "don't cache this
-     * call."
-     */
-    freshMs?: number;
-    /**
-     * Per-call override for the entry's TOTAL lifetime in
-     * milliseconds, fresh window included — NOT an additional
-     * stale-while-revalidate window stacked on top of
-     * `freshMs`. Same honor/ignore rules as `freshMs`, clamped
-     * by the platform to be at least the resolved fresh
-     * window. Supplied alone (no `freshMs`), the platform's own
-     * fresh window is left untouched (it's platform-trusted,
-     * not subject to the caller cap).
-     */
-    staleMs?: number;
   }): Promise<Response>;
   /**
    * Mint a fresh guest session from the platform's SLAS token pool and
@@ -425,7 +321,7 @@ interface CloudflarePlatformContext {
  * SDK-hosted Cloudflare entry under `import.meta.env.DEV`). Template loaders and
  * middleware read it via `context.get(cloudflareContextKey)`.
  */
-declare const cloudflareContextKey: react_router27.RouterContext<CloudflarePlatformContext | null>;
+declare const cloudflareContextKey: react_router5.RouterContext<CloudflarePlatformContext | null>;
 //#endregion
-export { AuthResponse as i, cloudflareContextKey as n, ScapiCacheTier as r, CloudflarePlatformContext as t };
+export { cloudflareContextKey as n, AuthResponse as r, CloudflarePlatformContext as t };
 //# sourceMappingURL=types2.d.ts.map

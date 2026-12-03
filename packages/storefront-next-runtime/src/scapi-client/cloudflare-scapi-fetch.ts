@@ -15,7 +15,6 @@
  */
 
 import type { CloudflarePlatformContext } from '../cloudflare/types';
-import { readTierChannelOverride } from './tier-channel';
 import { getCloudflareContext } from './cloudflare-wire';
 import { abortable } from './abortable';
 
@@ -23,24 +22,18 @@ import { abortable } from './abortable';
  * Build a `fetch`-shaped function that routes every SCAPI request
  * through `platformContext.fetchScapi`.
  *
- * The platform owns the SLAS pool token, observability wiring,
- * direct-vs-proxy transport selection, and the SCAPI cache. This
+ * The platform owns the SLAS pool token, observability wiring and
+ * direct-vs-proxy transport selection. This
  * adapter unwraps `openapi-fetch`'s `Request` argument into the
  * `(pathAndQuery, init)` shape the platform RpcTarget expects.
  *
- * Four concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
+ * Three concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
  *
  *   1. **URL stripping.** SDK clients build absolute URLs like
  *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
  *      rebuilds the absolute form from its bound SCAPI config, so it
  *      only wants the `/path?query` portion.
- *   2. **Tier-channel read.** Per-call cache-tier/TTL overrides never
- *      touch the wire — `createClient.ts` attaches them to this exact
- *      `Request` instance via the non-header channel in
- *      `tier-channel.ts` (see that module for why not a header). This
- *      adapter reads the override back off and forwards it as the
- *      `tier`/`freshMs`/`staleMs` options `fetchScapi` expects.
- *   3. **Body presence detection.** `openapi-fetch` (and every
+ *   2. **Body presence detection.** `openapi-fetch` (and every
  *      well-behaved HTTP client) only sets `Content-Type` when it has
  *      a body to serialize. Method-based heuristics
  *      (`!== 'GET' && !== 'HEAD'`) and `req.body !== null` both
@@ -49,7 +42,7 @@ import { abortable } from './abortable';
  *      `Content-Type: text/plain;charset=UTF-8` on the wire and SCAPI
  *      rejects with 415. Presence of `Content-Type` is the
  *      authoritative signal that a body actually exists.
- *   4. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
+ *   3. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
  *      arguments, so an `AbortSignal` cannot cross it. The caller's signal
  *      (`init.signal`, else the one carried on a `Request` input) is raced
  *      against body buffering and the call instead: on abort the returned
@@ -74,8 +67,6 @@ export function createCloudflareScapiFetch(
             headers[k] = v;
         });
 
-        const override = readTierChannelOverride(req);
-
         const hasBody = req.headers.has('content-type');
         const body = hasBody ? await abortable(req.clone().text(), signal) : undefined;
 
@@ -84,9 +75,6 @@ export function createCloudflareScapiFetch(
                 method: req.method || 'GET',
                 headers,
                 body,
-                ...(override?.tier !== undefined && { tier: override.tier }),
-                ...(override?.freshMs !== undefined && { freshMs: override.freshMs }),
-                ...(override?.staleMs !== undefined && { staleMs: override.staleMs }),
             }),
             signal
         );
@@ -113,14 +101,12 @@ export function createCloudflareScapiFetch(
  * `createOpenApiFetchClient`'s point of view, so it would silently defeat
  * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
  * calls would reach the real SCAPI host directly instead of the
- * platform's `fetchScapi`, bypassing its cache and the per-call
- * tier/TTL channel entirely.
+ * platform's `fetchScapi`.
  *
  * Calling `resolvePlatformFetch(globalThis.fetch)` as the *base* of such
  * a wrapper (rather than closing over `globalThis.fetch` directly) fixes
  * this: off-Cloudflare nothing changes, and on Cloudflare the wrapper's real network
- * call becomes `fetchScapi`, carrying through whatever tier/TTL override
- * the tier channel attached to the request.
+ * call becomes `fetchScapi`.
  *
  * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
  *   own "no override" case, which falls through to `openapi-fetch`'s own default.

@@ -28,8 +28,7 @@ async function loadProjectConfig(projectDirectory) {
 		shortCode: api.shortCode || "",
 		organizationId: api.organizationId,
 		clientId: api.clientId,
-		proxyHost,
-		...api.scapiCache ? { scapiCache: api.scapiCache } : {}
+		proxyHost
 	} } };
 }
 

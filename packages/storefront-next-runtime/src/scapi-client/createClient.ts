@@ -32,9 +32,6 @@ import { ApiError, type ErrorDetail } from './ApiError';
 import { AuthTokenInvalidError } from './AuthTokenInvalidError';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
 import type { ClientContextTokenManager, ClientContextTokenSnapshot, SCAPIRequestAuth } from './auth/types';
-import { createTieredPromise, type TieredPromise, type ScapiCacheTier, type TierOverride } from './tiered-promise';
-import { getCacheOperationOverride } from './cache-config';
-import { createTierChannelMiddleware } from './tier-channel';
 
 const CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME = 'ShopperClientContextToken';
 const RUNTIME_OWNED_AUTH_HEADERS = new Set(['authorization', 'sfdc_usid', 'sfdc_dw_dnt', 'dnt']);
@@ -57,16 +54,6 @@ export interface CreateClientOptions {
     shopperTokenOperationsOnly?: boolean;
     /** Server-only CCT lifecycle manager used for client-context guest requests. */
     clientContextTokenManager?: ClientContextTokenManager;
-    /**
-     * Client family key — qualifies operation names for cache-config
-     * lookup. The runtime builds the operation cache key as
-     * `${clientKey}.${operationName}` and consults
-     * `getCacheOperationOverride()` for it. Built-in clients pass the
-     * SCAPI family (`'shopper-products'`); custom clients pass their
-     * registry key (`'loyalty'` etc.). Omit when no operation-level
-     * cache overrides should apply (legacy callers).
-     */
-    clientKey?: string;
 }
 
 /** Raised before a CCT request calls an operation without a CCT security alternative. */
@@ -292,51 +279,18 @@ export function createClient<TClient extends Client<any, any>, TOperations exten
                 // Reconstruct the full path from base + suffix
                 const path = base + suffix;
 
-                // Per-operation cache config (config.server.ts →
-                // commerce.api.scapiCache.operationDefaults). Looked up by qualified
-                // `clientKey.operationName` key — `clientKey` is the
-                // SCAPI family for built-ins, the customClients
-                // registry key for custom APIs. Per-call chainable
-                // (`.shared()`, `.realtime()`, etc.) wins over this
-                // default; this op default wins over the family
-                // default.
-                const operationKey = options?.clientKey ? `${options.clientKey}.${prop}` : undefined;
-
-                // Return a function that produces a TieredPromise. The
-                // fetch is DEFERRED inside the launcher — calling
-                // `clients.x.y({...}).realtime()` must reach the tier
-                // method BEFORE the outbound request has been
-                // dispatched, otherwise the tier/TTL override would
-                // have nothing left to attach itself to.
+                // Return a function that executes the API call
                 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
-                return function (this: any, callOptions?: any): TieredPromise<unknown> {
-                    return createTieredPromise(
-                        async (tier: ScapiCacheTier | undefined, tierOverrides?: TierOverride) => {
-                            // Apply op-level override only when the
-                            // caller didn't chain. Per-call chainable
-                            // wins.
-                            const opOverride = operationKey ? getCacheOperationOverride(operationKey) : undefined;
-                            const effectiveTier = tier ?? opOverride?.tier;
-                            const effectiveOverrides =
-                                tier !== undefined || tierOverrides !== undefined
-                                    ? tierOverrides
-                                    : opOverride
-                                      ? { freshMs: opOverride.freshMs, staleMs: opOverride.staleMs }
-                                      : undefined;
-
-                            return executeOperation({
-                                target,
-                                method,
-                                path,
-                                operationInfo,
-                                callOptions,
-                                globalParams,
-                                options,
-                                tier: effectiveTier,
-                                tierOverrides: effectiveOverrides,
-                            });
-                        }
-                    );
+                return function (this: any, callOptions?: any): Promise<{ data: unknown; response: Response }> {
+                    return executeOperation({
+                        target,
+                        method,
+                        path,
+                        operationInfo,
+                        callOptions,
+                        globalParams,
+                        options,
+                    });
                 };
             }
 
@@ -358,10 +312,7 @@ export function createClient<TClient extends Client<any, any>, TOperations exten
 }
 
 /**
- * Execute one operation call. Extracted from the proxy `get` trap so
- * the per-call TieredPromise launcher can defer the fetch and attach
- * the tier/TTL override onto the tier channel (see `tier-channel.ts`)
- * before dispatch.
+ * Execute one operation call. Extracted from the proxy `get` trap.
  */
 
 async function executeOperation(args: {
@@ -374,10 +325,8 @@ async function executeOperation(args: {
     callOptions: any;
     globalParams?: GlobalRequestParameters;
     options?: CreateClientOptions;
-    tier: ScapiCacheTier | undefined;
-    tierOverrides?: TierOverride;
 }): Promise<{ data: unknown; response: Response }> {
-    const { target, method, path, operationInfo, callOptions, globalParams, options, tier, tierOverrides } = args;
+    const { target, method, path, operationInfo, callOptions, globalParams, options } = args;
 
     // Get the HTTP method function (GET, POST, etc.)
     const httpMethod = method.toUpperCase();
@@ -388,23 +337,8 @@ async function executeOperation(args: {
         throw new Error(`Client method ${httpMethod} not found. This is likely a bug in the proxy client.`);
     }
 
-    // Build request options with global params (organizationId, siteId)
-    // applied as defaults, then attach a request-level middleware that
-    // stamps the chosen tier/TTL onto the tier channel when the caller
-    // chose one. This never touches a header or the SCAPI wire — see
-    // `tier-channel.ts` for why.
-    let mergedOptions = buildRequestOptions(callOptions, globalParams);
-    if (tier !== undefined || tierOverrides !== undefined) {
-        const channelMiddleware = createTierChannelMiddleware({
-            ...(tier !== undefined && { tier }),
-            ...(tierOverrides?.freshMs !== undefined && { freshMs: tierOverrides.freshMs }),
-            ...(tierOverrides?.staleMs !== undefined && { staleMs: tierOverrides.staleMs }),
-        });
-        mergedOptions = {
-            ...(mergedOptions ?? {}),
-            middleware: [...(mergedOptions?.middleware ?? []), channelMiddleware],
-        };
-    }
+    // Build request options with global params (organizationId, siteId) applied as defaults
+    const mergedOptions = buildRequestOptions(callOptions, globalParams);
 
     // Older generated SLAS overrides lack security metadata; preserve their prior endpoint behavior.
     const needsShopperAuth =

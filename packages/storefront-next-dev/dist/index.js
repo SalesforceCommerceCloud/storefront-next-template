@@ -2395,11 +2395,7 @@ const ALLOWED_VAR_PREFIXES = [
 * - `DIS_HOST`     — DIS host override.
 * - `NODE_ENV`     — runtime env marker.
 */
-const ALLOWED_VAR_EXACT = [
-	"DIS_HOST",
-	"NODE_ENV",
-	"SFNEXT_CLOUDFLARE_LOCAL_CACHE"
-];
+const ALLOWED_VAR_EXACT = ["DIS_HOST", "NODE_ENV"];
 const REQUIRED_ENV_VARS = [
 	{
 		name: "PUBLIC__app__commerce__api__organizationId",
@@ -2520,16 +2516,6 @@ async function loadWorkerConfig(opts) {
 		},
 		vars
 	};
-	if (mode === "dev") {
-		workerConfig.durable_objects = { bindings: [{
-			name: "LOCAL_SCAPI_CACHE",
-			class_name: "ScapiCache"
-		}] };
-		workerConfig.migrations = [{
-			tag: "v1",
-			new_sqlite_classes: ["ScapiCache"]
-		}];
-	}
 	if (isTruthyEnv(process$1.env.SFNEXT_CLOUDFLARE_DUMP_CONFIG)) {
 		const label = `[sfnext-cloudflare] resolved Cloudflare runtime config (mode=${mode}):`;
 		process$1.stderr.write(`${label}\n${JSON.stringify(workerConfig, null, 2)}\n`);

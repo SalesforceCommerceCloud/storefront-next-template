@@ -14,34 +14,11 @@
  * limitations under the License.
  */
 
-/**
- * Public Cloudflare surface — runtime-neutral exports only.
- *
- * `ScapiCache` is intentionally NOT re-exported here. It imports from
- * `cloudflare:workers`, which only resolves inside a Cloudflare runtime bundle —
- * dragging it into this barrel would break vite/vitest/MRT consumers that
- * just want the `CloudflarePlatformContext` type or `cloudflareContextKey`. Cloudflare entries
- * import it directly from `@salesforce/storefront-next-runtime/cloudflare/cache`.
- */
+/** Public Cloudflare surface — runtime-neutral exports only. */
 export type { CloudflarePlatformContext } from './types';
 export { cloudflareContextKey } from './types';
 export { isRealmConfigError } from './realm-config-error';
 export type { RealmConfigError } from './realm-config-error';
-export type { ScapiCacheTier } from '../scapi-client/tiered-promise';
-export {
-    setCacheOverrides,
-    setCacheFamilyOverrides,
-    getCacheFamilyOverride,
-    getCacheOperationOverride,
-} from '../scapi-client/cache-config';
-export type {
-    ApiFamily,
-    BuiltinApiFamily,
-    CacheFamilyOverride,
-    CacheOperationOverride,
-    CacheConfig,
-    OperationKey,
-} from '../scapi-client/cache-config';
 export { LocalCloudflarePlatformContext } from './local';
 export type {
     LocalCloudflarePlatformEnv,
@@ -50,6 +27,4 @@ export type {
 } from './local';
 export { fetchScapiRaw } from './scapi-fetch';
 export type { ScapiConfig, DirectScapiOptions } from './scapi-fetch';
-export { computeScapiCacheKey, getApiFamily, isPrivateFamily, normalizeSearch } from './cache-key';
-export type { CacheScope } from './cache-key';
 export { runWithCloudflareContext, getCloudflareContext } from './registry';

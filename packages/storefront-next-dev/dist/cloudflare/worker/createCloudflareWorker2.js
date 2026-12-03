@@ -50,10 +50,6 @@ function createCloudflareWorker(options = {}) {
 					});
 					if (replacement instanceof Response) response = replacement;
 				}
-				if (import.meta.env.DEV) {
-					const Cloudflare = context.get(cloudflareContextKey);
-					if (typeof Cloudflare?.isLocalCacheEnabled === "function") response = stampLocalCacheStatusHeader(response, Cloudflare.isLocalCacheEnabled());
-				}
 				return response;
 			} catch (error) {
 				if (options.onError) {
@@ -71,19 +67,6 @@ function createCloudflareWorker(options = {}) {
 		};
 		return platformContext ? runWithCloudflareContext(platformContext, runHandler) : runHandler();
 	} };
-}
-/**
-* Stamp `x-sfnext-local-cache-status` (enabled / disabled) on the
-* outgoing page response. Local-dev only — see the call site for why.
-*/
-function stampLocalCacheStatusHeader(response, enabled) {
-	const headers = new Headers(response.headers);
-	headers.set("x-sfnext-local-cache-status", enabled ? "enabled" : "disabled");
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers
-	});
 }
 
 //#endregion

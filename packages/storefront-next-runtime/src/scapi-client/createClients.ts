@@ -98,7 +98,7 @@ export type SCAPIClientFactory = <TClient extends Client<any, any>, TOperations 
     client: TClient,
     operations: TOperations,
     globalParams?: GlobalRequestParameters,
-    options?: { clientKey?: string; serviceAccount?: boolean }
+    options?: { serviceAccount?: boolean }
 ) => ProxyClient<TClient, TOperations>;
 
 /**
@@ -110,7 +110,7 @@ export type SLASClientFactory = <TClient extends Client<any, any>, TOperations e
     client: TClient,
     operations: TOperations,
     globalParams?: GlobalRequestParameters,
-    options?: { clientKey?: string; serviceAccount?: boolean }
+    options?: { serviceAccount?: boolean }
 ) => ProxyClient<TClient, TOperations>;
 
 // Import operation maps for all APIs
@@ -489,20 +489,16 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
                 operations,
                 params,
                 customOptions?.serviceAccount
-                    ? { clientKey: customOptions.clientKey }
+                    ? {}
                     : {
                           ...createClientOptions,
-                          clientKey: customOptions?.clientKey,
                           get clientContextTokenManager() {
                               return clientContextTokenManager;
                           },
                       }
             ),
-        createSLASClient: (client, operations, params, customOptions) =>
-            createClient(client, operations, params, {
-                ...shopperLoginClientOptions,
-                clientKey: customOptions?.clientKey,
-            }),
+        createSLASClient: (client, operations, params) =>
+            createClient(client, operations, params, shopperLoginClientOptions),
         use: (middleware: Middleware) => {
             allClients.forEach((client) => client.use(middleware));
         },

@@ -425,7 +425,7 @@ describe('createApiClients', () => {
                     siteId: 'site-context-id',
                     locale: 'es-MX',
                 }),
-                expect.objectContaining({ clientKey: 'loyalty' })
+                { serviceAccount: undefined }
             );
         });
 
@@ -445,27 +445,14 @@ describe('createApiClients', () => {
             expect(scapiMocks.mockCreateSCAPIClient).not.toHaveBeenCalled();
         });
 
-        it('passes the registry key as clientKey off Cloudflare too (runtime-agnostic)', () => {
-            createApiClients(mockContextProvider);
-
-            const opts = scapiMocks.mockCreateSCAPIClient.mock.calls[0][3] as Record<string, unknown>;
-            expect(opts).toHaveProperty('clientKey', 'loyalty');
-        });
-
-        it('passes the registry key as clientKey on Cloudflare', async () => {
+        it('passes only serviceAccount as client options on Cloudflare', async () => {
             await withCloudflare(() => createApiClients(mockContextProvider));
 
-            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
-                expect.any(Object),
-                expect.any(Object),
-                expect.any(Object),
-                expect.objectContaining({
-                    clientKey: 'loyalty',
-                })
-            );
+            const opts = scapiMocks.mockCreateSCAPIClient.mock.calls[0][3] as Record<string, unknown>;
+            expect(Object.keys(opts)).toEqual(['serviceAccount']);
         });
 
-        it('derives clientKey from the entry key for a non-loyalty custom client on Cloudflare', async () => {
+        it('exposes a non-loyalty custom client under its entry key on Cloudflare', async () => {
             scapiMocks.customClientsHolder.current = [
                 {
                     key: 'reviews',
@@ -479,12 +466,7 @@ describe('createApiClients', () => {
             const clients = await withCloudflare(() => createApiClients(mockContextProvider));
 
             expect(clients).toHaveProperty('reviews');
-            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
-                expect.any(Object),
-                expect.any(Object),
-                expect.any(Object),
-                expect.objectContaining({ clientKey: 'reviews' })
-            );
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledOnce();
         });
 
         it('throws when the customClients registry contains a duplicate key', async () => {
@@ -529,15 +511,12 @@ describe('createApiClients', () => {
                 },
             ];
 
-            await expect(withCloudflare(() => createApiClients(mockContextProvider))).resolves.toBeDefined();
+            const clients = await withCloudflare(() => createApiClients(mockContextProvider));
 
-            // One createClient per registry entry, each with its own clientKey.
+            // One client per registry entry, each exposed under its own key.
             expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledTimes(2);
-            const clientKeys = scapiMocks.mockCreateSCAPIClient.mock.calls.map(
-                (call) => (call[3] as { clientKey?: string }).clientKey
-            );
-            expect(clientKeys).toContain('loyalty');
-            expect(clientKeys).toContain('reviews');
+            expect(clients).toHaveProperty('loyalty');
+            expect(clients).toHaveProperty('reviews');
         });
 
         it('registers synthetic-response middleware before client bookkeeping and classification', () => {

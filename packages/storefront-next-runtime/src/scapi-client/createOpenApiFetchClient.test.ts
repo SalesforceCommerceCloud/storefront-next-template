@@ -17,7 +17,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createOpenApiFetchClient } from './createOpenApiFetchClient';
 import { resolvePlatformFetch } from './cloudflare-scapi-fetch';
-import { createTierChannelMiddleware } from './tier-channel';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
 
@@ -95,22 +94,19 @@ describe('createOpenApiFetchClient', () => {
             return async (input, init) => base(input, init);
         }
 
-        it('reaches fetchScapi, forwarding the tier-channel override, when a Cloudflare context is registered', async () => {
+        it('reaches fetchScapi when a Cloudflare context is registered', async () => {
             const fetchScapi = vi.fn(async () => new Response('{}', { status: 200 }));
             const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
 
             await runWithCloudflareContext(fakeCloudflare, async () => {
                 const wrapped = wrapBase(resolvePlatformFetch(globalThis.fetch));
                 const client = createOpenApiFetchClient<AnyPaths>({ baseUrl: 'https://api.test', fetch: wrapped });
-                await (client.GET as unknown as AnyClientCall)('/x', {
-                    middleware: [createTierChannelMiddleware({ tier: 'segment', freshMs: 1000, staleMs: 2000 })],
-                });
+                await (client.GET as unknown as AnyClientCall)('/x');
             });
 
             expect(fetchScapi).toHaveBeenCalledOnce();
-            const [path, opts] = fetchScapi.mock.calls[0] as unknown as [string, Record<string, unknown>];
+            const [path] = fetchScapi.mock.calls[0] as unknown as [string];
             expect(path).toBe('/x');
-            expect(opts).toMatchObject({ tier: 'segment', freshMs: 1000, staleMs: 2000 });
         });
 
         it('falls through to globalThis.fetch unchanged when no Cloudflare context is registered', async () => {

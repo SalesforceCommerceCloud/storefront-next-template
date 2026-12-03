@@ -27,15 +27,6 @@ export interface ServerConfig {
             organizationId: string;
             clientId: string;
             proxyHost?: string;
-            /**
-             * SCAPI cache overrides lifted from
-             * `config.server.ts → app.commerce.api.scapiCache`. The
-             * SDK applies them via `setCacheOverrides()`.
-             */
-            scapiCache?: {
-                familyDefaults?: Record<string, unknown>;
-                operationDefaults?: Record<string, unknown>;
-            };
         };
     };
 }
@@ -113,10 +104,6 @@ export async function loadProjectConfig(projectDirectory: string): Promise<Serve
                         shortCode?: string;
                         organizationId?: string;
                         clientId?: string;
-                        scapiCache?: {
-                            familyDefaults?: Record<string, unknown>;
-                            operationDefaults?: Record<string, unknown>;
-                        };
                     };
                 };
             };
@@ -157,7 +144,6 @@ export async function loadProjectConfig(projectDirectory: string): Promise<Serve
                 organizationId: api.organizationId,
                 clientId: api.clientId,
                 proxyHost,
-                ...(api.scapiCache ? { scapiCache: api.scapiCache } : {}),
             },
         },
     };

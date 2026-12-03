@@ -34,8 +34,7 @@
  * The same handler runs in two modes:
  *
  * - **Local dev** (`sfnext cloudflare dev`): no platform dispatcher
- *   exists. The handler reads config `vars` and the `LOCAL_SCAPI_CACHE` store
- *   binding to construct a {@link LocalCloudflarePlatformContext} via `fromFetch(...)`.
+ *   exists. The handler reads config `vars` to construct a {@link LocalCloudflarePlatformContext} via `fromFetch(...)`.
  * - **Production** (Cloudflare dispatch): the platform dispatches every
  *   page request as `handler.fetch(request, rpcTarget)`. The platform
  *   wrapper sets `env.EDGE` to a live `EdgeRpcTarget` instance.
@@ -181,10 +180,8 @@ export function createCloudflareWorker(
             let platformContext: CloudflarePlatformContext | undefined;
             if (import.meta.env.DEV) {
                 // Local dev — `LocalCloudflarePlatformContext.fromFetch` reads config
-                // `vars` (orgId/shortCode/domain) and binds to the
-                // `LOCAL_SCAPI_CACHE` store declared in the dev Cloudflare runtime config.
-                // SCAPI calls flow over direct HTTPS via `fetchScapiRaw`
-                // and cache through the store.
+                // `vars` (orgId/shortCode/domain). SCAPI calls flow over
+                // direct HTTPS via `fetchScapiRaw`.
                 platformContext = await LocalCloudflarePlatformContext.fromFetch({
                     request,
                     env: env as LocalCloudflarePlatformEnv,
@@ -219,22 +216,6 @@ export function createCloudflareWorker(
                         }
                     }
 
-                    // Local-dev only — surface whether the local SCAPI
-                    // cache is engaged. Visible in browser DevTools /
-                    // `curl -I` so a developer can sanity-check the flag
-                    // without scraping the dev console. Per-SCAPI hit /
-                    // miss / age detail rides on the individual
-                    // `CloudflarePlatformContext.fetchScapi` responses (same header
-                    // prefix, scoped to that call).
-                    if (import.meta.env.DEV) {
-                        const Cloudflare = context.get(cloudflareContextKey) as
-                            | { isLocalCacheEnabled?: () => boolean }
-                            | undefined;
-                        if (typeof Cloudflare?.isLocalCacheEnabled === 'function') {
-                            response = stampLocalCacheStatusHeader(response, Cloudflare.isLocalCacheEnabled());
-                        }
-                    }
-
                     return response;
                 } catch (error) {
                     if (options.onError) {
@@ -256,18 +237,4 @@ export function createCloudflareWorker(
             return platformContext ? runWithCloudflareContext(platformContext, runHandler) : runHandler();
         },
     };
-}
-
-/**
- * Stamp `x-sfnext-local-cache-status` (enabled / disabled) on the
- * outgoing page response. Local-dev only — see the call site for why.
- */
-function stampLocalCacheStatusHeader(response: Response, enabled: boolean): Response {
-    const headers = new Headers(response.headers);
-    headers.set('x-sfnext-local-cache-status', enabled ? 'enabled' : 'disabled');
-    return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-    });
 }

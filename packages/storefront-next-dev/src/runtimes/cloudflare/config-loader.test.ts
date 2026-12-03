@@ -54,7 +54,6 @@ const TRACKED_ENV_VARS = [
     'SCAPI_PROXY_HOST',
     'DIS_HOST',
     'NODE_ENV',
-    'SFNEXT_CLOUDFLARE_LOCAL_CACHE',
     'SFNEXT_CLOUDFLARE_DUMP_CONFIG',
     'PUBLIC_FOO',
     'PUBLIC__bar__baz',
@@ -106,11 +105,8 @@ describe('loadWorkerConfig', () => {
             expect(typeof workerConfig.main).toBe('string');
             expect((workerConfig.main as string).length).toBeGreaterThan(0);
 
-            // Dev mode registers the ScapiCache stateful store binding + migration.
-            expect(workerConfig.durable_objects).toEqual({
-                bindings: [{ name: 'LOCAL_SCAPI_CACHE', class_name: 'ScapiCache' }],
-            });
-            expect(workerConfig.migrations).toEqual([{ tag: 'v1', new_sqlite_classes: ['ScapiCache'] }]);
+            expect(workerConfig.durable_objects).toBeUndefined();
+            expect(workerConfig.migrations).toBeUndefined();
 
             // Allowlisted vars echoed verbatim.
             const vars = workerConfig.vars as Record<string, string>;
@@ -126,13 +122,11 @@ describe('loadWorkerConfig', () => {
             setRequiredEnv();
             process.env.DIS_HOST = 'images.example.test';
             process.env.NODE_ENV = 'production';
-            process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE = 'true';
 
             const { workerConfig } = await loadWorkerConfig({ cwd: tmpRoot, mode: 'dev' });
             const vars = workerConfig.vars as Record<string, string>;
             expect(vars.DIS_HOST).toBe('images.example.test');
             expect(vars.NODE_ENV).toBe('production');
-            expect(vars.SFNEXT_CLOUDFLARE_LOCAL_CACHE).toBe('true');
         });
 
         it('echoes additional PUBLIC_, PUBLIC__, and SCAPI_ prefixed vars', async () => {

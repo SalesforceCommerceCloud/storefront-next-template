@@ -97,11 +97,7 @@ beforeEach(() => {
     mockHandlerImpl.mockReset();
     mockHandlerImpl.mockImplementation(async () => new Response('ok-from-handler', { status: 200 }));
     mockFromFetch.mockReset();
-    mockFromFetch.mockImplementation(async () => ({
-        // Default `LocalCloudflarePlatformContext` stub — DEV branch reads
-        // `isLocalCacheEnabled()` to stamp the status header.
-        isLocalCacheEnabled: () => false,
-    }));
+    mockFromFetch.mockImplementation(async () => ({}));
 });
 
 afterEach(() => {
@@ -132,7 +128,7 @@ describe('createCloudflareWorker — input validation', () => {
 });
 
 describe('createCloudflareWorker — DEV path (default under Vitest: import.meta.env.DEV is true)', () => {
-    it('builds a LocalCloudflarePlatformContext, runs the handler, and returns the response with cache header', async () => {
+    it('builds a LocalCloudflarePlatformContext, runs the handler, and returns the response unchanged', async () => {
         const serverBuild = vi.fn(async () => ({}));
         const handler = createCloudflareWorker({ serverBuild });
 
@@ -143,26 +139,7 @@ describe('createCloudflareWorker — DEV path (default under Vitest: import.meta
         expect(mockCreateRequestHandler).toHaveBeenCalledOnce();
         expect(mockHandlerImpl).toHaveBeenCalledOnce();
         expect(response.status).toBe(200);
-        // Default LocalCloudflarePlatformContext stub returns false for isLocalCacheEnabled.
-        expect(response.headers.get('x-sfnext-local-cache-status')).toBe('disabled');
-    });
-
-    it('stamps "enabled" header when isLocalCacheEnabled() is true', async () => {
-        mockFromFetch.mockImplementation(async () => ({ isLocalCacheEnabled: () => true }));
-
-        const handler = createCloudflareWorker({ serverBuild: vi.fn(async () => ({})) });
-        const { request, env, ctx } = makeFetchArgs();
-        const response = await handler.fetch!(request, env, ctx);
-        expect(response.headers.get('x-sfnext-local-cache-status')).toBe('enabled');
-    });
-
-    it('skips the cache header when the Cloudflare context lacks isLocalCacheEnabled()', async () => {
-        mockFromFetch.mockImplementation(async () => ({}));
-
-        const handler = createCloudflareWorker({ serverBuild: vi.fn(async () => ({})) });
-        const { request, env, ctx } = makeFetchArgs();
-        const response = await handler.fetch!(request, env, ctx);
-        expect(response.headers.get('x-sfnext-local-cache-status')).toBeNull();
+        expect(await response.text()).toBe('ok-from-handler');
     });
 
     it('memoizes the request handler across fetch calls', async () => {

@@ -16,12 +16,6 @@
 import { createContext } from 'react-router';
 import type { AuthResponse } from '../scapi-client/auth/types';
 
-// `ScapiCacheTier` lives in the SCAPI client's `tiered-promise.ts`
-// (where the chainable produces it). Re-exported here for backwards
-// compatibility with code that imports it from this types module.
-import type { ScapiCacheTier } from '../scapi-client/tiered-promise';
-export type { ScapiCacheTier } from '../scapi-client/tiered-promise';
-
 /**
  * Mirrors the binding contract with the Cloudflare Workers-for-Platforms platform worker, which
  * injects it into the user worker as `env.EDGE`. Wire names (`env.EDGE`, RPC method names) are fixed
@@ -70,41 +64,6 @@ export interface CloudflarePlatformContext {
             method?: string;
             body?: string;
             headers?: Record<string, string>;
-            /**
-             * Per-call cache tier override. Set by the SDK clients via
-             * the chainable `.shared()` / `.segment()` / `.session()` /
-             * `.realtime()` methods (and aliases `.regional()` /
-             * `.group()` / `.privateCache()` / `.nocache()`). Templates
-             * rarely set this directly. Options-only — there is no
-             * platform-side default tier a caller can widen, only
-             * narrow (e.g. force a normally-shared family to bypass
-             * cache for one call).
-             */
-            tier?: ScapiCacheTier;
-            /**
-             * Per-call TTL override — duration the entry serves
-             * without revalidation, in milliseconds. Honored for
-             * cacheable reads, clamped by the platform; the tier can
-             * only narrow, never widen. Ignored outright for the
-             * shopper-private families (orders, customers, baskets,
-             * context, consents, payments) and non-GET calls. Supplied
-             * alone (no `staleMs`), `staleMs` defaults to this same
-             * (clamped) value — no extra stale-while-revalidate runway
-             * is appended. A value `<= 0` means "don't cache this
-             * call."
-             */
-            freshMs?: number;
-            /**
-             * Per-call override for the entry's TOTAL lifetime in
-             * milliseconds, fresh window included — NOT an additional
-             * stale-while-revalidate window stacked on top of
-             * `freshMs`. Same honor/ignore rules as `freshMs`, clamped
-             * by the platform to be at least the resolved fresh
-             * window. Supplied alone (no `freshMs`), the platform's own
-             * fresh window is left untouched (it's platform-trusted,
-             * not subject to the caller cap).
-             */
-            staleMs?: number;
         }
     ): Promise<Response>;
 

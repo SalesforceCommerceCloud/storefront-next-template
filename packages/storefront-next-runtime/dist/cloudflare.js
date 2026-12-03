@@ -33,43 +33,6 @@ function isRealmConfigError(error) {
 }
 
 //#endregion
-//#region src/scapi-client/cache-config.ts
-const STATE_KEY = Symbol.for("@salesforce/storefront-next-runtime/cache-config");
-const globalSlots = globalThis;
-const state = globalSlots[STATE_KEY] ??= {
-	family: {},
-	operation: {}
-};
-/**
-* Replace the active overrides. Idempotent — call as many times as
-* needed at init; later calls overwrite earlier ones. Pass empty
-* objects (or omit) to clear.
-*/
-function setCacheOverrides(overrides) {
-	state.family = { ...overrides.familyDefaults ?? {} };
-	state.operation = { ...overrides.operationDefaults ?? {} };
-}
-/** Read the family-level override for a family, or `undefined`. */
-function getCacheFamilyOverride(family) {
-	return state.family[family];
-}
-/** Read the operation-level override for a qualified `family.op` key, or `undefined`. */
-function getCacheOperationOverride(operationKey) {
-	return state.operation[operationKey];
-}
-/**
-* Backwards-compat wrapper for callers (LocalCloudflarePlatformContext init,
-* platform edge wrapper) that previously called
-* `setCacheFamilyOverrides`. Forwards into the unified
-* {@link setCacheOverrides} with only the family map populated.
-*
-* @deprecated Use {@link setCacheOverrides} directly.
-*/
-function setCacheFamilyOverrides(overrides) {
-	setCacheOverrides({ familyDefaults: overrides });
-}
-
-//#endregion
 //#region src/scapi-client/ApiError.ts
 /**
 * Custom error class for API errors
@@ -249,87 +212,6 @@ const SLAS_AUTH_ENDPOINTS = [
 ];
 
 //#endregion
-//#region src/scapi-client/tiered-promise.ts
-/**
-* Build a TieredPromise around a launcher. The returned object is both
-* awaitable (behaves like `Promise<T>`) and has tier-selector methods.
-*
-*   - First access to `.then`/`.catch`/`.finally` launches with no
-*     explicit tier (platform default applies).
-*   - First tier-method call launches with that tier (and any
-*     overrides).
-*   - Once launched, further tier-method calls throw.
-*   - `.then()` after launch re-uses the stored promise (no double
-*     fetch).
-*/
-function createTieredPromise(launcher) {
-	let launched = false;
-	let resolved = null;
-	let chosenTier;
-	function launch(tier, overrides) {
-		if (launched) throw new Error(`TieredPromise: tier already set to "${chosenTier ?? "(default)"}". Cannot change to "${tier ?? "(default)"}" after the request has been dispatched. Call at most one of .shared/.segment/.session/.realtime (or aliases) per operation, and do so before awaiting the result.`);
-		launched = true;
-		chosenTier = tier;
-		resolved = launcher(tier, overrides);
-		return resolved;
-	}
-	function ensureLaunchedForAwait() {
-		if (!launched) {
-			launched = true;
-			chosenTier = void 0;
-			resolved = launcher(void 0);
-		}
-		return resolved;
-	}
-	const sharedFn = (overrides) => launch("shared", overrides);
-	const sessionFn = (overrides) => launch("session", overrides);
-	const realtimeFn = () => launch("realtime");
-	const segmentFn = (overrides) => launch("segment", overrides);
-	return {
-		then(onfulfilled, onrejected) {
-			return ensureLaunchedForAwait().then(onfulfilled, onrejected);
-		},
-		catch(onrejected) {
-			return ensureLaunchedForAwait().catch(onrejected);
-		},
-		finally(onfinally) {
-			return ensureLaunchedForAwait().finally(onfinally);
-		},
-		shared: sharedFn,
-		segment: segmentFn,
-		session: sessionFn,
-		realtime: realtimeFn,
-		regional: sharedFn,
-		group: segmentFn,
-		privateCache: sessionFn,
-		nocache: realtimeFn,
-		get [Symbol.toStringTag]() {
-			return "Promise";
-		}
-	};
-}
-
-//#endregion
-//#region src/scapi-client/tier-channel.ts
-const TIER_CHANNEL = Symbol("sfnext.tierChannel");
-/**
-* Build a one-shot, per-call openapi-fetch middleware that stamps
-* `override` onto whatever `Request` instance it receives. Pass it via
-* `fetchOptions.middleware: [createTierChannelMiddleware(override)]` —
-* passing it to `.use()` instead would apply it to every call the
-* client ever makes.
-*/
-function createTierChannelMiddleware(override) {
-	return { onRequest({ request }) {
-		request[TIER_CHANNEL] = override;
-	} };
-}
-/** Read back the override stamped by {@link createTierChannelMiddleware}, or `undefined` if none was set. */
-function readTierChannelOverride(request) {
-	return request[TIER_CHANNEL];
-}
-
-//#endregion
 //#region src/scapi-client/createClient.ts
 const CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME = "ShopperClientContextToken";
 const RUNTIME_OWNED_AUTH_HEADERS = new Set([
@@ -484,24 +366,15 @@ function createClient(client, operations$18, globalParams, options) {
 			const operationInfo = operations$18[prop];
 			const { m: method, b: base, s: suffix } = operationInfo;
 			const path = base + suffix;
-			const operationKey = options?.clientKey ? `${options.clientKey}.${prop}` : void 0;
 			return function(callOptions) {
-				return createTieredPromise(async (tier, tierOverrides) => {
-					const opOverride = operationKey ? getCacheOperationOverride(operationKey) : void 0;
-					return executeOperation({
-						target,
-						method,
-						path,
-						operationInfo,
-						callOptions,
-						globalParams,
-						options,
-						tier: tier ?? opOverride?.tier,
-						tierOverrides: tier !== void 0 || tierOverrides !== void 0 ? tierOverrides : opOverride ? {
-							freshMs: opOverride.freshMs,
-							staleMs: opOverride.staleMs
-						} : void 0
-					});
+				return executeOperation({
+					target,
+					method,
+					path,
+					operationInfo,
+					callOptions,
+					globalParams,
+					options
 				});
 			};
 		}
@@ -513,28 +386,14 @@ function createClient(client, operations$18, globalParams, options) {
 	} });
 }
 /**
-* Execute one operation call. Extracted from the proxy `get` trap so
-* the per-call TieredPromise launcher can defer the fetch and attach
-* the tier/TTL override onto the tier channel (see `tier-channel.ts`)
-* before dispatch.
+* Execute one operation call. Extracted from the proxy `get` trap.
 */
 async function executeOperation(args) {
-	const { target, method, path, operationInfo, callOptions, globalParams, options, tier, tierOverrides } = args;
+	const { target, method, path, operationInfo, callOptions, globalParams, options } = args;
 	const httpMethod = method.toUpperCase();
 	const clientMethod = target[httpMethod];
 	if (typeof clientMethod !== "function") throw new Error(`Client method ${httpMethod} not found. This is likely a bug in the proxy client.`);
-	let mergedOptions = buildRequestOptions(callOptions, globalParams);
-	if (tier !== void 0 || tierOverrides !== void 0) {
-		const channelMiddleware = createTierChannelMiddleware({
-			...tier !== void 0 && { tier },
-			...tierOverrides?.freshMs !== void 0 && { freshMs: tierOverrides.freshMs },
-			...tierOverrides?.staleMs !== void 0 && { staleMs: tierOverrides.staleMs }
-		});
-		mergedOptions = {
-			...mergedOptions ?? {},
-			middleware: [...mergedOptions?.middleware ?? [], channelMiddleware]
-		};
-	}
+	const mergedOptions = buildRequestOptions(callOptions, globalParams);
 	const requestAuth = !options?.shopperTokenOperationsOnly || (operationInfo.a === void 0 ? !SLAS_AUTH_ENDPOINTS.some((endpoint) => path.includes(endpoint)) : allowsSecurityScheme(operationInfo.a, "ShopperToken")) ? await options?.getRequestAuth?.() : void 0;
 	let cctRequest;
 	let authorizedOptions = mergedOptions;
@@ -2291,24 +2150,18 @@ async function abortable(promise, signal) {
 * Build a `fetch`-shaped function that routes every SCAPI request
 * through `platformContext.fetchScapi`.
 *
-* The platform owns the SLAS pool token, observability wiring,
-* direct-vs-proxy transport selection, and the SCAPI cache. This
+* The platform owns the SLAS pool token, observability wiring and
+* direct-vs-proxy transport selection. This
 * adapter unwraps `openapi-fetch`'s `Request` argument into the
 * `(pathAndQuery, init)` shape the platform RpcTarget expects.
 *
-* Four concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
+* Three concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
 *
 *   1. **URL stripping.** SDK clients build absolute URLs like
 *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
 *      rebuilds the absolute form from its bound SCAPI config, so it
 *      only wants the `/path?query` portion.
-*   2. **Tier-channel read.** Per-call cache-tier/TTL overrides never
-*      touch the wire — `createClient.ts` attaches them to this exact
-*      `Request` instance via the non-header channel in
-*      `tier-channel.ts` (see that module for why not a header). This
-*      adapter reads the override back off and forwards it as the
-*      `tier`/`freshMs`/`staleMs` options `fetchScapi` expects.
-*   3. **Body presence detection.** `openapi-fetch` (and every
+*   2. **Body presence detection.** `openapi-fetch` (and every
 *      well-behaved HTTP client) only sets `Content-Type` when it has
 *      a body to serialize. Method-based heuristics
 *      (`!== 'GET' && !== 'HEAD'`) and `req.body !== null` both
@@ -2317,7 +2170,7 @@ async function abortable(promise, signal) {
 *      `Content-Type: text/plain;charset=UTF-8` on the wire and SCAPI
 *      rejects with 415. Presence of `Content-Type` is the
 *      authoritative signal that a body actually exists.
-*   4. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
+*   3. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
 *      arguments, so an `AbortSignal` cannot cross it. The caller's signal
 *      (`init.signal`, else the one carried on a `Request` input) is raced
 *      against body buffering and the call instead: on abort the returned
@@ -2338,15 +2191,11 @@ function createCloudflareScapiFetch(platformContext) {
 		req.headers.forEach((v, k) => {
 			headers[k] = v;
 		});
-		const override = readTierChannelOverride(req);
 		const body = req.headers.has("content-type") ? await abortable(req.clone().text(), signal) : void 0;
 		return abortable(platformContext.fetchScapi(pathAndQuery, {
 			method: req.method || "GET",
 			headers,
-			body,
-			...override?.tier !== void 0 && { tier: override.tier },
-			...override?.freshMs !== void 0 && { freshMs: override.freshMs },
-			...override?.staleMs !== void 0 && { staleMs: override.staleMs }
+			body
 		}), signal);
 	};
 }
@@ -4133,17 +3982,13 @@ function createCommerceApiClients(config) {
 			})
 		} : standardAuth,
 		basket: createBasketHelpers({ shopperBasketsClient: shopperBasketsV2 }),
-		createSCAPIClient: (client, operations$18, params, customOptions) => createClient(client, operations$18, params, customOptions?.serviceAccount ? { clientKey: customOptions.clientKey } : {
+		createSCAPIClient: (client, operations$18, params, customOptions) => createClient(client, operations$18, params, customOptions?.serviceAccount ? {} : {
 			...createClientOptions,
-			clientKey: customOptions?.clientKey,
 			get clientContextTokenManager() {
 				return clientContextTokenManager;
 			}
 		}),
-		createSLASClient: (client, operations$18, params, customOptions) => createClient(client, operations$18, params, {
-			...shopperLoginClientOptions,
-			clientKey: customOptions?.clientKey
-		}),
+		createSLASClient: (client, operations$18, params) => createClient(client, operations$18, params, shopperLoginClientOptions),
 		use: (middleware) => {
 			allClients.forEach((client) => client.use(middleware));
 		}
@@ -4177,204 +4022,6 @@ async function fetchScapiRaw(scapi, scapiPath, options) {
 }
 
 //#endregion
-//#region src/cloudflare/cache-key.ts
-const PRIVATE_FAMILIES = new Set([
-	"shopper-baskets",
-	"shopper-customers",
-	"shopper-orders",
-	"shopper-context",
-	"shopper-payments",
-	"shopper-consents"
-]);
-/** Extract the API family (e.g. `shopper-products`) from a SCAPI path. */
-function getApiFamily(scapiPath) {
-	const match = scapiPath.match(/\/([^/]+\/[^/]+)\//);
-	if (!match) return null;
-	return match[1].split("/")[1] ?? null;
-}
-/** Whether a SCAPI path belongs to a private (user-scoped) family. */
-function isPrivateFamily(scapiPath) {
-	const family = getApiFamily(scapiPath);
-	return family ? PRIVATE_FAMILIES.has(family) : false;
-}
-/**
-* Normalize the query string so keys sort stably and irrelevant noise
-* (cache-busters etc.) doesn't fragment the cache. Same shape used by
-* platform's `normalizeSearch()` so the local and prod cache keys match.
-*/
-function normalizeSearch(search) {
-	if (!search || search === "?") return "";
-	const raw = search.startsWith("?") ? search.slice(1) : search;
-	const sorted = [...new URLSearchParams(raw).entries()].sort(([a], [b]) => a.localeCompare(b));
-	const rebuilt = new URLSearchParams(sorted).toString();
-	return rebuilt ? `?${rebuilt}` : "";
-}
-/**
-* Compute the SCAPI cache key for a given path (with query string).
-* Stable across local dev and production so keys can be cross-referenced.
-*/
-function computeScapiCacheKey(scapiPath) {
-	const [path, query] = scapiPath.split("?");
-	return `scapi:${path}${normalizeSearch(query ? `?${query}` : "")}`;
-}
-/**
-* Per-family defaults — kept in lockstep with the platform's
-* `FAMILY_DEFAULTS` in `storefront-next-edge-platform/src/scapi/ttl.ts`.
-* Local dev only ships a single regional bucket (no `group` segmentation),
-* so `'group'` is collapsed onto the regional cache here.
-*
-* Customers can override per-family TTLs / cacheability via
-* `config.server.ts` → `commerce.api.scapiCache.familyDefaults`. The override is
-* registered once at request init (see `cache-config.ts`) and merged
-* here at policy-resolve time.
-*/
-const FAMILY_DEFAULTS = {
-	"shopper-products": {
-		freshMs: 10 * 6e4,
-		staleMs: 60 * 6e4,
-		cacheable: true
-	},
-	"shopper-search": {
-		freshMs: 5 * 6e4,
-		staleMs: 30 * 6e4,
-		cacheable: true
-	},
-	"shopper-promotions": {
-		freshMs: 5 * 6e4,
-		staleMs: 15 * 6e4,
-		cacheable: true
-	},
-	"shopper-stores": {
-		freshMs: 30 * 6e4,
-		staleMs: 120 * 6e4,
-		cacheable: true
-	},
-	"shopper-experience": {
-		freshMs: 10 * 6e4,
-		staleMs: 60 * 6e4,
-		cacheable: true
-	},
-	"shopper-seo": {
-		freshMs: 30 * 6e4,
-		staleMs: 120 * 6e4,
-		cacheable: true
-	},
-	"shopper-discovery": {
-		freshMs: 5 * 6e4,
-		staleMs: 30 * 6e4,
-		cacheable: true
-	},
-	"shopper-baskets": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	},
-	"shopper-customers": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	},
-	"shopper-orders": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	},
-	"shopper-context": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	},
-	"shopper-payments": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	},
-	"shopper-consents": {
-		freshMs: 0,
-		staleMs: 0,
-		cacheable: false
-	}
-};
-const DEFAULT_FALLBACK = {
-	freshMs: 5 * 6e4,
-	staleMs: 30 * 6e4,
-	cacheable: true
-};
-const STALE_MULTIPLIER = 6;
-/** Negative-cache window: 404/410 cached briefly so storefront recovers fast on admin edits. */
-const NEGATIVE_FRESH_MS = 3e4;
-const NEGATIVE_STALE_MS = 3e4;
-/** Whether a status code is negatively cacheable (404/410 only). */
-function isNegativelyCacheable(status) {
-	return status === 404 || status === 410;
-}
-/**
-* Decide how to cache a SCAPI response. Reads the same `x-sfdc-cache-*`
-* headers the platform uses, with the same fallback to per-family
-* defaults. Honors the `private` scope (skip cache), the `group` scope
-* (treat as regional locally — single bucket), and `sfdc_customization:
-* HOOK` (a modifyResponse hook fired → treat as private since the response
-* is no longer SCAPI-canonical).
-*
-* Negative cache: 404/410 get a short window (`NEGATIVE_FRESH_MS`).
-* Other 4xx and 5xx are not cached.
-*/
-function resolveCachePolicy(scapiPath, response) {
-	if (response.status >= 400) {
-		if (isNegativelyCacheable(response.status)) return {
-			cacheable: true,
-			freshMs: NEGATIVE_FRESH_MS,
-			staleMs: NEGATIVE_STALE_MS
-		};
-		return {
-			cacheable: false,
-			freshMs: 0,
-			staleMs: 0
-		};
-	}
-	const scopeHeader = response.headers.get("x-sfdc-cache-scope");
-	const hookFired = response.headers.get("sfdc_customization")?.toUpperCase() === "HOOK";
-	const family = getApiFamily(scapiPath);
-	const familyOverride = family ? getCacheFamilyOverride(family) : void 0;
-	const familyDefault = {
-		...(family ? FAMILY_DEFAULTS[family] : void 0) ?? DEFAULT_FALLBACK,
-		...familyOverride ?? {}
-	};
-	let scope;
-	if (scopeHeader === "regional" || scopeHeader === "group" || scopeHeader === "private") scope = scopeHeader;
-	else if (hookFired) scope = "private";
-	else scope = familyDefault.cacheable ? "regional" : "private";
-	if (scope === "private") return {
-		cacheable: false,
-		freshMs: 0,
-		staleMs: 0
-	};
-	const cacheTtlHeader = response.headers.get("x-sfdc-cache-ttl");
-	const cacheAgeHeader = response.headers.get("x-sfdc-cache-age");
-	let freshMs;
-	let staleMs;
-	if (cacheTtlHeader !== null) {
-		const ttlSeconds = parseInt(cacheTtlHeader, 10) || 0;
-		const ageSeconds = parseInt(cacheAgeHeader || "0", 10) || 0;
-		freshMs = Math.max(ttlSeconds - ageSeconds, 0) * 1e3;
-		staleMs = freshMs * STALE_MULTIPLIER;
-	} else {
-		freshMs = familyDefault.freshMs;
-		staleMs = familyDefault.staleMs;
-	}
-	if (freshMs === 0) return {
-		cacheable: false,
-		freshMs: 0,
-		staleMs: 0
-	};
-	return {
-		cacheable: true,
-		freshMs,
-		staleMs
-	};
-}
-
-//#endregion
 //#region src/cloudflare/local.ts
 /**
 * Local-dev implementation of `CloudflarePlatformContext`. Lives in the runtime SDK so
@@ -4382,7 +4029,7 @@ function resolveCachePolicy(scapiPath, response) {
 *
 * Intentionally small:
 * 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
-*    dev, no Cloudflare cache for now).
+*    dev).
 * 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
 *
 * Auth is NOT owned here. Template's `auth.server.ts` handles SLAS guest
@@ -4397,17 +4044,6 @@ var LocalCloudflarePlatformContext = class LocalCloudflarePlatformContext {
 	constructor(init) {
 		this.init = init;
 		markLocalCloudflareContext(this);
-	}
-	/**
-	* Whether the local SCAPI cache is engaged this request. Surfaced
-	* by the dev Cloudflare entry via `x-sfnext-local-cache-status` on the
-	* outgoing page / `.data` response so a developer can confirm the
-	* flag from browser DevTools without scraping the dev console.
-	*
-	* Local-dev only — production has its own observability for cache state.
-	*/
-	isLocalCacheEnabled() {
-		return isLocalCacheEnabled(this.init.env);
 	}
 	static async fromFetch(args) {
 		const { request, env, ctx } = args;
@@ -4575,169 +4211,20 @@ var LocalCloudflarePlatformContext = class LocalCloudflarePlatformContext {
 		if (!clients) throw new Error("LocalCloudflarePlatformContext.logout: missing clientId");
 		return clients.auth.logout(params);
 	}
-	/**
-	* SCAPI fetch with the same cache policy shape as the platform.
-	*
-	* Reads the upstream `x-sfdc-cache-scope`, `x-sfdc-cache-ttl`,
-	* `x-sfdc-cache-age`, and `sfdc_customization` headers via
-	* `resolveCachePolicy()` — same parsing the production platform
-	* uses, so cache hit/miss behavior in local dev tracks prod for
-	* SCAPI calls served by the same realm.
-	*
-	* Skipped automatically:
-	*   - Non-GET methods (write paths must always go upstream).
-	*   - Private API families (`shopper-baskets`, `shopper-customers`,
-	*     etc. — listed in `cache-key.ts`).
-	*   - Responses with `x-sfdc-cache-scope: private`,
-	*     `sfdc_customization: HOOK`, or no cacheable scope/TTL.
-	*   - Bearer-bound responses (Authorization header set by upstream
-	*     resolver) — skipped because the cache key doesn't include
-	*     the bearer; matches the platform's regional-only behavior.
-	*
-	* Stale-while-revalidate: when a stored response is past its fresh
-	* window but inside its stale window, we serve it immediately and
-	* kick off a background revalidation via `ctx.waitUntil(...)`.
-	*
-	* `options.tier` is accepted for API parity with `EdgeRpcTarget`
-	* but isn't consulted locally — header-driven TTLs win, and the
-	* single regional bucket has no per-tier segmentation.
-	*/
-	async fetchScapi(path, options) {
-		const method = (options?.method ?? "GET").toUpperCase();
-		const enabled = isLocalCacheEnabled(this.init.env);
-		const tierBypass = options?.tier === "realtime" || options?.tier === "session";
-		if (!(method === "GET" && !isPrivateFamily(path) && enabled && !tierBypass)) return stampLocalCacheHeaders(await fetchScapiRaw(this.init.scapi, path, {
-			method,
-			headers: options?.headers,
-			body: options?.body,
-			accessToken: this.init.accessToken
-		}), {
-			status: !enabled ? "disabled" : "bypass",
-			key: path
-		});
-		const cache = this.getCacheStub();
-		const cacheKey = computeScapiCacheKey(path);
-		if (cache) {
-			const cached = await cache.getScapiResponse(cacheKey);
-			if (cached) {
-				console.log(`[scapi-cache] ${cached.stale ? "STALE" : "HIT "} ${path}`);
-				if (cached.stale) this.init.ctx.waitUntil(this.revalidate(path, options, cacheKey, cache));
-				return stampLocalCacheHeaders(new Response(cached.body, {
-					status: 200,
-					headers: { "content-type": "application/json" }
-				}), {
-					status: cached.stale ? "stale" : "hit",
-					key: cacheKey,
-					ageMs: cached.ageMs
-				});
-			}
-		}
-		console.log(`[scapi-cache] MISS  ${path}`);
-		const response = await fetchScapiRaw(this.init.scapi, path, {
-			method,
+	/** Direct HTTPS to SCAPI, forwarding the current request's access token as a bearer header. */
+	fetchScapi(path, options) {
+		return fetchScapiRaw(this.init.scapi, path, {
+			method: (options?.method ?? "GET").toUpperCase(),
 			headers: options?.headers,
 			body: options?.body,
 			accessToken: this.init.accessToken
 		});
-		if (cache) this.init.ctx.waitUntil(this.maybeStore(path, response.clone(), cacheKey, cache, {
-			freshMs: options?.freshMs,
-			staleMs: options?.staleMs
-		}));
-		return stampLocalCacheHeaders(response, {
-			status: "miss",
-			key: cacheKey
-		});
-	}
-	/**
-	* Resolve the bound `LOCAL_SCAPI_CACHE` stateful store stub for this
-	* request, or `null` when the binding isn't present (e.g. a unit
-	* test that constructs `LocalCloudflarePlatformContext` without a real env).
-	*/
-	getCacheStub() {
-		const ns = this.init.env.LOCAL_SCAPI_CACHE;
-		if (!ns || typeof ns.idFromName !== "function") return null;
-		const id = ns.idFromName("local-scapi-cache");
-		return ns.get(id);
-	}
-	/**
-	* Fetch a SCAPI response and write it through if the cache policy
-	* permits. Used as both the foreground store path and the
-	* background revalidation fired off when a stale response served.
-	*/
-	async maybeStore(path, response, cacheKey, cache, overrides) {
-		const policy = resolveCachePolicy(path, response);
-		if (!policy.cacheable) return;
-		const freshMs = overrides?.freshMs ?? policy.freshMs;
-		const staleMs = overrides?.staleMs ?? policy.staleMs;
-		const body = await response.text();
-		await cache.cacheScapiResponse(cacheKey, body, freshMs, staleMs);
-	}
-	async revalidate(path, options, cacheKey, cache) {
-		try {
-			const fresh = await fetchScapiRaw(this.init.scapi, path, {
-				method: options?.method ?? "GET",
-				headers: options?.headers,
-				body: options?.body,
-				accessToken: this.init.accessToken
-			});
-			await this.maybeStore(path, fresh, cacheKey, cache, {
-				freshMs: options?.freshMs,
-				staleMs: options?.staleMs
-			});
-		} catch {}
 	}
 };
 function detectLocaleFromPath(pathname) {
 	const segment = pathname.split("/").filter(Boolean)[0];
 	if (!segment) return null;
 	return /^[a-z]{2}[-_][A-Z]{2}$/.test(segment) ? segment.replace("_", "-") : null;
-}
-/**
-* Local Cloudflare cache opt-in.
-*
-* The local SCAPI cache is **disabled by default** — every call hits
-* SCAPI fresh. Template developers opt in by setting
-* `SFNEXT_CLOUDFLARE_LOCAL_CACHE=true` in their `.env`. Useful when:
-*  - simulating production cache behavior locally
-*  - tuning per-family TTLs against real SCAPI traffic
-*  - exercising stale-while-revalidate paths during dev
-*
-* Production caching is platform-side and unaffected by this flag —
-* it only governs the local dev SQLite cache fronting `LocalCloudflarePlatformContext`.
-*
-* The flag is read from the Cloudflare bundle's `env` (stamped into the config `vars`
-* by `loadWorkerConfig`) — the Cloudflare runtime's `process.env` is a separate empty
-* bag from the parent Node process, so reading directly from `env`
-* is the only path that works.
-*
-* @env SFNEXT_CLOUDFLARE_LOCAL_CACHE - optional. `'true'` or `'1'` engages
-*   the local SCAPI cache. Anything else (default) keeps it off.
-*/
-function isLocalCacheEnabled(env) {
-	const value = env.SFNEXT_CLOUDFLARE_LOCAL_CACHE;
-	return value === "true" || value === "1";
-}
-/**
-* Stamp local-dev SCAPI cache disposition on a `Response`. Non-mutating —
-* returns a fresh `Response` because some `Response` instances (e.g.
-* cached bodies built from a string) have read-only header bags. Headers:
-*
-*   - `x-sfnext-local-cache-status`: hit | stale | miss | bypass | disabled
-*   - `x-sfnext-local-cache-key`: cache key (or SCAPI path for bypass/disabled)
-*   - `x-sfnext-local-cache-age`: ms since the entry was written (hit/stale only)
-*
-* Local-dev only — production has its own platform-side observability.
-*/
-function stampLocalCacheHeaders(response, info) {
-	const headers = new Headers(response.headers);
-	headers.set("x-sfnext-local-cache-status", info.status);
-	headers.set("x-sfnext-local-cache-key", info.key);
-	if (typeof info.ageMs === "number") headers.set("x-sfnext-local-cache-age", String(Math.round(info.ageMs)));
-	return new Response(response.body, {
-		status: response.status,
-		statusText: response.statusText,
-		headers
-	});
 }
 function requireEnv(env, key) {
 	const value = env[key];
@@ -4837,5 +4324,5 @@ function getCloudflareContext() {
 registerCloudflareContextGetter(getCloudflareContext);
 
 //#endregion
-export { LocalCloudflarePlatformContext, cloudflareContextKey, computeScapiCacheKey, fetchScapiRaw, getApiFamily, getCacheFamilyOverride, getCacheOperationOverride, getCloudflareContext, isPrivateFamily, isRealmConfigError, normalizeSearch, runWithCloudflareContext, setCacheFamilyOverrides, setCacheOverrides };
+export { LocalCloudflarePlatformContext, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, isRealmConfigError, runWithCloudflareContext };
 //# sourceMappingURL=cloudflare.js.map

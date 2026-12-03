@@ -16,19 +16,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { createCloudflareScapiFetch, resolvePlatformFetch } from './cloudflare-scapi-fetch';
-import { createTierChannelMiddleware } from './tier-channel';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
-
-/**
- * Stamp a tier-channel override directly onto a `Request`, the way
- * `createClient.ts`'s request-level `onRequest` middleware does —
- * without going through `openapi-fetch` itself.
- */
-function withTierOverride(request: Request, override: Parameters<typeof createTierChannelMiddleware>[0]): Request {
-    createTierChannelMiddleware(override).onRequest({ request });
-    return request;
-}
 
 function makeCloudflareStub() {
     const fetchScapi = vi.fn(async (_path: string, _opts: unknown) => new Response('ok'));
@@ -74,39 +63,12 @@ describe('createCloudflareScapiFetch', () => {
         expect((opts as { body: unknown }).body).toBeUndefined();
     });
 
-    it('reads a tier-channel override and forwards it as the tier option — never as a header', async () => {
-        const Cloudflare = makeCloudflareStub();
-        const f = createCloudflareScapiFetch(Cloudflare);
-        const req = withTierOverride(new Request('https://x/y'), { tier: 'segment' });
-        await f(req);
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
-        expect(opts).toMatchObject({ tier: 'segment' });
-        const headers = (opts as { headers: Record<string, string> }).headers;
-        expect(headers['X-Sfnext-Tier']).toBeUndefined();
-        expect(headers['x-sfnext-tier']).toBeUndefined();
-    });
-
-    it('forwards freshMs/staleMs from the tier-channel override alongside the tier', async () => {
-        const Cloudflare = makeCloudflareStub();
-        const f = createCloudflareScapiFetch(Cloudflare);
-        const req = withTierOverride(new Request('https://x/y'), {
-            tier: 'shared',
-            freshMs: 60_000,
-            staleMs: 600_000,
-        });
-        await f(req);
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
-        expect(opts).toMatchObject({ tier: 'shared', freshMs: 60_000, staleMs: 600_000 });
-    });
-
-    it('does not forward a tier option when the request carries no tier-channel override', async () => {
+    it('forwards only method, headers and body to fetchScapi', async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
         await f(new Request('https://x/y'));
         const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
-        expect((opts as { tier?: unknown }).tier).toBeUndefined();
-        expect((opts as { freshMs?: unknown }).freshMs).toBeUndefined();
-        expect((opts as { staleMs?: unknown }).staleMs).toBeUndefined();
+        expect(Object.keys(opts as object).sort()).toEqual(['body', 'headers', 'method']);
     });
 
     it('accepts a string + init pair via the legacy fetch shape', async () => {
@@ -248,22 +210,5 @@ describe('resolvePlatformFetch', () => {
 
         expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce();
         expect(fallback).not.toHaveBeenCalled();
-    });
-
-    it('the resolved Cloudflare-routed fetch still forwards a tier-channel override', async () => {
-        const Cloudflare = makeCloudflareStub();
-
-        await runWithCloudflareContext(Cloudflare as unknown as CloudflarePlatformContext, async () => {
-            const f = resolvePlatformFetch();
-            const req = withTierOverride(new Request('https://x/y'), {
-                tier: 'segment',
-                freshMs: 1000,
-                staleMs: 2000,
-            });
-            await f?.(req);
-        });
-
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
-        expect(opts).toMatchObject({ tier: 'segment', freshMs: 1000, staleMs: 2000 });
     });
 });

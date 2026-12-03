@@ -180,34 +180,6 @@ export type AppConfig = {
             /** Override the CCT guest session lifetime in seconds. */
             guestSessionExpirySeconds?: number;
             /**
-             * SCAPI cache overrides. The SDK reads these from
-             * `commerce.api.scapiCache` and applies them automatically
-             * via `setCacheOverrides()` — templates don't call it.
-             */
-            scapiCache?: {
-                /**
-                 * Per-family TTL / cacheable overrides. Keys are SCAPI
-                 * family names (`'shopper-products'`) or custom-API
-                 * registry keys (`'loyalty'`).
-                 */
-                familyDefaults?: Record<string, { freshMs?: number; staleMs?: number; cacheable?: boolean }>;
-                /**
-                 * Per-operation overrides — finer-grained than family.
-                 * Keys take the qualified `family.operation` form
-                 * (`'shopper-products.getProduct'`,
-                 * `'loyalty.getPoints'`).
-                 */
-                operationDefaults?: Record<
-                    string,
-                    {
-                        freshMs?: number;
-                        staleMs?: number;
-                        cacheable?: boolean;
-                        tier?: 'shared' | 'segment' | 'session' | 'realtime';
-                    }
-                >;
-            };
-            /**
              * Client ID for the dedicated private SLAS notify client.
              * This client must be registered in SLAS Admin with the `c_sfnext_notify`
              * scope only, and must be configured as a private (confidential) client.

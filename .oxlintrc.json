@@ -555,8 +555,7 @@
                 "**/src/runtime/**/*.{test,spec}.{ts,tsx}",
                 "**/src/commands/cloudflare/**/*.{test,spec}.{ts,tsx}",
                 "**/src/scapi-client/cloudflare-scapi-fetch.{test,spec}.{ts,tsx}",
-                "**/src/scapi-client/createOpenApiFetchClient.{test,spec}.{ts,tsx}",
-                "**/src/scapi-client/tiered-promise.{test,spec}.{ts,tsx}"
+                "**/src/scapi-client/createOpenApiFetchClient.{test,spec}.{ts,tsx}"
             ],
             "rules": {
                 "typescript/require-await": "off",

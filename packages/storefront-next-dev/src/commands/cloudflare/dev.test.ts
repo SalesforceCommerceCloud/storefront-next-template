@@ -65,7 +65,6 @@ describe('Cloudflare dev command', () => {
         process.env = { ...origEnv };
         delete process.env.RUNTIME_TARGET;
         delete process.env.NODE_ENV;
-        delete process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE;
 
         vi.mocked(loadProjectConfig).mockResolvedValue({
             commerce: {
@@ -110,7 +109,6 @@ describe('Cloudflare dev command', () => {
                 shortCode: 'zzrf_001',
                 organizationId: 'f_ecom_acme_001',
                 clientId: 'cid',
-                localCacheEnabled: false,
             })
         );
     });
@@ -129,20 +127,6 @@ describe('Cloudflare dev command', () => {
                 server: expect.objectContaining({ host: true }),
             })
         );
-    });
-
-    it('reads SFNEXT_CLOUDFLARE_LOCAL_CACHE=true from env into localCacheEnabled', async () => {
-        process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE = 'true';
-        const { cmd } = buildCmd({});
-        await cmd.run();
-        expect(printServerConfig).toHaveBeenCalledWith(expect.objectContaining({ localCacheEnabled: true }));
-    });
-
-    it('reads SFNEXT_CLOUDFLARE_LOCAL_CACHE=1 as true', async () => {
-        process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE = '1';
-        const { cmd } = buildCmd({});
-        await cmd.run();
-        expect(printServerConfig).toHaveBeenCalledWith(expect.objectContaining({ localCacheEnabled: true }));
     });
 
     it('preserves an existing NODE_ENV', async () => {

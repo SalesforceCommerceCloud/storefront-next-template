@@ -385,16 +385,6 @@ describe('logger utils', () => {
             expect(mockConsoleLog).not.toHaveBeenCalledWith(expect.stringContaining('Proxy:'));
         });
 
-        it('should print the SCAPI cache row only when localCacheEnabled is set', () => {
-            printServerConfig({ mode: 'development', port: 5173, localCacheEnabled: true });
-            expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('SCAPI Cache:'));
-
-            mockConsoleLog.mockClear();
-            printServerConfig({ mode: 'development', port: 5173 });
-            const allLogs = mockConsoleLog.mock.calls.map((call) => call[0]).join('\n');
-            expect(allLogs).not.toContain('SCAPI Cache:');
-        });
-
         it('should print static serving when enabled', () => {
             printServerConfig({
                 mode: 'preview',

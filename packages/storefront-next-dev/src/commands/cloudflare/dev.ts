@@ -86,8 +86,6 @@ export default class Dev extends Command {
         printServerInfo('development', port, startTime, projectDir);
         // Cloudflare runtime: SCAPI flows through `env.EDGE.fetchScapi` (prod) or
         // `LocalCloudflarePlatformContext.fetchScapi` (dev — direct HTTPS).
-        const cacheEnabled =
-            process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE === 'true' || process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE === '1';
         printServerConfig({
             mode: 'development',
             port,
@@ -96,7 +94,6 @@ export default class Dev extends Command {
             shortCode: config.commerce.api.shortCode,
             organizationId: config.commerce.api.organizationId,
             clientId: config.commerce.api.clientId,
-            localCacheEnabled: cacheEnabled,
         });
 
         ['SIGTERM', 'SIGINT'].forEach((signal) => {

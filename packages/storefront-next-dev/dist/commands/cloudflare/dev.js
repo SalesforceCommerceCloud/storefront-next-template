@@ -58,7 +58,6 @@ var Dev = class Dev extends Command {
 		});
 		await server.listen();
 		printServerInfo("development", port, startTime, projectDir);
-		const cacheEnabled = process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE === "true" || process.env.SFNEXT_CLOUDFLARE_LOCAL_CACHE === "1";
 		printServerConfig({
 			mode: "development",
 			port,
@@ -66,8 +65,7 @@ var Dev = class Dev extends Command {
 			enableCompression: false,
 			shortCode: config.commerce.api.shortCode,
 			organizationId: config.commerce.api.organizationId,
-			clientId: config.commerce.api.clientId,
-			localCacheEnabled: cacheEnabled
+			clientId: config.commerce.api.clientId
 		});
 		["SIGTERM", "SIGINT"].forEach((signal) => {
 			process.once(signal, () => {

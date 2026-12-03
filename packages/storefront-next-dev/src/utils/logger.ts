@@ -201,15 +201,8 @@ export function printServerConfig(config: {
     shortCode?: string;
     organizationId?: string;
     clientId?: string;
-    /**
-     * Cloudflare runtime: whether the local SCAPI cache (SQLite-backed
-     * `ScapiCache` store) is engaged. `undefined` skips the row entirely
-     * — keeps the MRT banner unchanged when no Cloudflare fields are set.
-     */
-    localCacheEnabled?: boolean;
 }): void {
-    const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId, localCacheEnabled } =
-        config;
+    const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId } = config;
 
     console.log(`  ${chalk.bold('Environment Configuration:')}`);
 
@@ -229,13 +222,6 @@ export function printServerConfig(config: {
 
     if (enableCompression) {
         console.log(`    ${chalk.bold('Compression:     ')} ${chalk.dim('enabled')}`);
-    }
-
-    if (localCacheEnabled !== undefined) {
-        const status = localCacheEnabled
-            ? `${chalk.green('enabled')} ${chalk.dim('(SFNEXT_CLOUDFLARE_LOCAL_CACHE=true)')}`
-            : `${chalk.yellow('disabled')} ${chalk.dim('(default; set SFNEXT_CLOUDFLARE_LOCAL_CACHE=true to engage)')}`;
-        console.log(`    ${chalk.bold('SCAPI Cache:     ')} ${status}`);
     }
 
     // URLs

@@ -28,8 +28,6 @@
 
 import { createCloudflareWorker } from './createCloudflareWorker';
 
-export { ScapiCache } from '@salesforce/storefront-next-runtime/cloudflare/cache';
-
 export default createCloudflareWorker({
     // @ts-expect-error — virtual module provided by React Router's Vite plugin
     serverBuild: () => import('virtual:react-router/server-build'),

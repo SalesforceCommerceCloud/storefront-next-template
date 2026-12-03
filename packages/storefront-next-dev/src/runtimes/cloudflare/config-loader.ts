@@ -84,15 +84,7 @@ const ALLOWED_VAR_PREFIXES: ReadonlyArray<string> = ['PUBLIC_', 'PUBLIC__', 'SCA
  * - `DIS_HOST`     — DIS host override.
  * - `NODE_ENV`     — runtime env marker.
  */
-const ALLOWED_VAR_EXACT: ReadonlyArray<string> = [
-    'DIS_HOST',
-    'NODE_ENV',
-    // Local-dev opt-in for the SCAPI cache (read by `LocalCloudflarePlatformContext`).
-    // Disabled by default; set `SFNEXT_CLOUDFLARE_LOCAL_CACHE=true` to engage.
-    // Stamped into the config `vars` so the Cloudflare bundle sees it; the dev banner
-    // reads it directly from `process.env` to surface the status.
-    'SFNEXT_CLOUDFLARE_LOCAL_CACHE',
-];
+const ALLOWED_VAR_EXACT: ReadonlyArray<string> = ['DIS_HOST', 'NODE_ENV'];
 
 /**
  * Required env vars. `loadWorkerConfig` hard-fails with a collated message
@@ -305,14 +297,6 @@ export async function loadWorkerConfig(opts: LoadWorkerConfigOptions): Promise<L
     //    Every platform capability (config, observability, SCAPI fanout,
     //    etc.) is delivered to the user Cloudflare bundle through `env.EDGE`
     //    (RpcTarget) on the platform side.
-    //
-    //    DEV MODE ONLY: register the `ScapiCache` stateful Cloudflare store so
-    //    the local Cloudflare emulator wires `env.LOCAL_SCAPI_CACHE` as a real
-    //    namespace binding. `LocalCloudflarePlatformContext.fromFetch(...)` reads
-    //    that binding to back the in-process SCAPI-cache shim. The platform
-    //    doesn't allow customer-side store bindings on prod — there, the
-    //    platform's SCAPI-cache infrastructure runs platform-side and the
-    //    user Cloudflare bundle has no `LOCAL_SCAPI_CACHE` binding.
     void cwd;
     const workerConfig: Record<string, unknown> = {
         name: workerName,
@@ -322,13 +306,6 @@ export async function loadWorkerConfig(opts: LoadWorkerConfigOptions): Promise<L
         observability: { enabled: true, head_sampling_rate: 1 },
         vars,
     };
-
-    if (mode === 'dev') {
-        workerConfig.durable_objects = {
-            bindings: [{ name: 'LOCAL_SCAPI_CACHE', class_name: 'ScapiCache' }],
-        };
-        workerConfig.migrations = [{ tag: 'v1', new_sqlite_classes: ['ScapiCache'] }];
-    }
 
     if (isTruthyEnv(process.env.SFNEXT_CLOUDFLARE_DUMP_CONFIG)) {
         const label = `[sfnext-cloudflare] resolved Cloudflare runtime config (mode=${mode}):`;

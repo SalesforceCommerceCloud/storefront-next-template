@@ -1493,14 +1493,12 @@ interface AuthNamespace {
  * `createOpenApiFetchClient`'s point of view, so it would silently defeat
  * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
  * calls would reach the real SCAPI host directly instead of the
- * platform's `fetchScapi`, bypassing its cache and the per-call
- * tier/TTL channel entirely.
+ * platform's `fetchScapi`.
  *
  * Calling `resolvePlatformFetch(globalThis.fetch)` as the *base* of such
  * a wrapper (rather than closing over `globalThis.fetch` directly) fixes
  * this: off-Cloudflare nothing changes, and on Cloudflare the wrapper's real network
- * call becomes `fetchScapi`, carrying through whatever tier/TTL override
- * the tier channel attached to the request.
+ * call becomes `fetchScapi`.
  *
  * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
  *   own "no override" case, which falls through to `openapi-fetch`'s own default.
@@ -1552,16 +1550,6 @@ interface CreateClientOptions {
   shopperTokenOperationsOnly?: boolean;
   /** Server-only CCT lifecycle manager used for client-context guest requests. */
   clientContextTokenManager?: ClientContextTokenManager;
-  /**
-   * Client family key — qualifies operation names for cache-config
-   * lookup. The runtime builds the operation cache key as
-   * `${clientKey}.${operationName}` and consults
-   * `getCacheOperationOverride()` for it. Built-in clients pass the
-   * SCAPI family (`'shopper-products'`); custom clients pass their
-   * registry key (`'loyalty'` etc.). Omit when no operation-level
-   * cache overrides should apply (legacy callers).
-   */
-  clientKey?: string;
 }
 /** Raised before a CCT request calls an operation without a CCT security alternative. */
 declare class ClientContextAuthorizationError extends Error {
@@ -3006,7 +2994,6 @@ interface CommerceApiClientConfig extends ClientOptions {
  * shopper, or CCT authorization from request state.
  */
 type SCAPIClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: {
-  clientKey?: string;
   serviceAccount?: boolean;
 }) => ProxyClient<TClient, TOperations>;
 /**
@@ -3014,7 +3001,6 @@ type SCAPIClientFactory = <TClient extends Client<any, any>, TOperations extends
  * shopper authorization only to operations that require a shopper token.
  */
 type SLASClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: {
-  clientKey?: string;
   serviceAccount?: boolean;
 }) => ProxyClient<TClient, TOperations>;
 type Clients = {

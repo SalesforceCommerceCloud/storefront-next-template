@@ -1,6 +1,6 @@
 import "./logger2.js";
 import "./types.js";
-import { i as AuthResponse, n as cloudflareContextKey, r as ScapiCacheTier, t as CloudflarePlatformContext } from "./types2.js";
+import { n as cloudflareContextKey, r as AuthResponse, t as CloudflarePlatformContext } from "./types2.js";
 
 //#region src/cloudflare/realm-config-error.d.ts
 
@@ -49,107 +49,6 @@ interface RealmConfigError {
  * to log, then rethrow.
  */
 declare function isRealmConfigError(error: unknown): error is RealmConfigError;
-//#endregion
-//#region src/scapi-client/cache-config.d.ts
-
-/**
- * Closed list of built-in SCAPI families a customer can override.
- * Excludes private families. Custom APIs (e.g. `loyalty`, `inventory`)
- * are accepted via the open string side of {@link ApiFamily}.
- */
-type BuiltinApiFamily = 'shopper-products' | 'shopper-search' | 'shopper-promotions' | 'shopper-stores' | 'shopper-experience' | 'shopper-seo' | 'shopper-discovery';
-/**
- * Cache-config family key. Built-in families autocomplete; custom API
- * names (`'loyalty'`, etc.) are accepted as arbitrary strings via the
- * `(string & {})` literal-preservation trick.
- */
-type ApiFamily = BuiltinApiFamily | (string & {});
-/**
- * Override knobs at the family level. Tier is intentionally NOT here —
- * a family-level tier override would let customers turn catalog data
- * (region-shareable) into per-shopper data, which is almost always a
- * mistake. Use per-operation or per-call overrides for tier control.
- */
-interface CacheFamilyOverride {
-  /** Duration the entry serves without revalidation (ms). */
-  freshMs?: number;
-  /** Duration the entry serves while revalidating (ms). */
-  staleMs?: number;
-  /** When `false`, force the family off the cache. */
-  cacheable?: boolean;
-}
-/**
- * Override knobs at the operation level. Strict superset of family
- * overrides — adds `tier`, which is meaningful at op scope but not
- * family scope.
- */
-interface CacheOperationOverride extends CacheFamilyOverride {
-  /**
-   * Cache tier override for this specific operation. Sets the
-   * default tier whenever the operation is called without an
-   * explicit chainable. Per-call `.shared()` / `.realtime()` etc.
-   * still win over this default.
-   */
-  tier?: ScapiCacheTier;
-}
-/**
- * Operation key — qualified `family.op` form so collisions between
- * families (`shopperBaskets.getBasket` vs custom `loyalty.getBasket`)
- * stay distinct.
- */
-type OperationKey = `${ApiFamily}.${string}`;
-/**
- * Top-level cache config block. Lives at `commerce.api.scapiCache` in
- * the template's resolved `AppConfig`.
- *
- * @example
- * ```typescript
- * // config.server.ts → commerce.api
- * scapiCache: {
- *   familyDefaults: {
- *     'shopper-products': { freshMs: 60 * 60_000 },
- *     'shopper-experience': { cacheable: false },
- *     loyalty: { freshMs: 5 * 60_000 },           // custom API
- *   },
- *   operationDefaults: {
- *     'shopper-products.getProduct': { freshMs: 4 * 60 * 60_000 },
- *     'shopper-search.productSearch': { tier: 'segment' },
- *     'loyalty.getPoints': { freshMs: 30_000 },
- *   },
- * }
- * ```
- */
-interface CacheConfig {
-  /** Per-family TTL / cacheable overrides. */
-  familyDefaults?: Partial<Record<ApiFamily, CacheFamilyOverride>>;
-  /**
-   * Per-operation overrides — finer-grained than family. Keys take
-   * the qualified `family.op` form (e.g. `'shopper-products.getProduct'`).
-   */
-  operationDefaults?: Partial<Record<OperationKey, CacheOperationOverride>>;
-}
-/**
- * Replace the active overrides. Idempotent — call as many times as
- * needed at init; later calls overwrite earlier ones. Pass empty
- * objects (or omit) to clear.
- */
-declare function setCacheOverrides(overrides: {
-  familyDefaults?: Partial<Record<string, CacheFamilyOverride>>;
-  operationDefaults?: Partial<Record<string, CacheOperationOverride>>;
-}): void;
-/** Read the family-level override for a family, or `undefined`. */
-declare function getCacheFamilyOverride(family: string): CacheFamilyOverride | undefined;
-/** Read the operation-level override for a qualified `family.op` key, or `undefined`. */
-declare function getCacheOperationOverride(operationKey: string): CacheOperationOverride | undefined;
-/**
- * Backwards-compat wrapper for callers (LocalCloudflarePlatformContext init,
- * platform edge wrapper) that previously called
- * `setCacheFamilyOverrides`. Forwards into the unified
- * {@link setCacheOverrides} with only the family map populated.
- *
- * @deprecated Use {@link setCacheOverrides} directly.
- */
-declare function setCacheFamilyOverrides(overrides: Partial<Record<string, CacheFamilyOverride>>): void;
 //#endregion
 //#region src/cloudflare/scapi-fetch.d.ts
 /**
@@ -207,17 +106,7 @@ interface DirectScapiOptions {
 declare function fetchScapiRaw(scapi: ScapiConfig, scapiPath: string, options?: DirectScapiOptions): Promise<Response>;
 //#endregion
 //#region src/cloudflare/local.d.ts
-/** The slice of the local Cloudflare cache binding `LocalCloudflarePlatformContext` calls: resolve a named store instance. */
-interface LocalScapiCacheNamespace {
-  idFromName(name: string): unknown;
-  get(id: unknown): unknown;
-}
 interface LocalCloudflarePlatformEnv {
-  /**
-   * Local-dev Cloudflare cache namespace (declared in the in-memory Cloudflare runtime config).
-   * Production does its own caching transparently.
-   */
-  LOCAL_SCAPI_CACHE: LocalScapiCacheNamespace;
   COMMERCE_API_CLIENT_ID?: string;
   COMMERCE_API_ORG_ID?: string;
   /** Required unless `SCAPI_PROXY_HOST` is set — see `resolveScapiConfig`. */
@@ -228,13 +117,6 @@ interface LocalCloudflarePlatformEnv {
    * `getScapiBaseUrl`) so Cloudflare and MRT share one env var and semantics.
    */
   SCAPI_PROXY_HOST?: string;
-  /**
-   * Local-dev SCAPI cache toggle. **Disabled by default** — every
-   * call hits SCAPI fresh. Set to `'true'` (or `'1'`) to engage the
-   * SQLite-backed local cache. Read inside
-   * `LocalCloudflarePlatformContext.fetchScapi`.
-   */
-  SFNEXT_CLOUDFLARE_LOCAL_CACHE?: string;
   [key: string]: unknown;
 }
 interface LocalCloudflarePlatformContextInit {
@@ -269,7 +151,7 @@ interface LocalCloudflarePlatformContextFromFetchArgs {
  *
  * Intentionally small:
  * 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
- *    dev, no Cloudflare cache for now).
+ *    dev).
  * 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
  *
  * Auth is NOT owned here. Template's `auth.server.ts` handles SLAS guest
@@ -282,15 +164,6 @@ interface LocalCloudflarePlatformContextFromFetchArgs {
 declare class LocalCloudflarePlatformContext implements CloudflarePlatformContext {
   private readonly init;
   constructor(init: LocalCloudflarePlatformContextInit);
-  /**
-   * Whether the local SCAPI cache is engaged this request. Surfaced
-   * by the dev Cloudflare entry via `x-sfnext-local-cache-status` on the
-   * outgoing page / `.data` response so a developer can confirm the
-   * flag from browser DevTools without scraping the dev console.
-   *
-   * Local-dev only — production has its own observability for cache state.
-   */
-  isLocalCacheEnabled(): boolean;
   static fromFetch(args: LocalCloudflarePlatformContextFromFetchArgs): Promise<LocalCloudflarePlatformContext>;
   /**
    * Templates build SCAPI clients via `createApiClients(context)` at the
@@ -408,96 +281,13 @@ declare class LocalCloudflarePlatformContext implements CloudflarePlatformContex
     refreshToken: string;
     siteId: string;
   }): Promise<unknown>;
-  /**
-   * SCAPI fetch with the same cache policy shape as the platform.
-   *
-   * Reads the upstream `x-sfdc-cache-scope`, `x-sfdc-cache-ttl`,
-   * `x-sfdc-cache-age`, and `sfdc_customization` headers via
-   * `resolveCachePolicy()` — same parsing the production platform
-   * uses, so cache hit/miss behavior in local dev tracks prod for
-   * SCAPI calls served by the same realm.
-   *
-   * Skipped automatically:
-   *   - Non-GET methods (write paths must always go upstream).
-   *   - Private API families (`shopper-baskets`, `shopper-customers`,
-   *     etc. — listed in `cache-key.ts`).
-   *   - Responses with `x-sfdc-cache-scope: private`,
-   *     `sfdc_customization: HOOK`, or no cacheable scope/TTL.
-   *   - Bearer-bound responses (Authorization header set by upstream
-   *     resolver) — skipped because the cache key doesn't include
-   *     the bearer; matches the platform's regional-only behavior.
-   *
-   * Stale-while-revalidate: when a stored response is past its fresh
-   * window but inside its stale window, we serve it immediately and
-   * kick off a background revalidation via `ctx.waitUntil(...)`.
-   *
-   * `options.tier` is accepted for API parity with `EdgeRpcTarget`
-   * but isn't consulted locally — header-driven TTLs win, and the
-   * single regional bucket has no per-tier segmentation.
-   */
+  /** Direct HTTPS to SCAPI, forwarding the current request's access token as a bearer header. */
   fetchScapi(path: string, options?: {
     method?: string;
     body?: string;
     headers?: Record<string, string>;
-    tier?: ScapiCacheTier;
-    freshMs?: number;
-    staleMs?: number;
   }): Promise<Response>;
-  /**
-   * Resolve the bound `LOCAL_SCAPI_CACHE` stateful store stub for this
-   * request, or `null` when the binding isn't present (e.g. a unit
-   * test that constructs `LocalCloudflarePlatformContext` without a real env).
-   */
-  private getCacheStub;
-  /**
-   * Fetch a SCAPI response and write it through if the cache policy
-   * permits. Used as both the foreground store path and the
-   * background revalidation fired off when a stale response served.
-   */
-  private maybeStore;
-  private revalidate;
 }
-//#endregion
-//#region src/cloudflare/cache-key.d.ts
-/**
- * Copyright 2026 Salesforce, Inc.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-/**
- * Cache-key / API-family helpers for local dev.
- *
- * Intentionally duplicated from `storefront-next-edge-platform/src/scapi/ttl.ts`
- * — the runtime SDK cannot import from the closed-source platform package.
- * Duplication is small and stable; both copies are keyed off the same SCAPI
- * path shape, so the cache keys line up between local dev and production.
- */
-type CacheScope = 'regional' | 'group' | 'private';
-/** Extract the API family (e.g. `shopper-products`) from a SCAPI path. */
-declare function getApiFamily(scapiPath: string): string | null;
-/** Whether a SCAPI path belongs to a private (user-scoped) family. */
-declare function isPrivateFamily(scapiPath: string): boolean;
-/**
- * Normalize the query string so keys sort stably and irrelevant noise
- * (cache-busters etc.) doesn't fragment the cache. Same shape used by
- * platform's `normalizeSearch()` so the local and prod cache keys match.
- */
-declare function normalizeSearch(search: string): string;
-/**
- * Compute the SCAPI cache key for a given path (with query string).
- * Stable across local dev and production so keys can be cross-referenced.
- */
-declare function computeScapiCacheKey(scapiPath: string): string;
 //#endregion
 //#region src/cloudflare/registry.d.ts
 /**
@@ -524,5 +314,5 @@ declare function runWithCloudflareContext<T>(platformContext: CloudflarePlatform
  */
 declare function getCloudflareContext(): CloudflarePlatformContext | undefined;
 //#endregion
-export { type ApiFamily, type BuiltinApiFamily, type CacheConfig, type CacheFamilyOverride, type CacheOperationOverride, type CacheScope, type CloudflarePlatformContext, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type OperationKey, type RealmConfigError, type ScapiCacheTier, type ScapiConfig, cloudflareContextKey, computeScapiCacheKey, fetchScapiRaw, getApiFamily, getCacheFamilyOverride, getCacheOperationOverride, getCloudflareContext, isPrivateFamily, isRealmConfigError, normalizeSearch, runWithCloudflareContext, setCacheFamilyOverrides, setCacheOverrides };
+export { type CloudflarePlatformContext, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type RealmConfigError, type ScapiConfig, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, isRealmConfigError, runWithCloudflareContext };
 //# sourceMappingURL=cloudflare.d.ts.map

@@ -208,7 +208,6 @@ export default defineConfig([
             'commands/cloudflare/activate': 'src/commands/cloudflare/activate.ts',
             'commands/cloudflare/rollback': 'src/commands/cloudflare/rollback.ts',
             'commands/cloudflare/prune': 'src/commands/cloudflare/prune.ts',
-            'commands/cloudflare/clear-cache': 'src/commands/cloudflare/clear-cache.ts',
             // Site audit commands
             'commands/audit/prepare': 'src/commands/audit/prepare.ts',
             'commands/audit/finalize': 'src/commands/audit/finalize.ts',

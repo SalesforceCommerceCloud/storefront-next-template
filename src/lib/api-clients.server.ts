@@ -891,7 +891,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     let shopperLoginOverridden = false;
     let shopperBasketsV2Overridden = false;
 
-    // Cache config is keyed by `clientKey.operation`, so custom keys must be unique.
+    // Each custom key becomes a property on the returned clients object, so keys must be unique.
     const seenKeys = new Set<string>();
     for (const { key } of customClients as readonly CustomClientConfigEntry[]) {
         if (seenKeys.has(key)) {
@@ -920,7 +920,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             createOpenApiFetchClient({ baseUrl: expectedBaseUrl, ...clientOptions }),
             ops,
             supportsLocale ? globalParams : globalParamsWithoutLocale,
-            { clientKey: key, serviceAccount }
+            { serviceAccount }
         );
 
         if (key in BUILT_IN_CLIENT_DEFAULTS) {

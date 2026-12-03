@@ -1,18 +1,8 @@
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
     plugins: [react()],
-    resolve: {
-        alias: {
-            // `cloudflare:workers` is a Cloudflare-runtime virtual specifier that
-            // Vite's import-analysis pass can't resolve in plain Node. Alias
-            // to a tiny stub so any `import { DurableObject } from
-            // 'cloudflare:workers'` (e.g. `ScapiCache`) loads under Vitest.
-            'cloudflare:workers': fileURLToPath(new URL('./src/cloudflare/test-stubs/cloudflare-workers-module.ts', import.meta.url)),
-        },
-    },
     test: {
         environment: 'happy-dom',
         coverage: {
@@ -38,8 +28,6 @@ export default defineConfig({
                 'src/design/**/index.ts',
                 // Type only files
                 'src/design/**/*{-,.}types.ts',
-                // Test-only stubs (e.g. cloudflare:workers alias target)
-                'src/**/test-stubs/**',
             ],
             reporters: ['text', 'lcov', 'json-summary'],
         },
