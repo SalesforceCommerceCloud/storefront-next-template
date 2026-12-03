@@ -17,7 +17,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Title, Description, Controls } from '@storybook/addon-docs/blocks';
 import { expect, within } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
-import MyCart from '../index';
+import MyCart from '@/components/my-cart';
 import { checkoutWithMultipleItems } from '@/components/__mocks__/checkout-data';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
 import { mockLocale, mockSiteObject } from '@/test-utils/config';
@@ -66,6 +66,7 @@ const discountedBasket = {
             basePrice: 49.99,
             price: 34.99,
             priceAfterItemDiscount: 34.99,
+            priceAfterOrderDiscount: 34.99,
             tieredPrices: [{ price: 49.99, pricebook: 'gbp-m-list-prices', quantity: 1 }],
         },
     ],

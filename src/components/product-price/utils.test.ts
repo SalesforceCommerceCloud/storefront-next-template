@@ -119,6 +119,22 @@ describe('getPriceData hasPrice', () => {
         expect(result.currentPrice).toBe(10);
     });
 
+    test.each([8, 0])('keeps order adjustment %s out of the displayed item price', (amount) => {
+        const item = {
+            itemId: 'order-discounted',
+            quantity: 1,
+            basePrice: 10,
+            price: 10,
+            priceAfterItemDiscount: 10,
+            priceAfterOrderDiscount: amount,
+        } as unknown as Product;
+        const result = getPriceData(item, { currency: 'GBP' });
+        expect(result.hasPrice).toBe(true);
+        expect(result.currentPrice).toBe(10);
+        expect(result.pricePerUnit).toBe(10);
+        expect(result.isOnSale).toBe(false);
+    });
+
     test('does not treat currency-equivalent derived unit and list prices as a sale', () => {
         const basketItem = {
             itemId: 'i3',

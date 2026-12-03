@@ -15,6 +15,24 @@
  */
 import { z } from 'zod';
 
+const optionItemsSchema = z
+    .array(
+        z.object({
+            optionId: z.string().trim().min(1).max(256),
+            optionValueId: z.string().trim().min(1).max(256),
+        })
+    )
+    .max(100);
+
+/** Validate wire values here; native per-product minimum and step are checked against the catalog in actions. */
+export const cartItemAddSchema = z.object({
+    productId: z.string().trim().min(1),
+    quantity: z.number().finite().min(0.01).max(999),
+    optionItems: optionItemsSchema.optional(),
+    inventoryId: z.string().nullable().optional(),
+    storeId: z.string().nullable().optional(),
+});
+
 /**
  * Schema for cart item update (variant and/or quantity) form data
  * Used when updating an existing cart item - supports both quantity changes and variant changes
@@ -24,15 +42,19 @@ export const cartItemUpdateSchema = z.object({
     productId: z.string().trim().optional(), // Optional - only needed when changing variant
     quantity: z
         .string()
+        .trim()
         .min(1, 'Quantity is required')
-        .transform((val) => {
-            const parsed = Number(val);
-            if (isNaN(parsed)) {
-                throw new Error('Quantity must be a valid number');
-            }
-            return parsed;
-        })
-        .pipe(z.number().min(1, 'Quantity must be at least 1')),
+        .regex(/^\d+(?:\.\d+)?$/, 'Quantity must be a valid number')
+        .transform(Number)
+        .pipe(z.number().finite().min(0.01, 'Quantity must be at least 0.01').max(999)),
+    optionItems: z.preprocess((value) => {
+        if (typeof value !== 'string') return value;
+        try {
+            return JSON.parse(value);
+        } catch {
+            return null;
+        }
+    }, optionItemsSchema.optional()),
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     deliveryOption: z.enum(['delivery', 'pickup']).optional(),
     storeId: z.string().optional(),

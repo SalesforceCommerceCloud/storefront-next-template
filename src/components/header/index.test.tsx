@@ -33,7 +33,7 @@ vi.mock('./search', () => ({
     default: () => <div data-testid="search" />,
 }));
 
-vi.mock('./cart-badge', () => ({
+vi.mock('@/components/header/cart-badge', () => ({
     default: () => <div data-testid="cart-badge" />,
 }));
 

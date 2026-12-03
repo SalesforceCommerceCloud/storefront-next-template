@@ -33,6 +33,7 @@ import { registerPendingCartMutation, unregisterPendingCartMutation } from '@/ho
 
 // Lib
 import { resolveQuantityUpdateToast } from '@/lib/cart/cart-mutation-toast-resolvers';
+import { getQuantityRules, isValidQuantity, type ProductQuantityRules } from '@/lib/product/quantity';
 
 // Constants
 import { resourceRoutes } from '@/route-paths';
@@ -54,6 +55,8 @@ interface UseCartQuantityUpdateProps<
     itemId: string;
     /** Initial quantity value */
     initialValue: number;
+    /** Native order attributes from the basket product enrichment. */
+    product?: ProductQuantityRules;
     /** Stock level for validation */
     stockLevel?: number;
     /** Debounce delay in milliseconds */
@@ -88,6 +91,10 @@ interface UseCartQuantityUpdateReturn {
     handleRemoveItem: () => void;
     /** Set remove confirmation dialog visibility */
     setShowRemoveConfirmation: (show: boolean) => void;
+    /** Commit a queued valid edit immediately, such as a stepper click or Enter. */
+    flushQuantityUpdate: () => void;
+    /** Cancel a queued edit that is no longer the shopper's current valid draft. */
+    cancelQuantityUpdate: () => void;
 }
 
 /**
@@ -131,6 +138,7 @@ export function useCartQuantityUpdate<
 >({
     itemId,
     initialValue,
+    product,
     stockLevel,
     debounceDelay,
     fetcher,
@@ -140,6 +148,13 @@ export function useCartQuantityUpdate<
     const { addToast } = useToast();
     const { t } = useTranslation('quantitySelector');
     const updateBasket = useBasketUpdater();
+    const minimum = product?.minOrderQuantity;
+    const increment = product?.stepQuantity;
+    const unit = product?.unit;
+    const rules = useMemo(
+        () => getQuantityRules({ minOrderQuantity: minimum, stepQuantity: increment, unit }),
+        [minimum, increment, unit]
+    );
 
     const effectiveDebounceDelay = debounceDelay || config.pages.cart.quantityUpdateDebounce;
     const removeAction = config.pages.cart.removeAction;
@@ -241,8 +256,26 @@ export function useCartQuantityUpdate<
 
             // Handle 0 input - show remove confirmation
             if (numberValue === 0) {
+                changeItemQuantity.cancel();
                 setQuantity(0); // Show 0 in the input field
-                setShowRemoveConfirmation(true);
+                // Zero is also the first keystroke when entering 0.5. For a fractional product,
+                // wait until blur before treating a completed zero as a removal request.
+                if (Number.isInteger(rules.step) && Number.isInteger(rules.min)) setShowRemoveConfirmation(true);
+                return;
+            }
+
+            if (!Number.isFinite(numberValue) || numberValue < 0) return;
+
+            if (!isValidQuantity(numberValue, rules)) {
+                setQuantity(stringValue);
+                changeItemQuantity.cancel();
+                setStockValidationError(
+                    t('invalidQuantity', {
+                        defaultValue: 'Choose an amount of {{min}} or more in increments of {{step}}.',
+                        min: rules.min,
+                        step: rules.step,
+                    })
+                );
                 return;
             }
 
@@ -283,7 +316,7 @@ export function useCartQuantityUpdate<
                 changeItemQuantity(numberValue);
             }
         },
-        [stockLevel, getInventoryMessage, changeItemQuantity]
+        [stockLevel, getInventoryMessage, changeItemQuantity, rules, t]
     );
 
     // Handle quantity blur - default to last successful update if user leaves with empty input
@@ -332,10 +365,19 @@ export function useCartQuantityUpdate<
                 if (fetcher.data.basket) {
                     updateBasket(fetcher.data.basket);
                 }
-                // Update the last successful quantity to the pending quantity that triggered this API call
-                if (pendingQuantity !== null) {
-                    setLastSuccessfulQuantity(pendingQuantity);
-                    lastSuccessfulQuantityRef.current = pendingQuantity;
+                // The server can normalize quantity. The returned basket, rather than the submitted value,
+                // is authoritative. Preserve an edit typed after this request was sent.
+                const confirmedQuantity = fetcher.data.basket?.productItems?.find(
+                    (item) => item.itemId === itemId
+                )?.quantity;
+                if (confirmedQuantity !== undefined) {
+                    setLastSuccessfulQuantity(confirmedQuantity);
+                    lastSuccessfulQuantityRef.current = confirmedQuantity;
+                    if (quantityRef.current === pendingQuantity) setQuantity(confirmedQuantity);
+                    setPendingQuantity(null);
+                } else if (pendingQuantity !== null) {
+                    // Older/custom actions can return success without a basket. Do not present an unconfirmed
+                    // request as saved; a later loader response will supply the authoritative quantity.
                     setPendingQuantity(null);
                 }
             } else {
@@ -404,6 +446,12 @@ export function useCartQuantityUpdate<
     }, [initialValue, stockLevel, getInventoryMessage]);
 
     const stockMax = stockLevel !== undefined && stockLevel > 0 ? stockLevel : undefined;
+    const flushQuantityUpdate = useCallback(() => {
+        changeItemQuantity.flush();
+    }, [changeItemQuantity]);
+    const cancelQuantityUpdate = useCallback(() => {
+        changeItemQuantity.cancel();
+    }, [changeItemQuantity]);
 
     return {
         quantity,
@@ -415,5 +463,7 @@ export function useCartQuantityUpdate<
         handleKeepItem,
         handleRemoveItem,
         setShowRemoveConfirmation,
+        flushQuantityUpdate,
+        cancelQuantityUpdate,
     };
 }

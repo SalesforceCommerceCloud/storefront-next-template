@@ -179,6 +179,7 @@ vi.mock('@/targets/ui-target', () => ({
     UITarget: () => null,
 }));
 
+// @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
 vi.mock('@/extensions/ratings-reviews/providers/product-reviews-context', () => ({
     ProductReviewsProvider: ({ children }: any) => <div data-testid="product-reviews-provider">{children}</div>,
 }));
@@ -190,6 +191,7 @@ vi.mock('@/extensions/ratings-reviews/components/target/reviews-section-target',
 vi.mock('@/extensions/ratings-reviews/components/target/reviews-summary-target', () => ({
     default: () => <div data-testid="reviews-summary-target" />,
 }));
+// @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 vi.mock('@/extensions/store-locator/middlewares/selected-store.server', () => ({
@@ -244,11 +246,13 @@ vi.mock('@/utils/product-schema', () => ({
     generateProductSchema: vi.fn(),
 }));
 
+// @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
 vi.mock('@/extensions/ratings-reviews/lib/api/reviews.server', () => ({
     getReviewsSummary: vi.fn(),
     getReviews: vi.fn(),
     getWriteReviewForm: vi.fn(),
 }));
+// @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
 vi.mock('@/extensions/bnpl/lib/api/bnpl.server', () => ({
     getBuyNowPayLaterMessage: vi.fn(),
@@ -268,11 +272,14 @@ vi.mock('@/extensions/product-content/lib/pdp-sections', () => ({
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { createTestContext } from '@/lib/test-utils';
 import { fetchProductById } from '@/lib/api/products.server';
+import { loadProductPurchaseData } from '@/lib/product/purchase-data.server';
+vi.mock('@/lib/product/purchase-data.server', () => ({ loadProductPurchaseData: vi.fn() }));
 import { fetchAvailabilityByIds } from '@/lib/api/availability.server';
 import { resolveProductRoute } from '@/lib/seo/url-resolution.server';
 import { resolveSwatchProductImages } from '@/lib/product/swatch-products.server';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { generateProductSchema } from '@/utils/product-schema';
+// @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
 import { getReviewsSummary, getReviews, getWriteReviewForm } from '@/extensions/ratings-reviews/lib/api/reviews.server';
 import { getBuyNowPayLaterMessage, getBuyNowPayLaterLearnMore } from '@/extensions/bnpl/lib/api/bnpl.server';
 import { getReturnsAndWarranty } from '@/extensions/product-content/lib/api/product-content.server';
@@ -941,6 +948,7 @@ describe('Product Detail Route loader', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(resolveProductRoute).mockReturnValue({ productId: 'test-product-123' });
+        vi.mocked(loadProductPurchaseData).mockResolvedValue(undefined);
         mockAttemptRouteSeoFallback.mockResolvedValue(undefined);
         vi.mocked(fetchProductById).mockResolvedValue(mockProduct);
         vi.mocked(resolveSwatchProductImages).mockResolvedValue(undefined);
@@ -949,12 +957,34 @@ describe('Product Detail Route loader', () => {
             '@context': 'https://schema.org',
             '@type': 'Product',
         } as never);
+        // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
         vi.mocked(getReviewsSummary).mockResolvedValue({} as never);
         vi.mocked(getReviews).mockResolvedValue({} as never);
         vi.mocked(getWriteReviewForm).mockResolvedValue({} as never);
+        // @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
         vi.mocked(getBuyNowPayLaterMessage).mockResolvedValue({} as never);
         vi.mocked(getBuyNowPayLaterLearnMore).mockResolvedValue({} as never);
         vi.mocked(getReturnsAndWarranty).mockResolvedValue({} as never);
+    });
+
+    test('preserves native purchase presentation and plain-text SEO copy together', async () => {
+        const purchaseData = {
+            initialQuantity: 1.5,
+            quote: { productId: mockProduct.id, quantity: 1.5, currency: 'USD', price: 8.99 },
+        };
+        vi.mocked(loadProductPurchaseData).mockResolvedValue(purchaseData);
+        vi.mocked(fetchProductById).mockResolvedValue({
+            ...mockProduct,
+            pageDescription: '<p>Fresh &amp; ready</p>',
+        });
+        const args = createLoaderArgs('https://example.com/global/en-US/p/test-product-123?quantity=1.5', noSeoContext);
+
+        const result = await loader(args);
+
+        expect(loadProductPurchaseData).toHaveBeenCalledExactlyOnceWith(args, result.product);
+        expect(result.purchaseData).toEqual(purchaseData);
+        expect(result.seoDescription).toBe('Fresh & ready');
+        expect(fetchProductById).toHaveBeenCalledOnce();
     });
 
     test('preserves the compatible product request when SEO routes are disabled', async () => {

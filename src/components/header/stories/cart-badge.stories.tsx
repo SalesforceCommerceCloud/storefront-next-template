@@ -16,7 +16,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
-import CartBadge from '../cart-badge';
+import CartBadge from '@/components/header/cart-badge';
 import BasketProvider from '@/providers/basket';
 import emptyBasket from '@/components/__mocks__/empty-basket';
 import emptyBasketSnapshot from '@/components/__mocks__/empty-basket-snapshot';
@@ -58,7 +58,9 @@ export const Empty: Story = {
         await waitForStorybookReady(canvasElement);
         const canvas = within(canvasElement);
 
-        await expect(await canvas.findByRole('button', { name: /cart/i }, { timeout: 5000 })).toBeInTheDocument();
+        await expect(
+            await canvas.findByRole('button', { name: /cart|basket/i }, { timeout: 5000 })
+        ).toBeInTheDocument();
         await expect(await canvas.findByTestId('shopping-cart-icon', {}, { timeout: 5000 })).toBeInTheDocument();
         await expect(canvas.queryByTestId('shopping-cart-badge')).not.toBeInTheDocument();
     },
@@ -74,7 +76,9 @@ export const WithItems: Story = {
         await waitForStorybookReady(canvasElement);
         const canvas = within(canvasElement);
 
-        await expect(await canvas.findByRole('button', { name: /cart/i }, { timeout: 5000 })).toBeInTheDocument();
+        await expect(
+            await canvas.findByRole('button', { name: /cart|basket/i }, { timeout: 5000 })
+        ).toBeInTheDocument();
         const badge = await canvas.findByTestId('shopping-cart-badge', {}, { timeout: 5000 });
         await expect(badge).toBeInTheDocument();
         await expect(Number.parseInt(badge.textContent || '0', 10)).toBeGreaterThan(0);

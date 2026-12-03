@@ -59,6 +59,7 @@ export type OrderItemsListProps = {
 export function OrderItemsList({
     items,
     productsById,
+    // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
     orderNo,
     submittedReviewLineKeys,
     onOrderLineReviewSubmitted,

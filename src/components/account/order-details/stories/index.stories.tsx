@@ -43,6 +43,7 @@ function productFixture(
 
 const order: ShopperOrders.schemas['Order'] = {
     orderNo: 'INO001',
+    currency: 'GBP',
     status: 'new',
     orderTotal: 71.38,
     productSubTotal: 61.99,
@@ -138,6 +139,7 @@ export const Default: Story = {
 
 const orderMultipleShipments: ShopperOrders.schemas['Order'] = {
     orderNo: 'INV002',
+    currency: 'GBP',
     status: 'new',
     orderTotal: 30,
     productSubTotal: 30,

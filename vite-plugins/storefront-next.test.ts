@@ -15,20 +15,31 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const storefrontNextSdk = vi.hoisted(() => vi.fn((options: unknown) => options));
+const { storefrontNextSdk, sdkPlugins, packageMetadata } = vi.hoisted(() => {
+    const sentinels = [{ name: 'sdk-core' }, { name: 'sdk-registry' }];
+    return {
+        sdkPlugins: sentinels,
+        storefrontNextSdk: vi.fn(() => sentinels),
+        packageMetadata: { name: '@salesforce/template' },
+    };
+});
 
 vi.mock('@salesforce/storefront-next-dev', () => ({ default: storefrontNextSdk }));
+vi.mock('../package.json', () => ({ default: packageMetadata }));
 
 import { storefrontNext } from './storefront-next';
 
 afterEach(() => {
     vi.unstubAllEnvs();
     storefrontNextSdk.mockClear();
+    packageMetadata.name = '@salesforce/template';
 });
 
 describe('storefrontNext', () => {
     it('enables the embedded Page Designer preload manifest', () => {
-        expect(storefrontNext()).toEqual({
+        const plugins = storefrontNext().flat();
+        for (const sdkPlugin of sdkPlugins) expect(plugins).toContain(sdkPlugin);
+        expect(storefrontNextSdk).toHaveBeenCalledWith({
             readableChunkNames: false,
             staticRegistry: {
                 componentPath: 'src/components',

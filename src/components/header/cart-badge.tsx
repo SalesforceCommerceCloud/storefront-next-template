@@ -21,7 +21,7 @@ import { setMiniCartOpen, useMiniCartStore } from '@/hooks/mini-cart-store';
 import CartBadgeIcon from './cart-badge-icon';
 import { useTranslation } from 'react-i18next';
 
-const CartSheet = lazy(() => import('./cart-sheet'));
+const CartSheet = lazy(() => import('@/components/header/cart-sheet'));
 
 /**
  * The cart badge defers the loading of the mini cart sheet until the very first user interaction

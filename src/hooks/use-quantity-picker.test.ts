@@ -762,7 +762,7 @@ describe('useQuantityPicker', () => {
             expect(mockOnChange).toHaveBeenCalledWith('1', 1);
         });
 
-        test('handles very large numbers', () => {
+        test('bounds large increments to the Shopper Baskets maximum', () => {
             const { result } = renderHook(() =>
                 useQuantityPicker({
                     value: '999999',
@@ -774,7 +774,7 @@ describe('useQuantityPicker', () => {
                 result.current.handleIncrement();
             });
 
-            expect(mockOnChange).toHaveBeenCalledWith('1000000', 1000000);
+            expect(mockOnChange).toHaveBeenCalledWith('999', 999);
         });
 
         test('handles zero minimum value', () => {
@@ -990,4 +990,54 @@ describe('Quantity Picker Max Constraint', () => {
 
         expect(mockOnChange).toHaveBeenCalledWith('5', 5);
     });
+    test('uses fractional native increments and accepts decimal input', () => {
+        const { result } = renderHook(() =>
+            useQuantityPicker({ value: '0.2', min: 0.1, step: 0.1, onChange: mockOnChange })
+        );
+        act(() => result.current.handleIncrement());
+        expect(mockOnChange).toHaveBeenLastCalledWith('0.3', 0.3);
+        act(() =>
+            result.current.handleInputChange({ target: { value: '0.5' } } as React.ChangeEvent<HTMLInputElement>)
+        );
+        expect(mockOnChange).toHaveBeenLastCalledWith('0.5', 0.5);
+    });
+
+    test('stops decrement at a fractional minimum', () => {
+        const { result } = renderHook(() =>
+            useQuantityPicker({ value: '0.25', min: 0.25, step: 0.25, onChange: mockOnChange })
+        );
+        expect(result.current.isDecrementDisabled).toBe(true);
+        act(() => result.current.handleDecrement());
+        expect(mockOnChange).not.toHaveBeenCalled();
+    });
+    test('reconciles a focused cart input when the authoritative amount changes', () => {
+        const { result, rerender } = renderHook(
+            ({ value }) =>
+                useQuantityPicker({ value, min: 0.1, step: 0.1, syncExternalValue: true, onChange: mockOnChange }),
+            { initialProps: { value: '0.5' } }
+        );
+        act(() =>
+            result.current.handleInputFocus({
+                target: { select: vi.fn() },
+            } as unknown as React.FocusEvent<HTMLInputElement>)
+        );
+        rerender({ value: '0.6' });
+        expect(result.current.inputValue).toBe('0.6');
+    });
+    test('does not silently round an in-range off-step weight on blur', () => {
+        const { result } = renderHook(() =>
+            useQuantityPicker({ value: '0.55', min: 0.1, step: 0.1, onChange: mockOnChange })
+        );
+        act(() => result.current.handleInputBlur({ target: { value: '0.55' } } as React.FocusEvent<HTMLInputElement>));
+        expect(result.current.inputValue).toBe('0.55');
+        expect(mockOnChange).not.toHaveBeenCalled();
+    });
+});
+
+it('permits decrement to an anchored minimum when the native step exceeds it', () => {
+    const onChange = vi.fn();
+    const { result } = renderHook(() => useQuantityPicker({ value: '2.5', min: 0.5, step: 2, onChange }));
+    expect(result.current.isDecrementDisabled).toBe(false);
+    act(() => result.current.handleDecrement());
+    expect(onChange).toHaveBeenCalledWith('0.5', 0.5);
 });

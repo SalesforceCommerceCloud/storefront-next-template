@@ -40,6 +40,7 @@ const { t } = getTranslation();
 
 const defaultOrder: ShopperOrders.schemas['Order'] = {
     orderNo: 'INO001',
+    currency: 'GBP',
     status: 'new',
     orderTotal: 71.38,
     productSubTotal: 61.99,

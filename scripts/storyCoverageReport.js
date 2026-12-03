@@ -181,6 +181,11 @@ const EXCLUDED_COMPONENTS = new Set([
     'tab-bar/default-items',
 ]);
 const STORY_ALIASES = new Map([
+    // These retained implementations are invoked by the unchanged public stories through thin re-exports.
+    // Canonical snapshot coverage confirms MiniCartItem, MyCart and OrderSummary execute in those stories.
+    ['cart/base-mini-cart-item', 'cart/mini-cart-item'],
+    ['my-cart/base', 'my-cart'],
+    ['order-summary/base', 'order-summary'],
     ['fulfillment/cart-delivery-option', 'bopis/components/delivery-options/cart-delivery-option'],
     // The public ImageGallery stories render the extracted gallery implementation directly through its thin wrapper.
     ['image-gallery/gallery-content', 'image-gallery'],

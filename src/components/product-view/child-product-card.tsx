@@ -373,6 +373,7 @@ export default function ChildProductCard({
                 {/* Quantity for Product Sets */}
                 {isParentProductASet && (
                     <ProductQuantityPicker
+                        product={product}
                         value={quantity.toString()}
                         onChange={setQuantity}
                         stockLevel={stockLevel}

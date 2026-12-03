@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import MiniCartItem from '../mini-cart-item';
-import { type ReactNode, type ReactElement } from 'react';
+import MiniCartItem from '@/components/cart/mini-cart-item';
+import { type ComponentProps, type ReactNode, type ReactElement } from 'react';
 import { expect, within, waitFor } from 'storybook/test';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { X } from 'lucide-react';
@@ -92,7 +92,9 @@ function MiniCartShell({
 // placeholder renders rather than a broken thumbnail.
 const baseProduct = { ...mockCartLineProduct, productName: 'Product Name' };
 
-const meta: Meta<typeof MiniCartItem> = {
+type MiniCartStoryArgs = ComponentProps<typeof MiniCartItem> & { currency?: string };
+
+const meta: Meta<MiniCartStoryArgs> = {
     title: 'Cart/Mini Cart/Mini Cart Item',
     component: MiniCartItem,
     tags: ['autodocs', 'interaction', 'skip-a11y'],
@@ -132,6 +134,7 @@ const meta: Meta<typeof MiniCartItem> = {
     },
     args: {
         product: baseProduct,
+        currency: 'GBP',
     },
     decorators: [
         (Story) => (
@@ -145,7 +148,7 @@ const meta: Meta<typeof MiniCartItem> = {
 };
 
 export default meta;
-type Story = StoryObj<typeof MiniCartItem>;
+type Story = StoryObj<MiniCartStoryArgs>;
 
 export const Default: Story = {
     render: (args) => (

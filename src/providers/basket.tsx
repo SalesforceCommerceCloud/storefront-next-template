@@ -63,7 +63,9 @@ export type BasketProviderValue = {
 
 const defaultCreateSnapshot = (basket: ShopperBasketsV2.schemas['Basket']): BasketSnapshot => ({
     basketId: basket.basketId ?? '',
-    totalItemCount: (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0),
+    totalItemCount: Number(
+        (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0).toFixed(12)
+    ),
     uniqueProductCount: (basket.productItems ?? []).length,
     lastModified: basket.lastModified ?? '',
 });

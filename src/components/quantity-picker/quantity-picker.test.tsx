@@ -67,35 +67,41 @@ describe('QuantityPicker', () => {
         test('should pass correct props to useQuantityPicker hook', () => {
             render(<QuantityPicker {...defaultProps} />);
 
-            expect(mockUseQuantityPicker).toHaveBeenCalledWith({
-                value: '2',
-                onChange: defaultProps.onChange,
-                onBlur: undefined,
-                min: 0,
-            });
+            expect(mockUseQuantityPicker).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    value: '2',
+                    onChange: defaultProps.onChange,
+                    onBlur: undefined,
+                    min: 0,
+                })
+            );
         });
 
         test('should pass onBlur when provided', () => {
             const onBlur = vi.fn();
             render(<QuantityPicker {...defaultProps} onBlur={onBlur} />);
 
-            expect(mockUseQuantityPicker).toHaveBeenCalledWith({
-                value: '2',
-                onChange: defaultProps.onChange,
-                onBlur,
-                min: 0,
-            });
+            expect(mockUseQuantityPicker).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    value: '2',
+                    onChange: defaultProps.onChange,
+                    onBlur,
+                    min: 0,
+                })
+            );
         });
 
         test('should use default min value when not provided', () => {
             render(<QuantityPicker value="2" onChange={vi.fn()} />);
 
-            expect(mockUseQuantityPicker).toHaveBeenCalledWith({
-                value: '2',
-                onChange: expect.any(Function),
-                onBlur: undefined,
-                min: 0,
-            });
+            expect(mockUseQuantityPicker).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    value: '2',
+                    onChange: expect.any(Function),
+                    onBlur: undefined,
+                    min: 0,
+                })
+            );
         });
     });
 
@@ -387,12 +393,14 @@ describe('QuantityPicker', () => {
         test('should handle negative min value', () => {
             render(<QuantityPicker value="2" onChange={vi.fn()} min={-5} />);
 
-            expect(mockUseQuantityPicker).toHaveBeenCalledWith({
-                value: '2',
-                onChange: expect.any(Function),
-                onBlur: undefined,
-                min: -5,
-            });
+            expect(mockUseQuantityPicker).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    value: '2',
+                    onChange: expect.any(Function),
+                    onBlur: undefined,
+                    min: -5,
+                })
+            );
         });
 
         test('should handle large values', () => {
@@ -445,13 +453,15 @@ describe('QuantityPicker', () => {
         test('should pass max prop to useQuantityPicker hook', () => {
             render(<QuantityPicker {...defaultProps} max={5} />);
 
-            expect(mockUseQuantityPicker).toHaveBeenCalledWith({
-                value: '2',
-                onChange: defaultProps.onChange,
-                onBlur: undefined,
-                min: 0,
-                max: 5,
-            });
+            expect(mockUseQuantityPicker).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    value: '2',
+                    onChange: defaultProps.onChange,
+                    onBlur: undefined,
+                    min: 0,
+                    max: 5,
+                })
+            );
         });
 
         test('should set max attribute on input element', () => {
@@ -598,5 +608,12 @@ describe('QuantityPicker', () => {
 
             expect(focusSpy).not.toHaveBeenCalled();
         });
+    });
+    test('exposes native fractional constraints to the browser input', () => {
+        render(<QuantityPicker value="0.5" onChange={vi.fn()} min={0.25} step={0.25} />);
+        const input = screen.getByRole('spinbutton');
+        expect(input).toHaveAttribute('min', '0.25');
+        expect(input).toHaveAttribute('step', '0.25');
+        expect(input).toHaveAttribute('inputmode', 'decimal');
     });
 });

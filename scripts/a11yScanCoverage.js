@@ -79,6 +79,8 @@ const SCANNED_ROUTES = {
     '_app._index': 'homepage',
     '_app.c.$': 'plp',
     '_app.p.$': 'pdp',
+    '_app.market': 'grocery-market',
+    '_app.shop.$productId': 'grocery-product',
     '_app.search': 'search',
     '_app.cart': 'cart',
     '_checkout.checkout': 'checkout',

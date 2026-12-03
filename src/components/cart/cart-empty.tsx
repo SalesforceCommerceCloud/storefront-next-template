@@ -38,7 +38,9 @@ export default function EmptyCart(): ReactElement {
     const isRegistered = useAuth()?.userType === 'registered';
 
     return (
-        <div className="bg-muted flex-1 min-w-full w-full" data-testid="sf-cart-empty">
+        <div
+            className="bg-muted flex-1 min-h-screen min-w-full w-full mb-10 md:mb-10 pb-32 md:pb-0"
+            data-testid="sf-cart-empty">
             <div className="section-container py-8 lg:py-14">
                 <div className="bg-background p-8 md:p-16 text-center">
                     {/* Empty Cart Icon */}

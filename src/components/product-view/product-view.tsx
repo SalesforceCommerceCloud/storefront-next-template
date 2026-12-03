@@ -32,6 +32,8 @@ import EmbeddedAgentWidget, { isEmbeddedAgentConfigured, parsePdpQuestions } fro
 import type { loader as rootLoader } from '@/root';
 
 interface ProductViewProps {
+    /** Optional server-loaded presentation supplied by a vertical purchase-data hook. */
+    purchaseData?: unknown;
     product: ShopperProducts.schemas['Product'];
     mode?: 'add' | 'edit';
 }

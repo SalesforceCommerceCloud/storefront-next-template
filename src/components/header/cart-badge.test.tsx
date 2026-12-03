@@ -36,7 +36,7 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-vi.mock('./cart-sheet', () => ({
+vi.mock('@/components/header/cart-sheet', () => ({
     default: ({ children }: PropsWithChildren) => <div data-testid="cart-sheet">{children}</div>,
 }));
 

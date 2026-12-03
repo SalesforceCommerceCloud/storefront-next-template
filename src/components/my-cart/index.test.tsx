@@ -210,6 +210,22 @@ describe('MyCart', () => {
         expect(screen.getAllByText('outOfStockLabel')).toHaveLength(2);
     });
 
+    it('preserves fractional quantities with Grocery native units and ordinary quantity wording at checkout', () => {
+        render(
+            <MyCart
+                basket={{
+                    basketId: 'b1',
+                    productItems: [{ itemId: 'item-1', productId: 'prod-1', quantity: 0.55, price: 3.52 }],
+                }}
+                productMap={{
+                    'item-1': { id: 'prod-1', name: 'Chicken', unit: 'kg', minOrderQuantity: 0.05, stepQuantity: 0.05 },
+                }}
+            />
+        );
+        const expectedQuantity = process.env.VERTICAL === 'grocery' ? '0.55 kg' : '0.55';
+        expect(screen.getByText(`attributes.quantity ${expectedQuantity}`)).toBeInTheDocument();
+    });
+
     it('renders the cart items container', () => {
         render(<MyCart basket={basket} productMap={productMap} />);
 

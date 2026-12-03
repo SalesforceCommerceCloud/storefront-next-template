@@ -29,6 +29,7 @@ import {
     requiresVariantSelection,
 } from '@/lib/product/product-utils';
 import { isAvailablePrice } from '@/lib/product/price-utils';
+import { getQuantityRules } from '@/lib/product/quantity';
 import { useToast } from '@/components/toast';
 import { useAnalytics } from '@/hooks/use-analytics';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
@@ -100,7 +101,7 @@ export function WishlistListItem({ product, wishlistItem, onRemove }: WishlistLi
     const { handleAddToCart, isAddingToOrUpdatingCart, canAddToCart, isOrderable } = useProductActions({
         product,
         currentVariant,
-        initialQuantity: 1,
+        initialQuantity: getQuantityRules(product).min,
         skipInventoryValidation: true,
     });
     const isSpecificVariant = isProductVariant || Boolean(matchedVariant);

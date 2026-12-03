@@ -571,6 +571,25 @@ describe('WishlistListItem', () => {
             expect(mockHandleAddToCart).toHaveBeenCalled();
         });
 
+        test.each([
+            { unit: 'kg', minOrderQuantity: 0.1, stepQuantity: 0.1 },
+            { unit: 'lb', minOrderQuantity: 0.25, stepQuantity: 0.25 },
+            { unit: 'piece', minOrderQuantity: 2, stepQuantity: 1 },
+        ])('quick add starts at the native $minOrderQuantity $unit instead of bookmarked quantity1', (nativeRules) => {
+            const product = { ...variantProduct, ...nativeRules };
+            renderWithRouter(
+                <WishlistListItem product={product} wishlistItem={variantWishlistItem} onRemove={vi.fn()} />
+            );
+            expect(useProductActions).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    product,
+                    initialQuantity: nativeRules.minOrderQuantity,
+                })
+            );
+            fireEvent.click(screen.getByRole('button', { name: t('product:addToCart') }));
+            expect(mockHandleAddToCart).toHaveBeenCalledOnce();
+        });
+
         test('useProductActions hook handles errors internally', () => {
             // The hook is responsible for error handling (toasts, basket updates, etc.)
             // This test just verifies the component uses the hook correctly

@@ -170,7 +170,7 @@ export const getPriceData = (product: Product, opts: { currency?: string } = {})
         // For basket items, use basket-specific price fields
         const basketItem = product as ShopperBasketsV2.schemas['ProductItem'] | ShopperOrders.schemas['ProductItem'];
 
-        // basePrice is per unit; price and priceAfterItemDiscount are line amounts.
+        // basePrice is per unit; all priceAfter*Discount values are native extended line amounts.
         // Catalog book/tier data cannot override a calculated basket amount.
         const itemQuantity = basketItem.quantity ?? 1;
         const basePrice = basketItem.basePrice;

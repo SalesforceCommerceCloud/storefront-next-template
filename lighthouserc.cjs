@@ -69,25 +69,30 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // the shared chunks; this PR adds no runtime code outside the grocery overlay). CI, identical across all seven runs,
 // home: fashion 421304, footwear 428186, cosmetic 425931, luxury 431319; PDP: fashion 499007, foundations 498463,
 // footwear 517091, luxury 502671. Each tier keeps ~1.5 KB headroom; the furniture home tier shares cosmetic's.
-// Baseline drift on main since the tiers above were set: every vertical's home tier (and cosmetic, furniture and
-// grocery PDP) landed 0.3-1.9 KB over its ceiling on PRs unrelated to this one (fashion home reads 423202 and 423192 on
-// two other open PRs). CI, identical across all seven runs, on this PR: home: fashion 423244, cosmetic 427993, furniture
-// 427900, footwear 429999, grocery 442424, luxury 433375; PDP: cosmetic 504209, furniture 515525, grocery 502121.
-// Each tier now keeps ~1.5 KB headroom over its measured value. The store-recover cookie fix adds ~50 B to the root chunk.
-// Main drift from the TabBar and AddedToCartToast merge (#3157, W-25025284): main's Lighthouse run for it (6a13eea1b)
-// and this PR measure within ~75 B of each other, so the store map target (+~230 B gz, store-locator chunk only) is not
-// the cause. CI, identical across all seven runs, home: fashion 425355, foundations 424721, cosmetic 430077,
-// furniture 430188, footwear 432333, luxury 435576, grocery 445044; PDP: fashion 501944, foundations 501614,
-// cosmetic 506380, furniture 517923, footwear 520128, luxury 505867, grocery 504864. Each tier keeps ~1.5 KB headroom.
-// CCT integration CI medians: fashion 427735, foundations 427184, cosmetic 432571,
-// furniture 432631, footwear 434686, grocery 447472, luxury 437671 B. Keep ~1.5 KB headroom.
+// Current-main CI script medians (seven identical runs each) exceed the prior ceilings after Cloudflare support:
+// Home fashion 423210, footwear 430068, cosmetic 428027, furniture 427955, luxury 433555 B;
+// PDP footwear 518658, foundations 500198, luxury 504644, grocery 516380 B.
+// Only failing tiers are updated, keeping about 1.5 KB headroom; score/document/cart limits stay unchanged.
+// Combined Grocery/main mirror on the native US/USD fixture: Home 456778 B in all seven local runs.
+// Grocery keeps about 1.5 KB headroom; other verticals and score requirements are unchanged.
+// Merge keeps the higher independently measured ceiling per vertical. Main contributes
+// foundations/default Home 424700 B and cosmetic PDP 505700 B; score requirements stay unchanged.
+// Combined main tab-bar/toast and Grocery changes, measured on both PR heads (seven identical
+// script-size results per route): Home fashion 425496, cosmetic 430203, foundations 424797,
+// footwear 432347, furniture 430270, luxury 435613 B; PDP foundations 502527, footwear 520944,
+// furniture 518830, luxury 506730, grocery 519617 B. Only failing tiers gain about 1.5 KB
+// headroom. Grocery Home, cosmetic/fashion PDP, cart, document and score limits stay unchanged.
+// Merge with main’s CCT integration: retain the higher measured script ceiling per vertical.
+// Verify the combined artifact before any further adjustment; score/document/cart limits are unchanged.
+// The combined Grocery PDP measured 521716 B in a local CI-mode byte audit after CCT integration.
+// Its PDP tier retains about 1.5 KB headroom; Grocery Home/cart and all score limits stay unchanged.
 const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 439200
         : vertical === 'footwear'
           ? 436200
           : vertical === 'grocery'
-            ? 449000
+            ? 458300
             : vertical === 'cosmetic' || vertical === 'furniture'
               ? 434200
               : 429300;
@@ -119,8 +124,8 @@ const homeScriptSizeLimit =
 // tiers rise by ~1.5 KB; cosmetic, furniture and luxury still pass and are untouched.
 // Cosmetic PDP drift (CI, all seven runs: 502102 B against the 501500 B ceiling) raises its tier by ~2.1 KB.
 // Grocery PDP (CI median 500199 B against 500100 B) picks up the same header dropdown code, so its tier rises ~1.6 KB.
-// CCT integration CI medians: fashion 504394, foundations 504146, cosmetic 508932,
-// furniture 520529, footwear 522546, grocery 507397, luxury 507960 B. Keep ~1.5 KB headroom.
+// Combined Grocery/main against CI's RefArchGlobal PDP, seven identical runs: Grocery 514292 B,
+// furniture 515702 B. These two tiers retain about 1.5 KB headroom; score requirements stay unchanged.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 524100
@@ -131,12 +136,14 @@ const productScriptSizeLimit =
             : vertical === 'cosmetic'
               ? 510500
               : vertical === 'grocery'
-                ? 509000
+                ? 523300
                 : vertical === 'foundations'
                   ? 505700
                   : 505900;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
-const cartScriptSizeLimit = vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : 535000;
+// The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
+const cartScriptSizeLimit =
+    vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : vertical === 'grocery' ? 547700 : 535000;
 /**
  * Lighthouse route configuration.
  *

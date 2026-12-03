@@ -17,7 +17,7 @@ import { type ReactElement, type ReactNode, type PropsWithChildren, useRef, useE
 import { useLocation } from 'react-router';
 import { Link } from '@/components/link';
 import Search from './search';
-import CartBadge from './cart-badge';
+import CartBadge from '@/components/header/cart-badge';
 import UserActions from './user-actions/user-actions';
 import WishlistIcon from './wishlist-icon';
 import { useTranslation } from 'react-i18next';

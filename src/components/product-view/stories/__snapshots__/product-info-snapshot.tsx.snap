@@ -608,6 +608,8 @@ exports[`ProductInfo stories snapshot > ControlledSwatchMode story renders and m
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_1j_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"
@@ -1245,6 +1247,8 @@ exports[`ProductInfo stories snapshot > FocusOrderActionIcons story renders and 
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_20_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"
@@ -1767,6 +1771,8 @@ exports[`ProductInfo stories snapshot > ImageSwatchesOnNonColorAxis story render
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_2c_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"
@@ -2401,6 +2407,8 @@ exports[`ProductInfo stories snapshot > OutOfStockStatus story renders and match
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_p_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"
@@ -3038,6 +3046,8 @@ exports[`ProductInfo stories snapshot > Playground story renders and matches sna
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_c_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"
@@ -3610,6 +3620,8 @@ exports[`ProductInfo stories snapshot > WithDisabledVariants story renders and m
       <input
         class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         id="quantity-_r_16_"
+        inputmode="numeric"
+        max="999"
         min="1"
         step="1"
         type="number"

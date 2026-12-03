@@ -19,6 +19,10 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 const { t } = getTranslation();
 
+// Source and mirror CI both set VERTICAL. This fixture has three product lines;
+// Grocery counts lines because mixed native units cannot be added. Other verticals count six items.
+const expectedTotalCount = process.env.VERTICAL === 'grocery' ? 3 : 6;
+
 // Components
 import CartTitle from './cart-title';
 
@@ -49,8 +53,9 @@ describe('CartTitle', () => {
     test('renders correct heading for multiple items', () => {
         render(<CartTitle basket={mockBasket} deliveryCount={3} />);
 
-        // mockBasket quantities (2 + 1 + 3) sum to 6, not the 3 distinct line items.
-        expect(screen.getByText(t('cart:delivery.heading', { deliveryCount: 3, count: 6 }))).toBeInTheDocument();
+        expect(
+            screen.getByText(t('cart:delivery.heading', { deliveryCount: 3, count: expectedTotalCount }))
+        ).toBeInTheDocument();
     });
 
     test('handles basket with undefined productItems', () => {
@@ -77,7 +82,9 @@ describe('CartTitle', () => {
     test('renders delivery count different from total count', () => {
         render(<CartTitle basket={mockBasket} deliveryCount={2} />);
 
-        expect(screen.getByText(t('cart:delivery.heading', { deliveryCount: 2, count: 6 }))).toBeInTheDocument();
+        expect(
+            screen.getByText(t('cart:delivery.heading', { deliveryCount: 2, count: expectedTotalCount }))
+        ).toBeInTheDocument();
     });
 
     test('renders shipping address when available', () => {

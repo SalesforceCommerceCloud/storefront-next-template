@@ -35,6 +35,7 @@ import { getSitePrefix, mockConfig, mockLocale, mockSiteObject } from '@/test-ut
 // variant gates the variant-attributes row, "Saved $X" promo badge, and "Bonus Product" title badge
 // behind these flags (fashion = true, cosmetic = false), so assertions on those elements must follow suit.
 import { uiConfig } from '@/lib/config.ui';
+import { formatCartItemQuantity } from '@/lib/product/cart-item-presentation';
 
 const { showLineItemVariantAttributes, showLineItemPromoBadge, showLineItemBonusBadge } = uiConfig.pages.cart;
 
@@ -335,6 +336,13 @@ describe('ProductItem', () => {
 
             // In summary variant, quantity is shown as "Qty: 2" text
             expect(screen.getByText('Qty: 2')).toBeInTheDocument();
+        });
+
+        test('uses the active cart quantity presentation in a fractional summary', () => {
+            renderWithRouter(
+                <ProductItem productItem={{ ...mockProduct, quantity: 0.55, unit: 'kg' }} displayVariant="summary" />
+            );
+            expect(screen.getByText(`Qty: ${formatCartItemQuantity(0.55, 'kg', 'en-GB')}`)).toBeInTheDocument();
         });
 
         test('renders summary variant with smaller image width', () => {
@@ -976,7 +984,7 @@ describe('ProductItem', () => {
             expectGatedText('Bonus Product', showLineItemBonusBadge);
             const quantityInput = screen.getByRole('spinbutton');
             expect(quantityInput).not.toBeDisabled();
-            // Max attribute should not be set if not provided
+            // No bonus-specific HTML maximum is implied when none is supplied.
             expect(quantityInput).not.toHaveAttribute('max');
         });
 

@@ -67,7 +67,7 @@ vi.mock('@/lib/logger.server', () => ({
 import { createFormDataRequest } from '@/test-utils/request-helpers';
 import {
     createActionArgs,
-    // @sfdc-extension-line SFDC_EXT_BOPIS
+    // Both ordinary and BOPIS quantity validation use this assertion.
     expectStatus,
 } from '@/lib/test-utils';
 import { resourceRoutes } from '@/route-paths';
@@ -80,6 +80,7 @@ describe('action.cart-item-add', () => {
     };
 
     const mockClients = {
+        shopperProducts: { getProducts: vi.fn() },
         shopperBasketsV2: {
             addItemToBasket: vi.fn(),
         },
@@ -87,6 +88,9 @@ describe('action.cart-item-add', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', minOrderQuantity: 1, stepQuantity: 1 }] },
+        });
         vi.mocked(getBasket).mockResolvedValue({ current: emptyBasket, snapshot: null } as any);
         vi.mocked(updateBasketResource).mockImplementation(() => {});
         vi.mocked(createApiClients).mockReturnValue(mockClients as any);
@@ -191,4 +195,39 @@ describe('action.cart-item-add', () => {
         expect(mockClients.shopperBasketsV2.addItemToBasket).toHaveBeenCalledTimes(1);
     });
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    test('preserves valid fractional amounts and rejects off-step requests before adding', async () => {
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', unit: 'kg', minOrderQuantity: 0.1, stepQuantity: 0.1 }] },
+        });
+        mockClients.shopperBasketsV2.addItemToBasket.mockResolvedValue({ data: updatedBasket });
+        const add = (quantity: number) =>
+            action(
+                createActionArgs(
+                    createFormDataRequest(`http://localhost${resourceRoutes.cartItemAdd}`, 'POST', {
+                        productItem: JSON.stringify({ productId: 'p-1', quantity }),
+                    }),
+                    {} as any,
+                    { pattern: resourceRoutes.cartItemAdd }
+                )
+            );
+        const valid = await add(0.5);
+        expect(valid.data.success).toBe(true);
+        expect(mockClients.shopperBasketsV2.addItemToBasket).toHaveBeenCalledWith(
+            expect.objectContaining({ body: [expect.objectContaining({ quantity: 0.5 })] })
+        );
+        mockClients.shopperBasketsV2.addItemToBasket.mockClear();
+        const invalid = await add(0.55);
+        expectStatus(invalid, 400);
+        expect(mockClients.shopperBasketsV2.addItemToBasket).not.toHaveBeenCalled();
+    });
+
+    test('fails closed for a fractional request when native product rules cannot be loaded', async () => {
+        mockClients.shopperProducts.getProducts.mockRejectedValue(new Error('unavailable'));
+        const request = createFormDataRequest(`http://localhost${resourceRoutes.cartItemAdd}`, 'POST', {
+            productItem: JSON.stringify({ productId: 'p-1', quantity: 0.5 }),
+        });
+        const result = await action(createActionArgs(request, {} as any, { pattern: resourceRoutes.cartItemAdd }));
+        expectStatus(result, 400);
+        expect(mockClients.shopperBasketsV2.addItemToBasket).not.toHaveBeenCalled();
+    });
 });

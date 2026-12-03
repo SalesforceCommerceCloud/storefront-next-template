@@ -13,7 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Suspense, Fragment } from 'react';
+import { loadProductPurchaseData } from '@/lib/product/purchase-data.server';
+import { Suspense, Fragment, lazy } from 'react';
 import { Await, useRouteLoaderData } from 'react-router';
 import type { loader as rootLoader } from '@/root';
 import { shouldRevalidate as shouldRevalidateProduct } from '@/lib/revalidation/routes/product';
@@ -28,7 +29,6 @@ import { attemptRouteSeoFallback } from '@/lib/seo/route-fallback.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import ProductView from '@/components/product-view';
-import ChildProducts from '@/components/product-view/child-products';
 import CategoryBreadcrumbs from '@/components/category-breadcrumbs';
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { resolveSwatchProductImages } from '@/lib/product/swatch-products.server';
@@ -92,6 +92,8 @@ import { ProductContentDataProvider } from '@/extensions/product-content/context
 import { ShippingDeliveryProvider } from '@/extensions/shipping-delivery/context/shipping-delivery-context';
 // @sfdc-extension-block-end SFDC_EXT_SHIPPING_DELIVERY
 
+const ChildProducts = lazy(() => import('@/components/product-view/child-products'));
+
 @PageType({
     name: 'Product Detail Page',
     description: 'Product detail page with product information, images, and recommendations',
@@ -114,6 +116,7 @@ import { ShippingDeliveryProvider } from '@/extensions/shipping-delivery/context
 export class ProductPageMetadata {}
 
 export type ProductPageData = {
+    purchaseData?: Awaited<ReturnType<typeof loadProductPurchaseData>>;
     // @sfdc-extension-line SFDC_EXT_BOPIS
     pickupInventory?: Promise<PdpPickupInventory>;
     product: ShopperProducts.schemas['Product'];
@@ -298,6 +301,8 @@ export async function loader(args: Route.LoaderArgs): Promise<ProductPageData> {
     const writeReviewForm = getWriteReviewForm(productLookupId);
     // @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
+    const purchaseData = await loadProductPurchaseData(args, product);
+
     // Catalog copy can contain authored HTML (`shortDescription` is markup), so resolve the meta
     // description to plain text here, falling back to generated copy when the product has none.
     const { t } = getTranslation(context);
@@ -311,6 +316,7 @@ export async function loader(args: Route.LoaderArgs): Promise<ProductPageData> {
     ]);
 
     return {
+        ...(purchaseData !== undefined ? { purchaseData } : {}),
         product,
         page,
         pageKey: productId,
@@ -357,6 +363,7 @@ export const shouldRevalidate = shouldRevalidateProduct;
 
 function ProductContent({
     product,
+    purchaseData,
     url,
     seoDescription,
     // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
@@ -370,6 +377,7 @@ function ProductContent({
     // @sfdc-extension-block-end SFDC_EXT_PRODUCT_CONTENT
 }: {
     product: ShopperProducts.schemas['Product'];
+    purchaseData?: ProductPageData['purchaseData'];
     url: string;
     seoDescription?: string;
     // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
@@ -424,11 +432,13 @@ function ProductContent({
                             <div className="space-y-8">
                                 {isProductASet || isProductABundle ? (
                                     <>
-                                        <ProductView product={product} />
-                                        <ChildProducts parentProduct={product} />
+                                        <ProductView product={product} purchaseData={purchaseData} />
+                                        <Suspense fallback={null}>
+                                            <ChildProducts parentProduct={product} />
+                                        </Suspense>
                                     </>
                                 ) : (
-                                    <ProductView product={product} />
+                                    <ProductView product={product} purchaseData={purchaseData} />
                                 )}
 
                                 {/* @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS */}
@@ -471,6 +481,7 @@ function ProductDetailView({ loaderData }: { loaderData: ProductPageData }) {
                 {/* Main Product Content — product is resolved synchronously by the loader */}
                 <ProductContent
                     product={loaderData.product}
+                    purchaseData={loaderData.purchaseData}
                     url={loaderData.pageUrl}
                     seoDescription={loaderData.seoDescription}
                     // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS

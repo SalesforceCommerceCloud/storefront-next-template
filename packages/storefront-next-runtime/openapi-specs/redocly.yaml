@@ -24,7 +24,7 @@ apis:
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-context-v1.ts
   shopper-customers-v1:
-    root: ./shopper-customers-oas-1.10.1/shopper-customers-oas-v1-public.yaml
+    root: ./shopper-customers-oas-1.14.0/shopper-customers-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-customers-v1.ts
   shopper-delivery-estimates-v1:
@@ -52,7 +52,7 @@ apis:
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-payments-v1.ts
   shopper-products-v1:
-    root: ./shopper-products-oas-1.15.0/shopper-products-oas-v1-public.yaml
+    root: ./shopper-products-oas-1.16.0/shopper-products-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-products-v1.ts
   shopper-promotions-v1:

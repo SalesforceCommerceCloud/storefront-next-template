@@ -42,6 +42,7 @@ import { uiConfig } from '@/lib/config.ui';
 
 // Utils
 import { formatCurrency } from '@/lib/currency';
+import { formatCartItemQuantity, cartItemRateSuffix, showCartItemRate } from '@/lib/product/cart-item-presentation';
 import { findImageGroupBy } from '@/lib/product/image-groups-utils';
 import {
     createProductUrlFromAttributes,
@@ -189,7 +190,7 @@ export function ProductItemVariantAttributes({
     displayVariant?: 'default' | 'summary';
     promotions?: Record<string, ShopperPromotions.schemas['Promotion']>;
 }): ReactElement {
-    const { t } = useTranslation('cart');
+    const { t, i18n } = useTranslation('cart');
     // Memoize expensive calculations
     const displayVariationValues = useMemo(
         () => getDisplayVariationValues(productItem?.variationAttributes, productItem?.variationValues),
@@ -201,7 +202,13 @@ export function ProductItemVariantAttributes({
             {/* Quantity - only show in summary variant */}
             {displayVariant === 'summary' && (
                 <div className="text-sm text-muted-foreground">
-                    {t('attributes.quantity')} {productItem.quantity || 1}
+                    {t('attributes.quantity')}{' '}
+                    {formatCartItemQuantity(
+                        productItem.quantity || 1,
+                        productItem.unit,
+                        i18n.resolvedLanguage ?? i18n.language,
+                        i18n
+                    )}
                 </div>
             )}
 
@@ -498,12 +505,21 @@ function ProductItem({
                                                     />
                                                 )}
                                             </div>
-                                            {priceData.hasPrice && (productItem.quantity ?? 1) > 1 && (
-                                                <div className="text-right text-muted-foreground text-sm">
-                                                    {formatCurrency(priceData.currentPrice, i18n.language, currency)}{' '}
-                                                    each
-                                                </div>
-                                            )}
+                                            {priceData.hasPrice &&
+                                                showCartItemRate(productItem.quantity ?? 1, productItem.unit) && (
+                                                    <div className="text-right text-muted-foreground text-sm">
+                                                        {formatCurrency(
+                                                            priceData.currentPrice,
+                                                            i18n.language,
+                                                            currency
+                                                        )}{' '}
+                                                        {cartItemRateSuffix(
+                                                            productItem.unit,
+                                                            i18n.resolvedLanguage ?? i18n.language,
+                                                            i18n
+                                                        )}
+                                                    </div>
+                                                )}
                                         </div>
                                         {showLineItemPromoBadge && (
                                             <ProductItemPromotions productItem={productItem} alignEnd />
@@ -515,6 +531,7 @@ function ProductItem({
                                             value={String(productItem.quantity)}
                                             itemId={productItem.itemId || ''}
                                             stockLevel={stockLevel}
+                                            product={productItem}
                                             max={isBonusProduct ? maxBonusQuantity : undefined}
                                             disabled={isAutoBonusProduct}
                                         />

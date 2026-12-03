@@ -29,8 +29,10 @@ import {
     isStoreInventoryMutation,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     isStoreQualificationMutation,
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     isUnsettledStoreSelection,
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
 } from './shared';
 
 /**

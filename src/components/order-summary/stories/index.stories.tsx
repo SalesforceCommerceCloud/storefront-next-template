@@ -17,7 +17,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within, userEvent, waitFor } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
-import OrderSummary from '../index';
+import OrderSummary from '@/components/order-summary';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import {
     basketWithBonusOpportunityAllSlotsFilled,
@@ -545,14 +545,14 @@ export const CartItemsAccordionInteraction: Story = {
         const canvas = within(canvasElement);
 
         // The cart-items trigger is labelled by its item-count text ("N items in cart").
-        const trigger = canvas.getByRole('button', { name: /items in cart/i });
+        const trigger = canvas.getByRole('button', { name: /items in cart|product lines?/i });
 
         // Starts collapsed: the trigger is closed and Radix renders the content with
         // `hidden`, so the "Edit cart" link inside it is not yet in the accessibility
         // tree (a role query with the default `hidden: false` can't see it).
         await expect(trigger).toHaveAttribute('aria-expanded', 'false');
         await expect(trigger).toHaveAttribute('data-state', 'closed');
-        await expect(canvas.queryByRole('link', { name: /edit cart/i })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('link', { name: /edit (?:cart|basket)/i })).not.toBeInTheDocument();
 
         // Click expands it.
         await userEvent.click(trigger);
@@ -566,6 +566,6 @@ export const CartItemsAccordionInteraction: Story = {
         // ...and — the actual point of the accordion — the content is revealed. The
         // "Edit cart" link rendered inside AccordionContent becomes accessible, proving
         // the component shows its cart items, not merely that an attribute flipped.
-        await expect(await canvas.findByRole('link', { name: /edit cart/i })).toBeInTheDocument();
+        await expect(await canvas.findByRole('link', { name: /edit (?:cart|basket)/i })).toBeInTheDocument();
     },
 };

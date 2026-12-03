@@ -115,6 +115,9 @@ it.each(endpoints)('blocks $name before basket writes under native store A', asy
     );
 });
 it('permits adding pickup at the already committed store after inventory validation', async () => {
+    products.mockResolvedValueOnce({
+        data: { data: [{ id: 'sku', unit: 'ea', minOrderQuantity: 1, stepQuantity: 1 }] },
+    });
     vi.mocked(getStoreInventoryId).mockResolvedValue('inventory-a');
     vi.mocked(findOrCreatePickupShipment).mockResolvedValue({ shipmentId: 'pickup' });
     add.mockResolvedValue({ data: basket });

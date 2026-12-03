@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
     stock: 3.3,
     enabled: true,
     availability: vi.fn(),
+    products: vi.fn(),
     add: vi.fn(),
     update: vi.fn(),
     updateItem: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock('@/lib/api-clients.server', () => ({
             updateItemInBasket: state.updateItem,
         },
         shopperAvailability: { getAvailability: state.availability },
+        shopperProducts: { getProducts: state.products },
     }),
 }));
 vi.mock('@/lib/logger.server', () => ({
@@ -84,6 +86,13 @@ beforeEach(() => {
     vi.clearAllMocks();
     state.stock = 3.3;
     state.enabled = true;
+    // The quantity-rule read is separate from local stock: this native bundle permits
+    // fractional parents while component demand is still checked by shopperAvailability.
+    state.products.mockResolvedValue({
+        data: {
+            data: [{ id: 'bundle', unit: 'ea', minOrderQuantity: 0.5, stepQuantity: 0.5, type: { bundle: true } }],
+        },
+    });
     state.basket = { basketId: 'basket', productItems: [] };
     for (const write of [state.add, state.update, state.updateItem]) {
         write.mockResolvedValue({ data: { basketId: 'basket', productItems: [] } });

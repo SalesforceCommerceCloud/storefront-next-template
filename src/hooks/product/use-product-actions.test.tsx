@@ -2928,4 +2928,14 @@ describe('useProductActions', () => {
         });
     });
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    test('defaults to the native minimum and blocks an off-step weight before adding', () => {
+        const product = { ...createStandardProduct(), unit: 'kg', minOrderQuantity: 0.1, stepQuantity: 0.1 };
+        const { result } = renderHook(() => useProductActions({ product }), { wrapper });
+        expect(result.current.quantity).toBe(0.1);
+        expect(result.current.canAddToCart).toBe(true);
+        act(() => result.current.setQuantity(0.55));
+        expect(result.current.canAddToCart).toBe(false);
+        act(() => result.current.setQuantity(0.5));
+        expect(result.current.canAddToCart).toBe(true);
+    });
 });

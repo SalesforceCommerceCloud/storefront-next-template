@@ -36,7 +36,7 @@ import { ProductReviewsProvider } from '@/extensions/ratings-reviews/providers/p
  */
 const GALLERY_WIDTHS = { main: { base: '100vw', md: 420 } } as const;
 
-interface CartItemModalViewProps {
+interface CartItemModalViewBaseProps {
     open: boolean;
     onOpenChange?: (open: boolean) => void;
     onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>['onCloseAutoFocus'];
@@ -47,9 +47,7 @@ interface CartItemModalViewProps {
     retryLabel: string;
     loadingLabel: string;
     loadErrorLabel: string;
-    mode: 'add' | 'edit';
     currentProduct: ShopperProducts.schemas['Product'] | null;
-    initialQuantity: number;
     itemId?: string;
     matchingVariant?: ShopperProducts.schemas['Variant'];
     isVariantInventoryLoading?: boolean;
@@ -62,6 +60,9 @@ interface CartItemModalViewProps {
     onBuyNow?: () => void;
     viewDetailsHref?: string;
 }
+
+type CartItemModalViewProps = CartItemModalViewBaseProps &
+    ({ mode: 'add'; initialQuantity?: number } | { mode: 'edit'; initialQuantity: number });
 
 export function CartItemModalView({
     open,

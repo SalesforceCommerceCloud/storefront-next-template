@@ -232,6 +232,25 @@ describe('CartItemModal — add mode', () => {
         });
     });
 
+    test.each([
+        { initialQuantity: undefined, expected: 0.75 },
+        { initialQuantity: 1.37, expected: 1.37 },
+    ])('uses native minimum unless a requested amount is supplied: $expected', ({ initialQuantity, expected }) => {
+        const product = {
+            ...variantProduct,
+            type: { item: true },
+            unit: 'lb',
+            minOrderQuantity: 0.75,
+            stepQuantity: 0.01,
+            variationAttributes: [],
+            variants: undefined,
+        };
+        mockUseScapiFetcher.mockReturnValue({ load: mockLoad, data: product, state: 'idle', success: true });
+        renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: product.id, initialQuantity });
+        const quantity = screen.getByRole('dialog').querySelector('input[inputmode]');
+        expect(quantity).toHaveValue(expected);
+    });
+
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     test('does not start or replay a product read while selection qualification is unsettled', () => {
         mockUseScapiFetcher.mockReturnValue({

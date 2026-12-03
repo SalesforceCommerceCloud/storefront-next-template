@@ -831,6 +831,18 @@ describe('useCartQuantityUpdate', () => {
             );
         });
 
+        test('allows a caller to flush or cancel the existing debounce without changing quantity', () => {
+            debounceInstances.length = 0;
+            const { result } = renderHook(() => useCartQuantityUpdate(defaultProps), { wrapper: ConfigWrapper });
+            const debounced = debounceInstances.at(-1);
+            act(() => result.current.flushQuantityUpdate());
+            expect(debounced?.flush).toHaveBeenCalledTimes(1);
+            act(() => result.current.cancelQuantityUpdate());
+            expect(debounced?.cancel).toHaveBeenCalledTimes(1);
+            expect(result.current.quantity).toBe(defaultProps.initialValue);
+            expect(mockFetcher.submit).not.toHaveBeenCalled();
+        });
+
         test('flushes the pending debounced update on unmount so a change made just before the panel closes still persists', () => {
             debounceInstances.length = 0;
             const { unmount } = renderHook(() => useCartQuantityUpdate(defaultProps), { wrapper: ConfigWrapper });
@@ -957,5 +969,39 @@ describe('useCartQuantityUpdate', () => {
 
             expect(mockUnregisterPendingCartMutation).not.toHaveBeenCalled();
         });
+    });
+    test('reconciles the displayed and rollback quantity with the returned basket line', async () => {
+        (stableMockFetcher as unknown as { state: string; data: unknown }).state = 'idle';
+        (stableMockFetcher as unknown as { state: string; data: unknown }).data = null;
+        const { result, rerender } = renderHook(() => useCartQuantityUpdate(defaultProps), { wrapper: ConfigWrapper });
+        act(() => result.current.handleQuantityChange('5', 5));
+        await waitFor(() => expect(mockFetcher.submit).toHaveBeenCalled());
+        act(() => {
+            (stableMockFetcher as unknown as { data: unknown }).data = {
+                success: true,
+                basket: { basketId: 'basket-123', productItems: [{ itemId: defaultProps.itemId, quantity: 4 }] },
+            };
+        });
+        rerender();
+        await waitFor(() => expect(result.current.quantity).toBe(4));
+        act(() => result.current.handleKeepItem());
+        expect(result.current.quantity).toBe(4);
+        (stableMockFetcher as unknown as { data: unknown }).data = null;
+    });
+    test('allows the initial zero keystroke of a fractional amount without opening removal', () => {
+        const { result } = renderHook(
+            () =>
+                useCartQuantityUpdate({
+                    ...defaultProps,
+                    initialValue: 0.5,
+                    product: { minOrderQuantity: 0.1, stepQuantity: 0.1 },
+                }),
+            { wrapper: ConfigWrapper }
+        );
+        act(() => result.current.handleQuantityChange('0', 0));
+        expect(result.current.showRemoveConfirmation).toBe(false);
+        act(() => result.current.handleQuantityChange('0.6', 0.6));
+        expect(result.current.quantity).toBe(0.6);
+        expect(result.current.stockValidationError).toBeNull();
     });
 });

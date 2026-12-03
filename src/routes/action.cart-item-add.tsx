@@ -24,6 +24,10 @@ import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
+import { cartItemAddSchema } from '@/lib/cart/basket-schemas';
+import { isValidQuantity } from '@/lib/product/quantity';
+import { getCartQuantityRules, needsCartQuantityRules } from '@/lib/product/cart-quantity-policy';
+import type { ShopperProducts } from '@/scapi';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { findOrCreatePickupShipment } from '@/extensions/bopis/lib/api/shipment.server';
 import { getStoreInventoryId } from '@/extensions/bopis/lib/api/stores.server';
@@ -40,38 +44,35 @@ export const action = createBasketAction(
         action: BasketAction.CartItemAdd,
         parse: (fd) => {
             const raw = fd.get('productItem') as string | null;
-            return raw
-                ? (JSON.parse(raw) as {
-                      productId: string;
-                      quantity: number;
-                      optionItems?: Array<{ optionId: string; optionValueId: string }>;
-                      inventoryId?: string | null;
-                      storeId?: string | null;
-                  })
-                : null;
+            try {
+                return raw ? (JSON.parse(raw) as unknown) : null;
+            } catch {
+                return null;
+            }
         },
     },
-    // Basket/context are shared by local inventory, Store Locator and BOPIS.
     async ({ input, basket, context, basketId, clients, logger }) => {
-        if (!input) {
+        const parsed = cartItemAddSchema.safeParse(input);
+        if (!parsed.success) {
             logger.warn('CartItemAdd: missing productItem in form data');
             return data(
                 {
                     success: false,
                     error: createActionError({
                         code: ErrorCode.REQUIRED_FIELD,
-                        message: 'productItem missing from form data',
+                        message: parsed.error.issues[0]?.message || 'Invalid product item',
                     }),
                 },
                 { status: 400 }
             );
         }
+        let item = parsed.data;
 
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
         const entryEnabled = getConfig(context).features.storeEntry?.enabled;
         if (entryEnabled) {
             const selection = context.get(selectedStoreContext);
-            const validIntent = parsePendingAdd(input);
+            const validIntent = parsePendingAdd(item);
             if (!validIntent || !selection?.fulfillmentMode || !selection.inventoryId) {
                 return data(
                     {
@@ -84,7 +85,7 @@ export const action = createBasketAction(
                     { status: 422 }
                 );
             }
-            input = {
+            item = {
                 ...validIntent,
                 storeId: selection.fulfillmentMode === 'pickup' ? selection.id : null,
                 inventoryId: selection.fulfillmentMode === 'pickup' ? selection.inventoryId : null,
@@ -92,26 +93,10 @@ export const action = createBasketAction(
         }
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
-        logger.debug('CartItemAdd: starting addToCart', {
-            productId: input.productId,
-            quantity: input.quantity,
-        });
-
-        const localInventoryId = getLocalInventoryContext(context)?.inventoryId;
-        const fulfillment = {
-            shipmentId: 'me',
-            inventoryId: undefined as string | undefined,
-        };
-
-        await assertLocalBasketStock(context, basket, [
-            ...(basket.productItems ?? []),
-            { productId: input.productId, quantity: input.quantity },
-        ]);
-
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
-        const storeId = input.storeId?.trim();
-        const requestedInventoryId = input.inventoryId?.trim();
-        const hasPickupIdentifiers = input.storeId != null || input.inventoryId != null;
+        const storeId = item.storeId?.trim();
+        const requestedInventoryId = item.inventoryId?.trim();
+        const hasPickupIdentifiers = item.storeId != null || item.inventoryId != null;
         if (hasPickupIdentifiers && (!storeId || !requestedInventoryId)) {
             return data(
                 {
@@ -128,6 +113,75 @@ export const action = createBasketAction(
             const confirmationRequired = rejectUnconfirmedStoreChange(context, storeId);
             if (confirmationRequired) return confirmationRequired;
         }
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+        // Native rules and request options are trusted only from the catalog, never from submitted metadata.
+        let product: ShopperProducts.schemas['Product'] | undefined;
+        const validateNativeRules = needsCartQuantityRules(item.quantity, Boolean(item.optionItems?.length));
+        if (validateNativeRules)
+            try {
+                const { data: products } = await clients.shopperProducts.getProducts({
+                    params: { query: { ids: [item.productId], expand: ['options'] } },
+                });
+                product = products?.data?.[0];
+                if (!product)
+                    return data(
+                        {
+                            success: false,
+                            error: createActionError({
+                                code: ErrorCode.INVALID_INPUT,
+                                message: 'Product is unavailable',
+                            }),
+                        },
+                        { status: 400 }
+                    );
+            } catch (error) {
+                logger.warn('CartItemAdd: native product rules unavailable', { productId: item.productId, error });
+                // Preserve existing integer-product availability behavior. Fractional or option requests cannot
+                // be safely interpreted without their catalog contract and fail closed.
+                if (validateNativeRules) {
+                    return data(
+                        {
+                            success: false,
+                            error: createActionError({
+                                code: ErrorCode.INVALID_INPUT,
+                                message: 'Product amount options are unavailable. Please try again.',
+                            }),
+                        },
+                        { status: 400 }
+                    );
+                }
+            }
+        if (validateNativeRules && !isValidQuantity(item.quantity, getCartQuantityRules(product))) {
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code: ErrorCode.INVALID_INPUT,
+                        message: 'Choose a quantity that matches the product minimum and increment',
+                    }),
+                },
+                { status: 400 }
+            );
+        }
+        logger.debug('CartItemAdd: starting addToCart', {
+            productId: item.productId,
+            quantity: item.quantity,
+            ...(item.optionItems ? { optionItems: item.optionItems } : {}),
+        });
+
+        const localInventoryId = getLocalInventoryContext(context)?.inventoryId;
+        const fulfillment = {
+            shipmentId: 'me',
+            inventoryId: undefined as string | undefined,
+        };
+
+        await assertLocalBasketStock(context, basket, [
+            ...(basket.productItems ?? []),
+            { productId: item.productId, quantity: item.quantity },
+        ]);
+
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
         const deliveryValidation = validateDeliveryOptionCompatibility(basket, storeId, context);
         if (!deliveryValidation.valid) {
             return data(
@@ -163,9 +217,9 @@ export const action = createBasketAction(
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
         const payload = {
-            productId: input.productId,
-            quantity: input.quantity,
-            ...(input.optionItems ? { optionItems: input.optionItems } : {}),
+            productId: item.productId,
+            quantity: item.quantity,
+            ...(item.optionItems ? { optionItems: item.optionItems } : {}),
             ...(localInventoryId
                 ? { inventoryId: localInventoryId }
                 : fulfillment.inventoryId

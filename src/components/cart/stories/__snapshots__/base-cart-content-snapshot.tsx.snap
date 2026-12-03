@@ -1,0 +1,941 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`retained canonical CartContent > Empty renders the actual implementation and its interaction before snapshotting 1`] = `
+<div
+  class="bg-muted flex-1 min-h-screen min-w-full w-full mb-10 md:mb-10 pb-32 md:pb-0"
+  data-testid="sf-cart-empty"
+>
+  <div
+    class="section-container py-8 lg:py-14"
+  >
+    <div
+      class="bg-background p-8 md:p-16 text-center"
+    >
+      <svg
+        aria-hidden="true"
+        class="w-24 h-24 text-muted-foreground/30 mx-auto mb-6"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+      >
+        <path
+          d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="1.5"
+        />
+      </svg>
+      <h2
+        class="tracking-tight text-2xl text-center font-semibold text-foreground mb-2"
+      >
+        Your cart is empty.
+      </h2>
+      <p
+        class="text-sm text-muted-foreground mb-8"
+      >
+        Sign in to retrieve your saved items or continue shopping.
+      </p>
+      <a
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+        data-discover="true"
+        data-size="default"
+        data-slot="button"
+        data-variant="default"
+        href="/RefArchGlobal/en-GB/"
+      >
+        Continue Shopping
+      </a>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`retained canonical CartContent > WithItems renders the actual implementation and its interaction before snapshotting 1`] = `
+<div
+  class="flex-1 min-h-screen bg-background mb-10 md:mb-10 pb-[var(--cart-mobile-summary-spacer,8rem)] md:pb-0"
+  data-testid="sf-cart-container"
+>
+  <div
+    class="section-container"
+  >
+    <h1
+      class="text-4xl font-bold tracking-tight text-left mb-6"
+    >
+      Cart (1 item)
+    </h1>
+    <div
+      class="md:hidden mb-3"
+    >
+      <div
+        class="bg-background border-t border-border fixed left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
+        data-testid="sf-cart-mobile-summary-panel"
+        style="bottom: var(--tab-bar-height, 0px);"
+      >
+        <div
+          class="w-full border-b border-border"
+          data-orientation="vertical"
+          data-slot="accordion"
+        >
+          <div
+            class="last:border-b-0 border-b-0"
+            data-orientation="vertical"
+            data-slot="accordion-item"
+            data-state="closed"
+          >
+            <h3
+              class="flex"
+              data-orientation="vertical"
+              data-state="closed"
+            >
+              <button
+                aria-controls="radix-__react-id-0__"
+                aria-expanded="false"
+                class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 justify-between gap-4 rounded-ui text-left text-sm font-medium transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 px-[var(--cart-summary-px)] py-4 hover:no-underline items-center"
+                data-orientation="vertical"
+                data-radix-collection-item=""
+                data-slot="accordion-trigger"
+                data-state="closed"
+                id="radix-__react-id-1__"
+                type="button"
+              >
+                <span
+                  class="flex-1 flex items-center justify-between font-semibold text-primary"
+                >
+                  <span
+                    class="text-left text-base"
+                  >
+                    Estimated Total (1 item)
+                  </span>
+                </span>
+                <svg
+                  aria-hidden="true"
+                  class="lucide lucide-chevron-down text-muted-foreground pointer-events-none size-4 shrink-0 translate-y-0.5 transition-transform duration-200"
+                  fill="none"
+                  height="24"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  viewBox="0 0 24 24"
+                  width="24"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="m6 9 6 6 6-6"
+                  />
+                </svg>
+              </button>
+            </h3>
+            <div
+              aria-labelledby="radix-__react-id-1__"
+              class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
+              data-orientation="vertical"
+              data-slot="accordion-content"
+              data-state="closed"
+              hidden=""
+              id="radix-__react-id-0__"
+              role="region"
+              style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width);"
+            />
+          </div>
+        </div>
+        <div
+          class="px-[var(--cart-summary-px)] py-4"
+        >
+          <a
+            aria-disabled="false"
+            class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3 w-full text-sm"
+            data-discover="true"
+            data-size="default"
+            data-slot="button"
+            data-variant="default"
+            href="/RefArchGlobal/en-GB/checkout"
+          >
+            Continue to Checkout
+          </a>
+        </div>
+      </div>
+    </div>
+    <div
+      class="grid grid-cols-1 lg:grid-cols-[66%_1fr] lg:gap-11"
+    >
+      <div
+        class="md:order-2 lg:order-1"
+      >
+        <div
+          class="md:p-8 p-3 rounded-ui border border-muted-foreground/10 mb-3"
+          data-slot="cart-delivery-group"
+        >
+          <div
+            class="flex items-center gap-2 mb-6"
+          >
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-truck size-[1.125rem] text-foreground shrink-0"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"
+              />
+              <path
+                d="M15 18H9"
+              />
+              <path
+                d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"
+              />
+              <circle
+                cx="17"
+                cy="18"
+                r="2"
+              />
+              <circle
+                cx="7"
+                cy="18"
+                r="2"
+              />
+            </svg>
+            <div>
+              <h2
+                class="text-left text-xl font-normal leading-[120%] tracking-[-0.6px] text-card-foreground"
+              >
+                Delivery - 1 out of 1 item
+              </h2>
+            </div>
+          </div>
+          <ul
+            class="space-y-4"
+            role="list"
+          >
+            <li
+              class="border-b border-muted-foreground/10 last:border-b-0"
+            >
+              <div
+                class="relative"
+                data-testid="sf-product-item-701642868279M"
+              >
+                <div
+                  class="bg-card text-card-foreground border-0 "
+                >
+                  <div
+                    class="px-3 py-4 md:px-6 md:py-7 relative overflow-hidden"
+                  >
+                    <div
+                      class="grid md:grid-cols-[140px_1fr] grid-cols-[72px_1fr] gap-5 min-w-0"
+                    >
+                      <div
+                        class="flex-shrink-0 flex items-start justify-center"
+                      >
+                        <div
+                          class="bg-muted flex-shrink-0 flex items-center justify-center aspect-square overflow-hidden rounded-ui md:w-32 w-16"
+                          data-slot="product-item-image"
+                        >
+                          <div
+                            class="w-full h-full bg-muted"
+                          />
+                        </div>
+                      </div>
+                      <div
+                        class="flex-1 space-y-3 min-w-0"
+                      >
+                        <div
+                          class="grid grid-cols-1 md:grid-cols-[3fr_2fr] gap-2 md:gap-x-6 md:gap-y-1 min-w-0"
+                        >
+                          <div
+                            class="min-w-0"
+                          >
+                            <div
+                              class="md:hidden float-right ml-2"
+                            >
+                              <button
+                                aria-expanded="false"
+                                aria-haspopup="menu"
+                                class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
+                                data-slot="dropdown-menu-trigger"
+                                data-state="closed"
+                                id="radix-__react-id-2__"
+                                type="button"
+                              >
+                                <svg
+                                  aria-hidden="true"
+                                  class="lucide lucide-shopping-cart size-3"
+                                  fill="none"
+                                  height="24"
+                                  stroke="currentColor"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                  stroke-width="2"
+                                  viewBox="0 0 24 24"
+                                  width="24"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                >
+                                  <circle
+                                    cx="8"
+                                    cy="21"
+                                    r="1"
+                                  />
+                                  <circle
+                                    cx="19"
+                                    cy="21"
+                                    r="1"
+                                  />
+                                  <path
+                                    d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
+                                  />
+                                </svg>
+                                <span>
+                                  Delivery
+                                </span>
+                              </button>
+                            </div>
+                            <div
+                              class="mb-2 md:mb-4 flex items-start gap-2 min-w-0"
+                            >
+                              <h2
+                                class="text-left text-xl font-semibold leading-7 tracking-[-0.5px] text-card-foreground min-w-0 flex-1"
+                              >
+                                <a
+                                  class="hover:text-primary block break-words"
+                                  data-discover="true"
+                                  href="/RefArchGlobal/en-GB/p/25518795M"
+                                  title="Button Front Jacket"
+                                >
+                                  Button Front Jacket
+                                </a>
+                              </h2>
+                            </div>
+                            <div>
+                              <ul
+                                class="text-sm font-normal leading-5 text-muted-foreground space-y-1 mb-1"
+                                role="list"
+                              >
+                                <li>
+                                  Color
+                                  : 
+                                  Aqua Haze
+                                </li>
+                                <li>
+                                  Size
+                                  : 
+                                  M
+                                </li>
+                              </ul>
+                            </div>
+                            <div
+                              class="mt-2"
+                            >
+                              <div
+                                class="flex gap-2"
+                              >
+                                <button
+                                  aria-busy="false"
+                                  class="inline-flex items-center justify-center whitespace-nowrap rounded-ui transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive underline-offset-4 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5 text-sm font-medium leading-5 text-primary cursor-pointer hover:no-underline pl-0"
+                                  data-size="sm"
+                                  data-slot="button"
+                                  data-testid="remove-item-2a54fe1a10d9d9bbbeea6f205f"
+                                  data-variant="link"
+                                  title="Remove item"
+                                >
+                                  Remove
+                                </button>
+                                <button
+                                  aria-label="Edit Button Front Jacket"
+                                  class="inline-flex items-center justify-center whitespace-nowrap rounded-ui font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5 text-xs cursor-pointer hover:no-underline pl-0"
+                                  data-size="sm"
+                                  data-slot="button"
+                                  data-testid="edit-item-2a54fe1a10d9d9bbbeea6f205f"
+                                  data-variant="link"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  aria-busy="false"
+                                  aria-label="Add to Wishlist"
+                                  class="inline-flex items-center justify-center whitespace-nowrap rounded-ui font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5 text-xs cursor-pointer hover:no-underline pl-0"
+                                  data-size="sm"
+                                  data-slot="button"
+                                  data-testid="cart-add-wishlist-2a54fe1a10d9d9bbbeea6f205f"
+                                  data-variant="link"
+                                  type="button"
+                                >
+                                  Add to Wishlist
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          <div
+                            class="flex min-w-0 flex-shrink-0 flex-col items-end gap-2 md:gap-4 md:row-span-2"
+                          >
+                            <div
+                              class="hidden w-full shrink-0 justify-end md:flex"
+                            >
+                              <button
+                                aria-expanded="false"
+                                aria-haspopup="menu"
+                                class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
+                                data-slot="dropdown-menu-trigger"
+                                data-state="closed"
+                                id="radix-__react-id-3__"
+                                type="button"
+                              >
+                                <svg
+                                  aria-hidden="true"
+                                  class="lucide lucide-shopping-cart size-3"
+                                  fill="none"
+                                  height="24"
+                                  stroke="currentColor"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                  stroke-width="2"
+                                  viewBox="0 0 24 24"
+                                  width="24"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                >
+                                  <circle
+                                    cx="8"
+                                    cy="21"
+                                    r="1"
+                                  />
+                                  <circle
+                                    cx="19"
+                                    cy="21"
+                                    r="1"
+                                  />
+                                  <path
+                                    d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
+                                  />
+                                </svg>
+                                <span>
+                                  Delivery
+                                </span>
+                              </button>
+                            </div>
+                            <div
+                              class="flex w-full max-w-full shrink-0 flex-col items-end gap-2 md:gap-3"
+                            >
+                              <div
+                                class="text-right"
+                                data-testid="desktop-product-price"
+                              >
+                                <div
+                                  class="inline-flex flex-col items-end font-semibold text-base"
+                                >
+                                  <div
+                                    class="flex flex-row-reverse flex-wrap items-baseline justify-end gap-2"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      class="[&:not(:first-child)]:mt-6 text-xl font-bold leading-[120%] tracking-[-0.6px] text-card-foreground text-right relative"
+                                    >
+                                      £39.67
+                                    </span>
+                                    <span
+                                      aria-atomic="true"
+                                      aria-live="polite"
+                                      class="sr-only"
+                                    >
+                                      Button Front Jacket
+                                       
+                                      Current price: £39.67
+                                    </span>
+                                     
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                            <div
+                              class="flex shrink-0 justify-end"
+                            >
+                              <div
+                                class="relative flex w-fit max-w-full flex-col items-start gap-2"
+                              >
+                                <label
+                                  class="items-center gap-2 select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 block text-left font-sans text-base font-semibold leading-6 text-card-foreground"
+                                  data-slot="label"
+                                  for="cart-qty-__react-id-4__"
+                                >
+                                  Quantity
+                                </label>
+                                <div
+                                  aria-label="Quantity for the product"
+                                  class="inline-flex items-center border border-input rounded-ui overflow-hidden"
+                                  role="group"
+                                >
+                                  <button
+                                    aria-label="Decrement Quantity for the product"
+                                    class="px-2.5 py-1.5 text-base font-semibold leading-normal text-foreground hover:bg-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed"
+                                    data-testid="quantity-decrement"
+                                    disabled=""
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                    id="cart-qty-__react-id-4__"
+                                    inputmode="numeric"
+                                    max="100"
+                                    min="1"
+                                    step="1"
+                                    type="number"
+                                    value="1"
+                                  />
+                                  <button
+                                    aria-label="Increment Quantity for the product"
+                                    class="px-2.5 py-1.5 text-base font-semibold leading-normal text-foreground hover:bg-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed"
+                                    data-testid="quantity-increment"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                            <div
+                              class="flex w-full min-w-0 shrink-0 justify-end"
+                            >
+                              <div
+                                class="flex flex-wrap items-center justify-start gap-x-2 gap-y-1 md:justify-end"
+                              >
+                                <button
+                                  aria-checked="false"
+                                  class="peer border-input dark:bg-input/30 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:data-[state=checked]:bg-primary data-[state=checked]:border-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive size-4 shrink-0 rounded-ui border shadow-ui transition-shadow outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
+                                  data-slot="checkbox"
+                                  data-state="unchecked"
+                                  id="cart-gift-2a54fe1a10d9d9bbbeea6f205f"
+                                  role="checkbox"
+                                  type="button"
+                                  value="on"
+                                />
+                                <div
+                                  class="flex flex-wrap items-center gap-1"
+                                >
+                                  <label
+                                    class="flex items-center gap-2 select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 text-sm font-normal leading-none text-foreground cursor-pointer"
+                                    data-slot="label"
+                                    for="cart-gift-2a54fe1a10d9d9bbbeea6f205f"
+                                  >
+                                    This is a gift.
+                                  </label>
+                                  <button
+                                    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 has-[>svg]:px-3 text-sm font-normal leading-none text-foreground cursor-pointer shrink-0 p-0 h-auto"
+                                    data-size="default"
+                                    data-slot="button"
+                                    data-variant="ghost"
+                                    type="button"
+                                  >
+                                    Learn more.
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div
+        class="hidden md:block md:order-1 lg:order-2"
+        data-slot="order-summary"
+      >
+        <div
+          class="bg-card text-card-foreground flex flex-col gap-6 rounded-ui border-ui border-border py-6 shadow-ui !py-4"
+          data-slot="card"
+        >
+          <div
+            class="px-[var(--cart-summary-px)]"
+            data-slot="card-content"
+          >
+            <div
+              class="space-y-4"
+              data-testid="sf-order-summary"
+            >
+              <h2
+                class="text-left text-lg font-semibold leading-[120%] tracking-[-0.45px] text-card-foreground"
+                id="order-summary-heading-desktop"
+              >
+                Order Summary
+              </h2>
+              <hr
+                class="mx-[calc(var(--cart-summary-px)*-1)] border-border"
+              />
+              <div
+                aria-label="Order Summary"
+                class="space-y-2"
+                role="region"
+              >
+                <dl
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 items-center text-sm font-normal leading-5 text-muted-foreground pb-2"
+                >
+                  <dt>
+                    Subtotal
+                  </dt>
+                  <dd
+                    class="justify-self-end"
+                  >
+                    £39.67
+                  </dd>
+                  <dt
+                    class="flex items-center"
+                  >
+                    <span>
+                      Shipping
+                    </span>
+                  </dt>
+                  <dd
+                    class="justify-self-end"
+                  >
+                    <span
+                      class="text-primary font-medium"
+                    >
+                      FREE
+                    </span>
+                  </dd>
+                  <dt
+                    class="font-bold"
+                  >
+                    Estimated Total
+                  </dt>
+                  <dd
+                    class="justify-self-end font-bold"
+                  >
+                    £41.56
+                  </dd>
+                </dl>
+                <hr
+                  class="mx-[calc(var(--cart-summary-px)*-1)] border-border"
+                />
+                <div
+                  class="flex w-full flex-col gap-2 pt-2 pb-4"
+                >
+                  <div
+                    class="mb-0"
+                    data-orientation="vertical"
+                    data-slot="accordion"
+                  >
+                    <div
+                      class="border-b last:border-b-0"
+                      data-orientation="vertical"
+                      data-slot="accordion-item"
+                      data-state="open"
+                    >
+                      <h3
+                        class="flex"
+                        data-orientation="vertical"
+                        data-state="open"
+                      >
+                        <button
+                          aria-controls="radix-__react-id-5__"
+                          aria-expanded="true"
+                          class="focus-visible:border-ring focus-visible:ring-ring flex flex-1 items-start rounded-ui py-4 text-left text-sm font-medium transition-all outline-none hover:underline focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&[data-state=open]>svg]:rotate-180 justify-start gap-2 pt-1 pb-0 [&>svg]:text-primary"
+                          data-orientation="vertical"
+                          data-radix-collection-item=""
+                          data-slot="accordion-trigger"
+                          data-state="open"
+                          id="radix-__react-id-6__"
+                          type="button"
+                        >
+                          <span
+                            class="text-left text-sm font-medium leading-5 text-card-foreground"
+                          >
+                            Enter a Promotion Code
+                          </span>
+                          <svg
+                            aria-hidden="true"
+                            class="lucide lucide-chevron-down text-muted-foreground pointer-events-none size-4 shrink-0 translate-y-0.5 transition-transform duration-200"
+                            fill="none"
+                            height="24"
+                            stroke="currentColor"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            viewBox="0 0 24 24"
+                            width="24"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="m6 9 6 6 6-6"
+                            />
+                          </svg>
+                        </button>
+                      </h3>
+                      <div
+                        aria-labelledby="radix-__react-id-6__"
+                        class="data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down overflow-hidden text-sm"
+                        data-orientation="vertical"
+                        data-slot="accordion-content"
+                        data-state="open"
+                        id="radix-__react-id-5__"
+                        role="region"
+                        style="--radix-accordion-content-height: var(--radix-collapsible-content-height); --radix-accordion-content-width: var(--radix-collapsible-content-width); transition-duration: 0s; animation-name: none;"
+                      >
+                        <div
+                          class="px-0 pt-2 pb-2"
+                        >
+                          <form
+                            data-testid="promo-code-form"
+                          >
+                            <div
+                              class="space-y-2"
+                            >
+                              <div
+                                class="grid gap-2"
+                                data-slot="form-item"
+                              >
+                                <label
+                                  class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive sr-only"
+                                  data-error="false"
+                                  data-slot="form-label"
+                                  for="__react-id-7__-form-item"
+                                >
+                                  Promo code
+                                </label>
+                                <div
+                                  class="flex gap-2"
+                                >
+                                  <input
+                                    aria-invalid="false"
+                                    class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive focus-visible:ring-0"
+                                    data-slot="input"
+                                    id="__react-id-7__-form-item"
+                                    name="code"
+                                    placeholder="Promo code..."
+                                    value=""
+                                  />
+                                  <button
+                                    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 py-2 has-[>svg]:px-3 cursor-pointer px-4"
+                                    data-size="default"
+                                    data-slot="button"
+                                    data-variant="secondary"
+                                    type="submit"
+                                  >
+                                    Apply
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </form>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <hr
+                  class="mx-[calc(var(--cart-summary-px)*-1)] border-border"
+                />
+                <a
+                  aria-disabled="false"
+                  class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3 w-full text-sm mt-2"
+                  data-discover="true"
+                  data-size="default"
+                  data-slot="button"
+                  data-variant="default"
+                  href="/RefArchGlobal/en-GB/checkout"
+                >
+                  Continue to Checkout
+                </a>
+                <div
+                  aria-label="Accepted payment methods: Visa, Mastercard, American Express, Discover"
+                  class="flex justify-center"
+                  role="img"
+                >
+                  <svg
+                    class="mr-2"
+                    fill="none"
+                    height="32"
+                    viewBox="0 0 24 8"
+                    width="40"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <g
+                      clip-path="url(#clip0_visa_icon)"
+                    >
+                      <path
+                        d="M8.9194 0.135963L5.84377 7.57594H3.83716L2.32363 1.6385C2.23175 1.27279 2.15185 1.13881 1.87239 0.984736C1.41638 0.733776 0.662917 0.498447 0 0.352312L0.0450265 0.135963H3.27506C3.68679 0.135963 4.05691 0.413842 4.15039 0.894549L4.94973 5.1997L6.92526 0.135963H8.9194ZM16.7818 5.14685C16.7899 3.18321 14.1037 3.07504 14.1222 2.19786C14.1279 1.93089 14.3786 1.64706 14.9274 1.57461C15.1994 1.53851 15.9488 1.51097 16.7988 1.90757L17.1322 0.329858C16.6754 0.161766 16.0878 0 15.3566 0C13.4803 0 12.1598 1.01128 12.1487 2.45936C12.1366 3.53044 13.0912 4.12813 13.8104 4.48404C14.5503 4.84851 14.7985 5.08272 14.7957 5.40873C14.7905 5.9078 14.2056 6.12812 13.659 6.1368C12.7049 6.15169 12.1513 5.87505 11.7099 5.66701L11.3659 7.29695C11.8094 7.50325 12.6281 7.68325 13.4769 7.69231C15.4711 7.69231 16.7757 6.69355 16.7818 5.14685ZM21.7364 7.57607H23.4921L21.9596 0.135963H20.3391C19.9747 0.135963 19.6674 0.351071 19.5313 0.681798L16.6828 7.57594H18.6761L19.0719 6.46455H21.5074L21.7365 7.57594L21.7364 7.57607ZM19.6183 4.93981L20.6175 2.14637L21.1925 4.93981H19.6184H19.6183ZM11.6318 0.135963L10.0621 7.57594H8.16386L9.73416 0.135963H11.6318Z"
+                        fill="#1434CB"
+                      />
+                    </g>
+                    <defs>
+                      <clippath
+                        id="clip0_visa_icon"
+                      >
+                        <rect
+                          fill="white"
+                          height="7.69231"
+                          width="23.619"
+                        />
+                      </clippath>
+                    </defs>
+                  </svg>
+                  <svg
+                    class="mr-2"
+                    fill="none"
+                    height="32"
+                    viewBox="0 0 38 22"
+                    width="40"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <rect
+                      fill="white"
+                      height="21"
+                      rx="3.5"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                    <path
+                      d="M15.5242 5.10352H22.7436V16.895H15.5242V5.10352Z"
+                      fill="#FF5F00"
+                    />
+                    <path
+                      d="M16.2679 11.0009C16.267 9.8655 16.5244 8.74476 17.0206 7.72351C17.5168 6.70226 18.2388 5.80726 19.1319 5.10624C18.0257 4.23687 16.6972 3.69626 15.2983 3.5462C13.8994 3.39613 12.4864 3.64267 11.221 4.25763C9.95557 4.87259 8.88867 5.83116 8.14225 7.02379C7.39583 8.21642 7 9.59499 7 11.0019C7 12.4089 7.39583 13.7875 8.14225 14.9801C8.88867 16.1727 9.95557 17.1313 11.221 17.7462C12.4864 18.3612 13.8994 18.6077 15.2983 18.4577C16.6972 18.3076 18.0257 17.767 19.1319 16.8976C18.2385 16.1964 17.5163 15.3011 17.0201 14.2794C16.5239 13.2578 16.2667 12.1366 16.2679 11.0009V11.0009Z"
+                      fill="#EB001B"
+                    />
+                    <path
+                      d="M30.5485 15.6476V15.406H30.6526V15.356H30.4048V15.406H30.5027V15.6476L30.5485 15.6476ZM31.0296 15.6476V15.356H30.9547L30.8672 15.5643L30.7797 15.356H30.7047V15.6476H30.7589V15.4268L30.8401 15.6164H30.8963L30.9776 15.4268V15.6476H31.0296Z"
+                      fill="#F79E1B"
+                    />
+                    <path
+                      d="M31.2649 11.0005C31.2648 12.4075 30.8689 13.7862 30.1224 14.9789C29.3758 16.1715 28.3087 17.1301 27.0431 17.7449C25.7775 18.3598 24.3645 18.6062 22.9655 18.4559C21.5665 18.3056 20.238 17.7647 19.1318 16.8951C20.0246 16.1935 20.7464 15.2982 21.2427 14.2769C21.7391 13.2556 21.9969 12.1349 21.9969 10.9994C21.9969 9.86389 21.7391 8.7432 21.2427 7.7219C20.7464 6.70059 20.0246 5.80535 19.1318 5.1037C20.238 4.23406 21.5665 3.69318 22.9655 3.5429C24.3645 3.39261 25.7776 3.63899 27.0432 4.25387C28.3088 4.86874 29.3758 5.8273 30.1224 7.01998C30.8689 8.21266 31.2648 9.59132 31.2649 10.9984V11.0005Z"
+                      fill="#F79E1B"
+                    />
+                    <rect
+                      height="21"
+                      rx="3.5"
+                      stroke="#DDDDDD"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                  </svg>
+                  <svg
+                    class="mr-2"
+                    fill="none"
+                    height="32"
+                    viewBox="0 0 38 22"
+                    width="40"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <rect
+                      fill="white"
+                      height="21"
+                      rx="3.5"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                    <path
+                      d="M10 2H28V11.7169L27.109 13.109L28 14.348V20H10V10.8399L10.5568 10.1995L10 9.58701V2Z"
+                      fill="#016FD0"
+                    />
+                    <path
+                      d="M13.4942 14.5427V11.7167H16.4864L16.8074 12.1352L17.1391 11.7167H28V14.3478C28 14.3478 27.716 14.5399 27.3875 14.5427H21.3735L21.0116 14.0972V14.5427H19.8255V13.7823C19.8255 13.7823 19.6635 13.8884 19.3132 13.8884H18.9095V14.5427H17.1137L16.7931 14.1152L16.4676 14.5427L13.4942 14.5427ZM10 9.58676L10.6747 8.01367H11.8417L12.2246 8.89485V8.01367H13.6752L13.9031 8.65056L14.1241 8.01367H20.6357V8.33386C20.6357 8.33386 20.978 8.01367 21.5406 8.01367L23.6534 8.02107L24.0297 8.8907V8.01367H25.2436L25.5777 8.51321V8.01367H26.8028V10.8397H25.5777L25.2575 10.3385V10.8397H23.474L23.2947 10.3942H22.8152L22.6387 10.8397H21.4292C20.9452 10.8397 20.6357 10.526 20.6357 10.526V10.8397H18.8121L18.4501 10.3942V10.8397H11.6688L11.4896 10.3942H11.0116L10.8337 10.8397H10V9.58676Z"
+                      fill="white"
+                    />
+                    <path
+                      d="M10.9135 8.36218L10.0034 10.4782H10.5959L10.7639 10.0545H11.7401L11.9071 10.4782H12.5127L11.6035 8.36218H10.9135ZM11.2502 8.85462L11.5478 9.59507H10.9518L11.2502 8.85462ZM12.5753 10.4778V8.36182L13.4173 8.36494L13.9071 9.72922L14.3851 8.36182H15.2204V10.4778H14.6913V8.91866L14.1306 10.4778H13.6667L13.1043 8.91866V10.4778H12.5753ZM15.5823 10.4778V8.36182H17.3085V8.83513H16.1169V9.19707H17.2807V9.64256H16.1169V10.0184H17.3085V10.4778H15.5823ZM17.6148 8.36218V10.4782H18.1438V9.72644H18.3665L19.0008 10.4782H19.6473L18.9512 9.69859C19.2369 9.67449 19.5315 9.42931 19.5315 9.04866C19.5315 8.60338 19.1821 8.36218 18.792 8.36218H17.6148ZM18.1438 8.83549H18.7485C18.8936 8.83549 18.9991 8.94896 18.9991 9.05822C18.9991 9.19879 18.8623 9.28096 18.7563 9.28096H18.1438V8.83549ZM20.2876 10.4778H19.7475V8.36182H20.2876V10.4778ZM21.5684 10.4778H21.4518C20.8877 10.4778 20.5452 10.0334 20.5452 9.42852C20.5452 8.8087 20.8838 8.36182 21.5962 8.36182H22.1809V8.86298H21.5748C21.2857 8.86298 21.0811 9.08866 21.0811 9.43373C21.0811 9.84353 21.315 10.0156 21.6519 10.0156H21.7911L21.5684 10.4778ZM22.7195 8.36218L21.8094 10.4782H22.4019L22.5698 10.0545H23.546L23.7131 10.4782H24.3187L23.4094 8.36218H22.7195ZM23.0562 8.85462L23.3538 9.59507H22.7578L23.0562 8.85462ZM24.3804 10.4778V8.36182H25.053L25.9118 9.69129V8.36182H26.4408V10.4778H25.79L24.9094 9.11356V10.4778H24.3804ZM13.8561 14.1808V12.0648H15.5823V12.5381H14.3907V12.9001H15.5545V13.3456H14.3907V13.7214H15.5823V14.1808H13.8561ZM22.3146 14.1808V12.0648H24.0408V12.5381H22.8491V12.9001H24.0074V13.3456H22.8491V13.7214H24.0407V14.1808H22.3146ZM15.6493 14.1808L16.4898 13.1359L15.6293 12.0648H16.2958L16.8082 12.7269L17.3225 12.0648H17.9628L17.1136 13.1228L17.9557 14.1808H17.2893L16.7917 13.5292L16.3062 14.1808H15.6493ZM18.0185 12.0652V14.1812H18.5614V13.513H19.1183C19.5894 13.513 19.9466 13.263 19.9466 12.7769C19.9466 12.3742 19.6665 12.0652 19.187 12.0652H18.0185ZM18.5614 12.5437H19.1478C19.3001 12.5437 19.4089 12.637 19.4089 12.7873C19.4089 12.9286 19.3006 13.031 19.1461 13.031H18.5614V12.5437ZM20.1763 12.0648V14.1808H20.7053V13.4291H20.928L21.5623 14.1808H22.2087L21.5127 13.4013C21.7983 13.3772 22.093 13.132 22.093 12.7513C22.093 12.306 21.7435 12.0648 21.3535 12.0648H20.1763ZM20.7053 12.5381H21.31C21.455 12.5381 21.5606 12.6516 21.5606 12.7609C21.5606 12.9015 21.4238 12.9836 21.3178 12.9836H20.7053V12.5381ZM24.2858 14.1808V13.7214H25.3445C25.5011 13.7214 25.569 13.6368 25.569 13.5439C25.569 13.455 25.5013 13.3651 25.3445 13.3651H24.8661C24.4502 13.3651 24.2186 13.1117 24.2186 12.7313C24.2186 12.392 24.4307 12.0648 25.0487 12.0648H26.0788L25.8561 12.5409H24.9651C24.7948 12.5409 24.7424 12.6303 24.7424 12.7156C24.7424 12.8033 24.8072 12.9001 24.9373 12.9001H25.4384C25.902 12.9001 26.1032 13.1631 26.1032 13.5074C26.1032 13.8776 25.879 14.1808 25.4132 14.1808H24.2858ZM26.2273 14.1808V13.7214H27.286C27.4427 13.7214 27.5105 13.6368 27.5105 13.5439C27.5105 13.455 27.4429 13.3651 27.286 13.3651H26.8076C26.3918 13.3651 26.1602 13.1117 26.1602 12.7313C26.1602 12.392 26.3723 12.0648 26.9902 12.0648H28.0204L27.7976 12.5409H26.9067C26.7364 12.5409 26.6839 12.6303 26.6839 12.7156C26.6839 12.8033 26.7487 12.9001 26.8788 12.9001H27.38C27.8436 12.9001 28.0447 13.1631 28.0447 13.5074C28.0447 13.8776 27.8206 14.1808 27.3548 14.1808H26.2273Z"
+                      fill="#016FD0"
+                    />
+                    <rect
+                      height="21"
+                      rx="3.5"
+                      stroke="#DDDDDD"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                  </svg>
+                  <svg
+                    class="mr-2"
+                    fill="none"
+                    height="32"
+                    viewBox="0 0 38 22"
+                    width="40"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <rect
+                      fill="white"
+                      height="21"
+                      rx="3.5"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                    <rect
+                      fill="white"
+                      height="18"
+                      rx="4"
+                      width="30"
+                      x="4"
+                      y="2"
+                    />
+                    <path
+                      d="M11.2346 20H32.8001C33.4628 20 34 19.4638 34 18.8015V12.1094C34 12.1094 25.9599 17.5604 11.2346 20Z"
+                      fill="#E7772F"
+                    />
+                    <path
+                      clip-rule="evenodd"
+                      d="M7.61743 8.33691H8.65832C9.80653 8.33691 10.6075 9.04957 10.6075 10.0756C10.6075 10.5881 10.362 11.0828 9.94826 11.4105C9.59994 11.6871 9.20253 11.8125 8.65198 11.8125H7.61743V8.33691ZM8.51632 11.2235C8.97479 11.2235 9.26149 11.1393 9.4867 10.9468C9.73053 10.7394 9.87705 10.4056 9.87705 10.0707C9.87705 9.73739 9.73053 9.41513 9.4867 9.20624C9.25049 9.00409 8.97479 8.92555 8.51632 8.92555H8.32608V11.2235H8.51632Z"
+                      fill="#1A1918"
+                      fill-rule="evenodd"
+                    />
+                    <path
+                      d="M10.9341 8.33691H11.6399V11.8125H10.9341V8.33691Z"
+                      fill="#1A1918"
+                    />
+                    <path
+                      d="M13.3734 9.66876C12.9474 9.51924 12.8229 9.41964 12.8229 9.2318C12.8229 9.01346 13.0454 8.84788 13.3514 8.84788C13.5635 8.84788 13.7383 8.92911 13.9244 9.12762L14.2929 8.66502C13.9884 8.40863 13.624 8.27881 13.2268 8.27881C12.584 8.27881 12.0941 8.70672 12.0941 9.27255C12.0941 9.75296 12.3218 9.99668 12.9865 10.2281C13.2643 10.3205 13.4054 10.3837 13.4769 10.4265C13.6185 10.5141 13.689 10.6396 13.689 10.7846C13.689 11.0673 13.4549 11.2752 13.1385 11.2752C12.8016 11.2752 12.529 11.1138 12.3658 10.8107L11.9092 11.2339C12.2356 11.6916 12.627 11.8962 13.1661 11.8962C13.9014 11.8962 14.4195 11.4251 14.4195 10.7541C14.4195 10.2013 14.1792 9.95066 13.3734 9.66876Z"
+                      fill="#1A1918"
+                    />
+                    <path
+                      d="M14.6421 10.0755C14.6421 11.0976 15.4805 11.8896 16.5597 11.8896C16.8641 11.8896 17.1249 11.8321 17.4462 11.687V10.8883C17.1623 11.1613 16.9131 11.269 16.5907 11.269C15.8776 11.269 15.3724 10.7752 15.3724 10.0706C15.3724 9.40494 15.894 8.87757 16.5597 8.87757C16.8956 8.87757 17.1523 8.99146 17.4462 9.26851V8.47071C17.1358 8.32051 16.8811 8.2583 16.5742 8.2583C15.5012 8.2583 14.6421 9.06582 14.6421 10.0755Z"
+                      fill="#1A1918"
+                    />
+                    <path
+                      d="M23.1846 10.6703L22.2161 8.33691H21.4438L22.9835 11.9002H23.3633L24.9329 8.33691H24.1667L23.1846 10.6703Z"
+                      fill="#1A1918"
+                    />
+                    <path
+                      d="M25.2542 11.8125H27.2627V11.2235H25.9628V10.2854H27.2134V9.69663H25.9628V8.92555H27.2627V8.33691H25.2542V11.8125Z"
+                      fill="#1A1918"
+                    />
+                    <path
+                      clip-rule="evenodd"
+                      d="M28.7825 8.33691C29.6003 8.33691 30.0668 8.71152 30.0668 9.36237C30.0668 9.89419 29.774 10.2432 29.24 10.3476L30.3827 11.8125H29.5113L28.5328 10.4151H28.4407V11.8125H27.7305V8.33691H28.7825ZM28.4406 9.93508H28.6463C29.1003 9.93508 29.3374 9.74805 29.3374 9.40016C29.3374 9.06158 29.1003 8.88385 28.6578 8.88385H28.4406V9.93508Z"
+                      fill="#1A1918"
+                      fill-rule="evenodd"
+                    />
+                    <path
+                      d="M21.5437 10.0834C21.5437 11.084 20.6964 11.8951 19.6503 11.8951C18.6045 11.8951 17.7571 11.084 17.7571 10.0834C17.7571 9.08265 18.6045 8.27148 19.6503 8.27148C20.6964 8.27148 21.5437 9.08265 21.5437 10.0834Z"
+                      fill="#E7772F"
+                    />
+                    <rect
+                      height="21"
+                      rx="3.5"
+                      stroke="#DDDDDD"
+                      width="37"
+                      x="0.5"
+                      y="0.5"
+                    />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;

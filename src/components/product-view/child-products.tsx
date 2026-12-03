@@ -291,6 +291,7 @@ export default function ChildProducts({
                 <div className="flex justify-center">
                     <div className="w-64">
                         <ProductQuantityPicker
+                            product={parentProduct}
                             value={selectedBundleQuantity.toString()}
                             onChange={setSelectedBundleQuantity}
                             stockLevel={bundleStockLevel}

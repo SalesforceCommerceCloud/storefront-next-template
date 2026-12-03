@@ -1,10 +1,13 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source: resources/scapi/oas/product/shopper-products/v1/shopper-products.yaml
+# Regenerate: ./gradlew :bc_wapi:bundleScapiOas -PapiFamily=product -PapiName=shopper-products -PapiVersion=v1
 openapi: 3.0.3
 info:
   x-api-type: Shopper
   x-api-family: Product
   title: Shopper Products
-  version: 1.15.0
-  description: |-
+  version: 1.16.0
+  description: |
     [Download API specification](https://developer.salesforce.com/static/commercecloud/commerce-api/shopper-products/shopper-products-oas-v1-public.yaml)
 
     # API Overview
@@ -498,7 +501,15 @@ paths:
       - $ref: '#/components/parameters/parameters-id'
       - $ref: '#/components/parameters/organizationId'
     get:
-      description: "When you use the URL template, the server returns a category identified by the ID. By default, the server\nalso returns the first level of subcategories, but you can specify an additional level using the levels\nparameter.\n\nThis endpoint fetches both online and offline categories. For offline categories, only the top-level \ncategory is returned, not offline subcategories.\n\nUsing a large value for levels can cause performance issues when there is a large and deep category tree."
+      description: |-
+        When you use the URL template, the server returns a category identified by the ID. By default, the server
+        also returns the first level of subcategories, but you can specify an additional level using the levels
+        parameter.
+
+        This endpoint fetches both online and offline categories. For offline categories, only the top-level
+        category is returned, not offline subcategories.
+
+        Using a large value for levels can cause performance issues when there is a large and deep category tree.
       operationId: getCategory
       summary: Returns category and subcategory details for a single category.
       security:
@@ -549,7 +560,11 @@ components:
   securitySchemes:
     ShopperToken:
       type: oauth2
-      description: "ShopperToken authentication follows the authorization code grant flow, as defined by the OAuth 2.1 standard. Depending on the type of OAuth client (public or private), this authorization flow has further requirements. \nFor a detailed description of the authorization flow, see the [SLAS overview](https://developer.salesforce.com/docs/commerce/commerce-api/references?meta=shopper-login:Summary).\nA shopper token allows you to access the Shopper API endpoints of both the Open Commerce API (OCAPI) and the B2C Commerce API. These endpoints can be used to build headless storefronts and other applications.\nThe `ShopperToken` security scheme is a parent of other security schemes, such as `ShopperTokenTsob`. A Shopper API endpoint can require a specific child scheme (`ShopperTokenTsob`, for example) that cannot be accessed with a regular shopper token.\n"
+      description: |
+        ShopperToken authentication follows the authorization code grant flow, as defined by the OAuth 2.1 standard. Depending on the type of OAuth client (public or private), this authorization flow has further requirements.
+        For a detailed description of the authorization flow, see the [SLAS overview](https://developer.salesforce.com/docs/commerce/commerce-api/references?meta=shopper-login:Summary).
+        A shopper token allows you to access the Shopper API endpoints of both the Open Commerce API (OCAPI) and the B2C Commerce API. These endpoints can be used to build headless storefronts and other applications.
+        The `ShopperToken` security scheme is a parent of other security schemes, such as `ShopperTokenTsob`. A Shopper API endpoint can require a specific child scheme (`ShopperTokenTsob`, for example) that cannot be accessed with a regular shopper token.
       flows:
         clientCredentials:
           tokenUrl: https://{shortCode}.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/{organizationId}/oauth2/token
@@ -666,6 +681,7 @@ components:
           maxLength: 4000
           type: string
       type: object
+      additionalProperties: false
     Product:
       description: Any product that is sold, shown alone, and does not have variations such as different sizes or colors. A product has no reliance on any other product for inheritance. *A product has a SKU and can have a product option, which has a different SKU*.
       properties:
@@ -844,6 +860,8 @@ components:
                     type: string
                     minLength: 1
                     maxLength: 256
+                additionalProperties: false
+          additionalProperties: false
         productLinks:
           description: The array of source and target product links information.
           type: array
@@ -901,6 +919,28 @@ components:
           description: The sales unit of the product.
           example: lbs
           type: string
+        unitMeasure:
+          description: |-
+            The unit of the nominal content quantity in `unitQuantity`, such as `kg`.
+            For a product sold by the piece, `unitQuantity: 0.3` and `unitMeasure: kg`
+            describe approximately 0.3 kg per piece. This does not change the sales
+            `unit` or the basket line `quantity`. This property can be absent or empty;
+            its presence does not guarantee that `unitQuantity` is present.
+          example: kg
+          type: string
+          maxLength: 60
+        unitQuantity:
+          format: double
+          description: |-
+            The nominal content quantity per sales unit, expressed in `unitMeasure`.
+            For example, `0.3` with `unitMeasure: kg` describes approximately 0.3 kg
+            per piece when the sales `unit` is `piece`; buying two pieces still uses
+            basket line `quantity: 2`. This property is optional and can be zero when
+            content is not configured. Its presence does not guarantee a nonempty
+            `unitMeasure`. Use the pair for content or unit-price calculations only
+            when the quantity is positive and the measure is present and nonempty.
+          example: 0.3
+          type: number
         upc:
           description: The Universal Product Code (UPC).
           example: JSDU876
@@ -976,6 +1016,7 @@ components:
         - product
         - quantity
       type: object
+      additionalProperties: false
     Image:
       description: Product image
       properties:
@@ -999,6 +1040,7 @@ components:
       required:
         - link
       type: object
+      additionalProperties: false
     VariationAttributeValue:
       description: Document representing a variation attribute value.
       properties:
@@ -1030,6 +1072,7 @@ components:
       required:
         - value
       type: object
+      additionalProperties: false
     VariationAttribute:
       description: Document representing a variation attribute.
       properties:
@@ -1050,6 +1093,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     ImageGroup:
       description: Document representing an image group containing a list of images for a particular view type and an optional variation value.
       properties:
@@ -1071,6 +1115,7 @@ components:
         - images
         - viewType
       type: object
+      additionalProperties: false
     Inventory:
       description: Document representing inventory information of the current product for a particular inventory list.
       properties:
@@ -1110,6 +1155,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     Price:
       type: number
       description: Document representing a price for a product
@@ -1143,6 +1189,7 @@ components:
       required:
         - masterId
       type: object
+      additionalProperties: false
     OptionValue:
       description: Document representing an option value.
       properties:
@@ -1166,6 +1213,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     Option:
       description: Product options enable you to sell configurable products that have optional accessories, upgrades, or additional services. Options are always purchased with a product and can't be purchased separately. *Product Option has a SKU and a price associated with it.*
       properties:
@@ -1194,6 +1242,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     PageMetaTag:
       description: Document representing a Page Meta Tag object.
       type: object
@@ -1219,6 +1268,7 @@ components:
           type: string
           maxLength: 64
           example: name
+      additionalProperties: false
     PriceRange:
       description: Document representing price ranges for a product which happens to be a master product (per Pricebook)
       properties:
@@ -1235,6 +1285,7 @@ components:
           example: usd-list-pricebook
           type: string
       type: object
+      additionalProperties: false
     ProductLink:
       description: |-
         Document representing a link between two products. It contains the ID of the source and target products, the type of
@@ -1278,6 +1329,7 @@ components:
         - targetProductLink
         - type
       type: object
+      additionalProperties: false
     ProductPromotion:
       description: Document representing a product promotion.
       properties:
@@ -1298,6 +1350,7 @@ components:
         - promotionId
         - promotionalPrice
       type: object
+      additionalProperties: false
     RecommendationType:
       description: Document representing a recommendation type.
       properties:
@@ -1314,6 +1367,7 @@ components:
         - displayValue
         - value
       type: object
+      additionalProperties: false
     Recommendation:
       description: Document representing a product recommendation.
       properties:
@@ -1344,6 +1398,7 @@ components:
       required:
         - recommendationType
       type: object
+      additionalProperties: false
     ProductPriceTable:
       description: Tiered Price Level Object
       properties:
@@ -1361,6 +1416,7 @@ components:
           example: 1
           type: number
       type: object
+      additionalProperties: false
     ProductType:
       description: Document representing a product type.
       properties:
@@ -1393,6 +1449,7 @@ components:
           example: false
           type: boolean
       type: object
+      additionalProperties: false
     Variant:
       description: A product which is a variation within a master product that describes different colors, sizes, or other variation attributes. *Has a SKU.*
       properties:
@@ -1422,6 +1479,7 @@ components:
       required:
         - productId
       type: object
+      additionalProperties: false
     VariationGroup:
       description: Representation of a group of variant products by an attribute. This is a non-buyable entity, provides inheritable attributes for its product variants, and is used for navigation. *Doesn't have a SKU.*
       properties:
@@ -1449,6 +1507,22 @@ components:
         - productId
         - variationValues
       type: object
+      additionalProperties: false
+    DeliveryWindow:
+      description: The range describing when an item is expected to be delivered. Both bounds are RFC 3339 date-time timestamps. The API preserves sub-day precision end-to-end.
+      type: object
+      properties:
+        startAt:
+          description: The earliest expected delivery time, as an RFC 3339 date-time.
+          example: '2026-04-30T14:00:00Z'
+          type: string
+          format: date-time
+        endAt:
+          description: The latest expected delivery time, as an RFC 3339 date-time.
+          example: '2026-04-30T18:00:00Z'
+          type: string
+          format: date-time
+      additionalProperties: false
     ShippingPromotion:
       description: Document representing a shipping promotion.
       properties:
@@ -1482,6 +1556,10 @@ components:
           The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
         example: c_trackingId
       properties:
+        deliveryWindow:
+          description: The estimated delivery window for this shipping method. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a delivery window.
+          allOf:
+            - $ref: '#/components/schemas/DeliveryWindow'
         description:
           description: The localized description of the shipping method.
           example: Order received within 7-10 business days
@@ -1498,6 +1576,11 @@ components:
           description: The localized name of the shipping method.
           example: Ground
           type: string
+        orderCutoffAt:
+          description: The timestamp by which an order must be placed for the deliveryWindow to apply, as an RFC 3339 date-time. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a cutoff time.
+          example: '2026-04-27T14:00:00Z'
+          type: string
+          format: date-time
         price:
           format: double
           description: |-
@@ -1538,12 +1621,16 @@ components:
         - data
         - total
       type: object
+      additionalProperties: false
     ErrorResponse:
       type: object
       additionalProperties: true
       properties:
         title:
-          description: "A short, human-readable summary of the problem\ntype.  It will not change from occurrence to occurrence of the \nproblem, except for purposes of localization\n"
+          description: |
+            A short, human-readable summary of the problem
+            type.  It will not change from occurrence to occurrence of the
+            problem, except for purposes of localization
           type: string
           maxLength: 256
           example: You do not have enough credit
@@ -1591,6 +1678,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     ProductPriceRange:
       description: Document representing the min/max price range for a single pricebook. Only present for complex products (master, variation group, product set).
       properties:
@@ -1611,6 +1699,7 @@ components:
           example: 99.99
           type: number
       type: object
+      additionalProperties: false
     PricesResult:
       description: Document representing the price details for a single product. Contains only price-related fields; no images, availability, variations, or other product data are included. Price fields are absent when no pricebook is configured for the requested site and locale context — only `productId` is guaranteed in the response.
       properties:
@@ -1673,6 +1762,7 @@ components:
       required:
         - productId
       type: object
+      additionalProperties: false
     schemas-ProductPromotion:
       description: Document representing an active promotion applicable to a product.
       properties:
@@ -1697,6 +1787,7 @@ components:
         - promotionId
         - calloutMsg
       type: object
+      additionalProperties: false
     PromotionsResult:
       description: Document representing the active promotion details for a single product. Contains only promotion-related fields; no price, images, availability, variations, or other product data are included. Active promotions are filtered by customer group, campaign date range, and time slot.
       properties:
@@ -1717,6 +1808,7 @@ components:
       required:
         - productId
       type: object
+      additionalProperties: false
     CategoryId:
       maxLength: 256
       minLength: 1
@@ -1731,7 +1823,9 @@ components:
       type: integer
       example: 10
     ResultBase:
-      description: "Schema defining generic list result. Each response schema of a resource requiring a list response should extend this schema. \nAdditionally it needs to be defined what data is returned."
+      description: |-
+        Schema defining generic list result. Each response schema of a resource requiring a list response should extend this schema.
+        Additionally it needs to be defined what data is returned.
       type: object
       required:
         - limit
@@ -1744,6 +1838,7 @@ components:
           example: 10
         total:
           $ref: '#/components/schemas/Total'
+      additionalProperties: false
     Category:
       description: Categories allow products to be organized into hierarchical structures. Categories can have relationships to other parent categories. Each category can also provide a context inherited by subcategories. For example, a category may have an attribute value assigned to it, and any product assigned to the category or a subcategory would inherit the attribute value as long as the product is assigned. Once the product is removed from the category those attribute values would no longer be in the context of the product. Linking of categories is also used for Site hierarchical navigation. For example, inside 'Clothing' you may have 'Mens', and inside 'Mens' you may have 'Pants'. Categories are not *Tags.*
       properties:
@@ -1830,6 +1925,7 @@ components:
           maxLength: 256
           example: mens/cloting
       type: object
+      additionalProperties: false
     CategoryResult:
       description: Result document containing an array of categories.
       allOf:
@@ -1843,6 +1939,7 @@ components:
       required:
         - data
       type: object
+      additionalProperties: false
   parameters:
     organizationId:
       description: An identifier for the Salesforce Commerce Cloud organization the request is being made by. It consists of a prefix 'f_ecom_' followed by a 4-character [realm identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#realm-id) and a 3-character [instance type identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#instance-id).
@@ -2154,7 +2251,12 @@ components:
         format: uuid
         example: 550e8400-e29b-41d4-a716-446655440000
     personalized:
-      description: Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response.
+      description: |-
+        Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+
+        When set to `none`, the server skips applying personalization to the response.
+
+        Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
       name: personalized
       in: query
       schema:

@@ -170,7 +170,7 @@ export const SuccessFeedback: Story = {
         await expect(canvas.getByText(t('account:orders.cancelSuccessDescription'))).toBeInTheDocument();
 
         // After success the Cancel button stays visible but disabled (PWA parity), not removed.
-        const cancelButton = canvas.getByRole('button', { name: t('account:orders.cancelOrder') });
+        const cancelButton = await canvas.findByRole('button', { name: t('account:orders.cancelOrder') });
         await expect(cancelButton).toHaveAttribute('aria-disabled', 'true');
     },
 };
@@ -206,7 +206,7 @@ export const ErrorNotFound: Story = {
         await expect(canvas.getByText(t('account:orders.cancelErrorNotFoundDescription'))).toBeInTheDocument();
 
         // Terminal — button stays visible but disabled (PWA parity)
-        const cancelButton = canvas.getByRole('button', { name: t('account:orders.cancelOrder') });
+        const cancelButton = await canvas.findByRole('button', { name: t('account:orders.cancelOrder') });
         await expect(cancelButton).toHaveAttribute('aria-disabled', 'true');
     },
 };
@@ -242,7 +242,7 @@ export const ErrorConflict: Story = {
         await expect(canvas.getByText(t('account:orders.cancelErrorConflictDescription'))).toBeInTheDocument();
 
         // Terminal — button stays visible but disabled (PWA parity)
-        const cancelButton = canvas.getByRole('button', { name: t('account:orders.cancelOrder') });
+        const cancelButton = await canvas.findByRole('button', { name: t('account:orders.cancelOrder') });
         await expect(cancelButton).toHaveAttribute('aria-disabled', 'true');
     },
 };
@@ -278,7 +278,7 @@ export const ErrorTransient: Story = {
         await expect(canvas.getByText(t('account:orders.cancelErrorGenericDescription'))).toBeInTheDocument();
 
         // Transient — button stays enabled for retry
-        const cancelButton = canvas.getByRole('button', { name: t('account:orders.cancelOrder') });
+        const cancelButton = await canvas.findByRole('button', { name: t('account:orders.cancelOrder') });
         await expect(cancelButton).not.toHaveAttribute('aria-disabled', 'true');
     },
 };

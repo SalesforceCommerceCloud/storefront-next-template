@@ -23,6 +23,10 @@ import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 
 const { t } = getTranslation();
 
+// The fixture contains two product lines totaling three units. Grocery counts
+// product lines; ordinary verticals retain their unit count (CI passes VERTICAL).
+const expectedMockBasketCount = process.env.VERTICAL === 'grocery' ? 2 : 3;
+
 // React Router
 import { createMemoryRouter, RouterProvider } from 'react-router';
 
@@ -297,7 +301,7 @@ describe('CartContent', () => {
         // Verify page heading with item count is rendered (h1)
         const heading = screen.getByRole('heading', { level: 1 });
         expect(heading).toBeInTheDocument();
-        expect(heading).toHaveTextContent(t('cart:itemCount', { count: 3 }));
+        expect(heading).toHaveTextContent(t('cart:itemCount', { count: expectedMockBasketCount }));
 
         // Verify product items are rendered (they have individual test IDs)
         expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();
@@ -1155,7 +1159,7 @@ describe('CartContent', () => {
 
             // Item count should include all products
             const heading = screen.getByRole('heading', { level: 1 });
-            expect(heading).toHaveTextContent(t('cart:itemCount', { count: 3 }));
+            expect(heading).toHaveTextContent(t('cart:itemCount', { count: expectedMockBasketCount }));
         });
     });
 });

@@ -23,6 +23,7 @@ import { useBasketItemState } from '@/hooks/use-basket-item-state';
 import { useItemMutation } from '@/providers/item-mutations';
 import { ErrorCode } from '@/lib/error-codes';
 import { resourceRoutes } from '@/route-paths';
+import { getNextQuantity, getQuantityRules, type ProductQuantityRules } from '@/lib/product/quantity';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 
 interface UseInlineCartQuantityProps {
@@ -34,6 +35,7 @@ interface UseInlineCartQuantityProps {
     stockLevel?: number;
     /** Maximum quantity configured for this item, such as a bonus-product limit. */
     maxQuantity?: number;
+    product?: ProductQuantityRules;
     /** Enables basket hydration and matching when this control is active. */
     enabled: boolean;
 }
@@ -48,6 +50,7 @@ export function useInlineCartQuantity({
     storeId,
     stockLevel,
     maxQuantity,
+    product,
     enabled,
 }: UseInlineCartQuantityProps) {
     const updateBasket = useBasketUpdater();
@@ -179,7 +182,8 @@ export function useInlineCartQuantity({
             : stockLevel === undefined
               ? maxQuantity
               : Math.min(maxQuantity, stockLevel);
-    const incrementDisabled = effectiveLimit !== undefined && quantityInCart >= effectiveLimit;
+    const rules = getQuantityRules(product, effectiveLimit);
+    const incrementDisabled = getNextQuantity(quantityInCart, rules, 1) <= quantityInCart;
 
     // Coalesce rapid taps into a single basket update carrying the trailing quantity, matching the
     // cart line-item quantity input (see use-cart-quantity-update.ts). Each tap updates the optimistic
@@ -244,15 +248,15 @@ export function useInlineCartQuantity({
         if (!itemId || incrementDisabled) {
             return;
         }
-        applyQuantity(quantityInCart + 1);
-    }, [applyQuantity, incrementDisabled, itemId, quantityInCart]);
+        applyQuantity(getNextQuantity(quantityInCart, rules, 1));
+    }, [applyQuantity, incrementDisabled, itemId, quantityInCart, rules]);
 
     const decrement = useCallback(() => {
         if (!itemId) {
             return;
         }
-        applyQuantity(quantityInCart <= 1 ? 0 : quantityInCart - 1);
-    }, [applyQuantity, itemId, quantityInCart]);
+        applyQuantity(getNextQuantity(quantityInCart, rules, -1, true));
+    }, [applyQuantity, itemId, quantityInCart, rules]);
 
     return {
         quantityInCart,

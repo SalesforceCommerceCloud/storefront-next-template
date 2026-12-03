@@ -758,6 +758,7 @@ export default function ProductInfo({
             {/* Quantity Selector - for non-set/bundle when not edit mode, or when showQuantityInEditMode in edit mode */}
             {showQuantity && (
                 <ProductQuantityPicker
+                    product={product}
                     value={quantity.toString()}
                     onChange={setQuantity}
                     stockLevel={stockLevel}

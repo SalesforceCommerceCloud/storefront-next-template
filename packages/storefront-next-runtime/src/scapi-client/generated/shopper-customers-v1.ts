@@ -879,6 +879,11 @@ export interface components {
              */
             preferredLocale?: string;
             /**
+             * @description The stored ID of the customer's preferred store for the requested site. Only that site's value is read; there is no Default fallback. Omitted from responses when no preference is set for the site. On PATCH, omission leaves the preference unchanged; null or an empty string clears only that site's value. Store existence and site association are not validated. IDs are stored and returned unchanged, even if the store was deleted or updated after the customer selected it as their preferred store.
+             * @example store-001
+             */
+            preferredStoreId?: string | null;
+            /**
              * Format: date-time
              * @description The time when the customer previously logged in.
              * @example 9999-12-31T00:00:00.0Z
@@ -1366,12 +1371,6 @@ export interface components {
              */
             createdBy?: string;
             /**
-             * Format: date-time
-             * @description The timestamp when the price adjustment was created. It is read only.
-             * @example 2015-05-19T15:23:18.000Z
-             */
-            creationDate?: string;
-            /**
              * @description A flag indicating whether this price adjustment was created by custom logic. This
              *     flag is set to true unless the price adjustment was created by the promotion
              *     engine.
@@ -1380,12 +1379,6 @@ export interface components {
             custom?: boolean;
             /** @description The text describing the item. */
             itemText?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the price adjustment was last modified. It is read only.
-             * @example 2021-02-25T09:58:08.715Z
-             */
-            lastModified?: string;
             /**
              * @description A flag indicating whether this price adjustment was created by a manual process.
              *     If the price adjustment was created by the promotion engine, this value is always
@@ -1411,6 +1404,18 @@ export interface components {
             promotionId?: string;
             /** @description The reason for the price adjustment. */
             reasonCode?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was created.
+             * @example 2024-01-15T10:30:00Z
+             */
+            readonly creationDate?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was last modified.
+             * @example 2024-01-15T11:00:00Z
+             */
+            readonly lastModified?: string;
         } & {
             [key: string]: unknown;
         };
@@ -1426,6 +1431,112 @@ export interface components {
              *     For more information on the status values see Status.OK and Status.ERROR.
              */
             status?: number;
+        };
+        /**
+         * @description Normalized fraud decisions for the order payment instrument.
+         *     All properties are optional and read only. The object is omitted entirely when no decisions are returned.
+         *     The values remain readable for historical orders.
+         */
+        FraudDecisions: {
+            /**
+             * @description The pre-authorization fraud decision used by the client to orchestrate checkout. Expected values are:
+             *     - `NOT_REVIEWED`: the payment instrument was not reviewed pre-authorization.
+             *     - `APPROVED`: the payment authorization can proceed.
+             *     - `CHALLENGE`: the payment authorization should be challenged with additional verification (for example, a 3D Secure challenge) before it can proceed.
+             *     - `DECLINED`: the payment authorization is declined.
+             *
+             *     A custom value may also be returned. It is read only.
+             * @example APPROVED
+             */
+            preAuthorization?: string;
+        };
+        /**
+         * @description Normalized, shopper-relevant payment details for the order payment instrument.
+         *     All properties are optional and read only. The object is omitted entirely when no details are available for the payment.
+         *     The values remain readable for historical orders.
+         */
+        PaymentDetails: {
+            /**
+             * @description The normalized payment method type. Expected values are `bancontact`, `card`, `gift_card`, `eps`, `ideal`, `klarna`,
+             *     `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, `twint`, `alipay`, `affirm`, `alma`, `atome`,
+             *     `kakaopay`, `mobilepay`, `naverpay`, and `scalapay`. A custom value may also be returned. It is read only.
+             * @example card
+             */
+            type?: string;
+            /**
+             * @description The normalized card brand. Expected values are `amex`, `diners`, `discover`, `jcb`, `mastercard`,
+             *     `unionpay`, `visa`, and `unknown`. A custom value may also be returned. It is read only.
+             * @example visa
+             */
+            brand?: string;
+            /**
+             * @description The last four digits of the payment instrument. It is read only.
+             * @example 4242
+             */
+            last4?: string;
+            /**
+             * @description The normalized digital wallet used for the payment. Expected values are `apple_pay` and `google_pay`.
+             *     A custom value may also be returned. It is read only.
+             * @example apple_pay
+             */
+            walletType?: string;
+            /**
+             * Format: int32
+             * @description The month when the payment instrument expires. It is read only.
+             * @example 12
+             */
+            expirationMonth?: number;
+            /**
+             * Format: int32
+             * @description The year when the payment instrument expires. It is read only.
+             * @example 2028
+             */
+            expirationYear?: number;
+            /**
+             * @description The reference token representing the payment instrument. This is an opaque
+             *     identifier, not the card number (PAN). It is read only.
+             * @example pm_abc123
+             */
+            token?: string;
+            /**
+             * @description The type of token backing the reference token. Expected values are
+             *     `NETWORK` and `GATEWAY`. A custom value may also be returned. It is read only.
+             * @example GATEWAY
+             */
+            tokenType?: string;
+            /**
+             * @description The name of the payment instrument account holder. It is read only.
+             * @example Alex Shopper
+             */
+            accountHolderName?: string;
+            /**
+             * @description The id that uniquely identifies the payer's account with the payment provider. It is read only.
+             * @example usr_2088102123456789
+             */
+            payerAccountId?: string;
+            /**
+             * @description The payment category (sub-type) reported for the payment method. The expected values depend on
+             *     the payment method. For AFFIRM they are `SPLIT_PAY` and `INTEREST_BEARING`. For SCALAPAY they
+             *     are `pay-in-3`, `pay-in-4` and `pay-later`. A custom value may also be returned. It is read only.
+             * @example SPLIT_PAY
+             */
+            paymentCategory?: string;
+            /**
+             * @description The phone number of the shopper's MobilePay account, in international format with a leading
+             *     `+` and the country code, such as `+14155551234`. It is read only.
+             * @example +14155551234
+             */
+            payerPhone?: string;
+            /**
+             * @description The email of the shopper's account at the payment provider. It is read only.
+             * @example john.doe@example.com
+             */
+            payerEmail?: string;
+            /**
+             * @description The ISO 3166 alpha-2 country code of the shopper's account at the payment provider. It is read only.
+             * @example US
+             */
+            payerAccountCountry?: string;
         };
         /** @description Document representing a gift card response. */
         GiftCardResponse: {
@@ -1473,12 +1584,22 @@ export interface components {
              */
             bankRoutingNumber?: string;
             /**
+             * @description The normalized fraud decisions for the order payment instrument. It is read only.
+             *     Omitted when no decisions are returned.
+             */
+            fraudDecisions?: components["schemas"]["FraudDecisions"];
+            /**
              * @description The gift certificate code with the last 4 characters not masked.
              * @example ******Gzzy
              */
             maskedGiftCertificateCode?: string;
             /** @description The payment card. */
             paymentCard?: components["schemas"]["PaymentCard"];
+            /**
+             * @description The normalized, shopper-relevant payment details for the order payment instrument. It is read only.
+             *     Omitted when no details are available for the payment.
+             */
+            paymentDetails?: components["schemas"]["PaymentDetails"];
             /** @description The gift card. */
             giftCard?: components["schemas"]["GiftCardResponse"];
             /** @description The payment instrument ID. It is read only. */
@@ -1674,6 +1795,8 @@ export interface components {
              *     if no tax class ID is associated with the product item. It is read only.
              */
             taxClassId?: string;
+            /** @description The individual tax items for this product line item (e.g. state tax, county tax). It is read only. */
+            taxItems?: components["schemas"]["TaxItem"][];
             /**
              * Format: double
              * @description The tax rate, which is the decimal tax rate to be applied
@@ -1884,8 +2007,41 @@ export interface components {
              */
             type?: "product" | "gift_certificate";
         };
+        /** @description Object representing the taxation. */
+        TaxItem: {
+            /** @description The taxation identifier. */
+            id: string;
+            /**
+             * Format: double
+             * @description The taxation rate.
+             * @example 0.13
+             */
+            rate: number;
+            /**
+             * Format: double
+             * @description The tax amount. Will be computed if not set.
+             */
+            value?: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description Document representing a basket product item. */
         BasketProductItem: components["schemas"]["ProductItem"];
+        /** @description The range describing when an item is expected to be delivered. Both bounds are RFC 3339 date-time timestamps. The API preserves sub-day precision end-to-end. */
+        DeliveryWindow: {
+            /**
+             * Format: date-time
+             * @description The earliest expected delivery time, as an RFC 3339 date-time.
+             * @example 2026-04-30T14:00:00Z
+             */
+            startAt?: string;
+            /**
+             * Format: date-time
+             * @description The latest expected delivery time, as an RFC 3339 date-time.
+             * @example 2026-04-30T18:00:00Z
+             */
+            endAt?: string;
+        };
         /**
          * @description The identifier of the shipment
          * @example me
@@ -1913,6 +2069,8 @@ export interface components {
         };
         /** @description Document representing a shipping method. */
         ShippingMethod: {
+            /** @description The estimated delivery window for this shipping method. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a delivery window. */
+            deliveryWindow?: components["schemas"]["DeliveryWindow"];
             /**
              * @description The localized description of the shipping method.
              * @example Order received within 7-10 business days
@@ -1930,6 +2088,12 @@ export interface components {
              * @example Ground
              */
             name?: string;
+            /**
+             * Format: date-time
+             * @description The timestamp by which an order must be placed for the deliveryWindow to apply, as an RFC 3339 date-time. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a cutoff time.
+             * @example 2026-04-27T14:00:00Z
+             */
+            orderCutoffAt?: string;
             /**
              * Format: double
              * @description The shipping cost total, including shipment level costs,
@@ -1961,6 +2125,8 @@ export interface components {
              * @example 0.3
              */
             adjustedShippingTotalTax?: number;
+            /** @description The estimated delivery window for the shipment. The sfcc.app.shipping.calculate hook populates this value from the selected shipping method. The response omits this field if the hook doesn't return a delivery window. This field is reserved for future use and will be supported in an upcoming release. */
+            deliveryWindow?: components["schemas"]["DeliveryWindow"];
             /**
              * @description A flag indicating whether the shipment is a gift. It is read only.
              * @example true
@@ -1978,6 +2144,12 @@ export interface components {
              * @example 4.95
              */
             merchandizeTotalTax?: number;
+            /**
+             * Format: date-time
+             * @description The timestamp by which an order must be placed for the deliveryWindow to apply, as an RFC 3339 date-time. The sfcc.app.shipping.calculate hook populates this value from the selected shipping method. The response omits this field if the hook doesn't return a cutoff time. This field is reserved for future use and will be supported in an upcoming release.
+             * @example 2026-04-27T14:00:00Z
+             */
+            orderCutoffAt?: string;
             /**
              * Format: double
              * @description The total price of all products in the shipment, including item-level adjustments, but not including
@@ -2106,11 +2278,77 @@ export interface components {
              *     if no tax class ID is associated with the product item. It is read only.
              */
             taxClassId?: string;
+            /** @description The individual tax items for this shipping line item (e.g. state tax, county tax). It is read only. */
+            taxItems?: components["schemas"]["TaxItem"][];
             /**
              * Format: double
              * @description The tax rate applicable to this product line item. For a 10% tax rate, the value is 0.1. It is read only.
              */
             taxRate?: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Document representing a promotion link. */
+        PromotionLink: {
+            /**
+             * @description The unique id of the promotion.
+             * @example 10off100
+             */
+            promotionId?: string;
+            /**
+             * @description The localized name of the promotion.
+             * @example 10% off $100 orders
+             */
+            name?: string;
+            /**
+             * @description The localized call-out message of the promotion.
+             * @example Spend $10 more to save 10%!
+             */
+            calloutMsg?: string;
+            /**
+             * @description The link title.
+             * @example 10% off $100 orders
+             */
+            title?: string;
+            /**
+             * @description The URL addressing the promotion.
+             * @example /s/SiteGenesis/promotion?id=10off100
+             */
+            link?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Document representing an approaching discount for a basket. Contains information about promotions the customer is close to qualifying for. */
+        ApproachingDiscount: {
+            /**
+             * @description The type of approaching discount (order-level or shipping-level).
+             * @example order
+             * @enum {string}
+             */
+            type: "order" | "shipping";
+            /**
+             * Format: double
+             * @description The total amount needed to receive the discount.
+             * @example 100
+             */
+            conditionThreshold?: number;
+            /**
+             * Format: double
+             * @description The amount the customer basket contributes towards the purchase condition.
+             * @example 90
+             */
+            merchandiseTotal?: number;
+            /** @description The applied discount when the order meets the threshold. */
+            discount?: components["schemas"]["Discount"];
+            /** @description Document representing a promotion link. */
+            promotionLink?: components["schemas"]["PromotionLink"];
+            /**
+             * @description The unique id of the shipment the discount relates to. Only applicable when type = shipping.
+             * @example me
+             */
+            shipmentId?: string;
+            /** @description The shipping methods the promotion relates to. Only applicable when type = shipping. */
+            shippingMethods?: components["schemas"]["ShippingMethod"][];
         } & {
             [key: string]: unknown;
         };
@@ -2150,15 +2388,9 @@ export interface components {
              * @example storefront
              * @enum {string}
              */
-            channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube";
+            channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube" | "chatgpt" | "gemini";
             /** @description The coupon items. */
             couponItems?: components["schemas"]["CouponItem"][];
-            /**
-             * Format: date-time
-             * @description The timestamp when the basket was created. It is read only.
-             * @example 2015-05-19T15:23:18.000Z
-             */
-            creationDate?: string;
             currency?: components["schemas"]["CurrencyCode"];
             /** @description The customer information, if the customer is logged in. */
             customerInfo?: components["schemas"]["CustomerInfo"];
@@ -2175,12 +2407,6 @@ export interface components {
              * @example 2015-05-19T15:30:18.000Z
              */
             inventoryReservationExpiry?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the basket was last modified. It is read only.
-             * @example 2015-05-19T15:25:18.000Z
-             */
-            lastModified?: string;
             /**
              * Format: double
              * @description The total products tax in the purchase currency.
@@ -2260,6 +2486,20 @@ export interface components {
              * @example true
              */
             temporaryBasket?: boolean;
+            /** @description A list of approaching discount objects for the basket. The list includes both order-level and shipping-level promotions. This field is only included when the expand query parameter contains 'approaching_discounts'. */
+            approachingDiscounts?: components["schemas"]["ApproachingDiscount"][];
+            /**
+             * Format: date-time
+             * @description The date and time the resource was created.
+             * @example 2024-01-15T10:30:00Z
+             */
+            readonly creationDate?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was last modified.
+             * @example 2024-01-15T11:00:00Z
+             */
+            readonly lastModified?: string;
         } & {
             [key: string]: unknown;
         };
@@ -2317,6 +2557,15 @@ export interface components {
          * @description Additional information retrieved from Order Management (OMS)
          *     See https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_orderitemsummary.htm for more information.
          *     Only available in context of an order.
+         * @example {
+         *       "status": "ordered",
+         *       "quantityAvailableToCancel": 2,
+         *       "quantityAvailableToReturn": 2,
+         *       "quantityCanceled": 0,
+         *       "quantityReturnInitiated": 0,
+         *       "quantityReturned": 0,
+         *       "quantityOrdered": 2
+         *     }
          */
         OmsProductData: {
             /**
@@ -2331,6 +2580,36 @@ export interface components {
              * @example 2
              */
             quantityAvailableToCancel?: number;
+            /**
+             * Format: double
+             * @description The quantity that can be returned.
+             * @example 2
+             */
+            quantityAvailableToReturn?: number;
+            /**
+             * Format: double
+             * @description The quantity that has been cancelled.
+             * @example 0
+             */
+            quantityCanceled?: number;
+            /**
+             * Format: double
+             * @description The quantity for which a return has been initiated.
+             * @example 0
+             */
+            quantityReturnInitiated?: number;
+            /**
+             * Format: double
+             * @description The quantity that has been returned.
+             * @example 0
+             */
+            quantityReturned?: number;
+            /**
+             * Format: double
+             * @description The quantity that was originally ordered.
+             * @example 2
+             */
+            quantityOrdered?: number;
         };
         /** @description Document representing an order product item. */
         OrderProductItem: {
@@ -2385,6 +2664,12 @@ export interface components {
             trackingUrl?: string;
             /**
              * Format: date-time
+             * @description When the shipment was created.
+             * @example 2025-11-10T16:00:00.000Z
+             */
+            createdDate?: string;
+            /**
+             * Format: date-time
              * @description Expected delivery date and time
              * @example 2025-11-12T20:00:00.000+0000
              */
@@ -2398,6 +2683,162 @@ export interface components {
             /** @description Items included in this shipment */
             shipmentItems?: components["schemas"]["OmsShipmentItem"][];
         };
+        /** @description An item of a return. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the return item applies to. */
+        OmsReturnItem: {
+            /**
+             * @description Unique identifier for the return item.
+             * @example 0SnLT00000039A10AI
+             */
+            id: string;
+            /**
+             * @description Reference to the product item in the order. Same id as `productItemId` in `omsData.shipments[].shipmentItems[]`. Set when the return item is a product.
+             * @example 10uLT000013a1ACYAY
+             */
+            productItemId?: string;
+            /**
+             * @description Reference to the shipping item in the order. Set when the return item is a shipping charge.
+             * @example 10uLT000013a1ADYAY
+             */
+            shippingItemId?: string;
+            /**
+             * Format: double
+             * @description Quantity the shopper requested to return.
+             * @example 1
+             */
+            quantity: number;
+            /**
+             * Format: double
+             * @description Quantity received by the merchant.
+             * @example 1
+             */
+            quantityReceived?: number;
+            /**
+             * Format: double
+             * @description Quantity the merchant rejected.
+             * @example 0
+             */
+            quantityRejected?: number;
+            /**
+             * @description The reason code the shopper selected for the return request. One of the `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API).
+             * @example Defect
+             */
+            reason?: string;
+            /**
+             * @description The free text the shopper wrote to explain the return request. Not translated, taken verbatim from the OMS.
+             * @example The shoes are one size too small.
+             */
+            reasonText?: string;
+            /**
+             * @description The reason the merchant gave for rejecting the return of this item. Not translated, taken verbatim from the OMS.
+             * @example Damaged Item
+             */
+            reasonForRejection?: string;
+            /**
+             * @description Id of the change in `omsData.changes` that carried out the return and holds its monetary adjustment.
+             *     - Present once the shopper has returned the quantity and the merchant has approved the return.
+             *     - Absent while the item is pending, or if the return was closed or canceled before the item was carried out.
+             * @example 802LT000018zeQ2YAY
+             */
+            changeId?: string;
+        } & (unknown | unknown);
+        /** @description A return request that the shopper started for items of the order. Can be also started by the merchant in OMS directly. The request is carried out when the shopper has returned the items and the merchant has approved the return. */
+        OmsReturn: {
+            /**
+             * @description Unique identifier for the return.
+             * @example 2oNLT00000026A1AAI
+             */
+            id: string;
+            /**
+             * @description Number of the return.
+             * @example RO-0021
+             */
+            returnNumber?: string;
+            /**
+             * @description Status category of the return in the order management system.
+             *     - `draft`: the return is being prepared and was not submitted.
+             *     - `activated`: the return was submitted and is being processed.
+             *     - `pending`: the return is waiting for an action, for example for the items to arrive.
+             *     - `closed`: the return was completed.
+             *     - `canceled`: the return was canceled.
+             * @example closed
+             * @enum {string}
+             */
+            status: "draft" | "activated" | "pending" | "closed" | "canceled";
+            /**
+             * Format: date-time
+             * @description When the return was initiated.
+             * @example 2026-10-08T11:20:00.000Z
+             */
+            createdDate: string;
+            /** @description The items of the return. */
+            items: components["schemas"]["OmsReturnItem"][];
+        };
+        /**
+         * @description A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to.
+         *
+         *     Examples of common cases (the amounts are illustrative):
+         *     - A `return` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-1`, `-138.0` and `-6.9`.
+         *     - A `cancel` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-2`, `-40.0` and `-2.0`.
+         *     - A `return_fee`: `shippingItemId` references the fee item, `quantity`, `amount` and `taxAmount` are positive, for example `1`, `5.0` and `0.25`.
+         *     - A `delivery_charge_adjustment`: `shippingItemId` references the adjusted delivery charge, `quantity` is `0`, `amount` and `taxAmount` can be positive or negative, for example `-3.0` and `-0.15`.
+         */
+        OmsChange: {
+            /**
+             * @description Unique identifier for the change.
+             * @example 802LT000018zeQ2YAY
+             */
+            id: string;
+            /**
+             * @description Type of the change.
+             *     - `cancel`: items were canceled.
+             *     - `return`: items were returned.
+             *     - `return_fee`: a fee was charged for a return.
+             *     - `cancel_fee`: a fee was charged for a cancellation.
+             *     - `delivery_charge_adjustment`: an adjustment was applied to the delivery charge.
+             * @example return
+             * @enum {string}
+             */
+            type: "cancel" | "return" | "return_fee" | "cancel_fee" | "delivery_charge_adjustment";
+            /**
+             * @description The reason code for the change. When the shopper requested the change, this is one of the `cancelReasonCodes` or `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API). Otherwise it is the default set by the OMS.
+             * @example Defect
+             */
+            reason?: string;
+            /**
+             * Format: date-time
+             * @description When the change was carried out.
+             * @example 2026-10-12T14:05:00.000Z
+             */
+            createdDate: string;
+            /**
+             * @description Reference to the product item in the order. Set for a `cancel` or `return` of a product.
+             * @example 10uLT000013a1ACYAY
+             */
+            productItemId?: string;
+            /**
+             * @description Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, for a `return_fee` or `cancel_fee`, where it references the fee item, and for a `delivery_charge_adjustment`, where it references the adjusted delivery charge.
+             * @example 10uLT000013a1ADYAY
+             */
+            shippingItemId?: string;
+            /**
+             * Format: double
+             * @description Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee. Zero for a `delivery_charge_adjustment`.
+             * @example -1
+             */
+            quantity: number;
+            /**
+             * Format: double
+             * @description Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged. For a `delivery_charge_adjustment`, it is the change of the delivery charge and can be positive or negative.
+             * @example -138
+             */
+            amount?: number;
+            /**
+             * Format: double
+             * @description Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged. For a `delivery_charge_adjustment`, it is the tax change of the delivery charge and can be positive or negative.
+             * @example -6.9
+             */
+            taxAmount?: number;
+        } & (unknown | unknown);
         /**
          * @description Additional information retrieved from Order Management (OMS)
          *     See https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_ordersummary.htm for more information.
@@ -2410,6 +2851,10 @@ export interface components {
             status?: string;
             /** @description List of shipments associated with the order */
             shipments?: components["schemas"]["OmsShipment"][];
+            /** @description Return requests (RMAs) of the order. Once a request is carried out, a change in `changes` records it. */
+            returns?: components["schemas"]["OmsReturn"][];
+            /** @description All changes that were carried out on the order. */
+            changes?: components["schemas"]["OmsChange"][];
         };
         /** @description Document representing an order. */
         Order: {
@@ -2435,7 +2880,7 @@ export interface components {
              * @example storefront
              * @enum {string}
              */
-            channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube";
+            channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube" | "chatgpt" | "gemini";
             /**
              * @description The confirmation status.
              * @example confirmed
@@ -2450,12 +2895,6 @@ export interface components {
              * @example Customer
              */
             createdBy?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the order was created. It is read only.
-             * @example 2015-05-19T15:23:18.000Z
-             */
-            creationDate?: string;
             /** @description The ISO 4217 mnemonic code of the currency. It is read only. */
             currency?: components["schemas"]["CurrencyCode"];
             /** @description The customer information for guest or logged-in customers. It is read only. */
@@ -2483,12 +2922,6 @@ export interface components {
              * @example GP_1234
              */
             globalPartyId?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the order was last modified. It is read only.
-             * @example 2021-02-25T09:58:08.715Z
-             */
-            lastModified?: string;
             /**
              * Format: double
              * @description The total products tax in the purchase currency. Merchandise total prices represent the sum of product prices
@@ -2615,6 +3048,18 @@ export interface components {
              * @example true
              */
             guest?: boolean;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was created.
+             * @example 2024-01-15T10:30:00Z
+             */
+            readonly creationDate?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was last modified.
+             * @example 2024-01-15T11:00:00Z
+             */
+            readonly lastModified?: string;
         };
         /** @description Result document containing an array of customer orders. */
         CustomerOrderResult: {
@@ -2842,6 +3287,39 @@ export interface components {
              */
             title: string;
         };
+        /** @description Localized product enrichment content for a product. */
+        ProductEnrichment: {
+            /**
+             * @description The localized product highlights.
+             * @example 800-fill warmth without bulk; Sub-zero rated
+             */
+            highlights?: string;
+            /**
+             * @description The localized frequently asked questions and answers for the product.
+             * @example Is this waterproof? Yes, 20k mm rated.
+             */
+            faq?: string;
+            /**
+             * @description The localized product use cases.
+             * @example Cold Weather; Beginner-Friendly; Gift for Hikers
+             */
+            useCases?: string;
+            /**
+             * @description The localized product certification information.
+             * @example GRS Certified; Organic; TAA Compliant
+             */
+            certifications?: string;
+            /**
+             * @description The localized product tradeoffs.
+             * @example Less breathable than an uninsulated shell
+             */
+            tradeoffs?: string;
+            /**
+             * @description The localized product fit guidance.
+             * @example Runs true to size; base layer friendly.
+             */
+            fitGuidance?: string;
+        };
         /** @description Any product that is sold, shown alone, and does not have variations such as different sizes or colors. A product has no reliance on any other product for inheritance. *A product has a SKU and can have a product option, which has a different SKU*. */
         Product: {
             /**
@@ -2849,6 +3327,8 @@ export interface components {
              * @example Apple
              */
             brand?: string;
+            /** @description The localized product enrichment content for the product. This property is only returned when supported and explicitly requested by the API. */
+            enrichment?: components["schemas"]["ProductEnrichment"];
             /** @description The array of all bundled products of this product. */
             bundledProducts?: components["schemas"]["BundledProduct"][];
             currency?: components["schemas"]["CurrencyCode"];
@@ -3041,6 +3521,27 @@ export interface components {
              * @example lbs
              */
             unit?: string;
+            /**
+             * @description The unit of the nominal content quantity in `unitQuantity`, such as `kg`.
+             *     For a product sold by the piece, `unitQuantity: 0.3` and `unitMeasure: kg`
+             *     describe approximately 0.3 kg per piece. This does not change the sales
+             *     `unit` or the basket line `quantity`. This property can be absent or empty;
+             *     its presence does not guarantee that `unitQuantity` is present.
+             * @example kg
+             */
+            unitMeasure?: string;
+            /**
+             * Format: double
+             * @description The nominal content quantity per sales unit, expressed in `unitMeasure`.
+             *     For example, `0.3` with `unitMeasure: kg` describes approximately 0.3 kg
+             *     per piece when the sales `unit` is `piece`; buying two pieces still uses
+             *     basket line `quantity: 2`. This property is optional and can be zero when
+             *     content is not configured. Its presence does not guarantee a nonempty
+             *     `unitMeasure`. Use the pair for content or unit-price calculations only
+             *     when the quantity is positive and the measure is present and nonempty.
+             * @example 0.3
+             */
+            unitQuantity?: number;
             /**
              * @description The Universal Product Code (UPC).
              * @example JSDU876
@@ -5838,7 +6339,11 @@ export interface operations {
                     "application/json": components["schemas"]["PublicProductListResult"];
                 };
             };
-            /** @description CustomerId URL parameter does not match the verified customer represented by the JWT token. */
+            /**
+             * @description CustomerId URL parameter does not match the verified customer represented by the JWT token.
+             *
+             *     Also returned with the error type `product-list-search-restricted` when product-list search by email or by first and last name isn't allowed.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;

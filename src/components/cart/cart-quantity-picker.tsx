@@ -31,8 +31,11 @@ import { Label } from '@/components/ui/label';
 
 // Utils
 import { cn } from '@/lib/utils';
+import { getQuantityRules, type ProductQuantityRules } from '@/lib/product/quantity';
 
 interface CartQuantityPickerProps {
+    /** Native minimum and increment for the basket product. */
+    product?: ProductQuantityRules;
     /** Current quantity value as string */
     value: string;
     /** Cart item ID for API calls */
@@ -67,6 +70,7 @@ export default function CartQuantityPicker({
     stockLevel,
     max,
     disabled = false,
+    product,
 }: CartQuantityPickerProps): ReactElement {
     const config = useConfig();
     const { t: tQuantity } = useTranslation('quantitySelector');
@@ -97,7 +101,8 @@ export default function CartQuantityPicker({
         setShowRemoveConfirmation,
     } = useCartQuantityUpdate({
         itemId,
-        initialValue: parseInt(value, 10) || 0, // Convert string to number for the hook
+        initialValue: Number(value) || 0,
+        product,
         stockLevel,
         debounceDelay: effectiveDebounceDelay,
         fetcher,
@@ -116,7 +121,14 @@ export default function CartQuantityPicker({
                 onBlur={handleQuantityBlur}
                 onChange={handleQuantityChange}
                 disabled={isLoading || disabled}
-                max={max ?? stockMax}
+                syncExternalValue
+                min={getQuantityRules(product).min}
+                step={getQuantityRules(product).step}
+                max={
+                    max === undefined && stockMax === undefined
+                        ? undefined
+                        : getQuantityRules(product, max ?? stockMax).max
+                }
                 aria-describedby={!disabled && stockValidationError ? errorId : undefined}
             />
             {!disabled && stockValidationError && (

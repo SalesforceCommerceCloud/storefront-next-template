@@ -2769,7 +2769,9 @@ describe('auth middleware (server)', () => {
             );
         });
 
-        it('checks access to the existing basket before committing migration', async () => {
+        it.each([
+            1, 0.75,
+        ])('checks access to the existing basket with quantity %s before committing migration', async (quantity) => {
             const { appConfig } = mockContext({});
             appConfig.auth.clientContextTokenEnabled = true;
             const context = new RouterContextProvider();
@@ -2788,7 +2790,9 @@ describe('auth middleware (server)', () => {
                 expect(getAuth(context)).toMatchObject({ authMode: 'client-context-token', usid: 'guest-usid' });
                 return Promise.resolve({ data: { basketId: 'basket-id' } });
             });
-            const snapshot = btoa(JSON.stringify({ basketId: 'basket-id', totalItemCount: 1, uniqueProductCount: 1 }));
+            const snapshot = btoa(
+                JSON.stringify({ basketId: 'basket-id', totalItemCount: quantity, uniqueProductCount: 1 })
+            );
             const request = new Request('https://example.com/test', {
                 headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
             });

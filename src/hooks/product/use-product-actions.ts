@@ -35,6 +35,7 @@ import { setMiniCartOpen } from '@/hooks/mini-cart-store';
 import { useItemFetcher } from '@/hooks/use-item-fetcher';
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { hasPurchasablePrice } from '@/lib/product/price-utils';
+import { getQuantityRules, isValidQuantity } from '@/lib/product/quantity';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
 import { type SelectedFulfillmentOption } from '@/components/fulfillment/types';
@@ -158,7 +159,7 @@ export function useProductActions({
     const storeEntry = useStoreEntryAdd();
     const [isAddingToOrUpdatingCart, setIsAddingToOrUpdatingCart] = useState(false);
     const hasHandledWishlistResponseRef = useRef(false);
-    const [quantity, setQuantity] = useState(initialQuantity ?? 1);
+    const [quantity, setQuantity] = useState(initialQuantity ?? getQuantityRules(product).min);
     const [fulfillmentSelection, setFulfillmentSelection] = useState<SelectedFulfillmentOption | undefined>(
         initialFulfillmentSelection
     );
@@ -467,7 +468,7 @@ export function useProductActions({
         // Skip inventory/orderable validation if requested (for wishlist use case)
         // For wishlist, check quantity > 0 and variant selection (if needed), but ignore stock levels
         if (skipInventoryValidation) {
-            if (quantity <= 0) return false;
+            if (!isValidQuantity(quantity, getQuantityRules(product, maxQuantity))) return false;
 
             // Master/variant products still need a variant selected
             if (isMasterOrVariantProduct && !currentVariant) return false;
@@ -497,7 +498,7 @@ export function useProductActions({
         // For bonus products with maxQuantity, use that instead of actualStockLevel
         const maxAllowed = maxQuantity !== undefined ? maxQuantity : actualStockLevel;
         // actualStockLevel is always a number (defaults to 0 if no inventory)
-        const hasValidQuantity = quantity > 0 && maxAllowed >= 0 && quantity <= maxAllowed;
+        const hasValidQuantity = isValidQuantity(quantity, getQuantityRules(product, maxAllowed));
 
         if (!hasValidQuantity) return false;
 
@@ -590,7 +591,7 @@ export function useProductActions({
         storeInventoryId,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         inventoryProduct,
-        product.id,
+        product,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         isPickupSelected,
     ]);

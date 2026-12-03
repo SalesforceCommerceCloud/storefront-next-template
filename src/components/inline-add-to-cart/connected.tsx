@@ -17,6 +17,7 @@ import { memo, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import InlineAddToCart, { type InlineAddToCartProps } from '@/components/inline-add-to-cart';
 import { useInlineCartQuantity } from '@/hooks/use-inline-cart-quantity';
+import type { ProductQuantityRules } from '@/lib/product/quantity';
 
 export interface ConnectedInlineAddToCartProps
     extends Pick<InlineAddToCartProps, 'onAdd' | 'disabled' | 'loading' | 'productName' | 'className' | 'variant'> {
@@ -28,6 +29,7 @@ export interface ConnectedInlineAddToCartProps
     stockLevel?: number;
     /** Maximum quantity configured for this item, such as a bonus-product limit. */
     maxQuantity?: number;
+    product?: ProductQuantityRules;
 }
 
 /**
@@ -40,6 +42,7 @@ function ConnectedInlineAddToCart({
     storeId,
     stockLevel,
     maxQuantity,
+    product,
     onAdd,
     disabled,
     loading,
@@ -61,6 +64,7 @@ function ConnectedInlineAddToCart({
         storeId,
         stockLevel,
         maxQuantity,
+        product,
         enabled: true,
     });
 

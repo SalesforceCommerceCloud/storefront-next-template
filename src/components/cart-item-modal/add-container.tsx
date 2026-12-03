@@ -40,7 +40,7 @@ export function CartItemModalAddContainer({
     productId,
     onOpenChange,
     onCloseAutoFocus,
-    initialQuantity = 1,
+    initialQuantity,
     initialVariantSelections,
     onBuyNow,
     open = false,

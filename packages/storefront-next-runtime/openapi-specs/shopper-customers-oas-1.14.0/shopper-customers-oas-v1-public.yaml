@@ -1,10 +1,13 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source: resources/scapi/oas/customer/shopper-customers/v1/shopper-customers.yaml
+# Regenerate: ./gradlew :bc_wapi:bundleScapiOas -PapiFamily=customer -PapiName=shopper-customers -PapiVersion=v1
 openapi: 3.0.3
 info:
   x-api-type: Shopper
   x-api-family: Customer
   title: Shopper Customers
-  version: 1.10.1
-  description: |-
+  version: 1.14.0
+  description: |
     [Download API specification](https://developer.salesforce.com/static/commercecloud/commerce-api/shopper-customers/shopper-customers-oas-v1-public.yaml)
 
     # API Overview
@@ -58,6 +61,22 @@ info:
       -H "Authorization: Bearer {access_token}"
     ```
 
+
+    ### Manage a Customer's Preferred Store
+
+    Use `PATCH /customers/{customerId}` with the string attribute `preferredStoreId` to set the customer's preferred store for the site specified by `siteId`. A nonempty ID must not exceed 256 characters. Store existence and site association are not validated; IDs are stored and returned unchanged. Omit `preferredStoreId` to leave the preference unchanged.
+
+    ```json
+    {
+      "preferredStoreId": "store-001"
+    }
+    ```
+
+    To clear the preference, send `{"preferredStoreId": null}` or `{"preferredStoreId": ""}`. Updates and clears affect only the requested site and preserve other sites' preferences.
+
+    `GET /customers/{customerId}` returns only the stored preferred store ID for the requested site. There is no Default fallback. When no preference is set for that site, `preferredStoreId` is omitted from the response.
+
+    The returned ID can be invalid if the store was deleted or updated after the customer selected it as their preferred store. Applications must handle a saved ID that no longer identifies an available store.
 
     ### Register a New Customer
 
@@ -398,6 +417,8 @@ paths:
             examples:
               UpdateCustomerBody:
                 $ref: '#/components/examples/UpdateCustomerBody'
+              ClearPreferredStoreBody:
+                $ref: '#/components/examples/ClearPreferredStoreBody'
         required: true
       responses:
         '200':
@@ -1402,7 +1423,19 @@ paths:
   /organizations/{organizationId}/customers/{customerId}/product-lists/{listId}/items:
     post:
       summary: Add an item to the customer's product list.
-      description: "This endpoint accepts a registered customer ShopperToken (JWT) or a guest customer ShopperToken.\n\nConsidered values from the request body are:\n\n- `type` → The item type to be added to the customer's product. This value is required and must be a valid type.\nlist.\n- `priority` → The priority of the item to be added to the customer's product list.\n- `public` → The flag that determines whether the item to be added to the customer's product list is public.\n- `product_id` → The ID (SKU) of the product related to the item to be added to the customer's product list. Required when item type is `product`, and must be a valid product ID and only used for product item type. Otherwise, a `ProductListProductIdMissingException` or `ProductListProductNotFoundException` is thrown. \n- `quantity` → Only used for product item type. This is the quantity of the item to be added to the customer's product list.\n\nYou can also use a custom property of the form `c_<CUSTOM_NAME>`. The custom property must correspond to a custom attribute (`<CUSTOM_NAME>`) that is defined for `ProductListItem`. The value of this property must be valid for the type of custom attribute defined for `ProductListItem`."
+      description: |-
+        This endpoint accepts a registered customer ShopperToken (JWT) or a guest customer ShopperToken.
+
+        Considered values from the request body are:
+
+        - `type` → The item type to be added to the customer's product. This value is required and must be a valid type.
+        list.
+        - `priority` → The priority of the item to be added to the customer's product list.
+        - `public` → The flag that determines whether the item to be added to the customer's product list is public.
+        - `product_id` → The ID (SKU) of the product related to the item to be added to the customer's product list. Required when item type is `product`, and must be a valid product ID and only used for product item type. Otherwise, a `ProductListProductIdMissingException` or `ProductListProductNotFoundException` is thrown.
+        - `quantity` → Only used for product item type. This is the quantity of the item to be added to the customer's product list.
+
+        You can also use a custom property of the form `c_<CUSTOM_NAME>`. The custom property must correspond to a custom attribute (`<CUSTOM_NAME>`) that is defined for `ProductListItem`. The value of this property must be valid for the type of custom attribute defined for `ProductListItem`.
       operationId: createCustomerProductListItem
       parameters:
         - $ref: '#/components/parameters/listId'
@@ -1624,6 +1657,8 @@ paths:
         '400':
           description: |
             CustomerId URL parameter does not match the verified customer represented by the JWT token.
+
+            Also returned with the error type `product-list-search-restricted` when product-list search by email or by first and last name isn't allowed.
           content:
             application/problem+json:
               schema:
@@ -1631,6 +1666,8 @@ paths:
               examples:
                 registerCustomer400:
                   $ref: '#/components/examples/registerCustomer400'
+                getPublicProductListsBySearchTerm400:
+                  $ref: '#/components/examples/getPublicProductListsBySearchTerm400'
         '401':
           description: |
             Indicates that the customerId URL parameter does not match the verified customer represented by the JWT token, which is not relevant when using OAuth, or indicates that the provided new address name is already in use for the customer.
@@ -1826,7 +1863,11 @@ components:
   securitySchemes:
     ShopperToken:
       type: oauth2
-      description: "ShopperToken authentication follows the authorization code grant flow, as defined by the OAuth 2.1 standard. Depending on the type of OAuth client (public or private), this authorization flow has further requirements. \nFor a detailed description of the authorization flow, see the [SLAS overview](https://developer.salesforce.com/docs/commerce/commerce-api/references?meta=shopper-login:Summary).\nA shopper token allows you to access the Shopper API endpoints of both the Open Commerce API (OCAPI) and the B2C Commerce API. These endpoints can be used to build headless storefronts and other applications.\nThe `ShopperToken` security scheme is a parent of other security schemes, such as `ShopperTokenTsob`. A Shopper API endpoint can require a specific child scheme (`ShopperTokenTsob`, for example) that cannot be accessed with a regular shopper token.\n"
+      description: |
+        ShopperToken authentication follows the authorization code grant flow, as defined by the OAuth 2.1 standard. Depending on the type of OAuth client (public or private), this authorization flow has further requirements.
+        For a detailed description of the authorization flow, see the [SLAS overview](https://developer.salesforce.com/docs/commerce/commerce-api/references?meta=shopper-login:Summary).
+        A shopper token allows you to access the Shopper API endpoints of both the Open Commerce API (OCAPI) and the B2C Commerce API. These endpoints can be used to build headless storefronts and other applications.
+        The `ShopperToken` security scheme is a parent of other security schemes, such as `ShopperTokenTsob`. A Shopper API endpoint can require a specific child scheme (`ShopperTokenTsob`, for example) that cannot be accessed with a regular shopper token.
       flows:
         clientCredentials:
           tokenUrl: https://{shortCode}.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/{organizationId}/oauth2/token
@@ -2028,6 +2069,7 @@ components:
         - countryCode
         - lastName
       type: object
+      additionalProperties: false
     PaymentCard:
       additionalProperties: false
       description: Document representing a payment card.
@@ -2130,6 +2172,7 @@ components:
           description: The default payment instrument.
           example: true
       description: Method for customers to pay for the goods purchased on an ecommerce site. Payment methods include - credit card, debit card, bank account, and gift card.
+      additionalProperties: false
     CustomerPaymentMethodReference:
       type: object
       properties:
@@ -2190,6 +2233,7 @@ components:
           maxLength: 256
           description: SEPA account holder name when the payment method type is `sepa_debit`.
           example: Jane Doe
+      additionalProperties: false
     Customer:
       description: Person or entity who shops on Commerce Cloud storefronts by creating a shopper account in Commerce Cloud.
       properties:
@@ -2338,6 +2382,12 @@ components:
           description: The customer's preferred locale.
           example: us-en
           type: string
+        preferredStoreId:
+          description: The stored ID of the customer's preferred store for the requested site. Only that site's value is read; there is no Default fallback. Omitted from responses when no preference is set for the site. On PATCH, omission leaves the preference unchanged; null or an empty string clears only that site's value. Store existence and site association are not validated. IDs are stored and returned unchanged, even if the store was deleted or updated after the customer selected it as their preferred store.
+          example: store-001
+          maxLength: 256
+          nullable: true
+          type: string
         previousLoginTime:
           description: The time when the customer previously logged in.
           example: '9999-12-31T00:00:00.0Z'
@@ -2369,6 +2419,7 @@ components:
           maxLength: 256
           type: string
       type: object
+      additionalProperties: false
     CustomerRegistration:
       description: Document representing the registration information for a customer.
       properties:
@@ -2388,12 +2439,16 @@ components:
         - customer
         - password
       type: object
+      additionalProperties: false
     ErrorResponse:
       type: object
       additionalProperties: true
       properties:
         title:
-          description: "A short, human-readable summary of the problem\ntype.  It will not change from occurrence to occurrence of the \nproblem, except for purposes of localization\n"
+          description: |
+            A short, human-readable summary of the problem
+            type.  It will not change from occurrence to occurrence of the
+            problem, except for purposes of localization
           type: string
           maxLength: 256
           example: You do not have enough credit
@@ -2451,6 +2506,7 @@ components:
           description: New password to reset to.
           example: p@ssword2
       description: Document representing a reset password request.
+      additionalProperties: false
     ResetPasswordTokenRequest:
       required:
         - login
@@ -2462,6 +2518,7 @@ components:
           description: The customer's login.
           example: loginId
       description: Document representing a reset password token request.
+      additionalProperties: false
     ResetPasswordToken:
       required:
         - email
@@ -2491,6 +2548,7 @@ components:
           format: int32
           example: 30
       description: Document representing reset password token response.
+      additionalProperties: false
     CustomerExtProfileRequest:
       description: Document representing the External Profile Request.
       properties:
@@ -2523,6 +2581,7 @@ components:
         - authenticationProviderId
         - externalId
       type: object
+      additionalProperties: false
     CustomerExternalProfile:
       type: object
       required:
@@ -2536,6 +2595,7 @@ components:
           minLength: 1
           type: string
       description: The Document representing the External Profile of a Customer.
+      additionalProperties: false
     CountryCode:
       pattern: ^[A-Z][A-Z]$
       description: A two letter uppercase country code conforming to the [ISO 3166-1](https://www.iso.org/iso-3166-country-codes.html) alpha-2 standard.
@@ -2899,11 +2959,6 @@ components:
           description: The user who created the price adjustment. It is read only.
           example: Support
           type: string
-        creationDate:
-          description: The timestamp when the price adjustment was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         custom:
           description: |-
             A flag indicating whether this price adjustment was created by custom logic. This
@@ -2914,11 +2969,6 @@ components:
         itemText:
           description: The text describing the item.
           type: string
-        lastModified:
-          description: The timestamp when the price adjustment was last modified. It is read only.
-          example: '2021-02-25T09:58:08.715Z'
-          type: string
-          format: date-time
         manual:
           description: |-
             A flag indicating whether this price adjustment was created by a manual process.
@@ -2946,6 +2996,18 @@ components:
         reasonCode:
           description: The reason for the price adjustment.
           type: string
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
       type: object
       additionalProperties:
         title: Additional Property Support
@@ -2971,6 +3033,122 @@ components:
           type: integer
       type: object
       additionalProperties: false
+    FraudDecisions:
+      additionalProperties: false
+      description: |-
+        Normalized fraud decisions for the order payment instrument.
+        All properties are optional and read only. The object is omitted entirely when no decisions are returned.
+        The values remain readable for historical orders.
+      type: object
+      properties:
+        preAuthorization:
+          description: |-
+            The pre-authorization fraud decision used by the client to orchestrate checkout. Expected values are:
+            - `NOT_REVIEWED`: the payment instrument was not reviewed pre-authorization.
+            - `APPROVED`: the payment authorization can proceed.
+            - `CHALLENGE`: the payment authorization should be challenged with additional verification (for example, a 3D Secure challenge) before it can proceed.
+            - `DECLINED`: the payment authorization is declined.
+
+            A custom value may also be returned. It is read only.
+          maxLength: 256
+          example: APPROVED
+          type: string
+    PaymentDetails:
+      additionalProperties: false
+      description: |-
+        Normalized, shopper-relevant payment details for the order payment instrument.
+        All properties are optional and read only. The object is omitted entirely when no details are available for the payment.
+        The values remain readable for historical orders.
+      type: object
+      properties:
+        type:
+          maxLength: 256
+          description: |-
+            The normalized payment method type. Expected values are `bancontact`, `card`, `gift_card`, `eps`, `ideal`, `klarna`,
+            `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, `twint`, `alipay`, `affirm`, `alma`, `atome`,
+            `kakaopay`, `mobilepay`, `naverpay`, and `scalapay`. A custom value may also be returned. It is read only.
+          example: card
+          type: string
+        brand:
+          maxLength: 20
+          description: |-
+            The normalized card brand. Expected values are `amex`, `diners`, `discover`, `jcb`, `mastercard`,
+            `unionpay`, `visa`, and `unknown`. A custom value may also be returned. It is read only.
+          example: visa
+          type: string
+        last4:
+          maxLength: 4
+          description: The last four digits of the payment instrument. It is read only.
+          example: '4242'
+          type: string
+        walletType:
+          maxLength: 20
+          description: |-
+            The normalized digital wallet used for the payment. Expected values are `apple_pay` and `google_pay`.
+            A custom value may also be returned. It is read only.
+          example: apple_pay
+          type: string
+        expirationMonth:
+          minimum: 1
+          maximum: 12
+          format: int32
+          description: The month when the payment instrument expires. It is read only.
+          example: 12
+          type: integer
+        expirationYear:
+          format: int32
+          description: The year when the payment instrument expires. It is read only.
+          example: 2028
+          type: integer
+        token:
+          maxLength: 40
+          description: |-
+            The reference token representing the payment instrument. This is an opaque
+            identifier, not the card number (PAN). It is read only.
+          example: pm_abc123
+          type: string
+        tokenType:
+          maxLength: 20
+          description: |-
+            The type of token backing the reference token. Expected values are
+            `NETWORK` and `GATEWAY`. A custom value may also be returned. It is read only.
+          example: GATEWAY
+          type: string
+        accountHolderName:
+          maxLength: 256
+          description: The name of the payment instrument account holder. It is read only.
+          example: Alex Shopper
+          type: string
+        payerAccountId:
+          maxLength: 256
+          description: The id that uniquely identifies the payer's account with the payment provider. It is read only.
+          example: usr_2088102123456789
+          type: string
+        paymentCategory:
+          maxLength: 64
+          description: |-
+            The payment category (sub-type) reported for the payment method. The expected values depend on
+            the payment method. For AFFIRM they are `SPLIT_PAY` and `INTEREST_BEARING`. For SCALAPAY they
+            are `pay-in-3`, `pay-in-4` and `pay-later`. A custom value may also be returned. It is read only.
+          example: SPLIT_PAY
+          type: string
+        payerPhone:
+          maxLength: 20
+          description: |-
+            The phone number of the shopper's MobilePay account, in international format with a leading
+            `+` and the country code, such as `+14155551234`. It is read only.
+          example: '+14155551234'
+          type: string
+        payerEmail:
+          maxLength: 256
+          description: The email of the shopper's account at the payment provider. It is read only.
+          example: john.doe@example.com
+          type: string
+        payerAccountCountry:
+          maxLength: 2
+          description: The ISO 3166 alpha-2 country code of the shopper's account at the payment provider. It is read only.
+          example: US
+          type: string
     GiftCardResponse:
       additionalProperties: false
       description: Document representing a gift card response.
@@ -3018,6 +3196,12 @@ components:
           description: The bank routing number.
           example: '12030000'
           type: string
+        fraudDecisions:
+          description: |-
+            The normalized fraud decisions for the order payment instrument. It is read only.
+            Omitted when no decisions are returned.
+          allOf:
+            - $ref: '#/components/schemas/FraudDecisions'
         maskedGiftCertificateCode:
           description: The gift certificate code with the last 4 characters not masked.
           example: '******Gzzy'
@@ -3026,6 +3210,12 @@ components:
           description: The payment card.
           allOf:
             - $ref: '#/components/schemas/PaymentCard'
+        paymentDetails:
+          description: |-
+            The normalized, shopper-relevant payment details for the order payment instrument. It is read only.
+            Omitted when no details are available for the payment.
+          allOf:
+            - $ref: '#/components/schemas/PaymentDetails'
         giftCard:
           description: The gift card.
           allOf:
@@ -3095,6 +3285,8 @@ components:
                     - successful: A boolean indicating whether the Adyen operation is successful.
                   type: object
                   additionalProperties: true
+          additionalProperties: false
+      additionalProperties: false
     ProductItem:
       description: Document representing a product item.
       additionalProperties:
@@ -3204,7 +3396,12 @@ components:
           type: string
         qualifyingProductItemId:
           maxLength: 28
-          description: "Returns the id of the ProductLineItem that qualified the basket for this bonus product. \nThis method is only applicable if the product line item is a bonus product line item, and if the promotion is a\nproduct promotion with number of qualifying products granting a bonus-product discount. If these conditions\naren't met, the method returns null. If there are multiple product line items that triggered this bonus product,\nthis method returns the last one by position within the order."
+          description: |-
+            Returns the id of the ProductLineItem that qualified the basket for this bonus product.
+            This method is only applicable if the product line item is a bonus product line item, and if the promotion is a
+            product promotion with number of qualifying products granting a bonus-product discount. If these conditions
+            aren't met, the method returns null. If there are multiple product line items that triggered this bonus product,
+            this method returns the last one by position within the order.
           type: string
         quantity:
           minimum: 0
@@ -3238,6 +3435,12 @@ components:
             The tax class ID for the product item, or null
             if no tax class ID is associated with the product item. It is read only.
           type: string
+        taxItems:
+          maxItems: 10
+          description: The individual tax items for this product line item (e.g. state tax, county tax). It is read only.
+          type: array
+          items:
+            $ref: '#/components/schemas/TaxItem'
         taxRate:
           format: double
           description: |-
@@ -3475,10 +3678,51 @@ components:
           type: string
       required:
         - id
+    TaxItem:
+      description: Object representing the taxation.
+      properties:
+        id:
+          description: The taxation identifier.
+          type: string
+        rate:
+          format: double
+          description: The taxation rate.
+          example: 0.13
+          type: number
+        value:
+          format: double
+          description: The tax amount. Will be computed if not set.
+          type: number
+      type: object
+      additionalProperties:
+        title: Additional Property Support
+        description: |-
+          This type supports additional properties passed along with the defined properties of this API.
+          To indicate that the properties were defined and expected to be handled as additional properties, they are expected to be prefixed with a `c_`.
+          The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
+        example: c_trackingId
+      required:
+        - id
+        - rate
     BasketProductItem:
       description: Document representing a basket product item.
       allOf:
         - $ref: '#/components/schemas/ProductItem'
+    DeliveryWindow:
+      description: The range describing when an item is expected to be delivered. Both bounds are RFC 3339 date-time timestamps. The API preserves sub-day precision end-to-end.
+      type: object
+      properties:
+        startAt:
+          description: The earliest expected delivery time, as an RFC 3339 date-time.
+          example: '2026-04-30T14:00:00Z'
+          type: string
+          format: date-time
+        endAt:
+          description: The latest expected delivery time, as an RFC 3339 date-time.
+          example: '2026-04-30T18:00:00Z'
+          type: string
+          format: date-time
+      additionalProperties: false
     ShipmentId:
       minLength: 1
       type: string
@@ -3517,6 +3761,10 @@ components:
           The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
         example: c_trackingId
       properties:
+        deliveryWindow:
+          description: The estimated delivery window for this shipping method. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a delivery window.
+          allOf:
+            - $ref: '#/components/schemas/DeliveryWindow'
         description:
           description: The localized description of the shipping method.
           example: Order received within 7-10 business days
@@ -3533,6 +3781,11 @@ components:
           description: The localized name of the shipping method.
           example: Ground
           type: string
+        orderCutoffAt:
+          description: The timestamp by which an order must be placed for the deliveryWindow to apply, as an RFC 3339 date-time. The sfcc.app.shipping.quote hook populates this value. The response omits this field if the hook doesn't return a cutoff time.
+          example: '2026-04-27T14:00:00Z'
+          type: string
+          format: date-time
         price:
           format: double
           description: |-
@@ -3573,6 +3826,10 @@ components:
           description: The total tax on shipping charges in the shipment, including shipping price adjustments. It is read only.
           example: 0.3
           type: number
+        deliveryWindow:
+          description: 'The estimated delivery window for the shipment. The sfcc.app.shipping.calculate hook populates this value from the selected shipping method. The response omits this field if the hook doesn''t return a delivery window. This field is reserved for future use and will be supported in an upcoming release. '
+          allOf:
+            - $ref: '#/components/schemas/DeliveryWindow'
         gift:
           description: A flag indicating whether the shipment is a gift. It is read only.
           example: true
@@ -3588,6 +3845,11 @@ components:
             shipping. It is read only.
           example: 4.95
           type: number
+        orderCutoffAt:
+          description: 'The timestamp by which an order must be placed for the deliveryWindow to apply, as an RFC 3339 date-time. The sfcc.app.shipping.calculate hook populates this value from the selected shipping method. The response omits this field if the hook doesn''t return a cutoff time. This field is reserved for future use and will be supported in an upcoming release. '
+          example: '2026-04-27T14:00:00Z'
+          type: string
+          format: date-time
         productSubTotal:
           format: double
           description: |-
@@ -3726,11 +3988,107 @@ components:
             The tax class ID for the product item, or null
             if no tax class ID is associated with the product item. It is read only.
           type: string
+        taxItems:
+          maxItems: 10
+          description: The individual tax items for this shipping line item (e.g. state tax, county tax). It is read only.
+          type: array
+          items:
+            $ref: '#/components/schemas/TaxItem'
         taxRate:
           format: double
           description: The tax rate applicable to this product line item. For a 10% tax rate, the value is 0.1. It is read only.
           type: number
       type: object
+    PromotionLink:
+      description: Document representing a promotion link.
+      additionalProperties:
+        title: Additional Property Support
+        description: |-
+          This type supports additional properties passed along with the defined properties of this API.
+          To indicate that the properties were defined and expected to be handled as additional properties, they are expected to be prefixed with a `c_`.
+          The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
+        example: c_trackingId
+      type: object
+      properties:
+        promotionId:
+          description: The unique id of the promotion.
+          example: 10off100
+          type: string
+          minLength: 1
+          maxLength: 256
+        name:
+          description: The localized name of the promotion.
+          example: 10% off $100 orders
+          type: string
+          minLength: 1
+          maxLength: 256
+        calloutMsg:
+          description: The localized call-out message of the promotion.
+          example: Spend $10 more to save 10%!
+          type: string
+          minLength: 1
+          maxLength: 256
+        title:
+          description: The link title.
+          example: 10% off $100 orders
+          type: string
+          minLength: 1
+          maxLength: 256
+        link:
+          description: The URL addressing the promotion.
+          example: /s/SiteGenesis/promotion?id=10off100
+          type: string
+          minLength: 1
+          maxLength: 2048
+    ApproachingDiscount:
+      description: Document representing an approaching discount for a basket. Contains information about promotions the customer is close to qualifying for.
+      additionalProperties:
+        title: Additional Property Support
+        description: |-
+          This type supports additional properties passed along with the defined properties of this API.
+          To indicate that the properties were defined and expected to be handled as additional properties, they are expected to be prefixed with a `c_`.
+          The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
+        example: c_trackingId
+      type: object
+      properties:
+        type:
+          description: The type of approaching discount (order-level or shipping-level).
+          example: order
+          enum:
+            - order
+            - shipping
+          type: string
+        conditionThreshold:
+          format: double
+          description: The total amount needed to receive the discount.
+          example: 100
+          type: number
+        merchandiseTotal:
+          format: double
+          description: The amount the customer basket contributes towards the purchase condition.
+          example: 90
+          type: number
+        discount:
+          description: The applied discount when the order meets the threshold.
+          allOf:
+            - $ref: '#/components/schemas/Discount'
+        promotionLink:
+          description: Document representing a promotion link.
+          allOf:
+            - $ref: '#/components/schemas/PromotionLink'
+        shipmentId:
+          description: The unique id of the shipment the discount relates to. Only applicable when type = shipping.
+          example: me
+          type: string
+          minLength: 1
+          maxLength: 256
+        shippingMethods:
+          description: The shipping methods the promotion relates to. Only applicable when type = shipping.
+          type: array
+          items:
+            $ref: '#/components/schemas/ShippingMethod'
+      required:
+        - type
     Basket:
       description: Document representing a basket.
       additionalProperties:
@@ -3793,17 +4151,14 @@ components:
             - google
             - whatsapp
             - youtube
+            - chatgpt
+            - gemini
           type: string
         couponItems:
           description: The coupon items.
           type: array
           items:
             $ref: '#/components/schemas/CouponItem'
-        creationDate:
-          description: The timestamp when the basket was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         currency:
           $ref: '#/components/schemas/CurrencyCode'
         customerInfo:
@@ -3825,11 +4180,6 @@ components:
         inventoryReservationExpiry:
           description: The expiration datetime of the inventory reservation. It is read only.
           example: '2015-05-19T15:30:18.000Z'
-          type: string
-          format: date-time
-        lastModified:
-          description: The timestamp when the basket was last modified. It is read only.
-          example: '2015-05-19T15:25:18.000Z'
           type: string
           format: date-time
         merchandizeTotalTax:
@@ -3921,6 +4271,23 @@ components:
           description: If the created basket is a temporary basket, this is set to true. Otherwise, it is set to false.
           example: true
           type: boolean
+        approachingDiscounts:
+          description: A list of approaching discount objects for the basket. The list includes both order-level and shipping-level promotions. This field is only included when the expand query parameter contains 'approaching_discounts'.
+          type: array
+          items:
+            $ref: '#/components/schemas/ApproachingDiscount'
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
       type: object
     BasketsResult:
       description: Result document containing an array of baskets.
@@ -3959,6 +4326,7 @@ components:
       required:
         - total
       type: object
+      additionalProperties: false
     Total:
       default: 0
       minimum: 0
@@ -3967,7 +4335,9 @@ components:
       type: integer
       example: 10
     ResultBase:
-      description: "Schema defining generic list result. Each response schema of a resource requiring a list response should extend this schema. \nAdditionally it needs to be defined what data is returned."
+      description: |-
+        Schema defining generic list result. Each response schema of a resource requiring a list response should extend this schema.
+        Additionally it needs to be defined what data is returned.
       type: object
       required:
         - limit
@@ -3980,6 +4350,7 @@ components:
           example: 10
         total:
           $ref: '#/components/schemas/Total'
+      additionalProperties: false
     Offset:
       default: 0
       minimum: 0
@@ -3988,7 +4359,9 @@ components:
       type: integer
       example: 0
     PaginatedResultBase:
-      description: "Schema defining generic pageable result. Each response schema of a resource requiring pagination should extend this schema. \nIf you use this extend this schema directly, it needs to be defined what data is returned. Allowed names for the data field is `data`."
+      description: |-
+        Schema defining generic pageable result. Each response schema of a resource requiring pagination should extend this schema.
+        If you use this extend this schema directly, it needs to be defined what data is returned. Allowed names for the data field is `data`.
       type: object
       allOf:
         - $ref: '#/components/schemas/ResultBase'
@@ -3999,6 +4372,7 @@ components:
         - limit
         - offset
         - total
+      additionalProperties: false
     OrderNo:
       description: The order number
       minLength: 1
@@ -4006,8 +4380,19 @@ components:
       type: string
       example: '00000410'
     OmsProductData:
-      description: "Additional information retrieved from Order Management (OMS) \nSee https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_orderitemsummary.htm for more information.\nOnly available in context of an order."
+      description: |-
+        Additional information retrieved from Order Management (OMS)
+        See https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_orderitemsummary.htm for more information.
+        Only available in context of an order.
       additionalProperties: false
+      example:
+        status: ordered
+        quantityAvailableToCancel: 2
+        quantityAvailableToReturn: 2
+        quantityCanceled: 0
+        quantityReturnInitiated: 0
+        quantityReturned: 0
+        quantityOrdered: 2
       properties:
         status:
           description: Order Management (OMS) status
@@ -4027,6 +4412,31 @@ components:
         quantityAvailableToCancel:
           format: double
           description: The quantity that can be cancelled.
+          example: 2
+          type: number
+        quantityAvailableToReturn:
+          format: double
+          description: The quantity that can be returned.
+          example: 2
+          type: number
+        quantityCanceled:
+          format: double
+          description: The quantity that has been cancelled.
+          example: 0
+          type: number
+        quantityReturnInitiated:
+          format: double
+          description: The quantity for which a return has been initiated.
+          example: 0
+          type: number
+        quantityReturned:
+          format: double
+          description: The quantity that has been returned.
+          example: 0
+          type: number
+        quantityOrdered:
+          format: double
+          description: The quantity that was originally ordered.
           example: 2
           type: number
       type: object
@@ -4082,6 +4492,11 @@ components:
           description: URL to track the shipment
           type: string
           example: https://www.ups.com/track?loc=en_US&tracknum=123456789
+        createdDate:
+          description: When the shipment was created.
+          type: string
+          format: date-time
+          example: '2025-11-10T16:00:00.000Z'
         expectedDeliveryDate:
           description: Expected delivery date and time
           type: string
@@ -4097,8 +4512,203 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OmsShipmentItem'
+    OmsReturnItem:
+      description: An item of a return. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the return item applies to.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - quantity
+      oneOf:
+        - required:
+            - productItemId
+        - required:
+            - shippingItemId
+      properties:
+        id:
+          description: Unique identifier for the return item.
+          type: string
+          maxLength: 255
+          example: 0SnLT00000039A10AI
+        productItemId:
+          description: Reference to the product item in the order. Same id as `productItemId` in `omsData.shipments[].shipmentItems[]`. Set when the return item is a product.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ACYAY
+        shippingItemId:
+          description: Reference to the shipping item in the order. Set when the return item is a shipping charge.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ADYAY
+        quantity:
+          description: Quantity the shopper requested to return.
+          type: number
+          format: double
+          minimum: 0
+          example: 1
+        quantityReceived:
+          description: Quantity received by the merchant.
+          type: number
+          format: double
+          minimum: 0
+          example: 1
+        quantityRejected:
+          description: Quantity the merchant rejected.
+          type: number
+          format: double
+          minimum: 0
+          example: 0
+        reason:
+          description: The reason code the shopper selected for the return request. One of the `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API).
+          type: string
+          maxLength: 255
+          example: Defect
+        reasonText:
+          description: The free text the shopper wrote to explain the return request. Not translated, taken verbatim from the OMS.
+          type: string
+          maxLength: 255
+          example: The shoes are one size too small.
+        reasonForRejection:
+          description: The reason the merchant gave for rejecting the return of this item. Not translated, taken verbatim from the OMS.
+          type: string
+          maxLength: 255
+          example: Damaged Item
+        changeId:
+          description: |-
+            Id of the change in `omsData.changes` that carried out the return and holds its monetary adjustment.
+            - Present once the shopper has returned the quantity and the merchant has approved the return.
+            - Absent while the item is pending, or if the return was closed or canceled before the item was carried out.
+          type: string
+          maxLength: 255
+          example: 802LT000018zeQ2YAY
+    OmsReturn:
+      description: A return request that the shopper started for items of the order. Can be also started by the merchant in OMS directly. The request is carried out when the shopper has returned the items and the merchant has approved the return.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - status
+        - createdDate
+        - items
+      properties:
+        id:
+          description: Unique identifier for the return.
+          type: string
+          maxLength: 255
+          example: 2oNLT00000026A1AAI
+        returnNumber:
+          description: Number of the return.
+          type: string
+          maxLength: 255
+          example: RO-0021
+        status:
+          description: |-
+            Status category of the return in the order management system.
+            - `draft`: the return is being prepared and was not submitted.
+            - `activated`: the return was submitted and is being processed.
+            - `pending`: the return is waiting for an action, for example for the items to arrive.
+            - `closed`: the return was completed.
+            - `canceled`: the return was canceled.
+          type: string
+          enum:
+            - draft
+            - activated
+            - pending
+            - closed
+            - canceled
+          example: closed
+        createdDate:
+          description: When the return was initiated.
+          type: string
+          format: date-time
+          example: '2026-10-08T11:20:00.000Z'
+        items:
+          description: The items of the return.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsReturnItem'
+    OmsChange:
+      description: |-
+        A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to.
+
+        Examples of common cases (the amounts are illustrative):
+        - A `return` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-1`, `-138.0` and `-6.9`.
+        - A `cancel` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-2`, `-40.0` and `-2.0`.
+        - A `return_fee`: `shippingItemId` references the fee item, `quantity`, `amount` and `taxAmount` are positive, for example `1`, `5.0` and `0.25`.
+        - A `delivery_charge_adjustment`: `shippingItemId` references the adjusted delivery charge, `quantity` is `0`, `amount` and `taxAmount` can be positive or negative, for example `-3.0` and `-0.15`.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - createdDate
+        - quantity
+      oneOf:
+        - required:
+            - productItemId
+        - required:
+            - shippingItemId
+      properties:
+        id:
+          description: Unique identifier for the change.
+          type: string
+          maxLength: 255
+          example: 802LT000018zeQ2YAY
+        type:
+          description: |-
+            Type of the change.
+            - `cancel`: items were canceled.
+            - `return`: items were returned.
+            - `return_fee`: a fee was charged for a return.
+            - `cancel_fee`: a fee was charged for a cancellation.
+            - `delivery_charge_adjustment`: an adjustment was applied to the delivery charge.
+          type: string
+          enum:
+            - cancel
+            - return
+            - return_fee
+            - cancel_fee
+            - delivery_charge_adjustment
+          example: return
+        reason:
+          description: The reason code for the change. When the shopper requested the change, this is one of the `cancelReasonCodes` or `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API). Otherwise it is the default set by the OMS.
+          type: string
+          maxLength: 255
+          example: Defect
+        createdDate:
+          description: When the change was carried out.
+          type: string
+          format: date-time
+          example: '2026-10-12T14:05:00.000Z'
+        productItemId:
+          description: Reference to the product item in the order. Set for a `cancel` or `return` of a product.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ACYAY
+        shippingItemId:
+          description: Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, for a `return_fee` or `cancel_fee`, where it references the fee item, and for a `delivery_charge_adjustment`, where it references the adjusted delivery charge.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ADYAY
+        quantity:
+          description: 'Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee. Zero for a `delivery_charge_adjustment`.'
+          type: number
+          format: double
+          example: -1
+        amount:
+          description: Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged. For a `delivery_charge_adjustment`, it is the change of the delivery charge and can be positive or negative.
+          type: number
+          format: double
+          example: -138
+        taxAmount:
+          description: Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged. For a `delivery_charge_adjustment`, it is the tax change of the delivery charge and can be positive or negative.
+          type: number
+          format: double
+          example: -6.9
     OmsData:
-      description: "Additional information retrieved from Order Management (OMS) \nSee https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_ordersummary.htm for more information."
+      description: |-
+        Additional information retrieved from Order Management (OMS)
+        See https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_ordersummary.htm for more information.
       additionalProperties: false
       properties:
         status:
@@ -4110,6 +4720,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OmsShipment'
+        returns:
+          description: Return requests (RMAs) of the order. Once a request is carried out, a change in `changes` records it.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsReturn'
+        changes:
+          description: All changes that were carried out on the order.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsChange'
       type: object
     Order:
       description: Document representing an order.
@@ -4157,6 +4777,8 @@ components:
             - google
             - whatsapp
             - youtube
+            - chatgpt
+            - gemini
           type: string
         confirmationStatus:
           description: The confirmation status.
@@ -4176,11 +4798,6 @@ components:
             If a job created the order, this value is System. Otherwise, this value is the name of the user who created the order. It is read only.
           example: Customer
           type: string
-        creationDate:
-          description: The timestamp when the order was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         currency:
           description: The ISO 4217 mnemonic code of the currency. It is read only.
           allOf:
@@ -4215,11 +4832,6 @@ components:
           description: The Customer 360 Global Party ID associated with the shopper. It is read only.
           example: GP_1234
           type: string
-        lastModified:
-          description: The timestamp when the order was last modified. It is read only.
-          example: '2021-02-25T09:58:08.715Z'
-          type: string
-          format: date-time
         merchandizeTotalTax:
           format: double
           description: |-
@@ -4369,6 +4981,19 @@ components:
           description: The registration status of the customer. It is read only.
           type: boolean
           example: true
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
+      additionalProperties: false
     CustomerOrderResult:
       type: object
       allOf:
@@ -4380,6 +5005,7 @@ components:
           type: array
           description: The array of customer order documents.
       description: Result document containing an array of customer orders.
+      additionalProperties: false
     PasswordChangeRequest:
       required:
         - currentPassword
@@ -4397,6 +5023,7 @@ components:
           description: The customer's new password.
           example: p@ssword2
       description: Document representing a password change request.
+      additionalProperties: false
     PaymentBankAccountRequest:
       required:
         - driversLicense
@@ -4426,6 +5053,7 @@ components:
           description: The payment bank account number.
           example: 9796976
       description: Document representing a payment bank account request.
+      additionalProperties: false
     CustomerPaymentCardRequest:
       required:
         - cardType
@@ -4487,6 +5115,7 @@ components:
           format: int32
           example: 23
       description: Document representing a customer payment card request.
+      additionalProperties: false
     CustomerPaymentInstrumentRequest:
       type: object
       properties:
@@ -4518,6 +5147,7 @@ components:
           description: The default payment instrument.
           example: true
       description: Document representing a customer payment instrument request.
+      additionalProperties: false
     CustomerPaymentInstrumentUpdateRequest:
       type: object
       properties:
@@ -4541,7 +5171,9 @@ components:
               description: The year when the payment card expires.
               example: 2028
           description: The payment card expiration information.
+          additionalProperties: false
       description: Document representing a customer payment instrument update request. Only allows updating the default flag and card expiration date.
+      additionalProperties: false
     PaymentMethodReferenceSetupRequest:
       type: object
       description: Request to set up a new payment method reference. Stripe does not require gatewayProperties. Adyen requires gatewayProperties.adyen.paymentMethod at runtime (400 if missing).
@@ -4566,6 +5198,7 @@ components:
                 # Adyen-specific properties.
               type: object
               additionalProperties: true
+      additionalProperties: false
     PaymentMethodReferenceSetupResponse:
       type: object
       description: Response from setting up a new payment method reference.
@@ -4592,6 +5225,7 @@ components:
                 # Adyen-specific properties.
               type: object
               additionalProperties: true
+      additionalProperties: false
     PaymentMethodReferenceCompleteRequest:
       type: object
       description: Request to complete payment method reference setup after provider success.
@@ -4604,6 +5238,7 @@ components:
           minLength: 1
           description: Provider setup identifier (for example Stripe SetupIntent ID or Adyen pspReference).
           example: seti_1Mm8s8LkdIwHu7ix0OXBfTRG
+      additionalProperties: false
     CustomerProductListRegistrant:
       description: Document representing a customer product list registrant.
       properties:
@@ -4629,6 +5264,7 @@ components:
         - lastName
         - role
       type: object
+      additionalProperties: false
     CustomerAddressInfo:
       description: Result document of product list addresses.
       properties:
@@ -4645,6 +5281,42 @@ components:
         - addressId
         - title
       type: object
+      additionalProperties: false
+    ProductEnrichment:
+      description: Localized product enrichment content for a product.
+      properties:
+        highlights:
+          description: The localized product highlights.
+          example: 800-fill warmth without bulk; Sub-zero rated
+          maxLength: 4000
+          type: string
+        faq:
+          description: The localized frequently asked questions and answers for the product.
+          example: Is this waterproof? Yes, 20k mm rated.
+          maxLength: 4000
+          type: string
+        useCases:
+          description: The localized product use cases.
+          example: Cold Weather; Beginner-Friendly; Gift for Hikers
+          maxLength: 4000
+          type: string
+        certifications:
+          description: The localized product certification information.
+          example: GRS Certified; Organic; TAA Compliant
+          maxLength: 4000
+          type: string
+        tradeoffs:
+          description: The localized product tradeoffs.
+          example: Less breathable than an uninsulated shell
+          maxLength: 4000
+          type: string
+        fitGuidance:
+          description: The localized product fit guidance.
+          example: Runs true to size; base layer friendly.
+          maxLength: 4000
+          type: string
+      type: object
+      additionalProperties: false
     Product:
       description: Any product that is sold, shown alone, and does not have variations such as different sizes or colors. A product has no reliance on any other product for inheritance. *A product has a SKU and can have a product option, which has a different SKU*.
       properties:
@@ -4652,6 +5324,10 @@ components:
           description: The product's brand.
           example: Apple
           type: string
+        enrichment:
+          description: The localized product enrichment content for the product. This property is only returned when supported and explicitly requested by the API.
+          allOf:
+            - $ref: '#/components/schemas/ProductEnrichment'
         bundledProducts:
           description: The array of all bundled products of this product.
           type: array
@@ -4819,6 +5495,8 @@ components:
                     type: string
                     minLength: 1
                     maxLength: 256
+                additionalProperties: false
+          additionalProperties: false
         productLinks:
           description: The array of source and target product links information.
           type: array
@@ -4876,6 +5554,28 @@ components:
           description: The sales unit of the product.
           example: lbs
           type: string
+        unitMeasure:
+          description: |-
+            The unit of the nominal content quantity in `unitQuantity`, such as `kg`.
+            For a product sold by the piece, `unitQuantity: 0.3` and `unitMeasure: kg`
+            describe approximately 0.3 kg per piece. This does not change the sales
+            `unit` or the basket line `quantity`. This property can be absent or empty;
+            its presence does not guarantee that `unitQuantity` is present.
+          example: kg
+          type: string
+          maxLength: 60
+        unitQuantity:
+          format: double
+          description: |-
+            The nominal content quantity per sales unit, expressed in `unitMeasure`.
+            For example, `0.3` with `unitMeasure: kg` describes approximately 0.3 kg
+            per piece when the sales `unit` is `piece`; buying two pieces still uses
+            basket line `quantity: 2`. This property is optional and can be zero when
+            content is not configured. Its presence does not guarantee a nonempty
+            `unitMeasure`. Use the pair for content or unit-price calculations only
+            when the quantity is positive and the measure is present and nonempty.
+          example: 0.3
+          type: number
         upc:
           description: The Universal Product Code (UPC).
           example: JSDU876
@@ -4951,6 +5651,7 @@ components:
         - product
         - quantity
       type: object
+      additionalProperties: false
     Image:
       description: Product image
       properties:
@@ -4974,6 +5675,7 @@ components:
       required:
         - link
       type: object
+      additionalProperties: false
     VariationAttributeValue:
       description: Document representing a variation attribute value.
       properties:
@@ -5005,6 +5707,7 @@ components:
       required:
         - value
       type: object
+      additionalProperties: false
     VariationAttribute:
       description: Document representing a variation attribute.
       properties:
@@ -5025,6 +5728,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     ImageGroup:
       description: Document representing an image group containing a list of images for a particular view type and an optional variation value.
       properties:
@@ -5046,6 +5750,7 @@ components:
         - images
         - viewType
       type: object
+      additionalProperties: false
     InventoryId:
       description: The inventory ID.
       type: string
@@ -5091,6 +5796,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     Price:
       type: number
       description: Document representing a price for a product
@@ -5124,6 +5830,7 @@ components:
       required:
         - masterId
       type: object
+      additionalProperties: false
     OptionValue:
       description: Document representing an option value.
       properties:
@@ -5147,6 +5854,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     Option:
       description: Product options enable you to sell configurable products that have optional accessories, upgrades, or additional services. Options are always purchased with a product and can't be purchased separately. *Product Option has a SKU and a price associated with it.*
       properties:
@@ -5175,6 +5883,7 @@ components:
       required:
         - id
       type: object
+      additionalProperties: false
     PageMetaTag:
       description: Document representing a Page Meta Tag object.
       type: object
@@ -5200,6 +5909,7 @@ components:
           type: string
           maxLength: 64
           example: name
+      additionalProperties: false
     PriceRange:
       description: Document representing price ranges for a product which happens to be a master product (per Pricebook)
       properties:
@@ -5216,6 +5926,7 @@ components:
           example: usd-list-pricebook
           type: string
       type: object
+      additionalProperties: false
     ProductLink:
       description: |-
         Document representing a link between two products. It contains the ID of the source and target products, the type of
@@ -5259,6 +5970,7 @@ components:
         - targetProductLink
         - type
       type: object
+      additionalProperties: false
     ProductPromotion:
       description: Document representing a product promotion.
       properties:
@@ -5279,6 +5991,7 @@ components:
         - promotionId
         - promotionalPrice
       type: object
+      additionalProperties: false
     RecommendationType:
       description: Document representing a recommendation type.
       properties:
@@ -5295,6 +6008,7 @@ components:
         - displayValue
         - value
       type: object
+      additionalProperties: false
     Recommendation:
       description: Document representing a product recommendation.
       properties:
@@ -5325,6 +6039,7 @@ components:
       required:
         - recommendationType
       type: object
+      additionalProperties: false
     ProductPriceTable:
       description: Tiered Price Level Object
       properties:
@@ -5342,6 +6057,7 @@ components:
           example: 1
           type: number
       type: object
+      additionalProperties: false
     ProductType:
       description: Document representing a product type.
       properties:
@@ -5374,6 +6090,7 @@ components:
           example: false
           type: boolean
       type: object
+      additionalProperties: false
     Variant:
       description: A product which is a variation within a master product that describes different colors, sizes, or other variation attributes. *Has a SKU.*
       properties:
@@ -5403,6 +6120,7 @@ components:
       required:
         - productId
       type: object
+      additionalProperties: false
     VariationGroup:
       description: Representation of a group of variant products by an attribute. This is a non-buyable entity, provides inheritable attributes for its product variants, and is used for navigation. *Doesn't have a SKU.*
       properties:
@@ -5430,6 +6148,7 @@ components:
         - productId
         - variationValues
       type: object
+      additionalProperties: false
     CustomerProductListItem:
       description: Document representing a customer product list item.
       properties:
@@ -5478,6 +6197,7 @@ components:
         - public
         - quantity
       type: object
+      additionalProperties: false
     ProductListEvent:
       required:
         - type
@@ -5505,6 +6225,7 @@ components:
           description: Type of the event to celebrate.
           example: wedding
       description: Document representing a product list event.
+      additionalProperties: false
     ProductListShippingAddress:
       required:
         - addressId
@@ -5528,6 +6249,7 @@ components:
           description: The last name of this address.
           example: Smith
       description: Document representing a product list shipping address.
+      additionalProperties: false
     CustomerProductList:
       type: object
       description: Document representing a customer product list.
@@ -5603,6 +6325,7 @@ components:
             - custom_3
           example: wish_list
           type: string
+      additionalProperties: false
     CustomerProductListResult:
       description: Document representing a customer product lists result.
       required:
@@ -5616,6 +6339,7 @@ components:
           items:
             $ref: '#/components/schemas/CustomerProductList'
           type: array
+      additionalProperties: false
     PublicProductListInfo:
       description: Document representing a link to a public product list.
       properties:
@@ -5651,6 +6375,7 @@ components:
         - title
         - type
       type: object
+      additionalProperties: false
     PublicProductListResult:
       required:
         - data
@@ -5664,6 +6389,7 @@ components:
             $ref: '#/components/schemas/PublicProductListInfo'
           type: array
       description: Result document containing an array of public product list links.
+      additionalProperties: false
     ProductListRegistrant:
       required:
         - firstName
@@ -5686,6 +6412,7 @@ components:
       description: |-
         A `ProductListRegistrant` is typically associated with an event-related product list, such as a gift registry. It holds
         information about a person associated with the event, such as a bride or groom.
+      additionalProperties: false
     PublicProductListItem:
       description: Document representing a product list item.
       properties:
@@ -5714,6 +6441,7 @@ components:
         - priority
         - type
       type: object
+      additionalProperties: false
     PublicProductList:
       description: Document representing a customer product list.
       properties:
@@ -5781,6 +6509,7 @@ components:
         - public
         - type
       type: object
+      additionalProperties: false
     PublicProductListItemResult:
       description: Results containing an array of public product list items.
       allOf:
@@ -5792,7 +6521,9 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/PublicProductListItem'
+          additionalProperties: false
       type: object
+      additionalProperties: false
   parameters:
     organizationId:
       description: An identifier for the Salesforce Commerce Cloud organization the request is being made by. It consists of a prefix 'f_ecom_' followed by a 4-character [realm identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#realm-id) and a 3-character [instance type identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#instance-id).
@@ -6174,6 +6905,7 @@ components:
         phoneBusiness: '234560003'
         phoneHome: '123450003'
         phoneMobile: '345670003'
+        preferredStoreId: store-001
     getCustomerSuccessWithSalesforcePayments:
       value:
         addresses:
@@ -6214,6 +6946,7 @@ components:
         phoneBusiness: '234560003'
         phoneHome: '123450003'
         phoneMobile: '345670003'
+        preferredStoreId: store-001
     getCustomer404:
       value:
         title: Not Found
@@ -6227,6 +6960,10 @@ components:
         lastName: Wild
         email: jwild@yourstore.com
         fax: +49 03641 78393 346
+        preferredStoreId: store-001
+    ClearPreferredStoreBody:
+      value:
+        preferredStoreId: null
     updateCustomerResponse:
       value:
         authType: registered
@@ -6245,6 +6982,7 @@ components:
         lastName: Wild
         lastVisitTime: '2020-02-14T20:51:59.313Z'
         login: f0a43dc2-692a-43bf-b008-e10918ea935d
+        preferredStoreId: store-001
         previousLoginTime: '2020-02-14T20:51:59.313Z'
         previousVisitTime: '2020-02-14T20:51:59.313Z'
     CustomerAddressBody:
@@ -7327,6 +8065,11 @@ components:
             title: OurProductList
             type: wish_list
         total: 3
+    getPublicProductListsBySearchTerm400:
+      value:
+        title: Product List Search Restricted
+        type: https://api.commercecloud.salesforce.com/documentation/error/v1/errors/product-list-search-restricted
+        detail: Searching product lists by email or by first and last name isn't allowed.
     getPublicProductListsBySearchTerm401:
       value:
         title: Invalid Access Token
