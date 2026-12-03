@@ -113,6 +113,7 @@ describe('scapi add command', () => {
                 basePath: '/custom/loyalty/v1',
                 supportsLocale: true,
                 orgPrefix: true,
+                apiType: 'scapi',
                 kind: 'custom',
             }
         );
@@ -217,7 +218,7 @@ describe('scapi add command', () => {
         );
     });
 
-    it('inherits non-locale-aware default when overriding a non-locale-aware built-in', async () => {
+    it('skips org-prefix injection for a renamed SLAS schema', async () => {
         const projectDir = createProjectDir();
         const localSchemaDir = join(projectDir, 'local-schemas');
         const localSchemaPath = join(localSchemaDir, 'shopper-login-v1.yaml');
@@ -237,7 +238,7 @@ describe('scapi add command', () => {
         vi.spyOn(cmd as any, 'parse').mockResolvedValue({
             flags: {
                 schema: './local-schemas/shopper-login-v1.yaml',
-                name: 'shopperLogin',
+                name: 'customLogin',
                 'project-directory': projectDir,
                 'base-path': undefined,
                 'supports-locale': undefined,
@@ -250,14 +251,15 @@ describe('scapi add command', () => {
 
         await cmd.run();
 
-        // shopperLogin does not use locale in the SDK — default must reflect that.
         expect(mockWriteSchemaMetadata).toHaveBeenCalledWith(
             join(projectDir, 'src', 'scapi', 'schemas'),
             'shopper-login-v1',
             expect.objectContaining({
-                clientKey: 'shopperLogin',
+                clientKey: 'customLogin',
                 supportsLocale: false,
-                kind: 'override',
+                orgPrefix: false,
+                apiType: 'slas',
+                kind: 'custom',
             })
         );
     });
@@ -470,6 +472,7 @@ describe('scapi add command', () => {
                 basePath: '/custom/loyalty/v1',
                 supportsLocale: false,
                 orgPrefix: true,
+                apiType: 'scapi',
                 kind: 'custom',
             }
         );

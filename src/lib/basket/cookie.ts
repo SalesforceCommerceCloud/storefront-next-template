@@ -31,6 +31,11 @@ export type BasketSnapshot = {
 // Kept in a neutral module to avoid a server → client import cycle.
 export const BASKET_COOKIE_NAME = '__sfdc_basket';
 
+/** Identify responses that mean an existing basket snapshot is no longer usable. */
+export function isMissingBasketStatus(status: number | undefined): boolean {
+    return status === 400 || status === 404 || status === 410;
+}
+
 // Non-negative safe-integer guard for snapshot counts. `Number.isFinite` alone would let -1 or values past 2^53
 // (where double precision starts collapsing adjacent integers) through and surface in the UI; the writer
 // (`defaultCreateSnapshot`) only ever emits non-negative safe integers, so anything else is malformed or tampered.

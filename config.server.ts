@@ -156,6 +156,7 @@ export default defineConfig<Config>(
                     notifyClientId: 'cdaa0bde-f866-4bf9-941a-e0fe5076db42',
                     registeredRefreshTokenExpirySeconds: undefined,
                     guestRefreshTokenExpirySeconds: undefined,
+                    guestSessionExpirySeconds: undefined,
                 },
                 // Site context configuration
                 // Each site can have its own locale, currency, and detection settings
@@ -300,6 +301,7 @@ export default defineConfig<Config>(
             // Authentication configuration shared across all auth features
             // See CONFIG-OPTIONS.md#auth for detailed documentation
             auth: {
+                clientContextTokenEnabled: false,
                 otpLength: 6,
             },
             // Feature flags for enabling/disabling functionality

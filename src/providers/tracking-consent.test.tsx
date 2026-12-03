@@ -89,6 +89,7 @@ beforeEach(() => {
     for (const adapter of getAllAdapters()) removeAdapter(adapter.name);
     config = {
         ...config,
+        auth: { ...config.auth, clientContextTokenEnabled: false },
         engagement: {
             ...config.engagement,
             analytics: {
@@ -278,8 +279,10 @@ async function mount(
 }
 
 describe('shared TrackingConsentProvider', () => {
-    it('publishes denial synchronously before submitting and shares it across consumers during a delayed save', async () => {
+    it.each([false, true])('publishes denial synchronously during a delayed save with CCT=%s', async (cctEnabled) => {
+        config.auth.clientContextTokenEnabled = cctEnabled;
         const h = await mount();
+        expect(h.latest.createConsentGuard()()).toBe(true);
         const oldObserver = h.latest.publishConsent;
         expect(notify).toHaveBeenLastCalledWith(['analytics', 'marketing']);
         const operation = h.choose(declined);
@@ -288,6 +291,7 @@ describe('shared TrackingConsentProvider', () => {
         expect(notify).toHaveBeenLastCalledWith([]);
         await waitFor(() => expect(h.requests).toHaveLength(1));
         expect(h.latest.trackingConsent).toBe(declined);
+        expect(h.latest.createConsentGuard()()).toBe(false);
         expect(h.second.trackingConsent).toBe(declined);
         expect(h.latest.persistenceStatus).toBe('pending');
         await h.analytics.trackViewPage({ url: '/suppressed' });
@@ -395,13 +399,18 @@ describe('shared TrackingConsentProvider', () => {
         }
     });
 
-    it('retains denial after an explicit failed save and confirms a later successful re-grant only after revalidation', async () => {
+    it.each([
+        false,
+        true,
+    ])('retains denial after a failed save and confirms re-grant with CCT=%s', async (cctEnabled) => {
+        config.auth.clientContextTokenEnabled = cctEnabled;
         const h = await mount();
         const denial = h.choose(declined);
         await waitFor(() => expect(h.requests).toHaveLength(1));
         await h.finish(0, false);
         await waitFor(() => expect(denial.result.status).toBe('rejected'));
         expect(h.latest.persistenceStatus).toBe('error');
+        expect(h.latest.createConsentGuard()()).toBe(false);
         await h.revalidate({ trackingConsent: accepted });
         expect(h.latest.trackingConsent).toBe(declined);
         const gate = h.holdLoader();
@@ -417,6 +426,7 @@ describe('shared TrackingConsentProvider', () => {
         });
         await waitFor(() => expect(grant.result.status).toBe('resolved'));
         expect(h.latest.trackingConsent).toBe(accepted);
+        expect(h.latest.createConsentGuard()()).toBe(true);
         expect(notify).toHaveBeenLastCalledWith(['analytics', 'marketing']);
         expect(send).not.toHaveBeenCalled();
     });

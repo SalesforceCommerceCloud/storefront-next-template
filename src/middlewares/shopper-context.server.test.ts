@@ -21,6 +21,7 @@ import { createTestContext } from '@/lib/test-utils';
 import { getAuth } from './auth.server';
 import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { ApiError } from '@/scapi';
 import { resourceRoutes } from '@/route-paths';
 import config from '@/config/server';
 
@@ -485,6 +486,49 @@ describe('shopper-context.server', () => {
     });
 
     describe('error handling', () => {
+        test.each([
+            401, 403,
+        ])('surfaces CCT authorization failure %s instead of continuing without shopper context', async (status) => {
+            vi.mocked(getAuth).mockReturnValue({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'private-usid',
+            } as any);
+            const cause = new ApiError({
+                status,
+                statusText: 'Forbidden',
+                headers: new Headers(),
+                body: {} as any,
+                rawBody: '',
+                url: '/shopper-context/private-usid',
+                method: 'PUT',
+            });
+            vi.mocked(patchShopperContext).mockRejectedValue(new Error('context update failed', { cause }));
+            const request = new Request('https://example.com?src=email');
+
+            await expect(
+                shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext)
+            ).resolves.toMatchObject({ status });
+            expect(mockNext).not.toHaveBeenCalled();
+        });
+
+        test('does not log the CCT guest USID or the SCAPI error containing it', async () => {
+            vi.mocked(getAuth).mockReturnValue({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'private-usid',
+            } as any);
+            vi.mocked(patchShopperContext).mockRejectedValue(new Error('request /shopper-context/private-usid failed'));
+            const request = new Request('https://example.com?src=email');
+
+            const response = await shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext);
+
+            expect(response).toBeInstanceOf(Response);
+            expect((response as Response).status).toBe(500);
+            expect(mockNext).not.toHaveBeenCalled();
+            expect(mockLogger.error).toHaveBeenCalledWith('ShopperContext: middleware failed', { url: '/' });
+        });
+
         test('should not fail request when patchShopperContext throws', async () => {
             vi.mocked(patchShopperContext).mockRejectedValue(new Error('API Error'));
 

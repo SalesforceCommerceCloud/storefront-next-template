@@ -26533,12 +26533,6 @@ interface components$6 {
        */
       createdBy?: string;
       /**
-       * Format: date-time
-       * @description The timestamp when the price adjustment was created. It is read only.
-       * @example 2015-05-19T15:23:18.000Z
-       */
-      creationDate?: string;
-      /**
        * @description A flag indicating whether this price adjustment was created by custom logic. This
        *     flag is set to true unless the price adjustment was created by the promotion
        *     engine.
@@ -26547,12 +26541,6 @@ interface components$6 {
       custom?: boolean;
       /** @description The text describing the item. */
       itemText?: string;
-      /**
-       * Format: date-time
-       * @description The timestamp when the price adjustment was last modified. It is read only.
-       * @example 2021-02-25T09:58:08.715Z
-       */
-      lastModified?: string;
       /**
        * @description A flag indicating whether this price adjustment was created by a manual process.
        *     If the price adjustment was created by the promotion engine, this value is always
@@ -26578,6 +26566,18 @@ interface components$6 {
       promotionId?: string;
       /** @description The reason for the price adjustment. */
       reasonCode?: string;
+      /**
+       * Format: date-time
+       * @description The date and time the resource was created.
+       * @example 2024-01-15T10:30:00Z
+       */
+      readonly creationDate?: string;
+      /**
+       * Format: date-time
+       * @description The date and time the resource was last modified.
+       * @example 2024-01-15T11:00:00Z
+       */
+      readonly lastModified?: string;
     } & {
       [key: string]: unknown;
     };
@@ -27587,12 +27587,6 @@ interface components$6 {
       channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube" | "chatgpt" | "gemini";
       /** @description The coupon items. */
       couponItems?: components$6["schemas"]["CouponItem"][];
-      /**
-       * Format: date-time
-       * @description The timestamp when the basket was created. It is read only.
-       * @example 2015-05-19T15:23:18.000Z
-       */
-      creationDate?: string;
       currency?: components$6["schemas"]["CurrencyCode"];
       /** @description The customer information, if the customer is logged in. */
       customerInfo?: components$6["schemas"]["CustomerInfo"];
@@ -27609,12 +27603,6 @@ interface components$6 {
        * @example 2015-05-19T15:30:18.000Z
        */
       inventoryReservationExpiry?: string;
-      /**
-       * Format: date-time
-       * @description The timestamp when the basket was last modified. It is read only.
-       * @example 2015-05-19T15:25:18.000Z
-       */
-      lastModified?: string;
       /**
        * Format: double
        * @description The total products tax in the purchase currency.
@@ -27696,6 +27684,18 @@ interface components$6 {
       temporaryBasket?: boolean;
       /** @description A list of approaching discount objects for the basket. The list includes both order-level and shipping-level promotions. This field is only included when the expand query parameter contains 'approaching_discounts'. */
       approachingDiscounts?: components$6["schemas"]["ApproachingDiscount"][];
+      /**
+       * Format: date-time
+       * @description The date and time the resource was created.
+       * @example 2024-01-15T10:30:00Z
+       */
+      readonly creationDate?: string;
+      /**
+       * Format: date-time
+       * @description The date and time the resource was last modified.
+       * @example 2024-01-15T11:00:00Z
+       */
+      readonly lastModified?: string;
     } & {
       [key: string]: unknown;
     };
@@ -27815,6 +27815,12 @@ interface components$6 {
       trackingUrl?: string;
       /**
        * Format: date-time
+       * @description When the shipment was created.
+       * @example 2025-11-10T16:00:00.000Z
+       */
+      createdDate?: string;
+      /**
+       * Format: date-time
        * @description Expected delivery date and time
        * @example 2025-11-12T20:00:00.000+0000
        */
@@ -27828,6 +27834,153 @@ interface components$6 {
       /** @description Items included in this shipment */
       shipmentItems?: components$6["schemas"]["OmsShipmentItem"][];
     };
+    /** @description An item of a return. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the return item applies to. */
+    OmsReturnItem: {
+      /**
+       * @description Unique identifier for the return item.
+       * @example 0SnLT00000039A10AI
+       */
+      id: string;
+      /**
+       * @description Reference to the product item in the order. Same id as `productItemId` in `omsData.shipments[].shipmentItems[]`. Set when the return item is a product.
+       * @example 10uLT000013a1ACYAY
+       */
+      productItemId?: string;
+      /**
+       * @description Reference to the shipping item in the order. Set when the return item is a shipping charge.
+       * @example 10uLT000013a1ADYAY
+       */
+      shippingItemId?: string;
+      /**
+       * Format: double
+       * @description Quantity the shopper requested to return.
+       * @example 1
+       */
+      quantity: number;
+      /**
+       * Format: double
+       * @description Quantity received by the merchant.
+       * @example 1
+       */
+      quantityReceived?: number;
+      /**
+       * Format: double
+       * @description Quantity the merchant rejected.
+       * @example 0
+       */
+      quantityRejected?: number;
+      /**
+       * @description The reason code the shopper selected for the return request. One of the `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API).
+       * @example Defect
+       */
+      reason?: string;
+      /**
+       * @description The free text the shopper wrote to explain the return request. Not translated, taken verbatim from the OMS.
+       * @example The shoes are one size too small.
+       */
+      reasonText?: string;
+      /**
+       * @description The reason the merchant gave for rejecting the return of this item. Not translated, taken verbatim from the OMS.
+       * @example Damaged Item
+       */
+      reasonForRejection?: string;
+      /**
+       * @description Id of the change in `omsData.changes` that carried out the return and holds its monetary adjustment.
+       *     - Present once the shopper has returned the quantity and the merchant has approved the return.
+       *     - Absent while the item is pending, or if the return was closed or canceled before the item was carried out.
+       * @example 802LT000018zeQ2YAY
+       */
+      changeId?: string;
+    } & (unknown | unknown);
+    /** @description A return request that the shopper started for items of the order. Can be also started by the merchant in OMS directly. The request is carried out when the shopper has returned the items and the merchant has approved the return. */
+    OmsReturn: {
+      /**
+       * @description Unique identifier for the return.
+       * @example 2oNLT00000026A1AAI
+       */
+      id: string;
+      /**
+       * @description Number of the return.
+       * @example RO-0021
+       */
+      returnNumber?: string;
+      /**
+       * @description Status category of the return in the order management system.
+       *     - `draft`: the return is being prepared and was not submitted.
+       *     - `activated`: the return was submitted and is being processed.
+       *     - `pending`: the return is waiting for an action, for example for the items to arrive.
+       *     - `closed`: the return was completed.
+       *     - `canceled`: the return was canceled.
+       * @example closed
+       * @enum {string}
+       */
+      status: "draft" | "activated" | "pending" | "closed" | "canceled";
+      /**
+       * Format: date-time
+       * @description When the return was initiated.
+       * @example 2026-10-08T11:20:00.000Z
+       */
+      createdDate: string;
+      /** @description The items of the return. */
+      items: components$6["schemas"]["OmsReturnItem"][];
+    };
+    /** @description A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to. */
+    OmsChange: {
+      /**
+       * @description Unique identifier for the change.
+       * @example 802LT000018zeQ2YAY
+       */
+      id: string;
+      /**
+       * @description Type of the change.
+       *     - `cancel`: items were canceled.
+       *     - `return`: items were returned.
+       *     - `return_fee`: a fee was charged for a return.
+       *     - `cancel_fee`: a fee was charged for a cancellation.
+       * @example return
+       * @enum {string}
+       */
+      type: "cancel" | "return" | "return_fee" | "cancel_fee";
+      /**
+       * @description The reason code for the change. When the shopper requested the change, this is one of the `cancelReasonCodes` or `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API). Otherwise it is the default set by the OMS.
+       * @example Defect
+       */
+      reason?: string;
+      /**
+       * Format: date-time
+       * @description When the change was carried out.
+       * @example 2026-10-12T14:05:00.000Z
+       */
+      createdDate: string;
+      /**
+       * @description Reference to the product item in the order. Set for a `cancel` or `return` of a product.
+       * @example 10uLT000013a1ACYAY
+       */
+      productItemId?: string;
+      /**
+       * @description Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, and for a `return_fee` or `cancel_fee`, where it references the fee item.
+       * @example 10uLT000013a1ADYAY
+       */
+      shippingItemId?: string;
+      /**
+       * Format: double
+       * @description Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee.
+       * @example -1
+       */
+      quantity: number;
+      /**
+       * Format: double
+       * @description Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged.
+       * @example -138
+       */
+      amount?: number;
+      /**
+       * Format: double
+       * @description Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged.
+       * @example -6.9
+       */
+      taxAmount?: number;
+    } & (unknown | unknown);
     /**
      * @description Additional information retrieved from Order Management (OMS)
      *     See https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_ordersummary.htm for more information.
@@ -27840,6 +27993,10 @@ interface components$6 {
       status?: string;
       /** @description List of shipments associated with the order */
       shipments?: components$6["schemas"]["OmsShipment"][];
+      /** @description Return requests (RMAs) of the order. Once a request is carried out, a change in `changes` records it. */
+      returns?: components$6["schemas"]["OmsReturn"][];
+      /** @description All changes that were carried out on the order. */
+      changes?: components$6["schemas"]["OmsChange"][];
     };
     /** @description Document representing an order. */
     Order: {
@@ -27880,12 +28037,6 @@ interface components$6 {
        * @example Customer
        */
       createdBy?: string;
-      /**
-       * Format: date-time
-       * @description The timestamp when the order was created. It is read only.
-       * @example 2015-05-19T15:23:18.000Z
-       */
-      creationDate?: string;
       /** @description The ISO 4217 mnemonic code of the currency. It is read only. */
       currency?: components$6["schemas"]["CurrencyCode"];
       /** @description The customer information for guest or logged-in customers. It is read only. */
@@ -27913,12 +28064,6 @@ interface components$6 {
        * @example GP_1234
        */
       globalPartyId?: string;
-      /**
-       * Format: date-time
-       * @description The timestamp when the order was last modified. It is read only.
-       * @example 2021-02-25T09:58:08.715Z
-       */
-      lastModified?: string;
       /**
        * Format: double
        * @description The total products tax in the purchase currency. Merchandise total prices represent the sum of product prices
@@ -28045,6 +28190,18 @@ interface components$6 {
        * @example true
        */
       guest?: boolean;
+      /**
+       * Format: date-time
+       * @description The date and time the resource was created.
+       * @example 2024-01-15T10:30:00Z
+       */
+      readonly creationDate?: string;
+      /**
+       * Format: date-time
+       * @description The date and time the resource was last modified.
+       * @example 2024-01-15T11:00:00Z
+       */
+      readonly lastModified?: string;
     };
     ErrorResponse: {
       /**

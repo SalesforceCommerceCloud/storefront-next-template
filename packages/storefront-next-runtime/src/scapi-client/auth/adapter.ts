@@ -167,7 +167,15 @@ export interface AuthAdapter {
 export function createAdapterAuthHelpers(
     Cloudflare: AuthAdapter,
     options: { redirectUri: string; siteId: string; webAuthn?: AuthNamespace['webAuthn'] }
-): AuthNamespace {
+): Omit<
+    AuthNamespace,
+    | 'migrateLegacyGuest'
+    | 'normalizeUUID'
+    | 'createSessionKey'
+    | 'usid'
+    | 'resolveClientContextToken'
+    | 'resolveSCAPIRequestAuth'
+> {
     const { redirectUri, siteId } = options;
     return {
         async loginAsGuest(opts) {

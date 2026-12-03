@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import { createSessionKey } from './session-key';
+import { refreshLegacyGuestOnce } from './legacy-migration';
+import { createClientContextTokenManager } from './client-context';
 import type { ShopperLogin } from '../types';
 export { createCodeVerifier } from './utils';
 export {
@@ -59,24 +62,44 @@ import type {
     WebAuthnAuthenticationFinishOptions,
     WebAuthnPasskeyUserOptions,
     WebAuthnDeletePasskeyCredentialOptions,
+    ClientContextTokenResolver,
+    ClientContextTokenResolverConfig,
+    ResolveSCAPIRequestAuthOptions,
 } from './types';
 import {
     createCodeVerifier,
     generateCodeChallenge,
     getCodeAndUsidFromUrl,
     createBasicAuthHeader,
+    createUsidHelpers,
+    getGuestIdentityFromFreshToken,
     createSlasClientAuthHeader,
     extractCookieFromResponse,
 } from './utils';
-
-// Content-Type header for form-urlencoded endpoints (required by openapi-fetch for proper serialization)
-const FORM_URLENCODED_HEADER = { 'Content-Type': 'application/x-www-form-urlencoded' };
+import { FORM_URLENCODED_HEADER } from './constants';
+import { normalizeUUID } from '../../utils/uuid';
 
 // Cookie name for DemandWare Session ID (used for hybrid storefront session bridge)
 const COOKIE_DWSID = 'dwsid';
 
 // Re-export types for convenience
 export type { AuthConfig, AuthNamespace, AuthResponse, TokenResponse, PasswordActionMode } from './types';
+export type {
+    UsidNamespace,
+    Usid,
+    UsidSession,
+    UsidVerification,
+    UsidResolution,
+    ClientContextTokenSession,
+    ClientContextTokenCookieAction,
+    ClientContextTokenResolution,
+    ClientContextTokenResolver,
+    ClientContextTokenResolverConfig,
+    ResolveClientContextTokenOptions,
+    SCAPIRequestAuthSession,
+    SCAPIRequestAuth,
+    ResolveSCAPIRequestAuthOptions,
+} from './types';
 export type { LoginAsGuestOptions, LoginWithCredentialsOptions, RefreshTokenOptions, LogoutOptions } from './types';
 export type { PasswordlessAuthorizeOptions, PasswordlessExchangeTokenOptions } from './types';
 export type { PasswordRequestResetOptions, PasswordResetOptions } from './types';
@@ -103,6 +126,7 @@ export type {
  * Creates the auth helpers namespace.
  *
  * This factory function creates an auth namespace with methods for:
+ * - Server-only USID lifecycle
  * - Guest login (public or private SLAS client)
  * - Registered user login with credentials
  * - Token refresh
@@ -224,7 +248,115 @@ export function createAuthHelpers(config: AuthConfig): AuthNamespace {
         return { data: tokenResult.data, response: tokenResult.response };
     }
 
+    /** Exchange a refresh token for a shopper token for existing auth and legacy guest migration. */
+    async function performTokenRefresh(options: RefreshTokenOptions): Promise<AuthResponse> {
+        const { refreshToken, dnt } = options;
+
+        const body = {
+            grant_type: 'refresh_token' as const,
+            refresh_token: refreshToken,
+            client_id: clientId,
+            channel_id: siteId,
+            ...(dnt !== undefined && { dnt: dnt.toString() }),
+        };
+
+        // For private client, include client secret in auth header
+        if (isPrivateClient && clientSecret) {
+            const result = await shopperLoginClient.getAccessToken({
+                params: {
+                    header: {
+                        Authorization: createBasicAuthHeader(clientId, clientSecret),
+                    },
+                },
+                headers: FORM_URLENCODED_HEADER,
+                body,
+            });
+            return addDwsidToTokenData({ data: result.data, response: result.response });
+        }
+
+        // For public client, no auth header needed
+        const result = await shopperLoginClient.getAccessToken({
+            params: {},
+            headers: FORM_URLENCODED_HEADER,
+            body,
+        });
+        return addDwsidToTokenData({ data: result.data, response: result.response });
+    }
+
+    const usidHelpers = createUsidHelpers({ clientSecret, siteId, logger: config.logger });
+    const clientContextTokenResolver = createClientContextTokenResolver(
+        { clientSecret, siteId, logger: config.logger },
+        usidHelpers
+    );
+
     return {
+        normalizeUUID,
+        /** Exchange a legacy guest session for a signed USID after confirming CCT is available. */
+        async migrateLegacyGuest({ refreshToken: legacyRefreshToken, lifetimeSeconds }) {
+            if (!clientSecret) throw new Error('Client-context authorization requires a private SLAS client secret');
+            // Do not consume a refresh token while CCT issuance is unavailable.
+            await createClientContextTokenManager({
+                shopperLoginClient,
+                baseUrl,
+                organizationId,
+                clientId,
+                clientSecret,
+                siteId,
+                logger: config.logger,
+            }).getToken();
+            let refreshed: AuthResponse;
+            try {
+                refreshed = await refreshLegacyGuestOnce(
+                    [baseUrl, organizationId, clientId, clientSecret, siteId, legacyRefreshToken],
+                    () => performTokenRefresh({ refreshToken: legacyRefreshToken })
+                );
+            } catch {
+                // Let the caller establish a new guest identity when refresh fails.
+                return undefined;
+            }
+            const identity = getGuestIdentityFromFreshToken(refreshed.access_token);
+            if (!identity) return undefined;
+            const signed = await usidHelpers.signTrustedUsid(identity.usid, lifetimeSeconds);
+            return {
+                session: {
+                    authMode: 'client-context-token',
+                    userType: 'guest',
+                    usid: identity.usid,
+                    usidExpiresAt: signed.expiresAt,
+                },
+                cookieAction: { value: signed.sessionValue, expiresAt: signed.expiresAt },
+                trackingConsent: identity.trackingConsent,
+            };
+        },
+        createSessionKey(identity: string) {
+            if (!clientSecret) throw new Error('Client secret is required to derive a wishlist session key');
+            return createSessionKey(identity, siteId, clientSecret);
+        },
+        usid: {
+            /** Create a new signed USID. */
+            create: (options) => usidHelpers.create(options),
+            /** Verify a signed USID and its expiry. */
+            verify: (value) => usidHelpers.verify(value),
+            /** Reuse, renew, or replace a signed USID. */
+            resolve: (options) => usidHelpers.resolve(options),
+            /** Replace the current USID with a new signed identity. */
+            rotate: (options) => usidHelpers.rotate(options),
+        },
+        resolveClientContextToken: (options) => clientContextTokenResolver.resolve(options),
+        resolveSCAPIRequestAuth(options: ResolveSCAPIRequestAuthOptions) {
+            const { session, trackingConsent } = options;
+            if (!session) return undefined;
+            if (session.authMode === 'client-context-token' && session.usid) {
+                const dnt = trackingConsent === '0' || trackingConsent === '1' ? trackingConsent : undefined;
+                return { type: 'client-context-token', usid: session.usid, ...(dnt ? { dnt } : {}) };
+            }
+            if (!session.accessToken) return undefined;
+            return {
+                type: session.userType === 'registered' ? 'registered' : 'legacy-guest',
+                accessToken: session.accessToken,
+            };
+        },
+
         /**
          * Login as a guest user.
          * Automatically uses the appropriate flow based on configuration:
@@ -326,39 +458,7 @@ export function createAuthHelpers(config: AuthConfig): AuthNamespace {
         /**
          * Refresh an access token using a refresh token.
          */
-        refreshToken: async (options: RefreshTokenOptions): Promise<AuthResponse> => {
-            const { refreshToken, dnt } = options;
-
-            const body = {
-                grant_type: 'refresh_token' as const,
-                refresh_token: refreshToken,
-                client_id: clientId,
-                channel_id: siteId,
-                ...(dnt !== undefined && { dnt: dnt.toString() }),
-            };
-
-            // For private client, include client secret in auth header
-            if (isPrivateClient && clientSecret) {
-                const result = await shopperLoginClient.getAccessToken({
-                    params: {
-                        header: {
-                            Authorization: createBasicAuthHeader(clientId, clientSecret),
-                        },
-                    },
-                    headers: FORM_URLENCODED_HEADER,
-                    body,
-                });
-                return addDwsidToTokenData({ data: result.data, response: result.response });
-            }
-
-            // For public client, no auth header needed
-            const result = await shopperLoginClient.getAccessToken({
-                params: {},
-                headers: FORM_URLENCODED_HEADER,
-                body,
-            });
-            return addDwsidToTokenData({ data: result.data, response: result.response });
-        },
+        refreshToken: performTokenRefresh,
 
         /**
          * Logout a shopper and revoke tokens.
@@ -900,6 +1000,39 @@ export function createAuthHelpers(config: AuthConfig): AuthNamespace {
                     },
                 });
             },
+        },
+    };
+}
+
+/**
+ * Creates a small server-only resolver for CCT request state.
+ *
+ * Use this before SCAPI clients are needed so CCT guests do not pay to construct unused clients.
+ */
+export function createClientContextTokenResolver(
+    config: ClientContextTokenResolverConfig,
+    usidHelpers = createUsidHelpers(config)
+): ClientContextTokenResolver {
+    return {
+        async resolve(options) {
+            if (!options.enabled || options.hasShopperAccessToken || options.hasShopperRefreshToken) {
+                return undefined;
+            }
+            const resolution = await usidHelpers.resolve({
+                value: options.usidCookieValue,
+                lifetimeSeconds: options.lifetimeSeconds,
+            });
+            return {
+                session: {
+                    authMode: 'client-context-token',
+                    userType: 'guest',
+                    usid: resolution.usid,
+                    usidExpiresAt: resolution.expiresAt,
+                },
+                ...(resolution.status === 'valid'
+                    ? {}
+                    : { cookieAction: { value: resolution.sessionValue, expiresAt: resolution.expiresAt } }),
+            };
         },
     };
 }

@@ -29,11 +29,13 @@ describe('shopper-customers payment-method-reference operations', () => {
             m: 'POST',
             b: '/organizations/{organizationId}',
             s: '/customers/{customerId}/payment-method-references/actions/setup',
+            a: [['RegisteredShopperToken']],
         });
         expect(operations.completeCustomerPaymentMethodReferenceSetup).toEqual({
             m: 'POST',
             b: '/organizations/{organizationId}',
             s: '/customers/{customerId}/payment-method-references/actions/complete',
+            a: [['RegisteredShopperToken']],
         });
     });
 });

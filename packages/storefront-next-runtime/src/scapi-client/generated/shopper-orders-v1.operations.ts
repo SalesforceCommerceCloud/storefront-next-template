@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,18 +21,18 @@
 export const BASE_PATH = '/organizations/{organizationId}/orders' as const;
 
 export const operations = {
-  createOrder: { m: 'POST' as const, b: BASE_PATH, s: '' },
-  getOmsMetaData: { m: 'GET' as const, b: BASE_PATH, s: '/oms-meta-data' },
-  getOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}' },
-  guestOrderLookup: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/lookup' },
-  failOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/fail' },
-  attemptOrderTransition: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/attempt-transition' },
-  cancelOmsOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/oms-cancel-order' },
-  returnOmsOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/oms-return-order' },
-  requestOrderAccessCode: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/request-access-code' },
-  createPaymentInstrumentForOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments' },
-  removePaymentInstrumentFromOrder: { m: 'DELETE' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments/{paymentInstrumentId}' },
-  updatePaymentInstrumentForOrder: { m: 'PATCH' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments/{paymentInstrumentId}' },
-  getPaymentMethodsForOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}/payment-methods' },
-  getTaxesFromOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}/taxes' }
+  createOrder: { m: 'POST' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getOmsMetaData: { m: 'GET' as const, b: BASE_PATH, s: '/oms-meta-data', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  guestOrderLookup: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/lookup', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  failOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/fail', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  attemptOrderTransition: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/attempt-transition', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  cancelOmsOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/oms-cancel-order', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  returnOmsOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/oms-return-order', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  requestOrderAccessCode: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/actions/request-access-code', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  createPaymentInstrumentForOrder: { m: 'POST' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  removePaymentInstrumentFromOrder: { m: 'DELETE' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments/{paymentInstrumentId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  updatePaymentInstrumentForOrder: { m: 'PATCH' as const, b: BASE_PATH, s: '/{orderNo}/payment-instruments/{paymentInstrumentId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getPaymentMethodsForOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}/payment-methods', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getTaxesFromOrder: { m: 'GET' as const, b: BASE_PATH, s: '/{orderNo}/taxes', a: [["AmOAuth2"]] }
 } as const;

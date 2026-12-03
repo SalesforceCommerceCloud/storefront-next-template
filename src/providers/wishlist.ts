@@ -15,6 +15,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { resourceRoutes } from '@/route-paths';
+import { readWishlistSessionHint } from '@/lib/wishlist/session-hint';
+import { getBasePath } from '@/lib/utils';
 import type { ApiResponse } from '@/lib/scapi/types';
 import { useAuth } from '@/providers/auth';
 import { bindAuthContext } from '@/lib/auth/context-binding';
@@ -24,7 +26,7 @@ import { bindAuthContext } from '@/lib/auth/context-binding';
  * per-route `initialState`: hooks subscribe straight to this singleton via `useSyncExternalStore`,
  * so hearts filled on one route stay filled after client navigation without re-seeding.
  *
- * The `_app` shell binds the session `customerId` from client auth (see `useWishlistSession`). No
+ * The `_app` shell binds a shopper-specific session key (see `useWishlistSession`). No
  * SCAPI read happens at load; the store loads lazily on first product intent (tile hover / PDP
  * heart mount) via `/action/wishlist-state`.
  */
@@ -40,6 +42,7 @@ export type WishlistEntry = { pending: boolean };
 type WishlistActionResult = {
     success?: boolean;
     alreadyInWishlist?: boolean;
+    sessionChanged?: boolean;
     error?: { message?: string };
 };
 
@@ -52,13 +55,28 @@ type WishlistActionResult = {
 async function postWishlistAction(
     route: string,
     productId: string,
+    sessionKey?: string,
+    generation?: number,
     version?: string
 ): Promise<ApiResponse<{ alreadyInWishlist?: boolean }>> {
     try {
         const body = new FormData();
         body.set('productId', productId);
-        const response = await fetch(bindAuthContext(route, version), { method: 'POST', body });
+        const response = await fetch(bindAuthContext(`${getBasePath()}${route}`, version), {
+            method: 'POST',
+            body,
+            ...(sessionKey ? { headers: { 'X-Wishlist-Session': sessionKey } } : {}),
+        });
         const parsed = (await response.json()) as WishlistActionResult;
+        if (
+            parsed.sessionChanged &&
+            sessionKey &&
+            wishlistState.sessionCustomerId === sessionKey &&
+            wishlistState.sessionGeneration === generation
+        ) {
+            setSessionCustomerId(null, wishlistState.authContextVersion);
+            void runLoad();
+        }
 
         if (!response.ok || !parsed.success) {
             return {
@@ -210,12 +228,31 @@ export const pendingStore = createPendingStore();
 export const wishlistState: {
     sessionCustomerId: string | null;
     authContextVersion?: string;
-    loadState: { done: boolean; inFlight: Promise<readonly string[]> | null };
+    sessionGeneration: number;
+    bootstrapSession: boolean;
+    siteId: string | null;
+    transitionMarker: string | null;
+    sessionExpiresAt: number | null;
+    loadState: {
+        done: boolean;
+        inFlight: Promise<{
+            productIds: readonly string[];
+            sessionKey?: string;
+            sessionExpiresAt?: number;
+            readFailed?: boolean;
+            markerAtFetch?: string | null;
+        }> | null;
+    };
     pendingRemovals: Set<string>;
     loadRequested: boolean;
     writeChain: Promise<unknown>;
 } = {
     sessionCustomerId: null,
+    sessionGeneration: 0,
+    bootstrapSession: false,
+    siteId: null,
+    transitionMarker: null,
+    sessionExpiresAt: null,
     loadState: { done: false, inFlight: null },
     pendingRemovals: new Set<string>(),
     loadRequested: false,
@@ -223,17 +260,46 @@ export const wishlistState: {
 };
 
 /** GET the session's wishlist product IDs from the on-demand load route. */
-async function fetchWishlistState(): Promise<readonly string[]> {
-    const response = await fetch(bindAuthContext(resourceRoutes.wishlistState, wishlistState.authContextVersion), {
-        method: 'GET',
-    });
+async function fetchWishlistState(): Promise<{
+    productIds: readonly string[];
+    sessionKey?: string;
+    sessionExpiresAt?: number;
+    readFailed?: boolean;
+    markerAtFetch?: string | null;
+}> {
+    const markerAtFetch =
+        wishlistState.siteId && typeof document !== 'undefined'
+            ? readWishlistSessionHint(document.cookie, wishlistState.siteId)
+            : null;
+    const response = await fetch(
+        bindAuthContext(`${getBasePath()}${resourceRoutes.wishlistState}`, wishlistState.authContextVersion),
+        {
+            method: 'GET',
+            ...(wishlistState.bootstrapSession ? { headers: { 'X-Wishlist-Bootstrap': '1' } } : {}),
+        }
+    );
     if (!response.ok) {
         throw new Error(`wishlist-state responded ${response.status}`);
     }
-    const parsed = (await response.json()) as { productIds?: unknown };
-    return Array.isArray(parsed.productIds)
-        ? parsed.productIds.filter((id): id is string => typeof id === 'string')
-        : [];
+    const value: unknown = await response.json();
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid wishlist response');
+    const parsed = value as {
+        productIds?: unknown;
+        sessionKey?: unknown;
+        sessionExpiresAt?: unknown;
+        readFailed?: unknown;
+    };
+    return {
+        markerAtFetch,
+        productIds: Array.isArray(parsed.productIds)
+            ? parsed.productIds.filter((id): id is string => typeof id === 'string')
+            : [],
+        ...(typeof parsed.sessionKey === 'string' && parsed.sessionKey ? { sessionKey: parsed.sessionKey } : {}),
+        ...(typeof parsed.sessionExpiresAt === 'number' && Number.isFinite(parsed.sessionExpiresAt)
+            ? { sessionExpiresAt: parsed.sessionExpiresAt }
+            : {}),
+        ...(parsed.readFailed === true ? { readFailed: true } : {}),
+    };
 }
 
 /**
@@ -241,20 +307,47 @@ async function fetchWishlistState(): Promise<readonly string[]> {
  * onto one in-flight fetch; on failure clears the latch so a later intent can retry.
  */
 async function runLoad(): Promise<void> {
-    if (wishlistState.sessionCustomerId === null) return;
+    if (wishlistState.sessionCustomerId === null && !wishlistState.bootstrapSession) return;
     if (wishlistState.loadState.done) return;
     if (!wishlistState.loadState.inFlight) {
         wishlistState.loadState.inFlight = fetchWishlistState();
     }
     const ownerAtFetch = wishlistState.sessionCustomerId;
+    const loadAtFetch = wishlistState.loadState;
     const versionAtFetch = wishlistState.authContextVersion;
     try {
-        const productIds = await wishlistState.loadState.inFlight;
+        const { productIds, sessionKey, sessionExpiresAt, readFailed, markerAtFetch } =
+            await wishlistState.loadState.inFlight;
         // A shopper swap (or logout) during the fetch means this list belongs to the previous
         // session, which has already reset the store and its own pendingRemovals. Discard the
         // result rather than write one shopper's wishlist — or clear another's pending removals.
-        if (wishlistState.sessionCustomerId !== ownerAtFetch || wishlistState.authContextVersion !== versionAtFetch)
+        if (
+            wishlistState.sessionCustomerId !== ownerAtFetch ||
+            wishlistState.loadState !== loadAtFetch ||
+            wishlistState.authContextVersion !== versionAtFetch
+        )
             return;
+        if (wishlistState.bootstrapSession) {
+            if (!sessionKey) throw new Error('Missing wishlist session key');
+            if (sessionExpiresAt !== undefined && sessionExpiresAt <= Date.now())
+                throw new Error('Wishlist session expired');
+            if (
+                wishlistState.siteId &&
+                typeof document !== 'undefined' &&
+                readWishlistSessionHint(document.cookie, wishlistState.siteId) !== markerAtFetch
+            ) {
+                setSessionCustomerId(null, wishlistState.authContextVersion);
+                throw new Error('Wishlist session changed');
+            }
+            if (ownerAtFetch && ownerAtFetch !== sessionKey) {
+                wishlistState.sessionGeneration += 1;
+                wishlistState.pendingRemovals = new Set();
+                wishlistStore.replaceAll(new Set());
+            }
+            wishlistState.sessionCustomerId = sessionKey;
+            wishlistState.sessionExpiresAt = sessionExpiresAt ?? null;
+            wishlistState.transitionMarker = markerAtFetch ?? null;
+        }
         // Reconcile the server snapshot (as of when the GET fired) against mutations that raced
         // it: union in current store keys (don't drop a mid-fetch add), subtract mid-fetch
         // removals (don't resurrect a removed item).
@@ -265,11 +358,15 @@ async function runLoad(): Promise<void> {
         for (const id of wishlistState.pendingRemovals) {
             merged.delete(id);
         }
-        wishlistState.loadState = { done: true, inFlight: null };
+        wishlistState.loadState = { done: !readFailed, inFlight: null };
         wishlistState.pendingRemovals = new Set();
         wishlistStore.replaceAll(merged);
     } catch {
-        if (wishlistState.sessionCustomerId !== ownerAtFetch || wishlistState.authContextVersion !== versionAtFetch)
+        if (
+            wishlistState.sessionCustomerId !== ownerAtFetch ||
+            wishlistState.loadState !== loadAtFetch ||
+            wishlistState.authContextVersion !== versionAtFetch
+        )
             return;
         wishlistState.loadState = { done: false, inFlight: null };
         wishlistState.pendingRemovals = new Set();
@@ -278,12 +375,13 @@ async function runLoad(): Promise<void> {
 
 /** Public trigger: record intent (for pre-session replay), then attempt the read. */
 async function loadWishlist(): Promise<void> {
+    syncWishlistSessionHint();
     wishlistState.loadRequested = true;
     await runLoad();
 }
 
 /**
- * Point the singleton at the session's `customerId`. On a change (including a shopper swap or
+ * Point the singleton at the session key. On a change (including a shopper swap or
  * logout → `null`), evict the prior shopper's hearts and reset the load latch so the new
  * session re-reads from scratch — auth transitions are client-side (no document reload), so the
  * store would otherwise leak one shopper's wishlist into the next in the same tab.
@@ -291,6 +389,8 @@ async function loadWishlist(): Promise<void> {
 function setSessionCustomerId(customerId: string | null, version?: string): void {
     if (customerId === wishlistState.sessionCustomerId && version === wishlistState.authContextVersion) return;
     wishlistState.sessionCustomerId = customerId;
+    wishlistState.sessionExpiresAt = null;
+    wishlistState.sessionGeneration += 1;
     wishlistState.authContextVersion = version;
     wishlistState.loadState = { done: false, inFlight: null };
     wishlistState.pendingRemovals = new Set();
@@ -298,6 +398,32 @@ function setSessionCustomerId(customerId: string | null, version?: string): void
     // Replay an at-load heart's loadWishlist() that fired before the session was known.
     if (customerId !== null && wishlistState.loadRequested) {
         void runLoad();
+    }
+}
+
+/** Drop in-memory data when another response or tab changes the shopper hint. */
+function syncWishlistSessionHint(): void {
+    if (
+        wishlistState.bootstrapSession &&
+        wishlistState.sessionCustomerId &&
+        wishlistState.sessionExpiresAt !== null &&
+        wishlistState.sessionExpiresAt <= Date.now()
+    ) {
+        wishlistState.loadRequested = false;
+        setSessionCustomerId(null, wishlistState.authContextVersion);
+        return;
+    }
+    if (
+        !wishlistState.bootstrapSession ||
+        !wishlistState.siteId ||
+        !wishlistState.sessionCustomerId ||
+        typeof document === 'undefined'
+    )
+        return;
+    const current = readWishlistSessionHint(document.cookie, wishlistState.siteId);
+    if (current !== wishlistState.transitionMarker) {
+        wishlistState.loadRequested = false;
+        setSessionCustomerId(null, wishlistState.authContextVersion);
     }
 }
 
@@ -317,6 +443,8 @@ function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function addToWishlist(productId: string, version?: string): Promise<ApiResponse<unknown>> {
+    syncWishlistSessionHint();
+    if (wishlistState.bootstrapSession && !wishlistState.sessionCustomerId) await loadWishlist();
     if (version !== wishlistState.authContextVersion)
         return { success: false, errors: ['Authentication context changed'] };
     if (!wishlistState.sessionCustomerId) {
@@ -338,15 +466,27 @@ async function addToWishlist(productId: string, version?: string): Promise<ApiRe
     wishlistStore.set(productId, { pending: true });
     pendingStore.increment();
     const ownerAtWrite = wishlistState.sessionCustomerId;
+    const generationAtWrite = wishlistState.sessionGeneration;
+    const sessionKeyAtWrite = wishlistState.bootstrapSession ? ownerAtWrite : undefined;
     try {
         const result = await enqueueWrite(() =>
-            wishlistState.sessionCustomerId !== ownerAtWrite || wishlistState.authContextVersion !== version
-                ? Promise.resolve({ success: false, errors: ['Authentication context changed'] })
-                : postWishlistAction(resourceRoutes.wishlistAdd, productId, version)
+            wishlistState.sessionGeneration === generationAtWrite && wishlistState.authContextVersion === version
+                ? postWishlistAction(
+                      resourceRoutes.wishlistAdd,
+                      productId,
+                      sessionKeyAtWrite,
+                      generationAtWrite,
+                      version
+                  )
+                : Promise.resolve({ success: false, errors: ['Wishlist session changed'] })
         );
         // A shopper swap (or logout) during the POST already reset the store for the new session;
         // skip the settle write so this shopper's add can't land in the next shopper's store.
-        if (wishlistState.sessionCustomerId !== ownerAtWrite || wishlistState.authContextVersion !== version) {
+        if (
+            wishlistState.sessionCustomerId !== ownerAtWrite ||
+            wishlistState.sessionGeneration !== generationAtWrite ||
+            wishlistState.authContextVersion !== version
+        ) {
             return result;
         }
         if (!result.success) {
@@ -361,6 +501,8 @@ async function addToWishlist(productId: string, version?: string): Promise<ApiRe
 }
 
 async function removeFromWishlist(productId: string, version?: string): Promise<ApiResponse<unknown>> {
+    syncWishlistSessionHint();
+    if (wishlistState.bootstrapSession && !wishlistState.sessionCustomerId) await loadWishlist();
     if (version !== wishlistState.authContextVersion)
         return { success: false, errors: ['Authentication context changed'] };
     if (!wishlistState.sessionCustomerId) {
@@ -384,15 +526,27 @@ async function removeFromWishlist(productId: string, version?: string): Promise<
     }
     pendingStore.increment();
     const ownerAtWrite = wishlistState.sessionCustomerId;
+    const generationAtWrite = wishlistState.sessionGeneration;
+    const sessionKeyAtWrite = wishlistState.bootstrapSession ? ownerAtWrite : undefined;
     try {
         const result = await enqueueWrite(() =>
-            wishlistState.sessionCustomerId !== ownerAtWrite || wishlistState.authContextVersion !== version
-                ? Promise.resolve({ success: false, errors: ['Authentication context changed'] })
-                : postWishlistAction(resourceRoutes.wishlistRemove, productId, version)
+            wishlistState.sessionGeneration === generationAtWrite && wishlistState.authContextVersion === version
+                ? postWishlistAction(
+                      resourceRoutes.wishlistRemove,
+                      productId,
+                      sessionKeyAtWrite,
+                      generationAtWrite,
+                      version
+                  )
+                : Promise.resolve({ success: false, errors: ['Wishlist session changed'] })
         );
         // A shopper swap (or logout) during the POST already reset the store for the new session;
         // skip the rollback so this shopper's item can't be restored into the next shopper's store.
-        if (wishlistState.sessionCustomerId !== ownerAtWrite || wishlistState.authContextVersion !== version) {
+        if (
+            wishlistState.sessionCustomerId !== ownerAtWrite ||
+            wishlistState.sessionGeneration !== generationAtWrite ||
+            wishlistState.authContextVersion !== version
+        ) {
             return result;
         }
         if (!result.success) {
@@ -408,8 +562,16 @@ async function removeFromWishlist(productId: string, version?: string): Promise<
     }
 }
 
-function toggleWishlist(productId: string, version?: string): Promise<ApiResponse<unknown>> {
-    return wishlistStore.has(productId) ? removeFromWishlist(productId, version) : addToWishlist(productId, version);
+async function toggleWishlist(productId: string, version?: string): Promise<ApiResponse<unknown>> {
+    syncWishlistSessionHint();
+    if (wishlistState.bootstrapSession && !wishlistState.sessionCustomerId) await loadWishlist();
+    const action = wishlistStore.has(productId) ? 'remove' : 'add';
+    const result = await (action === 'remove'
+        ? removeFromWishlist(productId, version)
+        : addToWishlist(productId, version));
+    if (!wishlistState.bootstrapSession) return result;
+    const data = result.data && typeof result.data === 'object' ? result.data : {};
+    return { ...result, data: { ...data, wishlistAction: action } };
 }
 
 // ---------------------------------------------------------------------------
@@ -526,18 +688,51 @@ export function useWishlistLoader(): () => Promise<void> {
 }
 
 /**
- * Bind the singleton store to the current session `customerId`. Called once from the `_app` shell
- * with `useAuth()?.customerId`.
+ * Bind the singleton store to the current shopper's session key.
  *
  * The shell's own `shouldRevalidate: false` only pins its loader data — it does not stop React
- * context from re-rendering the persistent shell. `customerId` changes solely on login/logout,
- * both of which redirect to a route that revalidates the root loader and refreshes `useAuth()`; the
- * shell re-runs this on that change and evicts the prior shopper's hearts. Plain browse navigation
- * never changes the id, so there is nothing to catch per-route.
+ * context from re-rendering the persistent shell. When the session changes, the root loader
+ * refreshes `useAuth()`, and the shell evicts the prior shopper's hearts.
  */
-export function useWishlistSession(customerId: string | null): void {
+export function useWishlistSession(customerId: string | null, bootstrapSession = false, siteId?: string): void {
     const version = useAuth()?.authContextVersion;
+    const previousIdentity = useRef(customerId);
+    const previousVersion = useRef(version);
     useEffect(() => {
-        setSessionCustomerId(customerId, version);
-    }, [customerId, version]);
+        if (!bootstrapSession) return;
+        wishlistState.siteId = siteId ?? null;
+        window.addEventListener('focus', syncWishlistSessionHint);
+        window.addEventListener('pageshow', syncWishlistSessionHint);
+        return () => {
+            window.removeEventListener('focus', syncWishlistSessionHint);
+            window.removeEventListener('pageshow', syncWishlistSessionHint);
+            wishlistState.siteId = null;
+            wishlistState.sessionCustomerId = null;
+            wishlistState.sessionExpiresAt = null;
+            wishlistState.sessionGeneration += 1;
+            wishlistState.loadState = { done: false, inFlight: null };
+            wishlistState.pendingRemovals = new Set();
+            wishlistState.loadRequested = false;
+            wishlistStore.replaceAll(new Set());
+        };
+    }, [bootstrapSession, siteId]);
+    useEffect(() => {
+        const previous = previousIdentity.current;
+        const identityChanged = previous !== customerId || previousVersion.current !== version;
+        previousVersion.current = version;
+        previousIdentity.current = customerId;
+        if (bootstrapSession && identityChanged && previous !== null) wishlistState.loadRequested = false;
+        if (wishlistState.bootstrapSession !== bootstrapSession || (bootstrapSession && identityChanged)) {
+            wishlistState.authContextVersion = version;
+            wishlistState.bootstrapSession = bootstrapSession;
+            if (wishlistState.sessionCustomerId === null) {
+                wishlistState.loadState = { done: false, inFlight: null };
+                wishlistStore.replaceAll(new Set());
+            } else {
+                setSessionCustomerId(null, wishlistState.authContextVersion);
+            }
+        }
+        if (!bootstrapSession) setSessionCustomerId(customerId, version);
+        else if (wishlistState.loadRequested && !wishlistState.loadState.done) void runLoad();
+    }, [customerId, bootstrapSession, version]);
 }

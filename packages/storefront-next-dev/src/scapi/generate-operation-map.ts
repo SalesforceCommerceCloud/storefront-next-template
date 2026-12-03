@@ -26,6 +26,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
+import { parse } from 'yaml';
 
 interface ExtractedOperationInfo {
     method: string;
@@ -36,6 +37,7 @@ interface OptimizedOperationInfo {
     m: string;
     b: string;
     s: string;
+    a?: string[][] | null;
 }
 
 type OperationMap = Record<string, ExtractedOperationInfo>;
@@ -142,7 +144,7 @@ function convertToOptimizedOperations(operations: OperationMap, basePath: string
  * @param outputFile - Path for the output .operations.ts file (defaults to same dir as input)
  * @returns The output file path
  */
-export function generateOperationFile(inputFile: string, outputFile?: string): string {
+export function generateOperationFile(inputFile: string, outputFile?: string, schemaFile?: string): string {
     const operations = extractOperationMap(inputFile);
     const baseName = basename(inputFile, '.ts');
 
@@ -157,8 +159,32 @@ export function generateOperationFile(inputFile: string, outputFile?: string): s
 
     const basePath = findCommonBasePath(operations);
     const optimizedOps = convertToOptimizedOperations(operations, basePath);
+    if (schemaFile) {
+        const document: unknown = parse(readFileSync(schemaFile, 'utf8'));
+        if (!isRecord(document) || !isRecord(document.paths)) {
+            throw new Error('OpenAPI document paths must be an object');
+        }
+        for (const [name, operation] of Object.entries(operations)) {
+            const pathItem = document.paths[operation.path];
+            const definition = isRecord(pathItem) ? pathItem[operation.method.toLowerCase()] : undefined;
+            if (!isRecord(definition) || definition.operationId !== name) {
+                throw new Error(`OpenAPI operation is missing for ${name}`);
+            }
+            const security = Object.hasOwn(definition, 'security') ? definition.security : document.security;
+            if (security === undefined) {
+                optimizedOps[name].a = null;
+            } else if (Array.isArray(security) && security.every(isRecord)) {
+                optimizedOps[name].a = security.map((requirement) => Object.keys(requirement));
+            } else {
+                throw new Error(`Invalid OpenAPI security declaration for ${name}`);
+            }
+        }
+    }
     const entries = Object.entries(optimizedOps)
-        .map(([name, { m, s }]) => `  ${name}: { m: '${m}' as const, b: BASE_PATH, s: '${s}' }`)
+        .map(
+            ([name, { m, s, a }]) =>
+                `  ${name}: { m: '${m}' as const, b: BASE_PATH, s: '${s}'${a === undefined ? '' : `, a: ${JSON.stringify(a)}`} }`
+        )
         .join(',\n');
 
     const output = `/**
@@ -170,6 +196,7 @@ export function generateOperationFile(inputFile: string, outputFile?: string): s
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  */
 
 export const BASE_PATH = '${basePath}' as const;
@@ -181,4 +208,8 @@ ${entries}
 
     writeFileSync(outputFile, output, 'utf-8');
     return outputFile;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

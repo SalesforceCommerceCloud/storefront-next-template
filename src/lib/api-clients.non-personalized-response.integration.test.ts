@@ -72,12 +72,13 @@ vi.mock('@salesforce/storefront-next-runtime/scapi', async (importOriginal) => {
             mocks.builtInUseSpies = Object.keys(actual.BUILT_IN_CLIENT_DEFAULTS).map((key) =>
                 vi.spyOn(clients[key as keyof typeof actual.BUILT_IN_CLIENT_DEFAULTS], 'use')
             );
+            const createSCAPIClient = clients.createSCAPIClient;
+            clients.createSCAPIClient = ((...args) => {
+                const client = createSCAPIClient(...args);
+                mocks.customUseSpies.push(vi.spyOn(client, 'use'));
+                return client;
+            }) as typeof clients.createSCAPIClient;
             return clients;
-        }),
-        createClient: vi.fn((...args: Parameters<typeof actual.createClient>) => {
-            const client = actual.createClient(...args);
-            mocks.customUseSpies.push(vi.spyOn(client, 'use'));
-            return client;
         }),
     };
 });
@@ -87,6 +88,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
     return {
         ...actual,
         getConfig: vi.fn(() => ({
+            auth: { clientContextTokenEnabled: false },
             commerce: {
                 api: {
                     shortCode: 'short-code',

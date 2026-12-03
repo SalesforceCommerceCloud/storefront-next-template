@@ -143,6 +143,7 @@ describe('generateCustomClientsFile', () => {
                     basePath: '/custom/loyalty/v1',
                     supportsLocale: false,
                     orgPrefix: true,
+                    apiType: 'scapi',
                 },
                 null,
                 2
@@ -157,6 +158,7 @@ describe('generateCustomClientsFile', () => {
                     basePath: '/custom/store-inventory/v1',
                     supportsLocale: true,
                     orgPrefix: false,
+                    apiType: 'scapi',
                 },
                 null,
                 2
@@ -172,10 +174,38 @@ describe('generateCustomClientsFile', () => {
         expect(content).toContain('loyalty: ProxyClient<Client<P0>, typeof ops0>;');
         expect(content).toContain('storeInventory: ProxyClient<Client<P1>, typeof ops1>;');
         expect(content).toContain(
-            "{ key: 'loyalty', basePath: '/custom/loyalty/v1', ops: ops0, locale: false, orgPrefix: true },"
+            "{ key: 'loyalty', apiType: 'scapi', basePath: '/custom/loyalty/v1', ops: ops0, locale: false, orgPrefix: true },"
         );
         expect(content).toContain(
-            "{ key: 'storeInventory', basePath: '/custom/store-inventory/v1', ops: ops1, locale: true, orgPrefix: false },"
+            "{ key: 'storeInventory', apiType: 'scapi', basePath: '/custom/store-inventory/v1', ops: ops1, locale: true, orgPrefix: false },"
+        );
+    });
+
+    it('preserves SLAS classification independently of the client key', () => {
+        const scapiDir = createScapiDir();
+        const schemasDir = join(scapiDir, 'schemas');
+
+        writeFileSync(
+            join(schemasDir, 'custom-login-v1.meta.json'),
+            JSON.stringify(
+                {
+                    clientKey: 'customLogin',
+                    basePath: '/shopper/auth/v1',
+                    supportsLocale: false,
+                    orgPrefix: false,
+                    apiType: 'slas',
+                },
+                null,
+                2
+            ),
+            'utf-8'
+        );
+
+        generateCustomClientsFile(scapiDir);
+
+        const content = readFileSync(join(scapiDir, 'custom-clients.ts'), 'utf-8');
+        expect(content).toContain(
+            "{ key: 'customLogin', apiType: 'slas', basePath: '/shopper/auth/v1', ops: ops0, locale: false, orgPrefix: false },"
         );
     });
 });

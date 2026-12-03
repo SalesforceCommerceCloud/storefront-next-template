@@ -540,7 +540,15 @@ The number of seconds before refresh tokens expire for registered users. If you 
 
 Type: `number` Optional | Default: `undefined`
 
-The number of seconds before refresh tokens expire for guest users. If you don't set this value, the default value from your configuration is used.
+The number of seconds before refresh tokens expire for guest users.
+
+---
+
+### commerce.api.guestSessionExpirySeconds
+
+Type: `number` Optional | Default: 30 days
+
+When CCT is enabled, the signed USID session lifetime must be at least 300 seconds (5 minutes) and is capped at 30 days. It defaults to 30 days independently of the legacy guest refresh-token setting. Existing signed USID cookies retain their expiry until renewal. This setting does not change legacy refresh-token expiry or CCT expiry.
 
 ---
 
@@ -735,6 +743,14 @@ For a legacy-owned content prefix such as `/cms`, include both `/cms` and `/cms/
 ## auth
 
 Authentication configuration shared across all auth features. These settings apply to passwordless login, password reset, WebAuthn, passkey, and any other authentication methods that use OTP (One-Time Password) verification.
+
+### auth.clientContextTokenEnabled
+
+Type: `boolean` Optional | Default: `false`
+
+Enable server-only Client Context Token authorization for eligible guest SCAPI operations. Requires `COMMERCE_API_SLAS_SECRET`, a private SLAS client with the required scopes, and Hybrid Auth disabled in Storefront Next and on the B2C Commerce instance. See [Client Context Tokens](./README-CCT.md).
+
+---
 
 ### auth.otpLength
 

@@ -21,6 +21,7 @@
 // file can be deleted.
 
 import { createContext, type RouterContextProvider } from 'react-router';
+import type { Logger } from '../logger';
 
 /**
  * Minimal structured-logger interface the data-store middleware depends on.
@@ -33,12 +34,7 @@ import { createContext, type RouterContextProvider } from 'react-router';
  * is exposed so future SDK middlewares that need richer levels stay
  * consistent with this contract.
  */
-export interface DataStoreLogger {
-    error(message: string, metadata?: Record<string, unknown>): void;
-    warn(message: string, metadata?: Record<string, unknown>): void;
-    info(message: string, metadata?: Record<string, unknown>): void;
-    debug(message: string, metadata?: Record<string, unknown>): void;
-}
+export type DataStoreLogger = Logger;
 
 function formatMessage(message: string, metadata?: Record<string, unknown>): string {
     if (!metadata) return message;

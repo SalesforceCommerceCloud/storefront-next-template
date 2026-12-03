@@ -65,7 +65,7 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `COMMERCE_API_SLAS_SECRET` | `src/lib/api-clients.server.ts`, `e2e/src/utils/scapi-helper.ts` | Required only with private-client SCAPI auth. |
+| `COMMERCE_API_SLAS_SECRET` | `src/lib/api-clients.server.ts`, `e2e/src/utils/scapi-helper.ts` | Required with private-client SCAPI auth and Client Context Token authorization. |
 | `GUEST_ORDER_LOOKUP_COOKIE_SECRET` | `src/lib/order/session.server.ts` | Signs the guest order lookup state cookie. Required whenever `guestOrderLookup.enabled` is `true` — falls back to `CLIENT_SECRET`, but that's rarely set (only present with private-client SCAPI auth), so set this explicitly. Unset in either var → the feature fails closed with a `CONFIGURATION_ERROR`, not silent breakage. |
 | `MARKETING_CLOUD_CLIENT_ID`, `MARKETING_CLOUD_CLIENT_SECRET`, `MARKETING_CLOUD_AUTH_BASE_URL`, `MARKETING_CLOUD_REST_BASE_URL` | Passwordless login email delivery | Required only when `passwordlessLogin.mode = 'email'` and you ship your own MC tenant. |
 | `SCAPI_PROXY_HOST` | `vite-plugins/env-validation.ts`, `src/middlewares/app-config.server.ts` | Internal-developer-only override (workspace proxy). |
@@ -78,6 +78,7 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 |---|---|---|
 | `PUBLIC__app__commerce__api__callback` | `/callback` | OAuth callback path |
 | `PUBLIC__app__hybrid__enabled` | `false` | Hybrid PWA mode |
+| `PUBLIC__app__auth__clientContextTokenEnabled` | `false` | Enable server-only Client Context Token authorization for eligible guest SCAPI operations. Requires a private SLAS client, `COMMERCE_API_SLAS_SECRET`, and Hybrid Auth disabled. |
 | `PUBLIC__app__auth__otpLength` | `6` | OTP length (6 or 8) |
 | `PUBLIC__app__features__passwordlessLogin__mode` | `email` | `email` \| `callback` |
 | `PUBLIC__app__features__otpRequest__mode` | `email` | `email` \| `callback` |
@@ -90,7 +91,8 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 | `PUBLIC__app__defaultSiteId` | (single-site default) | Override default site |
 | `PUBLIC__app__commerce__sites` | (single-site default) | Multi-site JSON config |
 | `PUBLIC__app__cookies__domain` | host-only | Global default cookie domain for all cookies (e.g. `.example.com`); per-site `commerce.sites[].cookies.domain` overrides it |
-| `PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds` | from API response | Override guest refresh-token TTL |
+| `PUBLIC__app__commerce__api__guestSessionExpirySeconds` | 30 days | Override the CCT guest session lifetime, capped at 30 days. |
+| `PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds` | from API response | Override guest refresh-token TTL. |
 | `PUBLIC__app__commerce__api__registeredRefreshTokenExpirySeconds` | from API response | Override registered refresh-token TTL |
 | `PUBLIC__app__features__googleCloudAPI__apiKey` | — | Google Address Autocomplete |
 | `PUBLIC__app__security__turnstile__enabled` | `false` | Turnstile bot protection |
@@ -700,11 +702,12 @@ site. Unset = host-only scoping; setting a domain is opt-in.
 See [Cookie Domain Configuration](./README-COOKIE-DOMAIN.md) for the full guide, including the
 matching Business Manager setting and rollout guidance.
 
-### Refresh-token expiry overrides
+### Guest session and refresh-token expiry overrides
 
-If unset, the storefront uses the expiry returned by SCAPI.
+CCT guest sessions use the configured session lifetime or 30 days when unset. Legacy refresh tokens use the expiry returned by SCAPI when their override is unset.
 
 ```bash
+# PUBLIC__app__commerce__api__guestSessionExpirySeconds=1800               # CCT guest session: 30 minutes
 # PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds=2592000        # ~30 days
 # PUBLIC__app__commerce__api__registeredRefreshTokenExpirySeconds=7776000   # ~90 days
 ```

@@ -220,6 +220,13 @@ describe('auth.utils', () => {
             });
         });
 
+        it('keeps legacy guest refresh-token expiry independent of the CCT session setting', () => {
+            mockConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            mockConfig.commerce.api.guestSessionExpirySeconds = 1_800;
+
+            expect(getRefreshTokenExpiry(API_EXPIRY, 'guest', mockConfig)).toBe(3_600);
+        });
+
         it('should handle both overrides set and use correct one (capped) based on userType', () => {
             const GUEST_OVERRIDE = 5184000; // 60 days (exceeds max)
             const REGISTERED_OVERRIDE = 15552000; // 180 days (exceeds max)
@@ -659,6 +666,24 @@ describe('auth.utils', () => {
             expect(publicData).not.toHaveProperty('idToken');
             expect(publicData).not.toHaveProperty('idpRefreshToken');
             expect(publicData).not.toHaveProperty('dwsid');
+        });
+
+        it('does not expose a client-context guest USID', () => {
+            const publicData = getPublicSessionData({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'server-only-usid',
+                customerId: 'stale-customer-id',
+            });
+
+            expect(publicData).toEqual({
+                userType: 'guest',
+                customerId: undefined,
+                encUserId: undefined,
+                trackingConsent: undefined,
+            });
+            expect(publicData).not.toHaveProperty('usid');
+            expect(publicData.customerId).toBeUndefined();
         });
     });
 

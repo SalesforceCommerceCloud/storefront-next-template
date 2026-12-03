@@ -1,4 +1,4 @@
-import { i as isBuiltInClientKey, r as deriveClientKey } from "../../schema-utils.js";
+import { a as isBuiltInClientKey, i as deriveClientKey } from "../../schema-utils.js";
 import { OAuthCommand } from "@salesforce/b2c-tooling-sdk/cli";
 import { createScapiSchemasClient, toOrganizationId } from "@salesforce/b2c-tooling-sdk/clients";
 

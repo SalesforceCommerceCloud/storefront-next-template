@@ -40,7 +40,7 @@ const state = vi.hoisted(() => ({
     pathname: '/checkout',
 }));
 
-vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth }));
+vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth, useAnalyticsIdentity: () => undefined }));
 vi.mock('@/providers/basket', () => ({
     useBasket: () => state.basket,
     useBasketHydrated: () => state.hydrated,

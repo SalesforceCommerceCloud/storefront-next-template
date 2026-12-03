@@ -1,4 +1,4 @@
-import { a as readAllSchemaMetadata, i as isBuiltInClientKey } from "./schema-utils.js";
+import { a as isBuiltInClientKey, n as deriveApiType, o as readAllSchemaMetadata } from "./schema-utils.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -74,11 +74,11 @@ export const customClients: never[] = [];
 	const imports = [];
 	const typeEntries = [];
 	const clientEntries = [];
-	entries.forEach(({ clientKey, basePath, supportsLocale, orgPrefix, serviceAccount, schemaName }, index) => {
+	entries.forEach(({ clientKey, basePath, supportsLocale, orgPrefix, apiType, serviceAccount, schemaName }, index) => {
 		imports.push(`import type { paths as P${index} } from './generated/${schemaName}';`, `import { operations as ops${index} } from './generated/${schemaName}.operations';`);
 		typeEntries.push(`    ${clientKey}: ProxyClient<Client<P${index}>, typeof ops${index}>;`);
 		const serviceAccountPart = serviceAccount ? `, serviceAccount: true` : "";
-		clientEntries.push(`    { key: '${clientKey}', basePath: '${basePath}', ops: ops${index}, locale: ${supportsLocale}, orgPrefix: ${orgPrefix}${serviceAccountPart} },`);
+		clientEntries.push(`    { key: '${clientKey}', apiType: '${apiType ?? deriveApiType(basePath)}', basePath: '${basePath}', ops: ops${index}, locale: ${supportsLocale}, orgPrefix: ${orgPrefix}${serviceAccountPart} },`);
 	});
 	writeFileSync(customClientsPath, `${COPYRIGHT_HEADER}
 

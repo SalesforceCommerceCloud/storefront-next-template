@@ -13,10 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// happy-dom removes DNT from Request headers; use Node to test server-side SCAPI requests.
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { createCommerceApiClients, type Clients } from './createClients';
 import { ApiError } from './ApiError';
-import type { Middleware } from 'openapi-fetch';
+import createFetchClient, { type Middleware } from 'openapi-fetch';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
 
@@ -127,6 +129,13 @@ describe('createCommerceApiClients', () => {
             expect(clients.use).toBeDefined();
             expect(typeof clients.use).toBe('function');
         });
+
+        it('exposes separate factories for SCAPI and SLAS clients', () => {
+            const clients = createCommerceApiClients(defaultConfig);
+
+            expect(typeof clients.createSCAPIClient).toBe('function');
+            expect(typeof clients.createSLASClient).toBe('function');
+        });
     });
 
     describe('custom fetch', () => {
@@ -147,6 +156,280 @@ describe('createCommerceApiClients', () => {
 
             expect(clients.shopperBasketsV1).toBeDefined();
             expect(clients.shopperProducts).toBeDefined();
+        });
+    });
+
+    describe('SLAS overrides generated without security metadata', () => {
+        const oldOperations = {
+            requestOtp: { m: 'post', b: '/organizations/{organizationId}', s: '/oauth2/otp/request' },
+            verifyOtp: { m: 'post', b: '/organizations/{organizationId}', s: '/oauth2/otp/verify' },
+            token: { m: 'post', b: '/organizations/{organizationId}', s: '/oauth2/token' },
+        } as const;
+
+        it.each([
+            ['legacy-guest', false],
+            ['legacy-guest', true],
+            ['registered', false],
+            ['registered', true],
+        ] as const)('preserves OTP bearer and token Basic credentials for %s with CCT enabled=%s', async (type, enabled) => {
+            const fetch = vi.fn((_request: Request) => Promise.resolve(new Response(null, { status: 204 })));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'secret',
+                clientContextTokenEnabled: enabled,
+                getRequestAuth: () => Promise.resolve({ type, accessToken: 'shopper-token' }),
+                fetch,
+            });
+            const client = clients.createSLASClient(createFetchClient({ baseUrl, fetch }), oldOperations, {
+                organizationId,
+                siteId,
+            }) as unknown as {
+                requestOtp: () => Promise<unknown>;
+                verifyOtp: () => Promise<unknown>;
+                token: (options: { headers: { Authorization: string } }) => Promise<unknown>;
+            };
+            await client.requestOtp();
+            await client.verifyOtp();
+            await client.token({ headers: { Authorization: 'Basic credentials' } });
+            const requests = fetch.mock.calls.map(([request]) => request as Request);
+            expect(requests.map((request) => request.headers.get('Authorization'))).toEqual([
+                'Bearer shopper-token',
+                'Bearer shopper-token',
+                'Basic credentials',
+            ]);
+        });
+
+        it('rejects a shopper-token-only OTP for a CCT session when metadata is missing', async () => {
+            const fetch = vi.fn((_request: Request) => Promise.resolve(new Response(null, { status: 204 })));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                fetch,
+            });
+            const client = clients.createSLASClient(createFetchClient({ baseUrl, fetch }), oldOperations, {
+                organizationId,
+                siteId,
+            }) as unknown as {
+                requestOtp: () => Promise<unknown>;
+                verifyOtp: () => Promise<unknown>;
+                token: (options: { headers: { Authorization: string } }) => Promise<unknown>;
+            };
+            await expect(client.requestOtp()).rejects.toThrow('does not allow client-context authorization');
+            expect(fetch).not.toHaveBeenCalled();
+            await client.token({ headers: { Authorization: 'Basic credentials' } });
+            expect(fetch.mock.calls[0][0].headers.get('Authorization')).toBe('Basic credentials');
+        });
+    });
+
+    describe('client-context authorization', () => {
+        it.each([
+            'legacy-guest',
+            'registered',
+        ] as const)('uses the %s shopper token for both SLAS OTP operations', async (type) => {
+            const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                getRequestAuth: () => Promise.resolve({ type, accessToken: 'shopper-token' }),
+                fetch,
+            });
+            await clients.auth.otp.request({ userId: 'user@example.com', email: 'user@example.com', mode: 'email' });
+            await clients.auth.otp.verify({ userId: 'user@example.com', pwdActionToken: '123456' });
+            expect(fetch).toHaveBeenCalledTimes(2);
+            for (const [request] of fetch.mock.calls as unknown as [Request][]) {
+                expect(request.headers.get('Authorization')).toBe('Bearer shopper-token');
+                expect(request.headers.get('sfdc_usid')).toBeNull();
+            }
+        });
+
+        it('does not use CCT or create a legacy session for shopper-token-only SLAS operations', async () => {
+            const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                fetch,
+            });
+            await expect(
+                clients.auth.otp.request({ userId: 'user@example.com', email: 'user@example.com', mode: 'email' })
+            ).rejects.toThrow('does not allow client-context authorization');
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('uses the registered token after a CCT guest signs in during the same request', async () => {
+            const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+            let registered = false;
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () =>
+                    Promise.resolve(
+                        registered
+                            ? { type: 'registered' as const, accessToken: 'registered-token' }
+                            : { type: 'client-context-token' as const, usid: 'guest-usid' }
+                    ),
+                fetch,
+            });
+            registered = true;
+            await clients.auth.otp.request({ userId: 'user@example.com', email: 'user@example.com', mode: 'email' });
+            const [request] = fetch.mock.calls[0] as unknown as [Request];
+            expect(request.headers.get('Authorization')).toBe('Bearer registered-token');
+        });
+
+        it.each([
+            'legacy-guest',
+            'registered',
+        ] as const)('preserves SLAS Basic credentials for a %s session', async (type) => {
+            const fetch = vi.fn(() =>
+                Promise.resolve(new Response('{}', { headers: { 'content-type': 'application/json' } }))
+            );
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                getRequestAuth: () => Promise.resolve({ type, accessToken: 'shopper-token' }),
+                fetch,
+            });
+            await clients.shopperLogin.getAccessToken({
+                params: { header: { Authorization: 'Basic client-credentials' } },
+                body: { grant_type: 'client_credentials', channel_id: siteId },
+            });
+            const [request] = fetch.mock.calls[0] as unknown as [Request];
+            expect(request.headers.get('Authorization')).toBe('Basic client-credentials');
+        });
+        it('does not acquire a CCT when middleware returns a local response', async () => {
+            const fetch = vi.fn().mockRejectedValue(new Error('network must not be called'));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                fetch,
+            });
+            clients.shopperProducts.use({
+                onRequest: () =>
+                    new Response(JSON.stringify({ data: [] }), {
+                        headers: { 'content-type': 'application/json' },
+                    }),
+            });
+
+            await expect(
+                clients.shopperProducts.getProducts({ params: { query: { ids: ['product-a'] } } })
+            ).resolves.toBeDefined();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('does not invoke legacy recovery for a middleware-generated 401', async () => {
+            const fetch = vi.fn((_request: Request) => Promise.reject(new Error('network must not be called')));
+            const onAuthTokenInvalid = vi.fn();
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                fetch,
+                onAuthTokenInvalid,
+            });
+            clients.shopperProducts.use({
+                onRequest: () =>
+                    new Response(JSON.stringify({ title: 'Unauthorized' }), {
+                        status: 401,
+                        headers: { 'content-type': 'application/json' },
+                    }),
+            });
+            await expect(
+                clients.shopperProducts.getProducts({ params: { query: { ids: ['product-a'] } } })
+            ).rejects.toBeInstanceOf(ApiError);
+            expect(fetch).not.toHaveBeenCalled();
+            expect(onAuthTokenInvalid).not.toHaveBeenCalled();
+        });
+
+        it('recovers a rejected CCT at the network boundary without legacy recovery', async () => {
+            let tokens = 0;
+            const requests: Request[] = [];
+            const fetch = vi.fn((request: Request) => {
+                if (request.url.includes('/oauth2/token')) {
+                    tokens++;
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({ access_token: `cct-${tokens}`, expires_in: 86400, token_type: 'BEARER' }),
+                            { headers: { 'content-type': 'application/json' } }
+                        )
+                    );
+                }
+                requests.push(request);
+                return Promise.resolve(
+                    requests.length === 1
+                        ? new Response(JSON.stringify({ title: 'Unauthorized' }), {
+                              status: 401,
+                              headers: { 'content-type': 'application/json' },
+                          })
+                        : new Response(JSON.stringify({ data: [] }), {
+                              headers: { 'content-type': 'application/json' },
+                          })
+                );
+            });
+            const onAuthTokenInvalid = vi.fn();
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientId: 'recovery-test-client',
+                clientSecret: 'secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a', dnt: '1' }),
+                onAuthTokenInvalid,
+                fetch,
+            });
+            await clients.shopperProducts.getProducts({ params: { query: { ids: ['product-a'] } } });
+            expect(requests.map((request) => request.headers.get('Authorization'))).toEqual([
+                'Bearer cct-1',
+                'Bearer cct-2',
+            ]);
+            expect(
+                requests.every(
+                    (request) => request.headers.get('sfdc_usid') === 'usid-a' && request.headers.get('DNT') === '1'
+                )
+            ).toBe(true);
+            expect(onAuthTokenInvalid).not.toHaveBeenCalled();
+        });
+
+        it('acquires a CCT lazily and attaches it only through the generated operation dispatcher', async () => {
+            const fetch = vi.fn((request: Request) => {
+                if (new URL(request.url).pathname.endsWith('/oauth2/token')) {
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({ access_token: 'cct-a', expires_in: 86_400, token_type: 'BEARER' }),
+                            { headers: { 'content-type': 'application/json' } }
+                        )
+                    );
+                }
+                return Promise.resolve(
+                    new Response(JSON.stringify({ data: [] }), {
+                        headers: { 'content-type': 'application/json' },
+                    })
+                );
+            });
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientSecret: 'private-secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a', dnt: '1' }),
+                fetch,
+            });
+
+            expect(fetch).not.toHaveBeenCalled();
+            await clients.shopperProducts.getProducts({ params: { query: { ids: ['product-a'] } } });
+
+            expect(fetch).toHaveBeenCalledTimes(2);
+            const [tokenRequest] = fetch.mock.calls[0] as [Request];
+            const [productRequest] = fetch.mock.calls[1] as [Request];
+            expect(tokenRequest.headers.get('Authorization')).toBe(`Basic ${btoa(`${clientId}:private-secret`)}`);
+            expect(productRequest.headers.get('Authorization')).toBe('Bearer cct-a');
+            expect(productRequest.headers.get('sfdc_usid')).toBe('usid-a');
+            expect(productRequest.headers.get('DNT')).toBe('1');
+            expect(productRequest.headers.get('sfdc_dw_dnt')).toBeNull();
         });
     });
 

@@ -243,6 +243,7 @@ src/
 
 - 📊 [Data Retrieval](./README-DATA.md)
 - 🔐 [Authentication & Session Management](./README-AUTH.md)
+- 🔐 [Client Context Tokens for Guest Shoppers](./docs/README-CCT.md)
 - 🌍 [Internationalization (i18n)](./README-I18N.md)
 - 🧪 [Tests & Coverage](./README-TESTS.md)
 - 🔍 [Linting (OxLint), Formatting (Biome) & TypeScript Enforcement](./README-LINTING.md)

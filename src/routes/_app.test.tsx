@@ -122,6 +122,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
             },
         })),
         useConfig: vi.fn(() => ({
+            auth: { clientContextTokenEnabled: false },
             pages: {
                 navigation: mockNavigationConfig,
             },

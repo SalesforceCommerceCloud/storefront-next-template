@@ -21,6 +21,7 @@ import StoreEntryGate from '@/extensions/store-locator/components/store-entry-ga
 import type { Route } from './+types/_app';
 import { usePageUIConfig, mainPaddingDataAttributes } from '@/lib/routes/page-ui-config';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { type ShopperProducts } from '@/scapi';
 import { fetchCategory, fetchCategoriesByIds } from '@/lib/api/categories.server';
 import { getLogger } from '@/lib/logger.server';
@@ -188,14 +189,18 @@ export default function DefaultLayout({
     // would otherwise be added after first paint. Inert if no CSS matches.
     const mainPaddingAttrs = mainPaddingDataAttributes(usePageUIConfig());
 
-    // Bind the module-level wishlist store (see providers/wishlist) to the current shopper here,
-    // once, from client auth context. `customerId` only changes on login/logout — both are
-    // redirects that revalidate the root loader, refreshing `useAuth()` — so the shell re-runs
-    // this on every identity change and evicts the prior shopper's hearts. Plain browse never
-    // changes it. The actual read stays lazy, fired by the first product intent.
-    useWishlistSession(useAuth()?.customerId ?? null);
-
+    // A cached shell cannot identify the current shopper. When CCT is enabled,
+    // resolve the wishlist owner through the uncached wishlist-state request.
+    const auth = useAuth();
     const config = useConfig();
+    const { site } = useSite();
+    const bootstrapWishlist = !!config.auth.clientContextTokenEnabled;
+    useWishlistSession(
+        bootstrapWishlist ? (auth?.userType ?? null) : (auth?.customerId ?? null),
+        bootstrapWishlist,
+        site.id
+    );
+
     const tabBarEnabled = config.features?.tabBar?.enabled ?? false;
     const addedToCartToastEnabled = config.features?.addedToCartToast?.enabled ?? false;
 

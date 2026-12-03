@@ -84,6 +84,7 @@ export const mockBuildConfig: Config = {
                 callback: '/callback',
                 registeredRefreshTokenExpirySeconds: undefined,
                 guestRefreshTokenExpirySeconds: undefined,
+                guestSessionExpirySeconds: undefined,
             },
             sites: [
                 {

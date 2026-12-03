@@ -88,6 +88,67 @@ describe('generate-operation-map', () => {
         expect(content).toContain("createLoyaltyHistory: { m: 'POST' as const, b: BASE_PATH, s: '/history' }");
     });
 
+    it('preserves inherited and operation-level OpenAPI security alternatives', () => {
+        const dir = createTempDir();
+        const inputFile = join(dir, 'products.ts');
+        const schemaFile = join(dir, 'schema.yaml');
+        writeFileSync(
+            inputFile,
+            `export interface paths {
+  "/products": {
+    get: operations["getProducts"];
+    post: operations["createProduct"];
+    };
+  "/anonymous": {
+    get: operations["anonymous"];
+    post: operations["undeclared"];
+    };
+}
+`
+        );
+        writeFileSync(
+            schemaFile,
+            `openapi: 3.0.0
+security:
+  - ShopperToken: []
+paths:
+  /products:
+    get:
+      operationId: getProducts
+      security:
+        - ShopperToken: []
+        - ShopperClientContextToken: []
+    post:
+      operationId: createProduct
+  /anonymous:
+    get:
+      operationId: anonymous
+      security: []
+    post:
+      operationId: undeclared
+      security:
+        - {}
+`
+        );
+        const output = readFileSync(generateOperationFile(inputFile, undefined, schemaFile), 'utf8');
+        expect(output).toContain('a: [["ShopperToken"],["ShopperClientContextToken"]]');
+        expect(output).toContain('a: [["ShopperToken"]]');
+        expect(output).toContain('a: []');
+        expect(output).toContain('a: [[]]');
+    });
+
+    it('keeps missing security declarations distinct from anonymous access', () => {
+        const dir = createTempDir();
+        const types = join(dir, 'products.ts');
+        const schema = join(dir, 'schema.json');
+        writeFileSync(
+            types,
+            'export interface paths {\n  "/products": {\n    get: operations["getProducts"];\n    };\n}\n'
+        );
+        writeFileSync(schema, JSON.stringify({ paths: { '/products': { get: { operationId: 'getProducts' } } } }));
+        expect(readFileSync(generateOperationFile(types, undefined, schema), 'utf8')).toContain('a: null');
+    });
+
     it('throws when no operations can be extracted', () => {
         const dir = createTempDir();
         const inputFile = join(dir, 'empty.ts');

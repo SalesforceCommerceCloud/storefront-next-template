@@ -24,9 +24,8 @@ import { getLogger } from '@/lib/logger.server';
 /**
  * Server action to update tracking consent (DNT - Do Not Track) preference.
  *
- * This action refreshes the SLAS access token with the new tracking consent value,
- * which embeds the DNT preference in the token. The auth middleware then sets
- * the updated cookies via Set-Cookie headers.
+ * Token sessions refresh their SLAS access token to update its DNT claim.
+ * Client context sessions persist consent locally for subsequent SCAPI requests.
  *
  * Note: This MUST be a server action (not clientAction) because:
  * 1. We need access to the refresh token from server-side auth context
@@ -87,7 +86,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
 
     const userType: 'guest' | 'registered' = currentAuth.userType || 'guest';
 
-    if (refreshToken) {
+    if (refreshToken && currentAuth.authMode !== 'client-context-token') {
         logger.debug('UpdateTrackingConsent: refreshing token with consent', {
             trackingConsent,
             userType,
@@ -114,12 +113,10 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
             trackingConsent,
         }));
     } else {
-        logger.debug('UpdateTrackingConsent: no refresh token, updating session only', {
+        logger.debug('UpdateTrackingConsent: updating consent in session only', {
             trackingConsent,
         });
-        // No refresh token (e.g., environments using client_credentials grant without refresh).
-        // Skip token refresh and just update tracking consent in the session cookies.
-        // The auth middleware will persist the tracking consent cookie in the response.
+        // CCT sends consent on each SCAPI request; tokenless sessions have nothing to refresh.
         updateAuth(context, (session) => ({
             ...session,
             trackingConsent,

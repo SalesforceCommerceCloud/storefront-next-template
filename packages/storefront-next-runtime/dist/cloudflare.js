@@ -331,6 +331,20 @@ function readTierChannelOverride(request) {
 
 //#endregion
 //#region src/scapi-client/createClient.ts
+const CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME = "ShopperClientContextToken";
+const RUNTIME_OWNED_AUTH_HEADERS = new Set([
+	"authorization",
+	"sfdc_usid",
+	"sfdc_dw_dnt",
+	"dnt"
+]);
+/** Raised before a CCT request calls an operation without a CCT security alternative. */
+var ClientContextAuthorizationError = class extends Error {
+	constructor() {
+		super("The requested operation does not allow client-context authorization");
+		this.name = "ClientContextAuthorizationError";
+	}
+};
 /**
 * Build request options by applying global request parameters as defaults.
 *
@@ -362,6 +376,40 @@ function buildRequestOptions(options, globalParams) {
 			}
 		}
 	};
+}
+function allowsSecurityScheme(policy, scheme) {
+	return policy?.some((alternative) => alternative.includes(scheme)) ?? false;
+}
+function removeCallerHeaders(options, headerNames) {
+	if (!options) return options;
+	const headers = new Headers(options.headers);
+	for (const headerName of headerNames) headers.delete(headerName);
+	const parameterHeaders = options.params?.header;
+	if (!parameterHeaders) return {
+		...options,
+		headers
+	};
+	const rest = { ...parameterHeaders };
+	for (const key of Object.keys(rest)) if (headerNames.has(key.toLowerCase())) delete rest[key];
+	return {
+		...options,
+		headers,
+		params: {
+			...options.params,
+			header: rest
+		}
+	};
+}
+function removeCallerOwnedCCTHeaders(options) {
+	return removeCallerHeaders(options, RUNTIME_OWNED_AUTH_HEADERS);
+}
+function removeCallerAuthorizationHeader(options) {
+	return removeCallerHeaders(options, new Set(["authorization"]));
+}
+function withShopperToken(options, accessToken) {
+	const authorized = removeCallerAuthorizationHeader(options) ?? { headers: new Headers() };
+	authorized.headers.set("Authorization", `Bearer ${accessToken}`);
+	return authorized;
 }
 const isSlasAuthResponse = (pathname) => !pathname.includes("/oauth2/webauthn/passkey") && SLAS_AUTH_ENDPOINTS.some((path) => pathname.includes(path));
 const isTokenInvalidExemptResponse = (url) => {
@@ -433,7 +481,8 @@ const isOtpEndpoint = (url) => {
 function createClient(client, operations$18, globalParams, options) {
 	return new Proxy(client, { get(target, prop) {
 		if (typeof prop === "string" && prop in operations$18) {
-			const { m: method, b: base, s: suffix } = operations$18[prop];
+			const operationInfo = operations$18[prop];
+			const { m: method, b: base, s: suffix } = operationInfo;
 			const path = base + suffix;
 			const operationKey = options?.clientKey ? `${options.clientKey}.${prop}` : void 0;
 			return function(callOptions) {
@@ -443,6 +492,7 @@ function createClient(client, operations$18, globalParams, options) {
 						target,
 						method,
 						path,
+						operationInfo,
 						callOptions,
 						globalParams,
 						options,
@@ -469,7 +519,7 @@ function createClient(client, operations$18, globalParams, options) {
 * before dispatch.
 */
 async function executeOperation(args) {
-	const { target, method, path, callOptions, globalParams, options, tier, tierOverrides } = args;
+	const { target, method, path, operationInfo, callOptions, globalParams, options, tier, tierOverrides } = args;
 	const httpMethod = method.toUpperCase();
 	const clientMethod = target[httpMethod];
 	if (typeof clientMethod !== "function") throw new Error(`Client method ${httpMethod} not found. This is likely a bug in the proxy client.`);
@@ -485,13 +535,49 @@ async function executeOperation(args) {
 			middleware: [...mergedOptions?.middleware ?? [], channelMiddleware]
 		};
 	}
-	const result = mergedOptions !== void 0 ? await clientMethod.call(target, path, mergedOptions) : await clientMethod.call(target, path);
+	const requestAuth = !options?.shopperTokenOperationsOnly || (operationInfo.a === void 0 ? !SLAS_AUTH_ENDPOINTS.some((endpoint) => path.includes(endpoint)) : allowsSecurityScheme(operationInfo.a, "ShopperToken")) ? await options?.getRequestAuth?.() : void 0;
+	let cctRequest;
+	let authorizedOptions = mergedOptions;
+	if (requestAuth?.type === "client-context-token") {
+		if (!allowsSecurityScheme(operationInfo.a, CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME)) throw new ClientContextAuthorizationError();
+		const manager = options?.clientContextTokenManager;
+		if (!manager) throw new Error("Client context token manager is required for client-context guest requests");
+		const auth = requestAuth;
+		const cleanedOptions = removeCallerOwnedCCTHeaders(mergedOptions) ?? {};
+		authorizedOptions = {
+			...cleanedOptions,
+			middleware: [...cleanedOptions.middleware ?? [], { async onRequest({ request }) {
+				const snapshot = cctRequest?.snapshot ?? await manager.getToken();
+				cctRequest = {
+					usid: auth.usid,
+					dnt: auth.dnt,
+					snapshot
+				};
+				request.headers.set("Authorization", `Bearer ${snapshot.clientContextToken}`);
+				request.headers.set("sfdc_usid", auth.usid);
+				request.headers.delete("sfdc_dw_dnt");
+				request.headers.delete("DNT");
+				if (auth.dnt !== void 0) request.headers.set("DNT", auth.dnt);
+				return request;
+			} }]
+		};
+	} else if (requestAuth) authorizedOptions = withShopperToken(mergedOptions, requestAuth.accessToken);
+	const invoke = (requestOptions) => requestOptions !== void 0 ? clientMethod.call(target, path, requestOptions) : clientMethod.call(target, path);
+	let result = await invoke(authorizedOptions);
+	if (cctRequest && result.error !== void 0 && result.response.status === 401) {
+		const manager = options?.clientContextTokenManager;
+		if (!manager) throw new Error("Client context token manager is required for client-context guest requests");
+		cctRequest.snapshot = await manager.recoverToken(cctRequest.snapshot.cacheVersion);
+		result = await invoke(authorizedOptions);
+	}
 	const manualAuthorizationRedirect = mergedOptions?.redirect === "manual" && result.response.status === 303 && /\/oauth2\/(?:authorize|login|trusted-agent\/authorize)$/.test(path);
 	if (result.error !== void 0 && !manualAuthorizationRedirect) {
 		const response = result.response;
 		if (response.status === 401 && !isTokenInvalidExemptResponse(response.url) && !isOtpEndpoint(response.url)) {
-			options?.onAuthTokenInvalid?.(response);
-			throw new AuthTokenInvalidError();
+			if (requestAuth?.type !== "client-context-token") {
+				options?.onAuthTokenInvalid?.(response);
+				throw new AuthTokenInvalidError();
+			}
 		}
 		const parsedError = result.error;
 		let body;
@@ -602,7 +688,7 @@ function defaultQuerySerializer(queryParams) {
 }
 
 //#endregion
-//#region src/scapi-client/auth/utils.ts
+//#region src/scapi-client/auth/constants.ts
 /**
 * Copyright 2026 Salesforce, Inc.
 *
@@ -618,6 +704,33 @@ function defaultQuerySerializer(queryParams) {
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
+const TOKEN_VERSION = "v1";
+const SIGNATURE_CONTEXT = "sfnext:usid";
+const USID_RENEWAL_WINDOW_MS = 6e4;
+const MAX_COOKIE_VALUE_LENGTH = 1024;
+const FORM_URLENCODED_HEADER = { "Content-Type": "application/x-www-form-urlencoded" };
+const CLIENT_CONTEXT_HINT = "client_context";
+const CLIENT_CONTEXT_REFRESH_WINDOW_MS = 6e4;
+const CLIENT_CONTEXT_REFRESH_RETRY_BASE_MS = 1e3;
+const CLIENT_CONTEXT_REFRESH_RETRY_MAX_MS = 3e4;
+
+//#endregion
+//#region src/scapi-client/auth/utils.ts
+/** Reuses non-extractable HMAC keys for signed-USID verification in a warm server runtime. */
+const USID_SIGNING_KEYS = /* @__PURE__ */ new Map();
+/** Reuse server-only HMAC keys for shopper identity operations. */
+function getIdentitySigningKey(clientSecret) {
+	if (typeof process === "undefined" || !process.versions?.node) throw new Error("Shopper identity signing is server-only");
+	let key = USID_SIGNING_KEYS.get(clientSecret);
+	if (!key) {
+		key = crypto.subtle.importKey("raw", new TextEncoder().encode(clientSecret), {
+			name: "HMAC",
+			hash: "SHA-256"
+		}, false, ["sign", "verify"]);
+		USID_SIGNING_KEYS.set(clientSecret, key);
+	}
+	return key;
+}
 /**
 * PKCE and authentication utilities using native Web Crypto APIs.
 *
@@ -698,6 +811,21 @@ function createBasicAuthHeader(clientId, clientSecret) {
 	return `Basic ${btoa(credentials)}`;
 }
 /**
+* Returns the HTTP(S) origin of a configured SCAPI base URL.
+*
+* @param baseUrl - SCAPI base URL, optionally including a path, query, or fragment
+* @throws Error when the value is not an HTTP(S) URL
+*/
+function getOrigin(baseUrl) {
+	try {
+		const url = new URL(baseUrl);
+		if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
+	} catch (error) {
+		throw new Error("baseUrl must be an HTTP(S) URL", { cause: error });
+	}
+	throw new Error("baseUrl must be an HTTP(S) URL");
+}
+/**
 * Creates the SLAS strict client auth header value (`x-slas-client-auth`) from client credentials.
 *
 * Unlike {@link createBasicAuthHeader}, the value is the raw Base64 encoding with no `Basic ` prefix.
@@ -728,15 +856,508 @@ function extractCookieFromResponse(response, cookieName) {
 	const regex = /* @__PURE__ */ new RegExp(`${cookieName}=([^;]+)`);
 	return setCookieHeader.match(regex)?.[1];
 }
+/** Extract guest identity and consent only from an access token received directly from SLAS. */
+function getGuestIdentityFromFreshToken(token) {
+	try {
+		const parts = token.split(".");
+		if (parts.length !== 3 || !parts[1]) return void 0;
+		const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+		if (typeof payload?.sub !== "string" || typeof payload.isb !== "string" || typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp * 1e3 <= Date.now()) return void 0;
+		const identity = payload.isb.split("::");
+		if (!identity.some((part) => part.startsWith("gcid:") && part.length > 5) || identity.some((part) => part.startsWith("rcid:"))) return void 0;
+		const matches = payload.sub.split("::").filter((part) => part.startsWith("usid:"));
+		if (matches.length !== 1) return void 0;
+		const usid = matches[0].slice(5);
+		if (!isSafeUsid(usid)) return void 0;
+		return {
+			usid,
+			trackingConsent: payload.dnt === true || payload.dnt === "true" || payload.dnt === "1" ? "1" : payload.dnt === false || payload.dnt === "false" || payload.dnt === "0" ? "0" : void 0
+		};
+	} catch {
+		return;
+	}
+}
+/** Retain identity and expiry for debugging without logging a usable cookie signature. */
+function maskUsidSignature(value) {
+	return `${value.slice(0, value.lastIndexOf("."))}.[redacted]`;
+}
+function encodePayload(usid, expiresAt) {
+	const payload = JSON.stringify({
+		usid,
+		exp: Math.floor(expiresAt / 1e3)
+	});
+	return base64UrlEncode(new TextEncoder().encode(payload).buffer);
+}
+function getSignatureInput(siteId, payload) {
+	return new TextEncoder().encode(`${SIGNATURE_CONTEXT}\0${TOKEN_VERSION}\0${siteId}\0${payload}`).buffer;
+}
+function isSafeUsid(value) {
+	if (!value || value.length > 256) return false;
+	return Array.from(value).every((character) => {
+		const codePoint = character.codePointAt(0) ?? 0;
+		return codePoint >= 33 && codePoint <= 126;
+	});
+}
+function validateLifetime(lifetimeSeconds) {
+	if (!Number.isFinite(lifetimeSeconds) || lifetimeSeconds <= 0) throw new Error("USID lifetime must be a positive finite number of seconds");
+}
+function base64UrlDecode(value) {
+	if (!value || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) throw new Error("Invalid base64url value");
+	const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+	const decoded = atob(padded);
+	return Uint8Array.from(decoded, (character) => character.charCodeAt(0)).buffer;
+}
+function parsePayload(value) {
+	const parsed = JSON.parse(new TextDecoder().decode(value));
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+	const keys = Object.keys(parsed).sort();
+	if (keys.length !== 2 || keys[0] !== "exp" || keys[1] !== "usid") return;
+	const { usid, exp } = parsed;
+	if (!isSafeUsid(typeof usid === "string" ? usid : "") || !Number.isSafeInteger(exp) || Number(exp) <= 0) return;
+	return {
+		usid,
+		exp
+	};
+}
+function createUsidHelpers(config) {
+	function getClientSecret() {
+		if (!config.clientSecret) throw new Error("USID lifecycle requires a private SLAS client secret");
+		return config.clientSecret;
+	}
+	function getKey() {
+		return getIdentitySigningKey(getClientSecret());
+	}
+	async function createSignature(payload) {
+		return base64UrlEncode(await crypto.subtle.sign("HMAC", await getKey(), getSignatureInput(config.siteId, payload)));
+	}
+	async function hasValidSignature(payload, signature) {
+		return crypto.subtle.verify("HMAC", await getKey(), base64UrlDecode(signature), getSignatureInput(config.siteId, payload));
+	}
+	async function issue(usid, lifetimeSeconds) {
+		getClientSecret();
+		validateLifetime(lifetimeSeconds);
+		const expiresAt = Date.now() + lifetimeSeconds * 1e3;
+		const payload = encodePayload(usid, expiresAt);
+		let signature;
+		try {
+			signature = await createSignature(payload);
+		} catch (error) {
+			config.logger?.error("[CCT] USID signing failed", { reason: "operational_error" });
+			throw error;
+		}
+		return {
+			usid,
+			expiresAt,
+			sessionValue: `${TOKEN_VERSION}.${payload}.${signature}`
+		};
+	}
+	async function verify(value) {
+		getClientSecret();
+		const failed = (reason, usid) => {
+			if (reason === "expired") config.logger?.debug("[CCT] USID verification failed", {
+				reason,
+				usid,
+				signedUsid: maskUsidSignature(value)
+			});
+			else if (reason === "invalid") config.logger?.warn("[CCT] USID verification failed", { reason });
+			else config.logger?.debug("[CCT] USID verification failed", { reason });
+			return {
+				valid: false,
+				reason
+			};
+		};
+		if (value.length > MAX_COOKIE_VALUE_LENGTH) return failed("malformed");
+		const parts = value.split(".");
+		if (parts.length !== 3) return failed("malformed");
+		const [version, payload, signature] = parts;
+		if (version !== TOKEN_VERSION || !payload || !signature) return failed("malformed");
+		try {
+			base64UrlDecode(signature);
+		} catch {
+			return failed("malformed");
+		}
+		let isValid;
+		try {
+			isValid = await hasValidSignature(payload, signature);
+		} catch (error) {
+			config.logger?.error("[CCT] USID verification failed", { reason: "operational_error" });
+			throw error;
+		}
+		if (!isValid) return failed("invalid");
+		try {
+			const parsed = parsePayload(base64UrlDecode(payload));
+			if (!parsed) return failed("malformed");
+			const expiresAt = parsed.exp * 1e3;
+			if (!Number.isSafeInteger(expiresAt)) return failed("malformed");
+			if (expiresAt <= Date.now()) return failed("expired", parsed.usid);
+			const result = {
+				valid: true,
+				usid: parsed.usid,
+				expiresAt
+			};
+			try {
+				config.logger?.debug("[CCT] USID verified", {
+					signedUsid: maskUsidSignature(value),
+					usid: parsed.usid
+				});
+			} catch {}
+			return result;
+		} catch {
+			return failed("malformed");
+		}
+	}
+	return {
+		async signTrustedUsid(usid, lifetimeSeconds) {
+			if (!isSafeUsid(usid)) throw new Error("Invalid trusted USID");
+			const session = await issue(usid, lifetimeSeconds);
+			config.logger?.debug("[CCT] USID signed from trusted identity", {
+				signedUsid: maskUsidSignature(session.sessionValue),
+				usid: session.usid
+			});
+			return session;
+		},
+		async create({ lifetimeSeconds }) {
+			const session = await issue(crypto.randomUUID(), lifetimeSeconds);
+			config.logger?.debug("[CCT] USID created", {
+				signedUsid: maskUsidSignature(session.sessionValue),
+				usid: session.usid
+			});
+			return session;
+		},
+		verify,
+		async resolve({ value, lifetimeSeconds }) {
+			validateLifetime(lifetimeSeconds);
+			if (!value) {
+				const session = await issue(crypto.randomUUID(), lifetimeSeconds);
+				config.logger?.debug("[CCT] USID created", {
+					signedUsid: maskUsidSignature(session.sessionValue),
+					usid: session.usid
+				});
+				return {
+					status: "created",
+					...session
+				};
+			}
+			const verified = await verify(value);
+			if (!verified.valid) {
+				const session = await issue(crypto.randomUUID(), lifetimeSeconds);
+				config.logger?.debug("[CCT] USID replaced", {
+					signedUsid: maskUsidSignature(session.sessionValue),
+					usid: session.usid
+				});
+				return {
+					status: "replaced",
+					...session
+				};
+			}
+			if (verified.expiresAt - Date.now() <= USID_RENEWAL_WINDOW_MS) {
+				const session = await issue(verified.usid, lifetimeSeconds);
+				config.logger?.debug("[CCT] USID renewed", {
+					signedUsid: maskUsidSignature(session.sessionValue),
+					usid: session.usid
+				});
+				return {
+					status: "renewed",
+					...session
+				};
+			}
+			return {
+				status: "valid",
+				usid: verified.usid,
+				expiresAt: verified.expiresAt
+			};
+		},
+		async rotate({ lifetimeSeconds }) {
+			const session = await issue(crypto.randomUUID(), lifetimeSeconds);
+			config.logger?.debug("[CCT] USID rotated", {
+				signedUsid: maskUsidSignature(session.sessionValue),
+				usid: session.usid
+			});
+			return session;
+		}
+	};
+}
+
+//#endregion
+//#region src/scapi-client/auth/session-key.ts
+/** Provide a non-reversible browser state key without exposing shopper credentials. */
+async function createSessionKey(identity, siteId, clientSecret) {
+	const input = new TextEncoder().encode(JSON.stringify([
+		"sfnext:session-key",
+		siteId,
+		identity
+	]));
+	return base64UrlEncode(await crypto.subtle.sign("HMAC", await getIdentitySigningKey(clientSecret), input));
+}
+
+//#endregion
+//#region src/scapi-client/auth/legacy-migration.ts
+/** Share concurrent refreshes in one runtime without retaining refresh tokens as map keys. */
+const refreshes = /* @__PURE__ */ new Map();
+/** Share an in-flight guest refresh among callers in the same server runtime. */
+async function refreshLegacyGuestOnce(identity, refresh) {
+	const input = new TextEncoder().encode(JSON.stringify(identity));
+	const key = base64UrlEncode(await crypto.subtle.digest("SHA-256", input));
+	const existing = refreshes.get(key);
+	if (existing) return existing;
+	const pending = refresh().finally(() => {
+		if (refreshes.get(key) === pending) refreshes.delete(key);
+	});
+	refreshes.set(key, pending);
+	return pending;
+}
+
+//#endregion
+//#region src/scapi-client/auth/client-context-cache.ts
+/** Current CCT entries for this warm Lambda, keyed by the server-derived CCT cache key. */
+const entries = /* @__PURE__ */ new Map();
+/** Shared in-flight SLAS acquisitions so concurrent misses for one key issue one request. */
+const acquisitions = /* @__PURE__ */ new Map();
+const defaultClientContextTokenCacheProvider = {
+	get(key) {
+		const entry = entries.get(key);
+		return Promise.resolve(entry ? { ...entry } : void 0);
+	},
+	set(key, entry) {
+		entries.set(key, { ...entry });
+		return Promise.resolve();
+	},
+	update(key, expectedCacheVersion, entry) {
+		const current = entries.get(key);
+		if (!current || current.cacheVersion !== expectedCacheVersion) return Promise.resolve(false);
+		entries.set(key, { ...entry });
+		return Promise.resolve(true);
+	},
+	delete(key, expectedCacheVersion) {
+		const entry = entries.get(key);
+		if (!entry || entry.cacheVersion !== expectedCacheVersion) return Promise.resolve(false);
+		return Promise.resolve(entries.delete(key));
+	}
+};
+/** Coordinate acquisition locally without coupling the provider to a shared lock API. */
+function getOrCreateClientContextTokenAcquisition(key, acquire) {
+	const existing = acquisitions.get(key);
+	if (existing) return {
+		promise: existing,
+		started: false
+	};
+	const promise = acquire().finally(() => {
+		if (acquisitions.get(key) === promise) acquisitions.delete(key);
+	});
+	acquisitions.set(key, promise);
+	return {
+		promise,
+		started: true
+	};
+}
+
+//#endregion
+//#region src/scapi-client/auth/client-context.ts
+var ClientContextAcquisitionError = class extends Error {
+	constructor(message, reason, status) {
+		super(message);
+		this.reason = reason;
+		this.status = status;
+	}
+};
+function acquisitionFailureDetails(error) {
+	if (error instanceof ClientContextAcquisitionError) return {
+		reason: error.reason,
+		...error.status !== void 0 ? { status: error.status } : {}
+	};
+	return {
+		reason: "slas_request_failed",
+		...error instanceof ApiError ? { status: error.status } : {}
+	};
+}
+function requireValue(value, name) {
+	if (typeof value !== "string" || value.length === 0) throw new Error(`${name} is required`);
+	return value;
+}
+function isClientContextTokenResponse(value) {
+	if (!value || typeof value !== "object") return false;
+	const response = value;
+	return typeof response.access_token === "string" && response.access_token.length > 0 && typeof response.expires_in === "number" && Number.isFinite(response.expires_in) && response.expires_in > 0 && Number.isFinite(response.expires_in * 1e3) && typeof response.token_type === "string" && response.token_type.toUpperCase() === "BEARER";
+}
+function toSnapshot(entry) {
+	return {
+		clientContextToken: entry.clientContextToken,
+		cacheVersion: entry.cacheVersion
+	};
+}
+function createClientContextTokenManager(config) {
+	const origin = getOrigin(config.baseUrl);
+	const organizationId = requireValue(config.organizationId, "organizationId");
+	const clientId = requireValue(config.clientId, "clientId");
+	const clientSecret = requireValue(config.clientSecret, "clientSecret");
+	const siteId = requireValue(config.siteId, "siteId");
+	const cacheProvider = config.cacheProvider ?? defaultClientContextTokenCacheProvider;
+	const now = config.now ?? Date.now;
+	const random = config.random ?? Math.random;
+	const createVersion = config.createVersion ?? (() => crypto.randomUUID());
+	/** Stable cache-key format: ["https://zzzz.api.commercecloud.salesforce.com","f_ecom_zzzz_prd","client-a","RefArch"]. */
+	const cacheKey = JSON.stringify([
+		origin,
+		organizationId,
+		clientId,
+		siteId
+	]);
+	async function acquire() {
+		const startedAt = now();
+		const body = {
+			grant_type: "client_credentials",
+			channel_id: siteId,
+			hint: CLIENT_CONTEXT_HINT
+		};
+		config.logger?.debug("[CCT] acquisition started", {});
+		const result = await config.shopperLoginClient.getAccessToken({
+			params: { header: { Authorization: createBasicAuthHeader(clientId, clientSecret) } },
+			headers: FORM_URLENCODED_HEADER,
+			body
+		});
+		if (!isClientContextTokenResponse(result.data)) throw new ClientContextAcquisitionError("SLAS returned an invalid client context token response", "invalid_slas_response", result.response?.status);
+		const expiresAt = startedAt + result.data.expires_in * 1e3;
+		if (now() >= expiresAt) throw new ClientContextAcquisitionError("SLAS returned an expired client context token", "expired_on_arrival");
+		const entry = {
+			clientContextToken: result.data.access_token,
+			expiresAt,
+			refreshAt: Math.max(startedAt, expiresAt - CLIENT_CONTEXT_REFRESH_WINDOW_MS),
+			cacheVersion: createVersion()
+		};
+		await cacheProvider.set(cacheKey, entry);
+		config.logger?.debug("[CCT] acquisition succeeded", { durationMs: Math.max(0, now() - startedAt) });
+		return toSnapshot(entry);
+	}
+	function getAcquisition() {
+		return getOrCreateClientContextTokenAcquisition(cacheKey, acquire);
+	}
+	async function acquireOnce() {
+		try {
+			return await getAcquisition().promise;
+		} catch (error) {
+			config.logger?.error("[CCT] acquisition failed", acquisitionFailureDetails(error));
+			throw error;
+		}
+	}
+	async function recordRefreshFailure(entry) {
+		const failureCount = (entry.refreshFailureCount ?? 0) + 1;
+		const retryCap = Math.min(CLIENT_CONTEXT_REFRESH_RETRY_MAX_MS, CLIENT_CONTEXT_REFRESH_RETRY_BASE_MS * 2 ** (failureCount - 1));
+		const retryDelay = Math.max(1, Math.floor(retryCap * (.5 + random() * .5)));
+		const currentTime = now();
+		return cacheProvider.update(cacheKey, entry.cacheVersion, {
+			...entry,
+			refreshFailureCount: failureCount,
+			nextRefreshAttemptAt: Math.min(entry.expiresAt, currentTime + retryDelay)
+		});
+	}
+	async function getToken(allowSupersededReread) {
+		const entry = await cacheProvider.get(cacheKey);
+		if (!entry) return acquireOnce();
+		const currentTime = now();
+		if (currentTime < entry.refreshAt) return toSnapshot(entry);
+		if (currentTime >= entry.expiresAt) {
+			if (await cacheProvider.delete(cacheKey, entry.cacheVersion)) {
+				config.logger?.debug("[CCT] cache entry expired", {});
+				return acquireOnce();
+			}
+			if (!allowSupersededReread) throw new Error("Client context token cache provider is inconsistent");
+			return getToken(false);
+		}
+		if (entry.nextRefreshAttemptAt !== void 0 && currentTime < entry.nextRefreshAttemptAt) return toSnapshot(entry);
+		config.logger?.debug("[CCT] refresh requested", {});
+		const refresh = getAcquisition();
+		if (!refresh.started) {
+			const current = await cacheProvider.get(cacheKey);
+			if (current?.cacheVersion === entry.cacheVersion && now() < current.expiresAt) return toSnapshot(current);
+			try {
+				return await refresh.promise;
+			} catch (error) {
+				config.logger?.error("[CCT] acquisition failed", acquisitionFailureDetails(error));
+				throw error;
+			}
+		}
+		try {
+			const snapshot = await refresh.promise;
+			config.logger?.debug("[CCT] refresh succeeded", {});
+			return snapshot;
+		} catch (error) {
+			let current;
+			try {
+				current = await cacheProvider.get(cacheKey);
+			} catch (cacheError) {
+				config.logger?.error("[CCT] refresh failed", { reason: "cache_fallback_unavailable" });
+				throw new AggregateError([error, cacheError], "Client context token refresh failed and the cache fallback could not be read");
+			}
+			if (current?.cacheVersion === entry.cacheVersion && now() < current.expiresAt) {
+				if (await recordRefreshFailure(current)) {
+					config.logger?.warn("[CCT] refresh failed; using cached token", { retryScheduled: true });
+					return toSnapshot(current);
+				}
+			}
+			config.logger?.error("[CCT] acquisition failed", acquisitionFailureDetails(error));
+			throw error;
+		}
+	}
+	return {
+		getToken: () => getToken(true),
+		async recoverToken(rejectedCacheVersion) {
+			const deleted = await cacheProvider.delete(cacheKey, rejectedCacheVersion);
+			config.logger?.warn("[CCT] rejected by SCAPI", { invalidated: deleted });
+			try {
+				const snapshot = deleted ? await acquireOnce() : await getToken(true);
+				config.logger?.info("[CCT] recovery succeeded", { invalidated: deleted });
+				return snapshot;
+			} catch (error) {
+				config.logger?.error("[CCT] recovery failed", { invalidated: deleted });
+				throw error;
+			}
+		}
+	};
+}
+
+//#endregion
+//#region src/utils/base62-codec.ts
+/**
+* Copyright 2026 Salesforce, Inc.
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+const ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/** Encode bytes using ECOM's Base62 representation, which differs from ordinary radix-62. */
+function encodeBase62(bytes) {
+	if (bytes.length === 0 || bytes.length > 45) throw new Error("Base62 input must contain 1 to 45 bytes");
+	const values = [...Buffer.from(bytes).toString("base64").replace(/=+$/, "")].map((char) => BASE64.indexOf(char));
+	const [first, second] = Array.from({ length: 64 }, (_, index) => index).filter((index) => !values.includes(index));
+	return ALPHABET[first] + ALPHABET[second] + values.map((value) => ALPHABET[value - (value > first ? 1 : 0) - (value > second ? 1 : 0)]).join("");
+}
+
+//#endregion
+//#region src/utils/uuid.ts
+/** Match ECOM's USID normalization for guest customer identifiers. */
+function normalizeUUID(usid) {
+	if (usid.length < 18) throw new Error("USID must contain at least 18 characters");
+	return encodeBase62(new TextEncoder().encode(usid.slice(0, 18)));
+}
 
 //#endregion
 //#region src/scapi-client/auth/index.ts
-const FORM_URLENCODED_HEADER = { "Content-Type": "application/x-www-form-urlencoded" };
 const COOKIE_DWSID = "dwsid";
 /**
 * Creates the auth helpers namespace.
 *
 * This factory function creates an auth namespace with methods for:
+* - Server-only USID lifecycle
 * - Guest login (public or private SLAS client)
 * - Registered user login with credentials
 * - Token refresh
@@ -833,7 +1454,118 @@ function createAuthHelpers(config) {
 			response: tokenResult.response
 		};
 	}
+	/** Exchange a refresh token for a shopper token for existing auth and legacy guest migration. */
+	async function performTokenRefresh(options) {
+		const { refreshToken, dnt } = options;
+		const body = {
+			grant_type: "refresh_token",
+			refresh_token: refreshToken,
+			client_id: clientId,
+			channel_id: siteId,
+			...dnt !== void 0 && { dnt: dnt.toString() }
+		};
+		if (isPrivateClient && clientSecret) {
+			const result$1 = await shopperLoginClient.getAccessToken({
+				params: { header: { Authorization: createBasicAuthHeader(clientId, clientSecret) } },
+				headers: FORM_URLENCODED_HEADER,
+				body
+			});
+			return addDwsidToTokenData({
+				data: result$1.data,
+				response: result$1.response
+			});
+		}
+		const result = await shopperLoginClient.getAccessToken({
+			params: {},
+			headers: FORM_URLENCODED_HEADER,
+			body
+		});
+		return addDwsidToTokenData({
+			data: result.data,
+			response: result.response
+		});
+	}
+	const usidHelpers = createUsidHelpers({
+		clientSecret,
+		siteId,
+		logger: config.logger
+	});
+	const clientContextTokenResolver = createClientContextTokenResolver({
+		clientSecret,
+		siteId,
+		logger: config.logger
+	}, usidHelpers);
 	return {
+		normalizeUUID,
+		async migrateLegacyGuest({ refreshToken: legacyRefreshToken, lifetimeSeconds }) {
+			if (!clientSecret) throw new Error("Client-context authorization requires a private SLAS client secret");
+			await createClientContextTokenManager({
+				shopperLoginClient,
+				baseUrl,
+				organizationId,
+				clientId,
+				clientSecret,
+				siteId,
+				logger: config.logger
+			}).getToken();
+			let refreshed;
+			try {
+				refreshed = await refreshLegacyGuestOnce([
+					baseUrl,
+					organizationId,
+					clientId,
+					clientSecret,
+					siteId,
+					legacyRefreshToken
+				], () => performTokenRefresh({ refreshToken: legacyRefreshToken }));
+			} catch {
+				return;
+			}
+			const identity = getGuestIdentityFromFreshToken(refreshed.access_token);
+			if (!identity) return void 0;
+			const signed = await usidHelpers.signTrustedUsid(identity.usid, lifetimeSeconds);
+			return {
+				session: {
+					authMode: "client-context-token",
+					userType: "guest",
+					usid: identity.usid,
+					usidExpiresAt: signed.expiresAt
+				},
+				cookieAction: {
+					value: signed.sessionValue,
+					expiresAt: signed.expiresAt
+				},
+				trackingConsent: identity.trackingConsent
+			};
+		},
+		createSessionKey(identity) {
+			if (!clientSecret) throw new Error("Client secret is required to derive a wishlist session key");
+			return createSessionKey(identity, siteId, clientSecret);
+		},
+		usid: {
+			create: (options) => usidHelpers.create(options),
+			verify: (value) => usidHelpers.verify(value),
+			resolve: (options) => usidHelpers.resolve(options),
+			rotate: (options) => usidHelpers.rotate(options)
+		},
+		resolveClientContextToken: (options) => clientContextTokenResolver.resolve(options),
+		resolveSCAPIRequestAuth(options) {
+			const { session, trackingConsent } = options;
+			if (!session) return void 0;
+			if (session.authMode === "client-context-token" && session.usid) {
+				const dnt = trackingConsent === "0" || trackingConsent === "1" ? trackingConsent : void 0;
+				return {
+					type: "client-context-token",
+					usid: session.usid,
+					...dnt ? { dnt } : {}
+				};
+			}
+			if (!session.accessToken) return void 0;
+			return {
+				type: session.userType === "registered" ? "registered" : "legacy-guest",
+				accessToken: session.accessToken
+			};
+		},
 		loginAsGuest: async (options = {}) => {
 			return addDwsidToTokenData(proxyHost || isPrivateClient ? await loginGuestClientCredentials(options) : await loginGuestPublic(options));
 		},
@@ -889,36 +1621,7 @@ function createAuthHelpers(config) {
 				response: tokenResult.response
 			});
 		},
-		refreshToken: async (options) => {
-			const { refreshToken, dnt } = options;
-			const body = {
-				grant_type: "refresh_token",
-				refresh_token: refreshToken,
-				client_id: clientId,
-				channel_id: siteId,
-				...dnt !== void 0 && { dnt: dnt.toString() }
-			};
-			if (isPrivateClient && clientSecret) {
-				const result$1 = await shopperLoginClient.getAccessToken({
-					params: { header: { Authorization: createBasicAuthHeader(clientId, clientSecret) } },
-					headers: FORM_URLENCODED_HEADER,
-					body
-				});
-				return addDwsidToTokenData({
-					data: result$1.data,
-					response: result$1.response
-				});
-			}
-			const result = await shopperLoginClient.getAccessToken({
-				params: {},
-				headers: FORM_URLENCODED_HEADER,
-				body
-			});
-			return addDwsidToTokenData({
-				data: result.data,
-				response: result.response
-			});
-		},
+		refreshToken: performTokenRefresh,
 		logout: async (options) => {
 			const { accessToken, refreshToken } = options;
 			return (await shopperLoginClient.logoutCustomer({ params: {
@@ -1243,6 +1946,32 @@ function createAuthHelpers(config) {
 			}
 		}
 	};
+}
+/**
+* Creates a small server-only resolver for CCT request state.
+*
+* Use this before SCAPI clients are needed so CCT guests do not pay to construct unused clients.
+*/
+function createClientContextTokenResolver(config, usidHelpers = createUsidHelpers(config)) {
+	return { async resolve(options) {
+		if (!options.enabled || options.hasShopperAccessToken || options.hasShopperRefreshToken) return;
+		const resolution = await usidHelpers.resolve({
+			value: options.usidCookieValue,
+			lifetimeSeconds: options.lifetimeSeconds
+		});
+		return {
+			session: {
+				authMode: "client-context-token",
+				userType: "guest",
+				usid: resolution.usid,
+				usidExpiresAt: resolution.expiresAt
+			},
+			...resolution.status === "valid" ? {} : { cookieAction: {
+				value: resolution.sessionValue,
+				expiresAt: resolution.expiresAt
+			} }
+		};
+	} };
 }
 
 //#endregion
@@ -1587,6 +2316,7 @@ function resolvePlatformFetch(fallback) {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -1594,7 +2324,8 @@ const BASE_PATH$17 = "/organizations/{organizationId}";
 const operations = { getAvailability: {
 	m: "GET",
 	b: BASE_PATH$17,
-	s: "/availability"
+	s: "/availability",
+	a: [["ShopperToken"], ["ShopperClientContextToken"]]
 } };
 
 //#endregion
@@ -1614,6 +2345,7 @@ const operations = { getAvailability: {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -1622,187 +2354,224 @@ const operations$1 = {
 	createBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	transferBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/actions/transfer"
+		s: "/actions/transfer",
+		a: [["RegisteredShopperToken"]]
 	},
 	mergeBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/actions/merge"
+		s: "/actions/merge",
+		a: [["RegisteredShopperToken"]]
 	},
 	getBasket: {
 		m: "GET",
 		b: BASE_PATH$16,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	deleteBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateAsAgentBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/agent"
+		s: "/{basketId}/agent",
+		a: [["ShopperTokenTaob"]]
 	},
 	updateBillingAddressForBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/billing-address"
+		s: "/{basketId}/billing-address",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addCouponToBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/coupons"
+		s: "/{basketId}/coupons",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeCouponFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/coupons/{couponItemId}"
+		s: "/{basketId}/coupons/{couponItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerForBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/customer"
+		s: "/{basketId}/customer",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addGiftCertificateItemToBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/gift-certificate-items"
+		s: "/{basketId}/gift-certificate-items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeGiftCertificateItemFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}"
+		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateGiftCertificateItemInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}"
+		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addItemToBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/items"
+		s: "/{basketId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateItemsInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/items"
+		s: "/{basketId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeItemFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/items/{itemId}"
+		s: "/{basketId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateItemInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/items/{itemId}"
+		s: "/{basketId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addTaxesForBasketItem: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/items/{itemId}/taxes"
+		s: "/{basketId}/items/{itemId}/taxes",
+		a: [["AmOAuth2"]]
 	},
 	addPaymentInstrumentToBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/payment-instruments"
+		s: "/{basketId}/payment-instruments",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removePaymentInstrumentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/payment-instruments/{paymentInstrumentId}"
+		s: "/{basketId}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updatePaymentInstrumentInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/payment-instruments/{paymentInstrumentId}"
+		s: "/{basketId}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPaymentMethodsForBasket: {
 		m: "GET",
 		b: BASE_PATH$16,
-		s: "/{basketId}/payment-methods"
+		s: "/{basketId}/payment-methods",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addPriceAdjustmentToBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/price-adjustments"
+		s: "/{basketId}/price-adjustments",
+		a: [["ShopperTokenTaob"]]
 	},
 	removePriceAdjustmentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/price-adjustments/{priceAdjustmentId}"
+		s: "/{basketId}/price-adjustments/{priceAdjustmentId}",
+		a: [["ShopperTokenTaob"]]
 	},
 	updatePriceAdjustmentInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/price-adjustments/{priceAdjustmentId}"
+		s: "/{basketId}/price-adjustments/{priceAdjustmentId}",
+		a: [["ShopperTokenTaob"]]
 	},
 	getPriceBooksForBasket: {
 		m: "GET",
 		b: BASE_PATH$16,
-		s: "/{basketId}/price-books"
+		s: "/{basketId}/price-books",
+		a: [["AmOAuth2"]]
 	},
 	addPriceBooksToBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/price-books"
+		s: "/{basketId}/price-books",
+		a: [["AmOAuth2"]]
 	},
 	createShipmentForBasket: {
 		m: "POST",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments"
+		s: "/{basketId}/shipments",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeShipmentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments/{shipmentId}"
+		s: "/{basketId}/shipments/{shipmentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShipmentForBasket: {
 		m: "PATCH",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments/{shipmentId}"
+		s: "/{basketId}/shipments/{shipmentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShippingAddressForShipment: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-address"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-address",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShippingMethodForShipment: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-method"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-method",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getShippingMethodsForShipment: {
 		m: "GET",
 		b: BASE_PATH$16,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-methods"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-methods",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateAsStorefrontBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/storefront"
+		s: "/{basketId}/storefront",
+		a: [["ShopperTokenTaob"]]
 	},
 	getTaxesFromBasket: {
 		m: "GET",
 		b: BASE_PATH$16,
-		s: "/{basketId}/taxes"
+		s: "/{basketId}/taxes",
+		a: [["AmOAuth2"]]
 	},
 	addTaxesForBasket: {
 		m: "PUT",
 		b: BASE_PATH$16,
-		s: "/{basketId}/taxes"
+		s: "/{basketId}/taxes",
+		a: [["AmOAuth2"]]
 	}
 };
 
@@ -1823,6 +2592,7 @@ const operations$1 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -1831,192 +2601,230 @@ const operations$2 = {
 	createBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	transferBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/actions/transfer"
+		s: "/actions/transfer",
+		a: [["RegisteredShopperToken"]]
 	},
 	mergeBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/actions/merge"
+		s: "/actions/merge",
+		a: [["RegisteredShopperToken"]]
 	},
 	getBasket: {
 		m: "GET",
 		b: BASE_PATH$15,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	deleteBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}"
+		s: "/{basketId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	promoteTemporaryBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/actions/promote"
+		s: "/{basketId}/actions/promote",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateAsAgentBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/agent"
+		s: "/{basketId}/agent",
+		a: [["ShopperTokenTaob"]]
 	},
 	updateBillingAddressForBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/billing-address"
+		s: "/{basketId}/billing-address",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addCouponToBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/coupons"
+		s: "/{basketId}/coupons",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeCouponFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/coupons/{couponItemId}"
+		s: "/{basketId}/coupons/{couponItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerForBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/customer"
+		s: "/{basketId}/customer",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addGiftCertificateItemToBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/gift-certificate-items"
+		s: "/{basketId}/gift-certificate-items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeGiftCertificateItemFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}"
+		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateGiftCertificateItemInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}"
+		s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addItemToBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/items"
+		s: "/{basketId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateItemsInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/items"
+		s: "/{basketId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeItemFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/items/{itemId}"
+		s: "/{basketId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateItemInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/items/{itemId}"
+		s: "/{basketId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addTaxesForBasketItem: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/items/{itemId}/taxes"
+		s: "/{basketId}/items/{itemId}/taxes",
+		a: [["AmOAuth2"]]
 	},
 	addPaymentInstrumentToBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/payment-instruments"
+		s: "/{basketId}/payment-instruments",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removePaymentInstrumentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/payment-instruments/{paymentInstrumentId}"
+		s: "/{basketId}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updatePaymentInstrumentInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/payment-instruments/{paymentInstrumentId}"
+		s: "/{basketId}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPaymentMethodsForBasket: {
 		m: "GET",
 		b: BASE_PATH$15,
-		s: "/{basketId}/payment-methods"
+		s: "/{basketId}/payment-methods",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	addPriceAdjustmentToBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/price-adjustments"
+		s: "/{basketId}/price-adjustments",
+		a: [["ShopperTokenTaob"]]
 	},
 	removePriceAdjustmentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/price-adjustments/{priceAdjustmentId}"
+		s: "/{basketId}/price-adjustments/{priceAdjustmentId}",
+		a: [["ShopperTokenTaob"]]
 	},
 	updatePriceAdjustmentInBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/price-adjustments/{priceAdjustmentId}"
+		s: "/{basketId}/price-adjustments/{priceAdjustmentId}",
+		a: [["ShopperTokenTaob"]]
 	},
 	getPriceBooksForBasket: {
 		m: "GET",
 		b: BASE_PATH$15,
-		s: "/{basketId}/price-books"
+		s: "/{basketId}/price-books",
+		a: [["AmOAuth2"]]
 	},
 	addPriceBooksToBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/price-books"
+		s: "/{basketId}/price-books",
+		a: [["AmOAuth2"]]
 	},
 	createShipmentForBasket: {
 		m: "POST",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments"
+		s: "/{basketId}/shipments",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removeShipmentFromBasket: {
 		m: "DELETE",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments/{shipmentId}"
+		s: "/{basketId}/shipments/{shipmentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShipmentForBasket: {
 		m: "PATCH",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments/{shipmentId}"
+		s: "/{basketId}/shipments/{shipmentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShippingAddressForShipment: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-address"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-address",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShippingMethodForShipment: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-method"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-method",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getShippingMethodsForShipment: {
 		m: "GET",
 		b: BASE_PATH$15,
-		s: "/{basketId}/shipments/{shipmentId}/shipping-methods"
+		s: "/{basketId}/shipments/{shipmentId}/shipping-methods",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateAsStorefrontBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/storefront"
+		s: "/{basketId}/storefront",
+		a: [["ShopperTokenTaob"]]
 	},
 	getTaxesFromBasket: {
 		m: "GET",
 		b: BASE_PATH$15,
-		s: "/{basketId}/taxes"
+		s: "/{basketId}/taxes",
+		a: [["AmOAuth2"]]
 	},
 	addTaxesForBasket: {
 		m: "PUT",
 		b: BASE_PATH$15,
-		s: "/{basketId}/taxes"
+		s: "/{basketId}/taxes",
+		a: [["AmOAuth2"]]
 	}
 };
 
@@ -2037,6 +2845,7 @@ const operations$2 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2044,7 +2853,8 @@ const BASE_PATH$14 = "/organizations/{organizationId}";
 const operations$3 = { getConfigurations: {
 	m: "GET",
 	b: BASE_PATH$14,
-	s: "/configurations"
+	s: "/configurations",
+	a: [["ShopperToken"], ["ShopperClientContextToken"]]
 } };
 
 //#endregion
@@ -2064,6 +2874,7 @@ const operations$3 = { getConfigurations: {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2072,17 +2883,20 @@ const operations$4 = {
 	getSubscriptions: {
 		m: "GET",
 		b: BASE_PATH$13,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateSubscription: {
 		m: "POST",
 		b: BASE_PATH$13,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateSubscriptions: {
 		m: "POST",
 		b: BASE_PATH$13,
-		s: "/actions/bulk"
+		s: "/actions/bulk",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2103,6 +2917,7 @@ const operations$4 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2111,22 +2926,26 @@ const operations$5 = {
 	getShopperContext: {
 		m: "GET",
 		b: BASE_PATH$12,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	createShopperContext: {
 		m: "PUT",
 		b: BASE_PATH$12,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	deleteShopperContext: {
 		m: "DELETE",
 		b: BASE_PATH$12,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateShopperContext: {
 		m: "PATCH",
 		b: BASE_PATH$12,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2147,6 +2966,7 @@ const operations$5 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2155,172 +2975,206 @@ const operations$6 = {
 	registerCustomer: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers"
+		s: "/customers",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	resetPassword: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/password/actions/reset"
+		s: "/customers/password/actions/reset",
+		a: [["AmOAuth2"]]
 	},
 	getResetPasswordToken: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/password/actions/create-reset-token"
+		s: "/customers/password/actions/create-reset-token",
+		a: [["AmOAuth2"]]
 	},
 	getExternalProfile: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/external-profile"
+		s: "/customers/external-profile",
+		a: [["AmOAuth2"]]
 	},
 	registerExternalProfile: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/external-profile"
+		s: "/customers/external-profile",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCustomer: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}"
+		s: "/customers/{customerId}",
+		a: [["RegisteredShopperToken"]]
 	},
 	updateCustomer: {
 		m: "PATCH",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}"
+		s: "/customers/{customerId}",
+		a: [["RegisteredShopperToken"]]
 	},
 	createCustomerAddress: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/addresses"
+		s: "/customers/{customerId}/addresses",
+		a: [["RegisteredShopperToken"]]
 	},
 	getCustomerAddress: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/addresses/{addressName}"
+		s: "/customers/{customerId}/addresses/{addressName}",
+		a: [["RegisteredShopperToken"]]
 	},
 	removeCustomerAddress: {
 		m: "DELETE",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/addresses/{addressName}"
+		s: "/customers/{customerId}/addresses/{addressName}",
+		a: [["RegisteredShopperToken"]]
 	},
 	updateCustomerAddress: {
 		m: "PATCH",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/addresses/{addressName}"
+		s: "/customers/{customerId}/addresses/{addressName}",
+		a: [["RegisteredShopperToken"]]
 	},
 	getCustomerBaskets: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/baskets"
+		s: "/customers/{customerId}/baskets",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCustomerOrders: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/orders"
+		s: "/customers/{customerId}/orders",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerPassword: {
 		m: "PUT",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/password"
+		s: "/customers/{customerId}/password",
+		a: [["RegisteredShopperToken"]]
 	},
 	createCustomerPaymentInstrument: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-instruments"
+		s: "/customers/{customerId}/payment-instruments",
+		a: [["RegisteredShopperToken"]]
 	},
 	getCustomerPaymentInstrument: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}"
+		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}",
+		a: [["RegisteredShopperToken"]]
 	},
 	deleteCustomerPaymentInstrument: {
 		m: "DELETE",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}"
+		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerPaymentInstrument: {
 		m: "PATCH",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}"
+		s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}",
+		a: [["RegisteredShopperToken"]]
 	},
 	deleteCustomerPaymentMethodReference: {
 		m: "DELETE",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-method-references/{paymentMethodReferenceId}"
+		s: "/customers/{customerId}/payment-method-references/{paymentMethodReferenceId}",
+		a: [["RegisteredShopperToken"]]
 	},
 	setupCustomerPaymentMethodReference: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-method-references/actions/setup"
+		s: "/customers/{customerId}/payment-method-references/actions/setup",
+		a: [["RegisteredShopperToken"]]
 	},
 	completeCustomerPaymentMethodReferenceSetup: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/payment-method-references/actions/complete"
+		s: "/customers/{customerId}/payment-method-references/actions/complete",
+		a: [["RegisteredShopperToken"]]
 	},
 	getCustomerProductLists: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists"
+		s: "/customers/{customerId}/product-lists",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	createCustomerProductList: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists"
+		s: "/customers/{customerId}/product-lists",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCustomerProductList: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}"
+		s: "/customers/{customerId}/product-lists/{listId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	deleteCustomerProductList: {
 		m: "DELETE",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}"
+		s: "/customers/{customerId}/product-lists/{listId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerProductList: {
 		m: "PATCH",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}"
+		s: "/customers/{customerId}/product-lists/{listId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	createCustomerProductListItem: {
 		m: "POST",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}/items"
+		s: "/customers/{customerId}/product-lists/{listId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCustomerProductListItem: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}"
+		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	deleteCustomerProductListItem: {
 		m: "DELETE",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}"
+		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updateCustomerProductListItem: {
 		m: "PATCH",
 		b: BASE_PATH$11,
-		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}"
+		s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPublicProductListsBySearchTerm: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/product-lists"
+		s: "/product-lists",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPublicProductList: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/product-lists/{listId}"
+		s: "/product-lists/{listId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPublicProductListItems: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/product-lists/{listId}/items"
+		s: "/product-lists/{listId}/items",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getProductListItem: {
 		m: "GET",
 		b: BASE_PATH$11,
-		s: "/product-lists/{listId}/items/{itemId}"
+		s: "/product-lists/{listId}/items/{itemId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2341,6 +3195,7 @@ const operations$6 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2348,7 +3203,8 @@ const BASE_PATH$10 = "/organizations/{organizationId}";
 const operations$7 = { getDeliveryEstimates: {
 	m: "GET",
 	b: BASE_PATH$10,
-	s: "/delivery-estimates"
+	s: "/delivery-estimates",
+	a: [["ShopperToken"], ["ShopperClientContextToken"]]
 } };
 
 //#endregion
@@ -2368,6 +3224,7 @@ const operations$7 = { getDeliveryEstimates: {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2376,57 +3233,68 @@ const operations$8 = {
 	getPages: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/pages"
+		s: "/pages",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPage: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/pages/{pageId}"
+		s: "/pages/{pageId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getSlot: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/slots/{slotId}"
+		s: "/slots/{slotId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getComponent: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/components/{componentId}"
+		s: "/components/{componentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getContent: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/contents/{id}"
+		s: "/contents/{id}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getMultipleContent: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/contents"
+		s: "/contents",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	searchContent: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/content-search"
+		s: "/content-search",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getContentFolder: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/folders/{id}"
+		s: "/folders/{id}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getContentFolders: {
 		m: "GET",
 		b: BASE_PATH$9,
-		s: "/folders"
+		s: "/folders",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	applyPreviewContext: {
 		m: "POST",
 		b: BASE_PATH$9,
-		s: "/preview-context/apply"
+		s: "/preview-context/apply",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	resolveQualifiers: {
 		m: "POST",
 		b: BASE_PATH$9,
-		s: "/qualifiers/resolve"
+		s: "/qualifiers/resolve",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2447,6 +3315,7 @@ const operations$8 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2454,7 +3323,8 @@ const BASE_PATH$8 = "/organizations/{organizationId}";
 const operations$9 = { getGiftCertificate: {
 	m: "POST",
 	b: BASE_PATH$8,
-	s: "/gift-certificate"
+	s: "/gift-certificate",
+	a: [["ShopperToken"], ["ShopperClientContextToken"]]
 } };
 
 //#endregion
@@ -2474,6 +3344,7 @@ const operations$9 = { getGiftCertificate: {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2482,137 +3353,164 @@ const operations$10 = {
 	authenticateCustomer: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/login"
+		s: "/login",
+		a: null
 	},
 	authorizePasswordlessCustomer: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/passwordless/login"
+		s: "/passwordless/login",
+		a: null
 	},
 	logoutCustomer: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/logout"
+		s: "/logout",
+		a: null
 	},
 	authorizeCustomer: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/authorize"
+		s: "/authorize",
+		a: null
 	},
 	getAccessToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/token"
+		s: "/token",
+		a: null
 	},
 	getSessionBridgeAccessToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/session-bridge/token"
+		s: "/session-bridge/token",
+		a: null
 	},
 	getTrustedSystemAccessToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/trusted-system/token"
+		s: "/trusted-system/token",
+		a: null
 	},
 	getTrustedAgentAuthorizationToken: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/trusted-agent/authorize"
+		s: "/trusted-agent/authorize",
+		a: null
 	},
 	getTrustedAgentAccessToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/trusted-agent/token"
+		s: "/trusted-agent/token",
+		a: null
 	},
 	getPasswordResetToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/password/reset"
+		s: "/password/reset",
+		a: null
 	},
 	resetPassword: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/password/action"
+		s: "/password/action",
+		a: null
 	},
 	getPasswordLessAccessToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/passwordless/token"
+		s: "/passwordless/token",
+		a: null
 	},
 	revokeToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/revoke"
+		s: "/revoke",
+		a: null
 	},
 	introspectToken: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/introspect"
+		s: "/introspect",
+		a: null
 	},
 	getUserInfo: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/userinfo"
+		s: "/userinfo",
+		a: null
 	},
 	getWellknownOpenidConfiguration: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/.well-known/openid-configuration"
+		s: "/.well-known/openid-configuration",
+		a: null
 	},
 	getJwksUri: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/jwks"
+		s: "/jwks",
+		a: null
 	},
 	authorizeWebauthnRegistration: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/webauthn/register/authorize"
+		s: "/webauthn/register/authorize",
+		a: null
 	},
 	startWebauthnUserRegistration: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/webauthn/register/start"
+		s: "/webauthn/register/start",
+		a: null
 	},
 	finishWebauthnUserRegistration: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/webauthn/register/finish"
+		s: "/webauthn/register/finish",
+		a: null
 	},
 	startWebauthnAuthentication: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/webauthn/authenticate/start"
+		s: "/webauthn/authenticate/start",
+		a: null
 	},
 	finishWebauthnAuthentication: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/webauthn/authenticate/finish"
+		s: "/webauthn/authenticate/finish",
+		a: null
 	},
 	getPasskeyUserByLoginId: {
 		m: "GET",
 		b: BASE_PATH$7,
-		s: "/webauthn/passkey/user/{loginId}"
+		s: "/webauthn/passkey/user/{loginId}",
+		a: [["ShopperToken"]]
 	},
 	deletePasskeyUser: {
 		m: "DELETE",
 		b: BASE_PATH$7,
-		s: "/webauthn/passkey/user/{loginId}"
+		s: "/webauthn/passkey/user/{loginId}",
+		a: [["ShopperToken"]]
 	},
 	deletePasskeyCredential: {
 		m: "DELETE",
 		b: BASE_PATH$7,
-		s: "/webauthn/passkey/user/{loginId}/credentials/{credentialId}"
+		s: "/webauthn/passkey/user/{loginId}/credentials/{credentialId}",
+		a: [["ShopperToken"]]
 	},
 	requestOtp: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/otp/request"
+		s: "/otp/request",
+		a: [["ShopperToken"]]
 	},
 	verifyOtp: {
 		m: "POST",
 		b: BASE_PATH$7,
-		s: "/otp/verify"
+		s: "/otp/verify",
+		a: [["ShopperToken"]]
 	}
 };
 
@@ -2633,6 +3531,7 @@ const operations$10 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2641,72 +3540,86 @@ const operations$11 = {
 	createOrder: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getOmsMetaData: {
 		m: "GET",
 		b: BASE_PATH$6,
-		s: "/oms-meta-data"
+		s: "/oms-meta-data",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getOrder: {
 		m: "GET",
 		b: BASE_PATH$6,
-		s: "/{orderNo}"
+		s: "/{orderNo}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	guestOrderLookup: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/lookup"
+		s: "/{orderNo}/lookup",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	failOrder: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/actions/fail"
+		s: "/{orderNo}/actions/fail",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	attemptOrderTransition: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/actions/attempt-transition"
+		s: "/{orderNo}/actions/attempt-transition",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	cancelOmsOrder: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/actions/oms-cancel-order"
+		s: "/{orderNo}/actions/oms-cancel-order",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	returnOmsOrder: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/actions/oms-return-order"
+		s: "/{orderNo}/actions/oms-return-order",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	requestOrderAccessCode: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/actions/request-access-code"
+		s: "/{orderNo}/actions/request-access-code",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	createPaymentInstrumentForOrder: {
 		m: "POST",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/payment-instruments"
+		s: "/{orderNo}/payment-instruments",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	removePaymentInstrumentFromOrder: {
 		m: "DELETE",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/payment-instruments/{paymentInstrumentId}"
+		s: "/{orderNo}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	updatePaymentInstrumentForOrder: {
 		m: "PATCH",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/payment-instruments/{paymentInstrumentId}"
+		s: "/{orderNo}/payment-instruments/{paymentInstrumentId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPaymentMethodsForOrder: {
 		m: "GET",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/payment-methods"
+		s: "/{orderNo}/payment-methods",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getTaxesFromOrder: {
 		m: "GET",
 		b: BASE_PATH$6,
-		s: "/{orderNo}/taxes"
+		s: "/{orderNo}/taxes",
+		a: [["AmOAuth2"]]
 	}
 };
 
@@ -2727,6 +3640,7 @@ const operations$11 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2735,12 +3649,14 @@ const operations$12 = {
 	getPaymentConfiguration: {
 		m: "GET",
 		b: BASE_PATH$5,
-		s: "configuration"
+		s: "configuration",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPaymentInstrumentBalance: {
 		m: "POST",
 		b: BASE_PATH$5,
-		s: "instruments/balance"
+		s: "instruments/balance",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2761,6 +3677,7 @@ const operations$12 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2769,37 +3686,44 @@ const operations$13 = {
 	getProducts: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/products"
+		s: "/products",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getProduct: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/products/{id}"
+		s: "/products/{id}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getProductImages: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/products/{productId}/images"
+		s: "/products/{productId}/images",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getProductPrices: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/products/{productId}/prices"
+		s: "/products/{productId}/prices",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getProductPromotions: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/products/{productId}/promotions"
+		s: "/products/{productId}/promotions",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCategories: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/categories"
+		s: "/categories",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getCategory: {
 		m: "GET",
 		b: BASE_PATH$4,
-		s: "/categories/{id}"
+		s: "/categories/{id}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2820,6 +3744,7 @@ const operations$13 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2828,12 +3753,14 @@ const operations$14 = {
 	getPromotions: {
 		m: "GET",
 		b: BASE_PATH$3,
-		s: ""
+		s: "",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPromotionsForCampaign: {
 		m: "GET",
 		b: BASE_PATH$3,
-		s: "/campaigns/{campaignId}"
+		s: "/campaigns/{campaignId}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2854,6 +3781,7 @@ const operations$14 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2862,12 +3790,14 @@ const operations$15 = {
 	productSearch: {
 		m: "GET",
 		b: BASE_PATH$2,
-		s: "/product-search"
+		s: "/product-search",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getSearchSuggestions: {
 		m: "GET",
 		b: BASE_PATH$2,
-		s: "/search-suggestions"
+		s: "/search-suggestions",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2888,6 +3818,7 @@ const operations$15 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2896,12 +3827,14 @@ const operations$16 = {
 	getUrlMapping: {
 		m: "GET",
 		b: BASE_PATH$1,
-		s: "/url-mapping"
+		s: "/url-mapping",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	getPageMetaTags: {
 		m: "GET",
 		b: BASE_PATH$1,
-		s: "/page-meta-tags/{scope}"
+		s: "/page-meta-tags/{scope}",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
@@ -2922,6 +3855,7 @@ const operations$16 = {
 * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
 * - b: Base path shared across operations
 * - s: Suffix path unique to this operation
+* - a: OpenAPI security alternatives (scheme names only)
 *
 * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
 */
@@ -2930,19 +3864,21 @@ const operations$17 = {
 	getStores: {
 		m: "GET",
 		b: BASE_PATH,
-		s: "s"
+		s: "s",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	},
 	searchStores: {
 		m: "GET",
 		b: BASE_PATH,
-		s: "-search"
+		s: "-search",
+		a: [["ShopperToken"], ["ShopperClientContextToken"]]
 	}
 };
 
 //#endregion
 //#region src/scapi-client/createClients.ts
 function createCommerceApiClients(config) {
-	const { baseUrl, fetch: customFetch, querySerializer, organizationId: rawOrganizationId, siteId, locale, clientId, clientSecret, redirectUri, onAuthTokenInvalid, proxyHost,...rest } = config;
+	const { baseUrl, fetch: customFetch, querySerializer, organizationId: rawOrganizationId, siteId, locale, clientId, clientSecret, redirectUri, onAuthTokenInvalid, clientContextTokenEnabled, authLogger, getRequestAuth, proxyHost,...rest } = config;
 	const registeredContext = getCloudflareContext$1();
 	const effectiveFetch = resolvePlatformFetch(customFetch);
 	const effectiveAuth = registeredContext || void 0;
@@ -2968,7 +3904,19 @@ function createCommerceApiClients(config) {
 		siteId,
 		...locale ? { locale } : {}
 	};
-	const createClientOptions = onAuthTokenInvalid ? { onAuthTokenInvalid } : void 0;
+	const shopperLoginClientOptions = {
+		...onAuthTokenInvalid ? { onAuthTokenInvalid } : {},
+		...getRequestAuth ? { getRequestAuth } : {},
+		shopperTokenOperationsOnly: true
+	};
+	let clientContextTokenManager;
+	const createClientOptions = onAuthTokenInvalid || getRequestAuth ? {
+		...onAuthTokenInvalid ? { onAuthTokenInvalid } : {},
+		...getRequestAuth ? { getRequestAuth } : {},
+		get clientContextTokenManager() {
+			return clientContextTokenManager;
+		}
+	} : void 0;
 	const globalParamsWithoutLocale = {
 		organizationId,
 		siteId
@@ -3018,7 +3966,19 @@ function createCommerceApiClients(config) {
 	const shopperLogin = createClient(createBaseClient({
 		baseUrl: baseUrlFor("shopperLogin"),
 		...clientOptions
-	}), operations$10, paramsFor("shopperLogin"), createClientOptions);
+	}), operations$10, paramsFor("shopperLogin"), shopperLoginClientOptions);
+	if (clientContextTokenEnabled) {
+		if (!clientSecret) throw new Error("Client-context authorization requires a private SLAS client secret");
+		clientContextTokenManager = createClientContextTokenManager({
+			shopperLoginClient: shopperLogin,
+			baseUrl,
+			organizationId,
+			clientId,
+			clientSecret,
+			siteId,
+			logger: authLogger
+		});
+	}
 	const shopperOrders = createClient(createBaseClient({
 		baseUrl: baseUrlFor("shopperOrders"),
 		...clientOptions
@@ -3086,7 +4046,8 @@ function createCommerceApiClients(config) {
 		organizationId,
 		siteId,
 		baseUrl,
-		proxyHost
+		proxyHost,
+		logger: authLogger
 	});
 	return {
 		shopperAvailability,
@@ -3107,12 +4068,26 @@ function createCommerceApiClients(config) {
 		shopperSearch,
 		shopperSeo,
 		shopperStores,
-		auth: effectiveAuth ? createAdapterAuthHelpers(effectiveAuth, {
-			redirectUri,
-			siteId,
-			webAuthn: standardAuth.webAuthn
-		}) : standardAuth,
+		auth: effectiveAuth ? {
+			...standardAuth,
+			...createAdapterAuthHelpers(effectiveAuth, {
+				redirectUri,
+				siteId,
+				webAuthn: standardAuth.webAuthn
+			})
+		} : standardAuth,
 		basket: createBasketHelpers({ shopperBasketsClient: shopperBasketsV2 }),
+		createSCAPIClient: (client, operations$18, params, customOptions) => createClient(client, operations$18, params, customOptions?.serviceAccount ? { clientKey: customOptions.clientKey } : {
+			...createClientOptions,
+			clientKey: customOptions?.clientKey,
+			get clientContextTokenManager() {
+				return clientContextTokenManager;
+			}
+		}),
+		createSLASClient: (client, operations$18, params, customOptions) => createClient(client, operations$18, params, {
+			...shopperLoginClientOptions,
+			clientKey: customOptions?.clientKey
+		}),
 		use: (middleware) => {
 			allClients.forEach((client) => client.use(middleware));
 		}

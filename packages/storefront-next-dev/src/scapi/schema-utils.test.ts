@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
     deriveBasePath,
+    deriveApiType,
     deriveClientKey,
     readAllSchemaMetadata,
     writeSchemaMetadata,
@@ -41,6 +42,13 @@ describe('schema-utils', () => {
     it('derives camelCase client keys from hyphenated API names', () => {
         expect(deriveClientKey('shopper-products')).toBe('shopperProducts');
         expect(deriveClientKey('store-inventory-api')).toBe('storeInventoryApi');
+    });
+
+    it('classifies the SLAS auth endpoint separately from commerce SCAPI endpoints', () => {
+        expect(deriveApiType('/shopper/auth/v1')).toBe('slas');
+        expect(deriveApiType('/shopper/auth/v1/')).toBe('slas');
+        expect(deriveApiType('/shopper/auth/v2')).toBe('slas');
+        expect(deriveApiType('/custom/loyalty/v1')).toBe('scapi');
     });
 
     it('appends the version suffix for built-in clients that ship multiple versions', () => {

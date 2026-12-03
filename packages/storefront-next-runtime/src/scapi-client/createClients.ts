@@ -34,15 +34,18 @@ import type {
     ShopperSeo,
     ShopperStores,
 } from './types';
-import { createClient, type GlobalRequestParameters } from './createClient';
+import { createClient, type GlobalRequestParameters, type RequestAuthAccessor } from './createClient';
 import { defaultQuerySerializer } from './defaultQuerySerializer';
-import type { ProxyClient } from './proxy-types';
+import type { OperationMap, ProxyClient } from './proxy-types';
 import { createAuthHelpers, type AuthNamespace } from './auth';
 import { createAdapterAuthHelpers, type AuthAdapter } from './auth/adapter';
 import { createBasketHelpers, type BasketHelpersNamespace } from './basket';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
 import { BUILT_IN_CLIENT_DEFAULTS } from './built-in-clients';
 import { getWorkspaceSlasOrgId } from '../workspace';
+import { createClientContextTokenManager } from './auth/client-context';
+import type { ClientContextTokenManager } from './auth/types';
+import type { Logger } from '../logger';
 import { getCloudflareContext } from './cloudflare-wire';
 import { resolvePlatformFetch } from './cloudflare-scapi-fetch';
 
@@ -69,6 +72,12 @@ export interface CommerceApiClientConfig extends ClientOptions {
     redirectUri: string;
     /** Optional callback when access token is invalidated */
     onAuthTokenInvalid?: (response: Response) => void;
+    /** Request-scoped logger used for authentication lifecycle events. */
+    authLogger?: Logger;
+    /** Enables client-context authorization for trusted client-context guest request state. */
+    clientContextTokenEnabled?: boolean;
+    /** Resolves server-only auth state immediately before a generated SCAPI operation is sent. */
+    getRequestAuth?: RequestAuthAccessor;
     /**
      * Direct SCAPI proxy URL for workspace environments (e.g., 'https://scw:25010').
      * When set, the SDK automatically:
@@ -78,6 +87,31 @@ export interface CommerceApiClientConfig extends ClientOptions {
      */
     proxyHost?: string;
 }
+
+/**
+ * Creates a SCAPI client that uses the enclosing Commerce client's server-only
+ * authorization dispatcher. The dispatcher selects legacy guest, registered
+ * shopper, or CCT authorization from request state.
+ */
+// oxlint-disable-next-line @typescript-eslint/no-explicit-any
+export type SCAPIClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(
+    client: TClient,
+    operations: TOperations,
+    globalParams?: GlobalRequestParameters,
+    options?: { clientKey?: string; serviceAccount?: boolean }
+) => ProxyClient<TClient, TOperations>;
+
+/**
+ * Creates a SLAS client that preserves endpoint-owned credentials and applies
+ * shopper authorization only to operations that require a shopper token.
+ */
+// oxlint-disable-next-line @typescript-eslint/no-explicit-any
+export type SLASClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(
+    client: TClient,
+    operations: TOperations,
+    globalParams?: GlobalRequestParameters,
+    options?: { clientKey?: string; serviceAccount?: boolean }
+) => ProxyClient<TClient, TOperations>;
 
 // Import operation maps for all APIs
 import { operations as shopperAvailabilityOps } from './generated/shopper-availability-v1.operations';
@@ -126,6 +160,13 @@ export type Clients = {
     auth: AuthNamespace;
     /** Basket helper utilities */
     basket: BasketHelpersNamespace;
+    /**
+     * Creates a generated SCAPI client with this instance's server-only authorization dispatcher.
+     * The dispatcher selects legacy guest, registered shopper, or CCT authorization per request.
+     */
+    createSCAPIClient: SCAPIClientFactory;
+    /** Creates a generated SLAS client that preserves SLAS endpoint authentication. */
+    createSLASClient: SLASClientFactory;
     use: (middleware: Middleware) => void;
 };
 
@@ -141,6 +182,9 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         clientSecret,
         redirectUri,
         onAuthTokenInvalid,
+        clientContextTokenEnabled,
+        authLogger,
+        getRequestAuth,
         proxyHost,
         ...rest
     } = config;
@@ -185,7 +229,22 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         ...(locale ? { locale } : {}),
     };
 
-    const createClientOptions = onAuthTokenInvalid ? { onAuthTokenInvalid } : undefined;
+    const shopperLoginClientOptions = {
+        ...(onAuthTokenInvalid ? { onAuthTokenInvalid } : {}),
+        ...(getRequestAuth ? { getRequestAuth } : {}),
+        shopperTokenOperationsOnly: true,
+    };
+    let clientContextTokenManager: ClientContextTokenManager | undefined;
+    const createClientOptions =
+        onAuthTokenInvalid || getRequestAuth
+            ? {
+                  ...(onAuthTokenInvalid ? { onAuthTokenInvalid } : {}),
+                  ...(getRequestAuth ? { getRequestAuth } : {}),
+                  get clientContextTokenManager() {
+                      return clientContextTokenManager;
+                  },
+              }
+            : undefined;
 
     // Some APIs don't support locale parameter - exclude it for those clients
     const globalParamsWithoutLocale: GlobalRequestParameters = {
@@ -280,8 +339,22 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         createBaseClient<ShopperLogin.endpoints>({ baseUrl: baseUrlFor('shopperLogin'), ...clientOptions }),
         shopperLoginOps,
         paramsFor('shopperLogin'),
-        createClientOptions
+        shopperLoginClientOptions
     );
+    if (clientContextTokenEnabled) {
+        if (!clientSecret) {
+            throw new Error('Client-context authorization requires a private SLAS client secret');
+        }
+        clientContextTokenManager = createClientContextTokenManager({
+            shopperLoginClient: shopperLogin,
+            baseUrl,
+            organizationId,
+            clientId,
+            clientSecret,
+            siteId,
+            logger: authLogger,
+        });
+    }
     const shopperOrders = createClient(
         createBaseClient<ShopperOrders.endpoints>({ baseUrl: baseUrlFor('shopperOrders'), ...clientOptions }),
         shopperOrdersOps,
@@ -379,9 +452,13 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         siteId,
         baseUrl,
         proxyHost,
+        logger: authLogger,
     });
     const auth: AuthNamespace = effectiveAuth
-        ? createAdapterAuthHelpers(effectiveAuth, { redirectUri, siteId, webAuthn: standardAuth.webAuthn })
+        ? {
+              ...standardAuth,
+              ...createAdapterAuthHelpers(effectiveAuth, { redirectUri, siteId, webAuthn: standardAuth.webAuthn }),
+          }
         : standardAuth;
     const basket = createBasketHelpers({ shopperBasketsClient: shopperBasketsV2 });
 
@@ -406,6 +483,26 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         shopperStores,
         auth,
         basket,
+        createSCAPIClient: (client, operations, params, customOptions) =>
+            createClient(
+                client,
+                operations,
+                params,
+                customOptions?.serviceAccount
+                    ? { clientKey: customOptions.clientKey }
+                    : {
+                          ...createClientOptions,
+                          clientKey: customOptions?.clientKey,
+                          get clientContextTokenManager() {
+                              return clientContextTokenManager;
+                          },
+                      }
+            ),
+        createSLASClient: (client, operations, params, customOptions) =>
+            createClient(client, operations, params, {
+                ...shopperLoginClientOptions,
+                clientKey: customOptions?.clientKey,
+            }),
         use: (middleware: Middleware) => {
             allClients.forEach((client) => client.use(middleware));
         },

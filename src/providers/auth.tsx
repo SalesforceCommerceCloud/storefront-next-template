@@ -20,14 +20,25 @@ import {
     useContext,
     useMemo,
     useRef,
+    useState,
+    useEffect,
     useSyncExternalStore,
 } from 'react';
 import type { PublicSessionData } from '@/lib/api/types';
 import { parseUserTypeCookie, type UserType } from '@/lib/auth/user-type-hint';
+import { readWishlistSessionHint } from '@/lib/wishlist/session-hint';
+import { getBasePath } from '@/lib/utils';
+import { resourceRoutes } from '@/route-paths';
+import Cookies from 'js-cookie';
 
 /* oxlint-disable react-refresh/only-export-components */
 
 export const AuthContext = createContext<PublicSessionData | undefined>(undefined);
+type AnalyticsIdentity = Pick<
+    PublicSessionData,
+    'usid' | 'customerId' | 'userType' | 'trackingConsent' | 'encUserId'
+> & { expiresAt?: number; siteId?: string };
+const AnalyticsIdentityContext = createContext<(() => Promise<AnalyticsIdentity | undefined>) | undefined>(undefined);
 
 // Cookie changes are not observable via an event; the store returns a noop unsubscribe and relies on
 // existing re-render triggers to refresh. useSyncExternalStore guarantees the SSR/first-hydration
@@ -36,6 +47,17 @@ export const AuthContext = createContext<PublicSessionData | undefined>(undefine
 // oxlint-disable-next-line @typescript-eslint/no-empty-function
 const subscribeUserTypeCookie = () => () => {};
 const getServerUserTypeSnapshot = (): UserType | null => null;
+const getServerSessionSnapshot = () => '';
+const subscribeSessionCookies = (notify: () => void) => {
+    window.addEventListener('focus', notify);
+    window.addEventListener('pageshow', notify);
+    document.addEventListener('visibilitychange', notify);
+    return () => {
+        window.removeEventListener('focus', notify);
+        window.removeEventListener('pageshow', notify);
+        document.removeEventListener('visibilitychange', notify);
+    };
+};
 
 /**
  * Provider for public (non-sensitive) auth/session data.
@@ -81,7 +103,44 @@ const AuthProvider = ({
     children,
     value,
     siteId,
-}: PropsWithChildren<{ value?: PublicSessionData; siteId?: string }>) => {
+    clientContextTokenEnabled = false,
+    siteQueryParameter = 'site',
+    siteHeader = 'X-Site-Id',
+    analyticsIdentityUrl = resourceRoutes.analyticsIdentity,
+}: PropsWithChildren<{
+    value?: PublicSessionData;
+    siteId?: string;
+    clientContextTokenEnabled?: boolean;
+    siteQueryParameter?: string;
+    siteHeader?: string;
+    analyticsIdentityUrl?: string;
+}>) => {
+    const [identity, setIdentity] = useState<AnalyticsIdentity | undefined>();
+    const identityRef = useRef<
+        | {
+              siteId: string;
+              marker: string | null;
+              revision: string;
+              consent: string | undefined;
+              identity: AnalyticsIdentity;
+          }
+        | undefined
+    >(undefined);
+    const inFlight = useRef<
+        | {
+              siteId: string;
+              marker: string | null;
+              revision: string;
+              consent: string | undefined;
+              promise: Promise<AnalyticsIdentity | undefined>;
+          }
+        | undefined
+    >(undefined);
+    const currentSite = useRef(siteId);
+    currentSite.current = siteId;
+    const revision = JSON.stringify([value?.userType, value?.customerId, value?.usid, value?.trackingConsent]);
+    const currentRevision = useRef(revision);
+    currentRevision.current = revision;
     // Per-provider cache for the parsed cookie value. useSyncExternalStore compares successive
     // getSnapshot return values via Object.is; a primitive UserType is compared by value, but the
     // cache still lets us skip re-parsing the cookie header when nothing changed. Ref-scoped (not
@@ -112,21 +171,150 @@ const AuthProvider = ({
         getClientUserTypeSnapshot,
         getServerUserTypeSnapshot
     );
+    const getSessionSnapshot = useCallback(
+        () =>
+            clientContextTokenEnabled && siteId
+                ? JSON.stringify([readWishlistSessionHint(document.cookie, siteId), Cookies.get('dw_dnt')])
+                : '',
+        [clientContextTokenEnabled, siteId]
+    );
+    const cookieSnapshot = useSyncExternalStore(subscribeSessionCookies, getSessionSnapshot, getServerSessionSnapshot);
 
     // Post-hydration, the cookie hint wins for `userType` only. `{ ...value, userType }` also handles
     // the cached-shell case where `value` is undefined (no per-visitor auth baked in) — the spread of
     // undefined yields `{ userType }`, which is the correct restored state.
-    const effectiveValue = useMemo<PublicSessionData | undefined>(
-        () =>
+    const effectiveValue = useMemo<PublicSessionData | undefined>(() => {
+        const base =
             value?.authContextVersion || value?.authMode === 'trusted-agent'
                 ? value
                 : cookieUserType && cookieUserType !== value?.userType
                   ? { ...value, userType: cookieUserType }
-                  : value,
-        [value, cookieUserType]
-    );
+                  : value;
+        const current = identityRef.current;
+        if (
+            !clientContextTokenEnabled ||
+            !identity ||
+            !current ||
+            current.siteId !== siteId ||
+            current.revision !== revision ||
+            (typeof document !== 'undefined' && cookieSnapshot !== JSON.stringify([current.marker, current.consent])) ||
+            (identity.expiresAt !== undefined && identity.expiresAt <= Date.now()) ||
+            (typeof document !== 'undefined' &&
+                siteId &&
+                readWishlistSessionHint(document.cookie, siteId) !== current.marker)
+        )
+            return clientContextTokenEnabled && identity
+                ? { ...base, usid: undefined, customerId: undefined, encUserId: undefined, trackingConsent: undefined }
+                : base;
+        return {
+            ...base,
+            userType: identity.userType,
+            usid: identity.usid,
+            customerId: identity.customerId,
+            trackingConsent: identity.trackingConsent,
+            encUserId: identity.encUserId,
+        };
+    }, [value, cookieUserType, clientContextTokenEnabled, identity, siteId, revision, cookieSnapshot]);
 
-    return <AuthContext.Provider value={effectiveValue}>{children}</AuthContext.Provider>;
+    const resolveIdentity = useCallback(async (): Promise<AnalyticsIdentity | undefined> => {
+        if (!clientContextTokenEnabled) return effectiveValue;
+        if (!siteId || typeof document === 'undefined') return undefined;
+        const marker = readWishlistSessionHint(document.cookie, siteId);
+        const consent = Cookies.get('dw_dnt');
+        const cached = identityRef.current;
+        if (
+            cached?.siteId === siteId &&
+            cached.marker === marker &&
+            cached.revision === revision &&
+            cached.consent === consent &&
+            (cached.identity.expiresAt === undefined || cached.identity.expiresAt > Date.now())
+        )
+            return cached.identity;
+        if (
+            inFlight.current?.siteId === siteId &&
+            inFlight.current.marker === marker &&
+            inFlight.current.revision === revision &&
+            inFlight.current.consent === consent
+        )
+            return inFlight.current.promise;
+        const promise = (async () => {
+            try {
+                const query = new URLSearchParams({ [siteQueryParameter]: siteId });
+                const response = await fetch(
+                    `${getBasePath()}${analyticsIdentityUrl}${analyticsIdentityUrl.includes('?') ? '&' : '?'}${query}`,
+                    {
+                        cache: 'no-store',
+                        headers: { [siteHeader]: siteId },
+                    }
+                );
+                if (!response.ok) return undefined;
+                const result: unknown = await response.json();
+                if (!result || typeof result !== 'object') return undefined;
+                const candidate = result as AnalyticsIdentity;
+                if (
+                    candidate.siteId !== siteId ||
+                    !candidate.usid ||
+                    typeof candidate.usid !== 'string' ||
+                    (candidate.customerId !== undefined && typeof candidate.customerId !== 'string') ||
+                    (candidate.userType !== 'guest' && candidate.userType !== 'registered') ||
+                    (candidate.expiresAt !== undefined &&
+                        (typeof candidate.expiresAt !== 'number' ||
+                            !Number.isFinite(candidate.expiresAt) ||
+                            candidate.expiresAt <= Date.now())) ||
+                    currentSite.current !== siteId ||
+                    currentRevision.current !== revision ||
+                    Cookies.get('dw_dnt') !== consent ||
+                    readWishlistSessionHint(document.cookie, siteId) !== marker
+                )
+                    return undefined;
+                identityRef.current = { siteId, marker, revision, consent, identity: candidate };
+                setIdentity(candidate);
+                return candidate;
+            } catch {
+                return undefined;
+            }
+        })();
+        inFlight.current = { siteId, marker, revision, consent, promise };
+        try {
+            return await promise;
+        } finally {
+            if (inFlight.current?.promise === promise) inFlight.current = undefined;
+        }
+    }, [
+        clientContextTokenEnabled,
+        siteId,
+        effectiveValue,
+        revision,
+        siteQueryParameter,
+        siteHeader,
+        analyticsIdentityUrl,
+    ]);
+
+    useEffect(() => {
+        if (clientContextTokenEnabled) void resolveIdentity();
+    }, [clientContextTokenEnabled, resolveIdentity, cookieSnapshot]);
+
+    useEffect(() => {
+        if (!clientContextTokenEnabled || identity?.expiresAt === undefined) return;
+        const expiresAt = identity.expiresAt;
+        let timer: ReturnType<typeof setTimeout>;
+        const schedule = () => {
+            const delay = Math.max(0, Math.min(expiresAt - Date.now(), 2_147_483_647));
+            timer = setTimeout(() => {
+                if (expiresAt > Date.now()) return schedule();
+                setIdentity(undefined);
+                void resolveIdentity();
+            }, delay);
+        };
+        schedule();
+        return () => clearTimeout(timer);
+    }, [clientContextTokenEnabled, identity, resolveIdentity]);
+
+    return (
+        <AuthContext.Provider value={effectiveValue}>
+            <AnalyticsIdentityContext.Provider value={resolveIdentity}>{children}</AnalyticsIdentityContext.Provider>
+        </AuthContext.Provider>
+    );
 };
 
 /**
@@ -140,5 +328,8 @@ const AuthProvider = ({
 export const useAuth = (): PublicSessionData | undefined => {
     return useContext(AuthContext);
 };
+
+/** Resolve the current shopper for analytics without trusting cached document data. */
+export const useAnalyticsIdentity = () => useContext(AnalyticsIdentityContext);
 
 export default AuthProvider;

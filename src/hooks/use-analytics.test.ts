@@ -30,10 +30,12 @@ import { useAnalytics } from './use-analytics';
 import type { SessionData } from '@/lib/api/types';
 import type { ShopperBasketsV2, ShopperProducts, ShopperSearch } from '@/scapi';
 import { TrackingConsent } from '@/types/tracking-consent';
+import { beginAnalyticsConsentUpdate, finishAnalyticsConsentUpdate } from '@/lib/analytics-consent';
 import { mockSiteObject } from '@/test-utils/config';
 
 vi.mock('@/providers/auth', () => ({
     useAuth: vi.fn(),
+    useAnalyticsIdentity: vi.fn(),
 }));
 
 vi.mock('react-router', () => ({
@@ -83,7 +85,7 @@ vi.mock('@/lib/adapters/engagement/initialize', () => ({
     ensureAdaptersInitialized: vi.fn(),
 }));
 
-import { useAuth } from '@/providers/auth';
+import { useAuth, useAnalyticsIdentity } from '@/providers/auth';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { useTranslation } from 'react-i18next';
@@ -164,6 +166,7 @@ describe('useAnalytics', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(useAnalyticsIdentity).mockReset();
         document.cookie = 'currency=; Max-Age=0; path=/';
         document.cookie = 'currency.v2=; Max-Age=0; path=/';
 
@@ -215,6 +218,223 @@ describe('useAnalytics', () => {
                 },
             };
         }
+    });
+
+    it('waits for the current shopper identity before sending a product event', async () => {
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() =>
+            Promise.resolve({
+                userType: 'guest',
+                usid: 'verified',
+                customerId: 'derived',
+            })
+        );
+        const { result } = renderHook(() => useAnalytics());
+        await act(async () => {
+            await result.current.trackViewProduct({ product: mockProduct });
+        });
+        expect(createEvent).toHaveBeenCalledWith(
+            'view_product',
+            expect.objectContaining({
+                payload: expect.objectContaining({ usid: 'verified', customerId: 'derived' }),
+            })
+        );
+    });
+
+    it('does not send an event when identity resolution fails', async () => {
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() => Promise.resolve(undefined));
+        const { result } = renderHook(() => useAnalytics());
+        await act(async () => {
+            await result.current.trackViewProduct({ product: mockProduct });
+        });
+        expect(createEvent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        TrackingConsent.Accepted,
+        TrackingConsent.Declined,
+    ])('respects server-resolved DNT %s for a CCT guest', async (consent) => {
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() =>
+            Promise.resolve({
+                userType: 'guest',
+                usid: 'verified',
+                customerId: 'derived',
+                trackingConsent: consent,
+            })
+        );
+        const { result } = renderHook(() => useAnalytics());
+        await act(async () => {
+            await result.current.trackViewProduct({ product: mockProduct });
+        });
+        expect(createEvent).toHaveBeenCalledTimes(consent === TrackingConsent.Accepted ? 1 : 0);
+    });
+
+    it('does not send a pending event after tracking consent is declined', async () => {
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        let finish!: (value: {
+            userType: 'guest';
+            usid: string;
+            customerId: string;
+            trackingConsent: TrackingConsent;
+        }) => void;
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const { result, rerender } = renderHook(() => useAnalytics());
+        let pending!: Promise<boolean>;
+        act(() => {
+            pending = Promise.resolve(result.current.trackViewProduct({ product: mockProduct }));
+        });
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        vi.mocked(useTrackingConsent).mockReturnValue({
+            trackingConsent: TrackingConsent.Declined,
+            isTrackingConsentEnabled: true,
+        } as never);
+        rerender();
+        await act(async () => {
+            finish({
+                userType: 'guest',
+                usid: 'verified',
+                customerId: 'derived',
+                trackingConsent: TrackingConsent.Accepted,
+            });
+            await pending;
+        });
+        expect(createEvent).not.toHaveBeenCalled();
+    });
+
+    it('does not send a CCT event after DNT changes in another tab', async () => {
+        document.cookie = 'dw_dnt=1; path=/';
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+            engagement: {
+                ...mockConfig.engagement,
+                analytics: { trackingConsent: { enabled: true, consentCategories: mockConsentCategories } },
+            },
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() =>
+            Promise.resolve({ userType: 'guest', usid: 'verified', trackingConsent: TrackingConsent.Accepted })
+        );
+        const { result } = renderHook(() => useAnalytics());
+        await act(async () => {
+            await result.current.trackViewProduct({ product: mockProduct });
+        });
+        expect(mockAnalytics.track).not.toHaveBeenCalled();
+        document.cookie = 'dw_dnt=; max-age=0; path=/';
+    });
+
+    it('does not send an event for the previous shopper when the session changes during adapter initialization', async () => {
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+        } as never);
+        vi.mocked(useTrackingConsent).mockReturnValue({
+            trackingConsent: undefined,
+            isTrackingConsentEnabled: false,
+            createConsentGuard: () => () => true,
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() =>
+            Promise.resolve({ userType: 'guest', usid: 'old-usid', customerId: 'old-id' })
+        );
+        let finish!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValue(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { result } = renderHook(() => useAnalytics());
+        let pending!: Promise<boolean>;
+        act(() => {
+            pending = Promise.resolve(result.current.trackViewProduct({ product: mockProduct }));
+        });
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        document.cookie = `__sfdc_wishlist_session_${mockSiteObject.id}=new-shopper; path=/`;
+        await act(async () => {
+            finish();
+            await pending;
+        });
+        expect(mockAnalytics.track).not.toHaveBeenCalled();
+        document.cookie = `__sfdc_wishlist_session_${mockSiteObject.id}=; max-age=0; path=/`;
+    });
+
+    it('does not send an in-flight CCT event after the shopper selects decline', async () => {
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() =>
+            Promise.resolve({ userType: 'guest', usid: 'verified', trackingConsent: TrackingConsent.Accepted })
+        );
+        let finish!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValue(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { result } = renderHook(() => useAnalytics());
+        let pending!: Promise<boolean>;
+        act(() => {
+            pending = Promise.resolve(result.current.trackViewProduct({ product: mockProduct }));
+        });
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        const revision = beginAnalyticsConsentUpdate(TrackingConsent.Declined);
+        await act(async () => {
+            finish();
+            await pending;
+        });
+        expect(mockAnalytics.track).not.toHaveBeenCalled();
+        document.cookie = 'dw_dnt=1; path=/';
+        finishAnalyticsConsentUpdate(revision, TrackingConsent.Declined);
+        document.cookie = 'dw_dnt=; max-age=0; path=/';
+    });
+
+    it('does not send an event after switching sites during adapter initialization', async () => {
+        vi.mocked(useConfig).mockReturnValue({
+            ...mockConfig,
+            auth: { clientContextTokenEnabled: true },
+        } as never);
+        vi.mocked(useTrackingConsent).mockReturnValue({
+            isTrackingConsentEnabled: false,
+            createConsentGuard: () => () => true,
+        } as never);
+        vi.mocked(useAuth).mockReturnValue({ userType: 'guest' });
+        vi.mocked(useAnalyticsIdentity).mockReturnValue(() => Promise.resolve({ userType: 'guest', usid: 'old-usid' }));
+        let finish!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValue(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { result, rerender } = renderHook(() => useAnalytics());
+        let pending!: Promise<boolean>;
+        act(() => {
+            pending = Promise.resolve(result.current.trackViewProduct({ product: mockProduct }));
+        });
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        vi.mocked(useSite).mockReturnValue({ site: { id: 'another-site' }, locale: { id: 'en-US' } } as never);
+        rerender();
+        await act(async () => {
+            finish();
+            await pending;
+        });
+        expect(mockAnalytics.track).not.toHaveBeenCalled();
     });
 
     describe('event currency', () => {

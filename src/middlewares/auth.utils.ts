@@ -31,6 +31,9 @@ import { TrackingConsent, booleanToTrackingConsent } from '@/types/tracking-cons
 export const MAX_GUEST_REFRESH_TOKEN_EXPIRY = 30 * 24 * 60 * 60; // 30 days
 export const MAX_REGISTERED_REFRESH_TOKEN_EXPIRY = 90 * 24 * 60 * 60; // 90 days
 
+// Maximum CCT guest session lifetime (in seconds).
+export const MAX_GUEST_SESSION_EXPIRY = 30 * 24 * 60 * 60; // 30 days
+
 // Cookie names for split auth storage
 // These are used on both server and client for auth token management
 export const COOKIE_REFRESH_TOKEN_GUEST = 'cc-nx-g'; // Guest user refresh token
@@ -125,12 +128,13 @@ export function isTrackingConsentEnabled(context: Readonly<RouterContextProvider
 export function getPublicSessionData(session: AuthData): PublicSessionData {
     return {
         userType: session.userType,
-        customerId: session.customerId,
-        usid: session.usid,
+        customerId: session.authMode === 'client-context-token' ? undefined : session.customerId,
+        // Client-context USIDs are request credentials and must remain server-only.
+        ...(session.authMode === 'client-context-token' ? {} : { usid: session.usid }),
         encUserId: session.encUserId,
         trackingConsent: session.trackingConsent,
         ...(session.authGeneration && { authContextVersion: session.authGeneration }),
-        ...(session.authMode && { authMode: session.authMode }),
+        ...(session.authMode && session.authMode !== 'client-context-token' && { authMode: session.authMode }),
         ...(session.actingAgent && {
             actingAgent: {
                 agentId: session.actingAgent.agentId,

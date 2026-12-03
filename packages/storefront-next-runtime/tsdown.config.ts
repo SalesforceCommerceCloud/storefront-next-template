@@ -27,6 +27,7 @@ export default defineConfig([
             // client bundle (dw_attribution) can import it without pulling in site-context.
             'cookie-domain': 'src/cookie-domain.ts',
             events: 'src/events/index.ts',
+            logger: 'src/logger.ts',
             'data-store': 'src/data-store/index.ts',
             'site-context': 'src/site-context/index.ts',
             routing: 'src/routing/index.ts',

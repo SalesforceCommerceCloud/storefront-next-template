@@ -43,7 +43,7 @@ const state = vi.hoisted(() => ({
     initialize: vi.fn<() => Promise<void>>(),
     getRecommendations: vi.fn(),
 }));
-vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth }));
+vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth, useAnalyticsIdentity: () => undefined }));
 vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => ({
     ...(await importOriginal<object>()),
     useConfig: () => state.config,

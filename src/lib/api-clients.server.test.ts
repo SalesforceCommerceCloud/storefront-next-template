@@ -45,17 +45,33 @@ const scapiMocks = vi.hoisted(() => {
     const mockUse = vi.fn();
     const mockBuiltInUse = vi.fn();
     const mockCustomUse = vi.fn();
-    // Params typed as unknown[] so `.mock.calls[n]` is a readable tuple —
-    // the custom-client tests inspect the 4th arg (`{ onAuthTokenInvalid, clientKey }`).
-    const mockCreateClient = vi.fn((..._args: unknown[]) => ({
+    const mockCreateSCAPIClient = vi.fn((..._args: unknown[]) => ({
         use: mockCustomUse,
         getLoyaltyPoints: vi.fn(),
     }));
-    // Params typed as unknown[] so `.mock.calls[n]` is a readable tuple — the
-    // Cloudflare-routing test inspects the 1st arg's `fetch`.
+    const mockCreateSLASClient = vi.fn(() => ({ use: mockCustomUse }));
     const mockCreateOpenApiFetchClient = vi.fn((..._args: unknown[]) => ({}));
+    const mockCustomClients: Array<{
+        key: string;
+        basePath: string;
+        ops: Record<string, { m: string; b: string; s: string }>;
+        locale: boolean;
+        orgPrefix: boolean;
+        apiType?: 'scapi' | 'slas';
+    }> = [
+        {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+            apiType: 'scapi',
+        },
+    ];
     const mockClients = {
         use: mockUse,
+        createSCAPIClient: mockCreateSCAPIClient,
+        createSLASClient: mockCreateSLASClient,
         shopperBasketsV2: {},
         shopperProducts: { use: mockBuiltInUse },
     };
@@ -71,6 +87,7 @@ const scapiMocks = vi.hoisted(() => {
         ops: Record<string, { m: string; b: string; s: string }>;
         locale: boolean;
         orgPrefix: boolean;
+        apiType?: 'scapi' | 'slas';
     };
     const defaultCustomClients: CustomClientEntry[] = [
         {
@@ -87,8 +104,10 @@ const scapiMocks = vi.hoisted(() => {
         mockUse,
         mockBuiltInUse,
         mockCustomUse,
-        mockCreateClient,
+        mockCreateSCAPIClient,
+        mockCreateSLASClient,
         mockCreateOpenApiFetchClient,
+        mockCustomClients,
         mockClients,
         defaultCustomClients,
         customClientsHolder,
@@ -113,6 +132,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
     return {
         ...actual,
         getConfig: vi.fn(() => ({
+            auth: { clientContextTokenEnabled: false },
             commerce: {
                 api: {
                     shortCode: 'kv7kzm78',
@@ -162,7 +182,6 @@ vi.mock('@salesforce/storefront-next-runtime/scapi', async (importOriginal) => {
             shopperProducts: { basePath: '/product/shopper-products/v1', supportsLocale: true },
         },
         createCommerceApiClients: vi.fn(() => scapiMocks.mockClients),
-        createClient: scapiMocks.mockCreateClient,
         createOpenApiFetchClient: scapiMocks.mockCreateOpenApiFetchClient,
         defaultQuerySerializer: vi.fn(),
         SLAS_AUTH_ENDPOINTS: [
@@ -201,6 +220,14 @@ describe('createApiClients', () => {
 
     beforeEach(async () => {
         vi.clearAllMocks();
+        scapiMocks.customClientsHolder.current.splice(0, scapiMocks.customClientsHolder.current.length, {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+            apiType: 'scapi',
+        });
         mockContextProvider = createMockContextProvider();
         mockContextProvider.set(siteContext, {
             site: {
@@ -229,6 +256,7 @@ describe('createApiClients', () => {
 
         // Reset mock implementations
         mockGetConfig.mockReturnValue({
+            auth: { clientContextTokenEnabled: false },
             commerce: {
                 api: {
                     shortCode: 'kv7kzm78',
@@ -253,7 +281,8 @@ describe('createApiClients', () => {
         scapiMocks.mockUse.mockClear();
         scapiMocks.mockBuiltInUse.mockClear();
         scapiMocks.mockCustomUse.mockClear();
-        scapiMocks.mockCreateClient.mockClear();
+        scapiMocks.mockCreateSCAPIClient.mockClear();
+        scapiMocks.mockCreateSLASClient.mockClear();
         scapiMocks.mockCreateOpenApiFetchClient.mockClear();
 
         // Reset the custom-clients registry to the canonical single-`loyalty`
@@ -387,7 +416,7 @@ describe('createApiClients', () => {
                         'https://kv7kzm78.api.commercecloud.salesforce.com/custom/loyalty/v1/organizations/test-org-id',
                 })
             );
-            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
                 expect.any(Object),
                 { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
                 expect.objectContaining({
@@ -395,28 +424,41 @@ describe('createApiClients', () => {
                     siteId: 'site-context-id',
                     locale: 'es-MX',
                 }),
-                expect.objectContaining({
-                    onAuthTokenInvalid: expect.any(Function),
-                })
+                expect.objectContaining({ clientKey: 'loyalty' })
             );
+        });
+
+        it('uses the SLAS factory for an SLAS schema regardless of its registry key', () => {
+            scapiMocks.customClientsHolder.current.splice(0, scapiMocks.customClientsHolder.current.length, {
+                key: 'customLogin',
+                basePath: '/shopper/auth/v1',
+                ops: { getAccessToken: { m: 'POST', b: '/organizations/{organizationId}', s: '/oauth2/token' } },
+                locale: false,
+                orgPrefix: false,
+                apiType: 'slas',
+            });
+
+            createApiClients(mockContextProvider);
+
+            expect(scapiMocks.mockCreateSLASClient).toHaveBeenCalledTimes(1);
+            expect(scapiMocks.mockCreateSCAPIClient).not.toHaveBeenCalled();
         });
 
         it('passes the registry key as clientKey off Cloudflare too (runtime-agnostic)', () => {
             createApiClients(mockContextProvider);
 
-            const opts = scapiMocks.mockCreateClient.mock.calls[0][3] as Record<string, unknown>;
+            const opts = scapiMocks.mockCreateSCAPIClient.mock.calls[0][3] as Record<string, unknown>;
             expect(opts).toHaveProperty('clientKey', 'loyalty');
         });
 
         it('passes the registry key as clientKey on Cloudflare', async () => {
             await withCloudflare(() => createApiClients(mockContextProvider));
 
-            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
                 expect.any(Object),
                 expect.any(Object),
                 expect.any(Object),
                 expect.objectContaining({
-                    onAuthTokenInvalid: expect.any(Function),
                     clientKey: 'loyalty',
                 })
             );
@@ -436,7 +478,7 @@ describe('createApiClients', () => {
             const clients = await withCloudflare(() => createApiClients(mockContextProvider));
 
             expect(clients).toHaveProperty('reviews');
-            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
                 expect.any(Object),
                 expect.any(Object),
                 expect.any(Object),
@@ -489,8 +531,8 @@ describe('createApiClients', () => {
             await expect(withCloudflare(() => createApiClients(mockContextProvider))).resolves.toBeDefined();
 
             // One createClient per registry entry, each with its own clientKey.
-            expect(scapiMocks.mockCreateClient).toHaveBeenCalledTimes(2);
-            const clientKeys = scapiMocks.mockCreateClient.mock.calls.map(
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledTimes(2);
+            const clientKeys = scapiMocks.mockCreateSCAPIClient.mock.calls.map(
                 (call) => (call[3] as { clientKey?: string }).clientKey
             );
             expect(clientKeys).toContain('loyalty');
@@ -513,6 +555,27 @@ describe('createApiClients', () => {
             expect(scapiMocks.mockBuiltInUse.mock.calls[0][0]).toBe(syntheticMiddleware);
             expect(scapiMocks.mockBuiltInUse.mock.calls.at(-1)?.[0]).toEqual(
                 expect.objectContaining({ onRequest: expect.any(Function) })
+            );
+        });
+
+        it('masks shopper context USIDs in SCAPI response logs', () => {
+            vi.stubGlobal('window', undefined);
+            const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+            mockContextProvider.set(loggerContext, logger as unknown as Logger);
+            createApiClients(mockContextProvider);
+            const loggingMiddleware = scapiMocks.mockBuiltInUse.mock.calls[0][0];
+            const request = new Request(
+                'https://kv7kzm78.api.commercecloud.salesforce.com/shopper/shopper-context/v1/organizations/org/shopper-context/private-usid'
+            );
+            loggingMiddleware.onRequest({ request, id: 'context-request' });
+            loggingMiddleware.onResponse({
+                request,
+                response: new Response('{}', { status: 403 }),
+                id: 'context-request',
+            });
+            expect(logger.error).toHaveBeenCalledWith(
+                '[ApiClients] fetch GET /shopper/shopper-context/v1/organizations/org/shopper-context/*',
+                expect.objectContaining({ status: 403 })
             );
         });
 
@@ -616,6 +679,7 @@ describe('createApiClients', () => {
 
         it('should use shortCode from config', () => {
             mockGetConfig.mockReturnValue({
+                auth: { clientContextTokenEnabled: false },
                 commerce: {
                     api: {
                         shortCode: 'custom123',
@@ -750,7 +814,7 @@ describe('createApiClients', () => {
         });
 
         describe('onRequest handler', () => {
-            it('should add Authorization header with Bearer token', async () => {
+            it('leaves Authorization to the runtime generated-client dispatcher', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
                 const mockSession: SessionData = {
                     accessToken: 'test-access-token-123',
@@ -764,7 +828,7 @@ describe('createApiClients', () => {
 
                 const result = await authMiddleware.onRequest({ request: mockRequest });
 
-                expect(result.headers.get('Authorization')).toBe('Bearer test-access-token-123');
+                expect(result.headers.get('Authorization')).toBeNull();
             });
 
             it('should add dwsid header when present in session', async () => {
@@ -785,7 +849,7 @@ describe('createApiClients', () => {
                 expect(result.headers.get('sfdc_dwsid')).toBe('test-dwsid-value');
             });
 
-            it('should retrieve auth session from context', async () => {
+            it('reads auth state from context without attaching credentials itself', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
                 const mockSession: SessionData = {
                     accessToken: 'another-token',
@@ -799,27 +863,27 @@ describe('createApiClients', () => {
 
                 const result = await authMiddleware.onRequest({ request: mockRequest });
 
-                expect(result.headers.get('Authorization')).toBe('Bearer another-token');
+                expect(result.headers.get('Authorization')).toBeNull();
             });
 
-            it('should throw error when no session found', async () => {
+            it('allows requests without a session for the runtime dispatcher to classify', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
 
                 mockContextProvider.set(authContext, {
                     ref: Promise.resolve(undefined),
                 });
 
-                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toThrow('No session found');
+                await expect(authMiddleware.onRequest({ request: mockRequest })).resolves.toBeInstanceOf(Request);
             });
 
-            it('should throw error when session is null', async () => {
+            it('allows requests with a null session for the runtime dispatcher to classify', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
 
                 mockContextProvider.set(authContext, {
                     ref: Promise.resolve(null as unknown as SessionData),
                 });
 
-                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toThrow('No session found');
+                await expect(authMiddleware.onRequest({ request: mockRequest })).resolves.toBeInstanceOf(Request);
             });
 
             it('flags auth recovery and throws AuthTokenInvalidError instead of sending `Bearer undefined` when the session has no access token', async () => {
@@ -916,7 +980,7 @@ describe('createApiClients', () => {
 
                 expect(result.headers.get('Content-Type')).toBe('application/json');
                 expect(result.headers.get('X-Custom-Header')).toBe('custom-value');
-                expect(result.headers.get('Authorization')).toBe('Bearer test-token');
+                expect(result.headers.get('Authorization')).toBeNull();
                 expect(result.headers.get('sfdc_dwsid')).toBe('session-id-123');
             });
 
@@ -1232,6 +1296,26 @@ describe('createDedupedFetch', () => {
         expect(ctx.logger.info).toHaveBeenCalledWith('[ApiClients] fetch cache hit GET /x?a=*&b=*');
     });
 
+    it('masks customer IDs in logged cache-hit paths', async () => {
+        const ctx = makeContext();
+        const fetch = createDedupedFetch(ctx, makeBaseFetch() as unknown as typeof globalThis.fetch);
+        const url = 'https://api.example.com/customer/shopper-customers/v1/customers/derived-id/product-lists';
+        await Promise.all([fetch(url), fetch(url)]);
+        expect(ctx.logger.info).toHaveBeenCalledWith(
+            '[ApiClients] fetch cache hit GET /customer/shopper-customers/v1/customers/*/product-lists'
+        );
+    });
+
+    it('masks shopper context USIDs in logged cache-hit paths', async () => {
+        const ctx = makeContext();
+        const fetch = createDedupedFetch(ctx, makeBaseFetch() as unknown as typeof globalThis.fetch);
+        const url = 'https://api.example.com/shopper/shopper-context/v1/organizations/org/shopper-context/private-usid';
+        await Promise.all([fetch(url), fetch(url)]);
+        expect(ctx.logger.info).toHaveBeenCalledWith(
+            '[ApiClients] fetch cache hit GET /shopper/shopper-context/v1/organizations/org/shopper-context/*'
+        );
+    });
+
     it('does not dedupe POST requests', async () => {
         const ctx = makeContext();
         const baseFetch = makeBaseFetch();
@@ -1276,6 +1360,20 @@ describe('createDedupedFetch', () => {
 
         // Subsequent identical call retries because the rejected entry was evicted.
         await expect(fetch('https://api.example.com/x')).resolves.toBeInstanceOf(Response);
+        expect(baseFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('evicts a 401 response so a credential-recovery retry reaches the network', async () => {
+        const ctx = makeContext();
+        const baseFetch = vi
+            .fn()
+            .mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
+            .mockResolvedValueOnce(new Response('recovered', { status: 200 }));
+        const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+
+        await expect(fetch('https://api.example.com/x')).resolves.toMatchObject({ status: 401 });
+        await expect((await fetch('https://api.example.com/x')).text()).resolves.toBe('recovered');
+
         expect(baseFetch).toHaveBeenCalledTimes(2);
     });
 

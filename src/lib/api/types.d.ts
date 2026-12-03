@@ -17,7 +17,8 @@ import type { TrackingConsent } from '@/types/tracking-consent';
 import type { ActingAgent } from '@/lib/auth/trusted-agent/types';
 
 export type SessionData = {
-    authMode?: 'shopper' | 'trusted-agent';
+    /** Server-only authorization mode. Client-context guests have a verified USID but no shopper token. */
+    authMode?: 'client-context-token' | 'shopper' | 'trusted-agent';
     actingAgent?: ActingAgent;
     /** Private provenance for accepting credentials across local authentication transitions. */
     authGeneration?: string;
@@ -29,6 +30,8 @@ export type SessionData = {
     customerId?: string;
     userType?: 'guest' | 'registered';
     usid?: string;
+    /** Verified signed-USID expiry, available only on the server. */
+    usidExpiresAt?: number;
     encUserId?: string;
 
     // social login - OAuth2 PKCE code verifier (server-side only, ephemeral)

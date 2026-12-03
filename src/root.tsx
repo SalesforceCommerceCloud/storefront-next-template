@@ -33,7 +33,7 @@ import {
     useRouteLoaderData,
 } from 'react-router';
 import type { Route } from './+types/root';
-import { routes } from '@/route-paths';
+import { routes, resourceRoutes } from '@/route-paths';
 
 // Third-party libraries
 import { createInstance, type i18n } from 'i18next';
@@ -66,6 +66,7 @@ import type { BasketSnapshot } from '@/lib/basket/cookie';
 import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
+import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
 import legacyRoutesMiddlewareClient from '@/middlewares/legacy-routes.client';
 import {
     performanceMetricsMiddlewareClient,
@@ -220,6 +221,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     // `__sfdc_usertype` hint in its response phase so AuthProvider can restore the header auth state
     // under a cached app shell. Writes only the userType hint — never the httpOnly token cookies.
     userTypeHintMiddleware,
+    wishlistSessionMiddleware,
 ];
 
 export const clientMiddleware: MiddlewareFunction<Record<string, DataStrategyResult>>[] = [
@@ -450,7 +452,24 @@ export function Layout({ children }: PropsWithChildren) {
                 <Links />
             </head>
             <body className="antialiased flex flex-col min-h-screen">
-                <AuthProvider value={data?.clientAuth} siteId={data?.site?.id}>
+                <AuthProvider
+                    value={data?.clientAuth}
+                    siteId={data?.site?.id}
+                    clientContextTokenEnabled={appConfig?.auth.clientContextTokenEnabled}
+                    siteQueryParameter={appConfig?.siteDetectionConfig?.lookupQuerystring}
+                    siteHeader={appConfig?.siteDetectionConfig?.lookupHeader}
+                    analyticsIdentityUrl={
+                        appConfig && data?.site && data?.locale
+                            ? buildUrl({
+                                  to: resourceRoutes.analyticsIdentity,
+                                  urlConfig: appConfig.url,
+                                  params: {
+                                      siteId: data.site.alias ?? data.site.id,
+                                      localeId: appConfig.localeAliasMap?.[data.locale.id] ?? data.locale.id,
+                                  },
+                              })
+                            : undefined
+                    }>
                     <TrackingConsentProvider config={appConfig?.engagement.analytics.trackingConsent}>
                         {children}
                     </TrackingConsentProvider>

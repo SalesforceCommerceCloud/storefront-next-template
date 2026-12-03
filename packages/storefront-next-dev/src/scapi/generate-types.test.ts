@@ -64,7 +64,7 @@ describe('generateFromSchema', () => {
         expect(mockAstToString).toHaveBeenCalledWith({ kind: 'mock-ast' });
         expect(existsSync(expectedTypesFile)).toBe(true);
         expect(readFileSync(expectedTypesFile, 'utf-8')).toBe('export interface paths {}');
-        expect(mockGenerateOperationFile).toHaveBeenCalledWith(expectedTypesFile);
+        expect(mockGenerateOperationFile).toHaveBeenCalledWith(expectedTypesFile, undefined, schemaPath);
         expect(result).toEqual({
             typesFile: expectedTypesFile,
             operationsFile: expectedOperationsFile,

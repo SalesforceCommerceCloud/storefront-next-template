@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ShopperSearch } from '@/scapi';
 import { HeartIcon } from '../icons';
@@ -30,10 +30,15 @@ interface WishlistButtonProps {
     surface: 'pdp' | 'plp' | 'cart' | 'wishlist-page';
 }
 
+// A product can appear in multiple carousels; prevent its buttons from racing each other.
+const pendingProducts = new Set<string>();
+
 const WishlistButton = ({ product, variant, size = 'md', className, tabIndex, surface }: WishlistButtonProps) => {
     const { t } = useTranslation('product');
     const { addToast } = useToast();
-    const { toggle, isPending } = useWishlistActions();
+    const { toggle } = useWishlistActions();
+    const [isPending, setIsPending] = useState(false);
+    const pendingRef = useRef(false);
     const { trackWishlistItemAdded, trackWishlistItemRemoved } = useAnalytics();
     const loadWishlist = useWishlistLoader();
 
@@ -56,11 +61,23 @@ const WishlistButton = ({ product, variant, size = 'md', className, tabIndex, su
     inWishlistRef.current = inWishlist;
 
     const handleWishlistToggle = useCallback(async () => {
-        if (!productId || isPending) {
+        if (!productId || pendingRef.current || pendingProducts.has(productId)) {
             return;
         }
-        const wasInWishlist = inWishlistRef.current;
-        const result = await toggle(productId);
+        pendingProducts.add(productId);
+        pendingRef.current = true;
+        setIsPending(true);
+        const previousMembership = inWishlistRef.current;
+        let result: Awaited<ReturnType<typeof toggle>>;
+        try {
+            result = await toggle(productId);
+        } finally {
+            pendingProducts.delete(productId);
+            pendingRef.current = false;
+            setIsPending(false);
+        }
+        const action = (result.data as { wishlistAction?: 'add' | 'remove' } | undefined)?.wishlistAction;
+        const wasInWishlist = action ? action === 'remove' : previousMembership;
         if (!result.success) {
             const errorKey = wasInWishlist ? 'failedToRemoveFromWishlist' : 'failedToAddToWishlist';
             addToast(t(errorKey), 'error');
@@ -85,7 +102,6 @@ const WishlistButton = ({ product, variant, size = 'md', className, tabIndex, su
         }
     }, [
         productId,
-        isPending,
         toggle,
         addToast,
         t,

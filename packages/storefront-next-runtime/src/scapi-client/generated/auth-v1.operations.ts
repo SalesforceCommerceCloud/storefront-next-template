@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,31 +21,31 @@
 export const BASE_PATH = '/organizations/{organizationId}/oauth2' as const;
 
 export const operations = {
-  authenticateCustomer: { m: 'POST' as const, b: BASE_PATH, s: '/login' },
-  authorizePasswordlessCustomer: { m: 'POST' as const, b: BASE_PATH, s: '/passwordless/login' },
-  logoutCustomer: { m: 'GET' as const, b: BASE_PATH, s: '/logout' },
-  authorizeCustomer: { m: 'GET' as const, b: BASE_PATH, s: '/authorize' },
-  getAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/token' },
-  getSessionBridgeAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/session-bridge/token' },
-  getTrustedSystemAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/trusted-system/token' },
-  getTrustedAgentAuthorizationToken: { m: 'GET' as const, b: BASE_PATH, s: '/trusted-agent/authorize' },
-  getTrustedAgentAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/trusted-agent/token' },
-  getPasswordResetToken: { m: 'POST' as const, b: BASE_PATH, s: '/password/reset' },
-  resetPassword: { m: 'POST' as const, b: BASE_PATH, s: '/password/action' },
-  getPasswordLessAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/passwordless/token' },
-  revokeToken: { m: 'POST' as const, b: BASE_PATH, s: '/revoke' },
-  introspectToken: { m: 'POST' as const, b: BASE_PATH, s: '/introspect' },
-  getUserInfo: { m: 'GET' as const, b: BASE_PATH, s: '/userinfo' },
-  getWellknownOpenidConfiguration: { m: 'GET' as const, b: BASE_PATH, s: '/.well-known/openid-configuration' },
-  getJwksUri: { m: 'GET' as const, b: BASE_PATH, s: '/jwks' },
-  authorizeWebauthnRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/authorize' },
-  startWebauthnUserRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/start' },
-  finishWebauthnUserRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/finish' },
-  startWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/start' },
-  finishWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/finish' },
-  getPasskeyUserByLoginId: { m: 'GET' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}' },
-  deletePasskeyUser: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}' },
-  deletePasskeyCredential: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}/credentials/{credentialId}' },
-  requestOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/request' },
-  verifyOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/verify' }
+  authenticateCustomer: { m: 'POST' as const, b: BASE_PATH, s: '/login', a: null },
+  authorizePasswordlessCustomer: { m: 'POST' as const, b: BASE_PATH, s: '/passwordless/login', a: null },
+  logoutCustomer: { m: 'GET' as const, b: BASE_PATH, s: '/logout', a: null },
+  authorizeCustomer: { m: 'GET' as const, b: BASE_PATH, s: '/authorize', a: null },
+  getAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/token', a: null },
+  getSessionBridgeAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/session-bridge/token', a: null },
+  getTrustedSystemAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/trusted-system/token', a: null },
+  getTrustedAgentAuthorizationToken: { m: 'GET' as const, b: BASE_PATH, s: '/trusted-agent/authorize', a: null },
+  getTrustedAgentAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/trusted-agent/token', a: null },
+  getPasswordResetToken: { m: 'POST' as const, b: BASE_PATH, s: '/password/reset', a: null },
+  resetPassword: { m: 'POST' as const, b: BASE_PATH, s: '/password/action', a: null },
+  getPasswordLessAccessToken: { m: 'POST' as const, b: BASE_PATH, s: '/passwordless/token', a: null },
+  revokeToken: { m: 'POST' as const, b: BASE_PATH, s: '/revoke', a: null },
+  introspectToken: { m: 'POST' as const, b: BASE_PATH, s: '/introspect', a: null },
+  getUserInfo: { m: 'GET' as const, b: BASE_PATH, s: '/userinfo', a: null },
+  getWellknownOpenidConfiguration: { m: 'GET' as const, b: BASE_PATH, s: '/.well-known/openid-configuration', a: null },
+  getJwksUri: { m: 'GET' as const, b: BASE_PATH, s: '/jwks', a: null },
+  authorizeWebauthnRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/authorize', a: null },
+  startWebauthnUserRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/start', a: null },
+  finishWebauthnUserRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/finish', a: null },
+  startWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/start', a: null },
+  finishWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/finish', a: null },
+  getPasskeyUserByLoginId: { m: 'GET' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"]] },
+  deletePasskeyUser: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"]] },
+  deletePasskeyCredential: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}/credentials/{credentialId}', a: [["ShopperToken"]] },
+  requestOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/request', a: [["ShopperToken"]] },
+  verifyOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/verify', a: [["ShopperToken"]] }
 } as const;

@@ -158,6 +158,27 @@ describe('action.update-tracking-consent', () => {
         });
     });
 
+    it.each([
+        TrackingConsent.Accepted,
+        TrackingConsent.Declined,
+    ])('updates CCT consent %s without refreshing stale legacy credentials', async (trackingConsent) => {
+        const session = {
+            authMode: 'client-context-token',
+            userType: 'guest',
+            refreshToken: 'stale-token',
+            usid: 'signed-usid',
+        };
+        mockGetAuth.mockReturnValue(session as never);
+
+        const response = await action(createActionArgs(trackingConsent));
+
+        expect(response.status).toBe(200);
+        expect(mockRefreshAccessToken).not.toHaveBeenCalled();
+        expect(mockUpdateAuth).toHaveBeenCalledTimes(1);
+        const update = mockUpdateAuth.mock.calls[0][1] as (value: typeof session) => unknown;
+        expect(update(session)).toEqual({ ...session, trackingConsent });
+    });
+
     describe('error handling', () => {
         it('should return structured error when tracking consent feature is disabled', async () => {
             mockIsTrackingConsentEnabled.mockReturnValue(false);

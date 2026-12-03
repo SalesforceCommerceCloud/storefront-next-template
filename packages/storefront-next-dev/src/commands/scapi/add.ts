@@ -23,6 +23,7 @@ import YAML from 'yaml';
 import { generateFromSchema } from '../../scapi/generate-types';
 import {
     BUILT_IN_CLIENT_DEFAULTS,
+    deriveApiType,
     deriveBasePath,
     deriveClientKey,
     isBuiltInClientKey,
@@ -232,13 +233,13 @@ export default class Add extends OAuthCommand<typeof Add> {
         // For overrides, default locale-awareness from the runtime SDK's per-client
         // config so overriding e.g. shopperProducts doesn't silently lose locale
         // support. The user can still pass --supports-locale / --no-supports-locale.
-        // Built-in SCAPI schemas embed /organizations/{organizationId} in their path
-        // patterns, so overrides skip the runtime's org-prefix injection (the segment
-        // comes from the ops map at request time). Custom APIs typically need the
-        // injection because their schema paths don't include the org segment.
+        // Built-in SCAPI schemas and SLAS schemas embed /organizations/{organizationId}
+        // in their path patterns, so they skip runtime org-prefix injection. Custom
+        // APIs typically need the injection because their schema paths omit it.
         const builtInDefaults = isBuiltInClientKey(clientKey) ? BUILT_IN_CLIENT_DEFAULTS[clientKey] : undefined;
         const supportsLocale = flags['supports-locale'] ?? builtInDefaults?.supportsLocale ?? false;
-        const orgPrefix = builtInDefaults ? false : true;
+        const apiType = deriveApiType(basePath);
+        const orgPrefix = builtInDefaults || apiType === 'slas' ? false : true;
 
         if (kind === 'override') {
             this.log(`Registering override for built-in client: ${clientKey}`);
@@ -253,6 +254,7 @@ export default class Add extends OAuthCommand<typeof Add> {
             basePath,
             supportsLocale,
             orgPrefix,
+            apiType,
             kind,
         });
 

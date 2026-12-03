@@ -27,13 +27,23 @@
  * The proxy maintains full type safety and has minimal runtime overhead.
  */
 import type { Client } from 'openapi-fetch';
-import type { OperationMap, ProxyClient } from './proxy-types';
+import type { OperationAuthorizationPolicy, OperationMap, ProxyClient } from './proxy-types';
 import { ApiError, type ErrorDetail } from './ApiError';
 import { AuthTokenInvalidError } from './AuthTokenInvalidError';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
+import type { ClientContextTokenManager, ClientContextTokenSnapshot, SCAPIRequestAuth } from './auth/types';
 import { createTieredPromise, type TieredPromise, type ScapiCacheTier, type TierOverride } from './tiered-promise';
 import { getCacheOperationOverride } from './cache-config';
 import { createTierChannelMiddleware } from './tier-channel';
+
+const CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME = 'ShopperClientContextToken';
+const RUNTIME_OWNED_AUTH_HEADERS = new Set(['authorization', 'sfdc_usid', 'sfdc_dw_dnt', 'dnt']);
+
+/** Server-only authentication state resolved for an individual SCAPI request. */
+export type RequestAuth = SCAPIRequestAuth;
+
+/** Resolves trusted request auth state without exposing credentials to callers. */
+export type RequestAuthAccessor = () => Promise<RequestAuth | undefined>;
 
 /**
  * Optional hooks for client behavior.
@@ -41,6 +51,12 @@ import { createTierChannelMiddleware } from './tier-channel';
 export interface CreateClientOptions {
     /** Callback invoked when an auth token is deemed invalid */
     onAuthTokenInvalid?: (response: Response) => void;
+    /** Server-only request auth used by the operation dispatcher. */
+    getRequestAuth?: RequestAuthAccessor;
+    /** Preserve endpoint-owned SLAS credentials except where the operation requires a shopper token. */
+    shopperTokenOperationsOnly?: boolean;
+    /** Server-only CCT lifecycle manager used for client-context guest requests. */
+    clientContextTokenManager?: ClientContextTokenManager;
     /**
      * Client family key — qualifies operation names for cache-config
      * lookup. The runtime builds the operation cache key as
@@ -51,6 +67,14 @@ export interface CreateClientOptions {
      * cache overrides should apply (legacy callers).
      */
     clientKey?: string;
+}
+
+/** Raised before a CCT request calls an operation without a CCT security alternative. */
+export class ClientContextAuthorizationError extends Error {
+    constructor() {
+        super('The requested operation does not allow client-context authorization');
+        this.name = 'ClientContextAuthorizationError';
+    }
 }
 
 /**
@@ -106,6 +130,58 @@ function buildRequestOptions(
         },
     };
 }
+
+function allowsSecurityScheme(policy: OperationAuthorizationPolicy | undefined, scheme: string): boolean {
+    return policy?.some((alternative) => alternative.includes(scheme)) ?? false;
+}
+
+// oxlint-disable-next-line @typescript-eslint/no-explicit-any
+function removeCallerHeaders(options: any, headerNames: ReadonlySet<string>): any {
+    if (!options) return options;
+
+    const headers = new Headers(options.headers);
+    for (const headerName of headerNames) {
+        headers.delete(headerName);
+    }
+
+    const parameterHeaders = options.params?.header;
+    if (!parameterHeaders) {
+        return { ...options, headers };
+    }
+
+    const rest = { ...parameterHeaders };
+    for (const key of Object.keys(rest)) {
+        if (headerNames.has(key.toLowerCase())) {
+            delete rest[key];
+        }
+    }
+    return {
+        ...options,
+        headers,
+        params: {
+            ...options.params,
+            header: rest,
+        },
+    };
+}
+
+// oxlint-disable-next-line @typescript-eslint/no-explicit-any -- openapi-fetch request options vary by generated operation.
+function removeCallerOwnedCCTHeaders(options: any): any {
+    return removeCallerHeaders(options, RUNTIME_OWNED_AUTH_HEADERS);
+}
+
+// oxlint-disable-next-line @typescript-eslint/no-explicit-any -- openapi-fetch request options vary by generated operation.
+function removeCallerAuthorizationHeader(options: any): any {
+    return removeCallerHeaders(options, new Set(['authorization']));
+}
+
+/* oxlint-disable @typescript-eslint/no-explicit-any -- openapi-fetch request options vary by generated operation. */
+function withShopperToken(options: any, accessToken: string): any {
+    const authorized = removeCallerAuthorizationHeader(options) ?? { headers: new Headers() };
+    (authorized.headers as Headers).set('Authorization', `Bearer ${accessToken}`);
+    return authorized;
+}
+/* oxlint-enable @typescript-eslint/no-explicit-any */
 
 // `/oauth2/webauthn/passkey/*` is Bearer-authenticated (unlike register/authenticate, which use
 // Basic auth), so a 401 there is a real expired/invalid token that must go through the normal
@@ -252,6 +328,7 @@ export function createClient<TClient extends Client<any, any>, TOperations exten
                                 target,
                                 method,
                                 path,
+                                operationInfo,
                                 callOptions,
                                 globalParams,
                                 options,
@@ -292,6 +369,7 @@ async function executeOperation(args: {
     target: any;
     method: string;
     path: string;
+    operationInfo: OperationMap[string];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     callOptions: any;
     globalParams?: GlobalRequestParameters;
@@ -299,7 +377,7 @@ async function executeOperation(args: {
     tier: ScapiCacheTier | undefined;
     tierOverrides?: TierOverride;
 }): Promise<{ data: unknown; response: Response }> {
-    const { target, method, path, callOptions, globalParams, options, tier, tierOverrides } = args;
+    const { target, method, path, operationInfo, callOptions, globalParams, options, tier, tierOverrides } = args;
 
     // Get the HTTP method function (GET, POST, etc.)
     const httpMethod = method.toUpperCase();
@@ -328,10 +406,73 @@ async function executeOperation(args: {
         };
     }
 
-    const result =
-        mergedOptions !== undefined
-            ? await clientMethod.call(target, path, mergedOptions)
-            : await clientMethod.call(target, path);
+    // Older generated SLAS overrides lack security metadata; preserve their prior endpoint behavior.
+    const needsShopperAuth =
+        !options?.shopperTokenOperationsOnly ||
+        (operationInfo.a === undefined
+            ? !SLAS_AUTH_ENDPOINTS.some((endpoint) => path.includes(endpoint))
+            : allowsSecurityScheme(operationInfo.a, 'ShopperToken'));
+    const requestAuth = needsShopperAuth ? await options?.getRequestAuth?.() : undefined;
+    let cctRequest: { usid: string; dnt: '0' | '1' | undefined; snapshot: ClientContextTokenSnapshot } | undefined;
+    let authorizedOptions = mergedOptions;
+
+    if (requestAuth?.type === 'client-context-token') {
+        if (!allowsSecurityScheme(operationInfo.a, CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME)) {
+            throw new ClientContextAuthorizationError();
+        }
+        const manager = options?.clientContextTokenManager;
+        if (!manager) {
+            throw new Error('Client context token manager is required for client-context guest requests');
+        }
+        const auth = requestAuth;
+        const cleanedOptions = removeCallerOwnedCCTHeaders(mergedOptions) ?? {};
+        // Run after client middleware so local responses do not acquire a CCT.
+        authorizedOptions = {
+            ...cleanedOptions,
+            middleware: [
+                ...(cleanedOptions.middleware ?? []),
+                {
+                    async onRequest({ request }: { request: Request }) {
+                        const snapshot = cctRequest?.snapshot ?? (await manager.getToken());
+                        cctRequest = { usid: auth.usid, dnt: auth.dnt, snapshot };
+                        request.headers.set('Authorization', `Bearer ${snapshot.clientContextToken}`);
+                        request.headers.set('sfdc_usid', auth.usid);
+                        request.headers.delete('sfdc_dw_dnt');
+                        request.headers.delete('DNT');
+                        if (auth.dnt !== undefined) request.headers.set('DNT', auth.dnt);
+                        return request;
+                    },
+                },
+            ],
+        };
+    } else if (requestAuth) {
+        // Preserve existing shopper-token behavior for registered and pre-enable guest sessions.
+        // Security metadata still determines CCT eligibility, but legacy sessions retain their
+        // established SCAPI behavior while migration is rolled out separately.
+        authorizedOptions = withShopperToken(mergedOptions, requestAuth.accessToken);
+    }
+
+    const invoke = (
+        // oxlint-disable-next-line @typescript-eslint/no-explicit-any
+        requestOptions: any
+        // oxlint-disable-next-line @typescript-eslint/no-explicit-any
+    ): Promise<any> =>
+        requestOptions !== undefined
+            ? clientMethod.call(target, path, requestOptions)
+            : clientMethod.call(target, path);
+
+    // Call the HTTP method with the path and authorized options. openapi-fetch returns
+    // { data, error, response }; a CCT 401 gets one version-guarded recovery attempt.
+    let result = await invoke(authorizedOptions);
+    if (cctRequest && result.error !== undefined && result.response.status === 401) {
+        const manager = options?.clientContextTokenManager;
+        if (!manager) {
+            throw new Error('Client context token manager is required for client-context guest requests');
+        }
+        const replacement = await manager.recoverToken(cctRequest.snapshot.cacheVersion);
+        cctRequest.snapshot = replacement;
+        result = await invoke(authorizedOptions);
+    }
 
     // If there's an error, throw ApiError with the parsed error from openapi-fetch
     // openapi-fetch classifies non-2xx responses as errors, but OAuth authorize
@@ -348,8 +489,10 @@ async function executeOperation(args: {
         // OTP/credential, not invalid tokens. Don't treat those 401s as auth token
         // invalidation.
         if (response.status === 401 && !isTokenInvalidExemptResponse(response.url) && !isOtpEndpoint(response.url)) {
-            options?.onAuthTokenInvalid?.(response);
-            throw new AuthTokenInvalidError();
+            if (requestAuth?.type !== 'client-context-token') {
+                options?.onAuthTokenInvalid?.(response);
+                throw new AuthTokenInvalidError();
+            }
         }
 
         // openapi-fetch has already parsed the response body into result.error

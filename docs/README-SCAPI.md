@@ -7,6 +7,51 @@ The storefront communicates with Salesforce B2C Commerce through **SCAPI (Salesf
 
 Both modes use the same command (`sfnext scapi add`) and produce type-safe TypeScript clients integrated with the existing middleware stack (auth, correlation IDs, maintenance detection).
 
+## Client Context Tokens and custom APIs
+
+For an existing storefront, apply the [CCT upgrade steps](./README-CCT.md#upgrade-an-existing-storefront) before enabling CCT. The runtime then selects authorization for generated clients; individual callers do not need to attach CCT headers.
+
+For a registered custom SCAPI endpoint or override:
+
+1. Confirm that the deployed operation accepts CCT and that its OpenAPI security declaration includes it. Confirm the SLAS client has the operation's required scope.
+2. Use `sfnext scapi add` with the updated tooling to generate and register the client. Regenerate existing overrides and custom clients with their CCT-capable schemas.
+3. Call the operation through `createApiClients(context)`. The runtime selects the appropriate authorization and attaches the verified USID for CCT guests.
+
+Changing the CCT setting later does not require regenerating the client again. Registration does not make an endpoint CCT-compatible: confirm platform support and test the deployed operation. The [Custom API authentication documentation](https://developer.salesforce.com/docs/commerce/commerce-api/guide/custom-api-authentication.html) currently lists `ShopperToken` for shopper endpoints; verify any CCT support with the API contract and platform team.
+
+Direct `fetch` or `openapi-fetch` calls do not automatically use the runtime authorization. Do not use this integration to send CCT credentials to a third-party service. For a registered SCAPI endpoint where a generated client is unavailable, confirm CCT support and create a server-side client with a manually maintained operation map. The following is an illustrative pattern, not a claim that the example endpoint exists or supports CCT:
+
+```typescript
+import { createOpenApiFetchClient } from '@salesforce/storefront-next-runtime/scapi';
+import { createApiClients } from '@/lib/api-clients.server';
+
+// Describe the API response and parameters using its published contract.
+type ExamplePaths = {
+    '/custom/example/v1/example': {
+        get: { responses: { 200: { content: { 'application/json': { ok: boolean } } } } };
+    };
+};
+
+// Example only: replace the path and security alternatives with the API's contract.
+const operations = {
+    getExample: {
+        m: 'GET',
+        b: '/custom/example/v1',
+        s: '/example',
+        a: [['ShopperClientContextToken']],
+    },
+} as const;
+
+// context is the current server request context; scapiOrigin comes from trusted server configuration.
+import { getScapiBaseUrl } from '@/lib/utils';
+const scapiOrigin = getScapiBaseUrl(shortCode); // shortCode from server config
+const transport = createOpenApiFetchClient<ExamplePaths>({ baseUrl: scapiOrigin });
+const customClient = createApiClients(context).createSCAPIClient(transport, operations);
+const result = await customClient.getExample();
+```
+
+Set the method, path, parameters, types, and security alternatives to match the actual registered SCAPI endpoint. Keep the destination under trusted server configuration, register any middleware your storefront requires on the custom client, and test the outgoing request for both CCT and token-backed sessions. Keep manual code outside generated files so regeneration does not overwrite it.
+
 SCAPI can cache eligible `GET` responses when page caching is enabled. Storefront Next can also add `personalized=none` after one central policy classifies a request. The policy applies to each active client. The default policy approves only reviewed built-in transports. It leaves overrides and custom clients unclassified until you review and approve their exact transports. See [SCAPI Non-Personalized Responses](./README-SCAPI-NON-PERSONALIZED-RESPONSES.md).
 
 ## How template code consumes SCAPI types
@@ -182,8 +227,8 @@ export type AppClients = MergeClients<Clients, {
 }>;
 
 export const customClients = [
-    { key: 'shopperProducts', basePath: '/product/shopper-products/v1', ops: ops0, locale: true, orgPrefix: false, kind: 'override' },
-    { key: 'loyalty', basePath: '/custom/loyalty/v1', ops: ops1, locale: false, orgPrefix: true, kind: 'custom' },
+    { key: 'shopperProducts', apiType: 'scapi', basePath: '/product/shopper-products/v1', ops: ops0, locale: true, orgPrefix: false },
+    { key: 'loyalty', apiType: 'scapi', basePath: '/custom/loyalty/v1', ops: ops1, locale: false, orgPrefix: true },
 ] as const;
 ```
 
@@ -192,11 +237,11 @@ Each entry:
 | Field | Description |
 |-------|-------------|
 | `key` | Property name on the clients object (e.g., `clients.loyalty`); for overrides, matches a built-in key |
+| `apiType` | `'scapi'` uses shopper authorization, including eligible CCT requests; `'slas'` preserves SLAS endpoint authentication |
 | `basePath` | SCAPI base path prefix for all operations |
 | `ops` | Generated operation map linking method names to HTTP verbs and paths |
 | `locale` | Whether to include `locale` in global query parameters |
 | `orgPrefix` | When `true`, injects `/organizations/{organizationId}` into the base URL |
-| `kind` | `'override'` (replaces a built-in client) or `'custom'` (additional client) |
 
 ### Runtime Integration (`src/lib/api-clients.server.ts`)
 
@@ -204,6 +249,7 @@ Each entry:
 
 - **Override entries** replace the SDK client in place: `clients.shopperProducts` points at the override's `ProxyClient`. Middleware registered via `clients.use(...)` is propagated to the override.
 - **Custom entries** are added as new properties on the clients object.
+- **SCAPI entries** select the current shopper authorization at request time. When CCT is enabled, only operations whose OpenAPI security declaration permits CCT receive a CCT and verified USID; SLAS entries retain SLAS authentication.
 - **Auth and basket helpers** (`clients.auth`, `clients.basket`) are rebuilt against the active clients when their underlying clients (`shopperLogin` / `shopperBasketsV2`) are overridden, keeping the helpers consistent with what the application actually talks to.
 
 All clients use the same middleware stack. The stack supplies authentication, correlation IDs, identifying headers, and maintenance detection. The stack also classifies non-personalized responses.

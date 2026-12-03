@@ -22,6 +22,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode, type ActionError } from '@/lib/error-codes';
 import { getLogger } from '@/lib/logger.server';
+import { getHttpAuthErrorStatus } from '@/lib/api/normalized-api-error';
 
 /** Response shape returned by the update-shopper-context action. */
 export type UpdateShopperContextResponse = {
@@ -141,6 +142,26 @@ export async function action({
             { headers }
         );
     } catch (error) {
+        if (session.authMode === 'client-context-token') {
+            // The SCAPI error can contain the verified USID in its request URL.
+            logger.error('UpdateShopperContext: failed');
+            const status = getHttpAuthErrorStatus(error);
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code:
+                            status === 401
+                                ? ErrorCode.NOT_AUTHENTICATED
+                                : status === 403
+                                  ? ErrorCode.NOT_AUTHORIZED
+                                  : ErrorCode.OPERATION_FAILED,
+                        message: status ? 'Shopper Context authorization failed.' : 'Unable to update shopper context.',
+                    }),
+                },
+                { status: status ?? 500 }
+            );
+        }
         logger.error('UpdateShopperContext: failed', { error });
         return data(
             {

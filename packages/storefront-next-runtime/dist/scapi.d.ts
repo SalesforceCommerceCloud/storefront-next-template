@@ -26,6 +26,30 @@ export * from "openapi-fetch";
  */
 declare function createOpenApiFetchClient<Paths extends object>(options?: ClientOptions): Client<Paths, `${string}/${string}`>;
 //#endregion
+//#region src/logger.d.ts
+/**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/** Structured logger supplied by the host application, including request context when available. */
+interface Logger {
+  error(message: string, metadata?: Record<string, unknown>): void;
+  warn(message: string, metadata?: Record<string, unknown>): void;
+  info(message: string, metadata?: Record<string, unknown>): void;
+  debug(message: string, metadata?: Record<string, unknown>): void;
+}
+//#endregion
 //#region src/scapi-client/proxy-types.d.ts
 
 /**
@@ -222,7 +246,18 @@ interface OperationInfo {
   b: string;
   /** Suffix path (abbreviated: s = suffix) */
   s: string;
+  /** OpenAPI security alternatives (abbreviated: a = authorization) */
+  a?: OperationAuthorizationPolicy;
 }
+/**
+ * OpenAPI security alternatives for an operation.
+ *
+ * Each inner array contains the schemes that must be satisfied together. The
+ * outer array contains alternatives. Null means neither the operation nor the
+ * OpenAPI document declares security. An empty array means the operation is
+ * explicitly anonymous.
+ */
+type OperationAuthorizationPolicy = readonly (readonly string[])[] | null;
 /**
  * A mapping of operation names to their metadata
  *
@@ -400,136 +435,163 @@ declare const operations$10: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/login";
+    readonly a: null;
   };
   readonly authorizePasswordlessCustomer: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/passwordless/login";
+    readonly a: null;
   };
   readonly logoutCustomer: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/logout";
+    readonly a: null;
   };
   readonly authorizeCustomer: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/authorize";
+    readonly a: null;
   };
   readonly getAccessToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/token";
+    readonly a: null;
   };
   readonly getSessionBridgeAccessToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/session-bridge/token";
+    readonly a: null;
   };
   readonly getTrustedSystemAccessToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/trusted-system/token";
+    readonly a: null;
   };
   readonly getTrustedAgentAuthorizationToken: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/trusted-agent/authorize";
+    readonly a: null;
   };
   readonly getTrustedAgentAccessToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/trusted-agent/token";
+    readonly a: null;
   };
   readonly getPasswordResetToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/password/reset";
+    readonly a: null;
   };
   readonly resetPassword: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/password/action";
+    readonly a: null;
   };
   readonly getPasswordLessAccessToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/passwordless/token";
+    readonly a: null;
   };
   readonly revokeToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/revoke";
+    readonly a: null;
   };
   readonly introspectToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/introspect";
+    readonly a: null;
   };
   readonly getUserInfo: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/userinfo";
+    readonly a: null;
   };
   readonly getWellknownOpenidConfiguration: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/.well-known/openid-configuration";
+    readonly a: null;
   };
   readonly getJwksUri: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/jwks";
+    readonly a: null;
   };
   readonly authorizeWebauthnRegistration: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/register/authorize";
+    readonly a: null;
   };
   readonly startWebauthnUserRegistration: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/register/start";
+    readonly a: null;
   };
   readonly finishWebauthnUserRegistration: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/register/finish";
+    readonly a: null;
   };
   readonly startWebauthnAuthentication: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/authenticate/start";
+    readonly a: null;
   };
   readonly finishWebauthnAuthentication: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/authenticate/finish";
+    readonly a: null;
   };
   readonly getPasskeyUserByLoginId: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}";
+    readonly a: readonly [readonly ["ShopperToken"]];
   };
   readonly deletePasskeyUser: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}";
+    readonly a: readonly [readonly ["ShopperToken"]];
   };
   readonly deletePasskeyCredential: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}/credentials/{credentialId}";
+    readonly a: readonly [readonly ["ShopperToken"]];
   };
   readonly requestOtp: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/otp/request";
+    readonly a: readonly [readonly ["ShopperToken"]];
   };
   readonly verifyOtp: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/otp/verify";
+    readonly a: readonly [readonly ["ShopperToken"]];
   };
 };
 //#endregion
@@ -541,6 +603,8 @@ type PublicKeyCredentialJson = ShopperLogin.schemas['PublicKeyCredentialJson'];
  * This is the base response structure from SLAS token endpoints.
  */
 type TokenResponse = ShopperLogin.schemas['TokenResponse'];
+/** Unique shopper identifier returned by SLAS. */
+type Usid = TokenResponse['usid'];
 /**
  * Authentication response returned by all auth methods.
  *
@@ -604,6 +668,8 @@ interface TrustedAgentHelpers {
  * by all auth methods automatically.
  */
 interface AuthConfig {
+  /** Host logger controls level filtering and request correlation. */
+  logger?: Logger;
   /** The configured ShopperLogin client instance */
   shopperLoginClient: ShopperLoginClient;
   /** SLAS client ID */
@@ -620,6 +686,17 @@ interface AuthConfig {
   baseUrl: string;
   /** Direct SCAPI proxy URL for workspace environments. When set, guest login uses client_credentials grant directly. */
   proxyHost?: string;
+}
+/** Request-time view of the CCT selected from the cache. */
+interface ClientContextTokenSnapshot {
+  clientContextToken: string;
+  /** Identifies the cached CCT used by this request for conditional invalidation. */
+  cacheVersion: string;
+}
+/** Server-only CCT lifecycle methods. */
+interface ClientContextTokenManager {
+  getToken(): Promise<ClientContextTokenSnapshot>;
+  recoverToken(rejectedCacheVersion: string): Promise<ClientContextTokenSnapshot>;
 }
 /**
  * Options for guest login.
@@ -1063,6 +1140,117 @@ interface OtpNamespace {
    */
   verify(options: OtpVerifyOptions): ReturnType<ShopperLoginClient['verifyOtp']>;
 }
+/** Resolved shopper identity and the opaque value the storefront persists. */
+interface UsidSession {
+  /** Raw shopper identifier sent to SCAPI as the `sfdc_usid` header. */
+  usid: Usid;
+  /** Absolute expiry time, in milliseconds since the Unix epoch, used to expire the persisted session. */
+  expiresAt: number;
+  /** Opaque signed value persisted in the `usid` cookie. This value must not be sent as `sfdc_usid`. */
+  sessionValue: string;
+}
+type UsidVerification = {
+  valid: true;
+  usid: Usid;
+  expiresAt: number;
+} | {
+  valid: false;
+  reason: 'malformed' | 'invalid' | 'expired';
+};
+type UsidResolution = {
+  status: 'valid';
+  usid: Usid;
+  expiresAt: number;
+} | ({
+  status: 'created' | 'renewed' | 'replaced';
+} & UsidSession);
+/** Server-only CCT state produced from a verified signed USID. */
+interface ClientContextTokenSession {
+  authMode: 'client-context-token';
+  userType: 'guest';
+  usid: Usid;
+  /** Expiry of the verified signed USID, in milliseconds. */
+  usidExpiresAt?: number;
+}
+/** Cookie data the storefront persists using its existing HttpOnly `usid` cookie plumbing. */
+interface ClientContextTokenCookieAction {
+  value: string;
+  expiresAt: number;
+}
+/** Result of resolving CCT state for one request. */
+interface ClientContextTokenResolution {
+  session: ClientContextTokenSession;
+  cookieAction?: ClientContextTokenCookieAction;
+}
+/** Input for exchanging a legacy guest refresh token for a signed identity. */
+interface MigrateLegacyGuestOptions {
+  refreshToken: string;
+  lifetimeSeconds: number;
+}
+/** Migrated guest state and the DNT value returned by SLAS, when available. */
+interface MigrateLegacyGuestResult extends ClientContextTokenResolution {
+  trackingConsent?: '0' | '1';
+}
+/** Inputs needed to resolve whether a request enters CCT mode and establish its signed USID. */
+interface ResolveClientContextTokenOptions {
+  enabled: boolean;
+  hasShopperAccessToken: boolean;
+  hasShopperRefreshToken: boolean;
+  usidCookieValue?: string | null;
+  lifetimeSeconds: number;
+}
+/** Server configuration needed to resolve signed-USID state without constructing SCAPI clients. */
+type ClientContextTokenResolverConfig = Pick<AuthConfig, 'clientSecret' | 'siteId' | 'logger'>;
+/** Server-only resolver for CCT request state and optional USID cookie persistence. */
+interface ClientContextTokenResolver {
+  resolve(options: ResolveClientContextTokenOptions): Promise<ClientContextTokenResolution | undefined>;
+}
+/** Minimal session data used by the runtime to select SCAPI authorization. */
+interface SCAPIRequestAuthSession {
+  authMode?: 'client-context-token' | 'shopper' | 'trusted-agent';
+  accessToken?: string;
+  userType?: 'guest' | 'registered';
+  usid?: Usid;
+}
+/** Runtime-selected authorization passed to generated SCAPI operations. */
+type SCAPIRequestAuth = {
+  type: 'legacy-guest';
+  accessToken: string;
+} | {
+  type: 'registered';
+  accessToken: string;
+} | {
+  type: 'client-context-token';
+  usid: Usid;
+  dnt?: '0' | '1';
+};
+interface ResolveSCAPIRequestAuthOptions {
+  session?: SCAPIRequestAuthSession;
+  trackingConsent?: '0' | '1';
+}
+/**
+ * Server-only USID lifecycle.
+ *
+ * Returned session values are opaque. Storefront cookie handling remains responsible for persistence,
+ * site-ID namespacing, and environment-specific attributes.
+ */
+interface UsidNamespace {
+  /** Create a new random shopper identity and its opaque session value. */
+  create(options: {
+    lifetimeSeconds: number;
+  }): Promise<UsidSession>;
+  /** Verify the session value, site binding, payload shape, and expiry. Operational crypto failures reject. */
+  verify(value: string): Promise<UsidVerification>;
+  /** Reuse, renew, create, or replace an identity. Operational crypto failures reject rather than replacing it. */
+  resolve(options: {
+    value?: string | null;
+    lifetimeSeconds: number;
+  }): Promise<UsidResolution>;
+  /** Replace the current identity with a newly generated identity. */
+  rotate(options: {
+    lifetimeSeconds: number;
+  }): Promise<UsidSession>;
+}
 /**
  * Core authentication namespace.
  *
@@ -1078,6 +1266,18 @@ interface OtpNamespace {
  * and dwsid (automatically extracted from the Set-Cookie response header for hybrid storefronts).
  */
 interface AuthNamespace {
+  /** Upgrade a legacy guest using the identity returned directly by SLAS. */
+  migrateLegacyGuest(options: MigrateLegacyGuestOptions): Promise<MigrateLegacyGuestResult | undefined>;
+  /** Normalize a verified USID using ECOM's customer identity format. */
+  normalizeUUID(usid: string): string;
+  /** @internal Derive a server-only, opaque key for browser session state. */
+  createSessionKey(identity: string): Promise<string>;
+  /** Server-only USID lifecycle helpers. */
+  usid: UsidNamespace;
+  /** Resolve CCT state and an optional signed-USID cookie action for the current request. */
+  resolveClientContextToken(options: ResolveClientContextTokenOptions): Promise<ClientContextTokenResolution | undefined>;
+  /** Select CCT, legacy, or registered authorization for a generated SCAPI operation. */
+  resolveSCAPIRequestAuth(options: ResolveSCAPIRequestAuthOptions): SCAPIRequestAuth | undefined;
   /**
    * Login as a guest user.
    *
@@ -1316,6 +1516,106 @@ declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | u
  */
 declare function supportsFetchCancellation(): boolean;
 //#endregion
+//#region src/scapi-client/createClient.d.ts
+/** Server-only authentication state resolved for an individual SCAPI request. */
+type RequestAuth = SCAPIRequestAuth;
+/** Resolves trusted request auth state without exposing credentials to callers. */
+type RequestAuthAccessor = () => Promise<RequestAuth | undefined>;
+/**
+ * Optional hooks for client behavior.
+ */
+interface CreateClientOptions {
+  /** Callback invoked when an auth token is deemed invalid */
+  onAuthTokenInvalid?: (response: Response) => void;
+  /** Server-only request auth used by the operation dispatcher. */
+  getRequestAuth?: RequestAuthAccessor;
+  /** Preserve endpoint-owned SLAS credentials except where the operation requires a shopper token. */
+  shopperTokenOperationsOnly?: boolean;
+  /** Server-only CCT lifecycle manager used for client-context guest requests. */
+  clientContextTokenManager?: ClientContextTokenManager;
+  /**
+   * Client family key — qualifies operation names for cache-config
+   * lookup. The runtime builds the operation cache key as
+   * `${clientKey}.${operationName}` and consults
+   * `getCacheOperationOverride()` for it. Built-in clients pass the
+   * SCAPI family (`'shopper-products'`); custom clients pass their
+   * registry key (`'loyalty'` etc.). Omit when no operation-level
+   * cache overrides should apply (legacy callers).
+   */
+  clientKey?: string;
+}
+/** Raised before a CCT request calls an operation without a CCT security alternative. */
+declare class ClientContextAuthorizationError extends Error {
+  constructor();
+}
+/**
+ * Global request parameters that are automatically merged into every API call.
+ *
+ * When provided to createClient, these values will be merged into every
+ * operation call, eliminating the need to pass them manually each time.
+ */
+interface GlobalRequestParameters {
+  /** Organization ID to merge into path parameters */
+  organizationId: string;
+  /** Site ID to merge into query parameters */
+  siteId: string;
+  /** Locale to merge into query parameters (optional) */
+  locale?: string;
+}
+/**
+ * Create a proxied client with operation methods
+ *
+ * This function wraps an openapi-fetch client with a JavaScript Proxy that
+ * intercepts property access. When an operation method is called, it:
+ *
+ * 1. Looks up the operation in the operation map
+ * 2. Extracts the HTTP method (m) and path (b + s)
+ * 3. Reconstructs the full path from base + suffix
+ * 4. Calls the appropriate client method with the path and options
+ *
+ * Operation format uses abbreviated keys for bundle size optimization:
+ * - m: HTTP method (GET, POST, etc.)
+ * - b: Base path shared across operations
+ * - s: Suffix path unique to this operation
+ *
+ * All other property accesses (like .use(), .eject(), etc.) are passed
+ * through to the original client unchanged.
+ *
+ * @typeParam TClient - The openapi-fetch Client type
+ * @typeParam TOperations - The operation map type
+ *
+ * @param client - The base openapi-fetch client instance
+ * @param operations - The operation map object (generated at build time)
+ * @param globalParams - Optional global request parameters to merge into every call (organizationId, siteId)
+ * @returns A proxied client with operation methods
+ *
+ * @example
+ * ```typescript
+ * import createClient from 'openapi-fetch';
+ * import { operations } from './generated/shopper-products-v1.operations';
+ * import type { paths } from './generated/shopper-products-v1';
+ *
+ * const baseClient = createClient<paths>({ baseUrl: 'https://api.example.com' });
+ *
+ * // Without global params - caller must provide organizationId and siteId
+ * const client = createClient(baseClient, operations);
+ *
+ * // With global params - organizationId and siteId are automatically merged
+ * const clientWithGlobalParams = createClient(baseClient, operations, {
+ *   organizationId: 'f_ecom_xxx',
+ *   siteId: 'RefArch'
+ * });
+ *
+ * // Now you can call operations without passing organizationId/siteId:
+ * const response = await clientWithGlobalParams.getCategories({
+ *   params: {
+ *     query: { ids: ['root'] }
+ *   }
+ * });
+ * ```
+ */
+declare function createClient<TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: CreateClientOptions): ProxyClient<TClient, TOperations>;
+//#endregion
 //#region src/scapi-client/auth/utils.d.ts
 /**
  * Creates a cryptographically secure random code verifier for PKCE.
@@ -1508,6 +1808,7 @@ interface AuthAdapter {
  * Creates the auth helpers namespace.
  *
  * This factory function creates an auth namespace with methods for:
+ * - Server-only USID lifecycle
  * - Guest login (public or private SLAS client)
  * - Registered user login with credentials
  * - Token refresh
@@ -1531,6 +1832,14 @@ interface AuthAdapter {
  * ```
  */
 declare function createAuthHelpers(config: AuthConfig): AuthNamespace;
+/**
+ * Creates a small server-only resolver for CCT request state.
+ *
+ * Use this before SCAPI clients are needed so CCT guests do not pay to construct unused clients.
+ */
+declare function createClientContextTokenResolver(config: ClientContextTokenResolverConfig, usidHelpers?: UsidNamespace & {
+  signTrustedUsid(usid: string, lifetimeSeconds: number): Promise<UsidSession>;
+}): ClientContextTokenResolver;
 //#endregion
 //#region src/scapi-client/generated/shopper-baskets-v2.operations.d.ts
 declare const operations$2: {
@@ -1538,191 +1847,229 @@ declare const operations$2: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly transferBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/actions/transfer";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly mergeBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/actions/merge";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deleteBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly promoteTemporaryBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/actions/promote";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateAsAgentBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/agent";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly updateBillingAddressForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/billing-address";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addCouponToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/coupons";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeCouponFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/coupons/{couponItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/customer";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addGiftCertificateItemToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeGiftCertificateItemFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateGiftCertificateItemInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addItemToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateItemsInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeItemFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateItemInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addTaxesForBasketItem: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addPaymentInstrumentToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removePaymentInstrumentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updatePaymentInstrumentInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPaymentMethodsForBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-methods";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addPriceAdjustmentToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly removePriceAdjustmentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments/{priceAdjustmentId}";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly updatePriceAdjustmentInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments/{priceAdjustmentId}";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly getPriceBooksForBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-books";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addPriceBooksToBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-books";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly createShipmentForBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeShipmentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShipmentForBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShippingAddressForShipment: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-address";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShippingMethodForShipment: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-method";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getShippingMethodsForShipment: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-methods";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateAsStorefrontBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/storefront";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly getTaxesFromBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addTaxesForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
 };
 //#endregion
@@ -1793,6 +2140,7 @@ declare const operations: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/availability";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -1802,186 +2150,223 @@ declare const operations$1: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly transferBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/actions/transfer";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly mergeBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/actions/merge";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deleteBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateAsAgentBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/agent";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly updateBillingAddressForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/billing-address";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addCouponToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/coupons";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeCouponFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/coupons/{couponItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/customer";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addGiftCertificateItemToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeGiftCertificateItemFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateGiftCertificateItemInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/gift-certificate-items/{giftCertificateItemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addItemToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateItemsInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeItemFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateItemInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addTaxesForBasketItem: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/items/{itemId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addPaymentInstrumentToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removePaymentInstrumentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updatePaymentInstrumentInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPaymentMethodsForBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/payment-methods";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly addPriceAdjustmentToBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly removePriceAdjustmentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments/{priceAdjustmentId}";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly updatePriceAdjustmentInBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-adjustments/{priceAdjustmentId}";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly getPriceBooksForBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-books";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addPriceBooksToBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/price-books";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly createShipmentForBasket: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removeShipmentFromBasket: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShipmentForBasket: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShippingAddressForShipment: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-address";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShippingMethodForShipment: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-method";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getShippingMethodsForShipment: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/shipments/{shipmentId}/shipping-methods";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateAsStorefrontBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/storefront";
+    readonly a: readonly [readonly ["ShopperTokenTaob"]];
   };
   readonly getTaxesFromBasket: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly addTaxesForBasket: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/baskets";
     readonly s: "/{basketId}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
 };
 //#endregion
@@ -1991,6 +2376,7 @@ declare const operations$3: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/configurations";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2000,16 +2386,19 @@ declare const operations$4: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/subscriptions";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateSubscription: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/subscriptions";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateSubscriptions: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/subscriptions";
     readonly s: "/actions/bulk";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2019,21 +2408,25 @@ declare const operations$5: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/shopper-context/{usid}";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly createShopperContext: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}/shopper-context/{usid}";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deleteShopperContext: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/shopper-context/{usid}";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateShopperContext: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/shopper-context/{usid}";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2043,171 +2436,205 @@ declare const operations$6: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly resetPassword: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/password/actions/reset";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly getResetPasswordToken: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/password/actions/create-reset-token";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly getExternalProfile: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/external-profile";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
   readonly registerExternalProfile: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/external-profile";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCustomer: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly updateCustomer: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly createCustomerAddress: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/addresses";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getCustomerAddress: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/addresses/{addressName}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly removeCustomerAddress: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/addresses/{addressName}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly updateCustomerAddress: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/addresses/{addressName}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getCustomerBaskets: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/baskets";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCustomerOrders: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/orders";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerPassword: {
     readonly m: "PUT";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/password";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly createCustomerPaymentInstrument: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-instruments";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getCustomerPaymentInstrument: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly deleteCustomerPaymentInstrument: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerPaymentInstrument: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly deleteCustomerPaymentMethodReference: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-method-references/{paymentMethodReferenceId}";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly setupCustomerPaymentMethodReference: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-method-references/actions/setup";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly completeCustomerPaymentMethodReferenceSetup: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/payment-method-references/actions/complete";
+    readonly a: readonly [readonly ["RegisteredShopperToken"]];
   };
   readonly getCustomerProductLists: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly createCustomerProductList: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCustomerProductList: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deleteCustomerProductList: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerProductList: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly createCustomerProductListItem: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCustomerProductListItem: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deleteCustomerProductListItem: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updateCustomerProductListItem: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/customers/{customerId}/product-lists/{listId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPublicProductListsBySearchTerm: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/product-lists";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPublicProductList: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/product-lists/{listId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPublicProductListItems: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/product-lists/{listId}/items";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getProductListItem: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/product-lists/{listId}/items/{itemId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2217,6 +2644,7 @@ declare const operations$7: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/delivery-estimates";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2226,56 +2654,67 @@ declare const operations$8: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/pages";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPage: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/pages/{pageId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getSlot: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/slots/{slotId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getComponent: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/components/{componentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getContent: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/contents/{id}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getMultipleContent: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/contents";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly searchContent: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/content-search";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getContentFolder: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/folders/{id}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getContentFolders: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/folders";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly applyPreviewContext: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/preview-context/apply";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly resolveQualifiers: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/qualifiers/resolve";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2285,6 +2724,7 @@ declare const operations$9: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/gift-certificate";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2294,71 +2734,85 @@ declare const operations$11: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getOmsMetaData: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/oms-meta-data";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getOrder: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly guestOrderLookup: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/lookup";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly failOrder: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/actions/fail";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly attemptOrderTransition: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/actions/attempt-transition";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly cancelOmsOrder: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/actions/oms-cancel-order";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly returnOmsOrder: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/actions/oms-return-order";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly requestOrderAccessCode: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/actions/request-access-code";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly createPaymentInstrumentForOrder: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/payment-instruments";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly removePaymentInstrumentFromOrder: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly updatePaymentInstrumentForOrder: {
     readonly m: "PATCH";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/payment-instruments/{paymentInstrumentId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPaymentMethodsForOrder: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/payment-methods";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getTaxesFromOrder: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/orders";
     readonly s: "/{orderNo}/taxes";
+    readonly a: readonly [readonly ["AmOAuth2"]];
   };
 };
 //#endregion
@@ -2368,11 +2822,13 @@ declare const operations$12: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/payment-";
     readonly s: "configuration";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPaymentInstrumentBalance: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/payment-";
     readonly s: "instruments/balance";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2382,36 +2838,43 @@ declare const operations$13: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/products";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getProduct: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/products/{id}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getProductImages: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/products/{productId}/images";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getProductPrices: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/products/{productId}/prices";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getProductPromotions: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/products/{productId}/promotions";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCategories: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/categories";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getCategory: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/categories/{id}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2421,11 +2884,13 @@ declare const operations$14: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/promotions";
     readonly s: "";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPromotionsForCampaign: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/promotions";
     readonly s: "/campaigns/{campaignId}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2435,11 +2900,13 @@ declare const operations$15: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/product-search";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getSearchSuggestions: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/search-suggestions";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2449,11 +2916,13 @@ declare const operations$16: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/url-mapping";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly getPageMetaTags: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}";
     readonly s: "/page-meta-tags/{scope}";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2463,11 +2932,13 @@ declare const operations$17: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/store";
     readonly s: "s";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly searchStores: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/store";
     readonly s: "-search";
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion
@@ -2495,6 +2966,12 @@ interface CommerceApiClientConfig extends ClientOptions {
   redirectUri: string;
   /** Optional callback when access token is invalidated */
   onAuthTokenInvalid?: (response: Response) => void;
+  /** Request-scoped logger used for authentication lifecycle events. */
+  authLogger?: Logger;
+  /** Enables client-context authorization for trusted client-context guest request state. */
+  clientContextTokenEnabled?: boolean;
+  /** Resolves server-only auth state immediately before a generated SCAPI operation is sent. */
+  getRequestAuth?: RequestAuthAccessor;
   /**
    * Direct SCAPI proxy URL for workspace environments (e.g., 'https://scw:25010').
    * When set, the SDK automatically:
@@ -2504,6 +2981,23 @@ interface CommerceApiClientConfig extends ClientOptions {
    */
   proxyHost?: string;
 }
+/**
+ * Creates a SCAPI client that uses the enclosing Commerce client's server-only
+ * authorization dispatcher. The dispatcher selects legacy guest, registered
+ * shopper, or CCT authorization from request state.
+ */
+type SCAPIClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: {
+  clientKey?: string;
+  serviceAccount?: boolean;
+}) => ProxyClient<TClient, TOperations>;
+/**
+ * Creates a SLAS client that preserves endpoint-owned credentials and applies
+ * shopper authorization only to operations that require a shopper token.
+ */
+type SLASClientFactory = <TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: {
+  clientKey?: string;
+  serviceAccount?: boolean;
+}) => ProxyClient<TClient, TOperations>;
 type Clients = {
   shopperAvailability: ProxyClient<Client<ShopperAvailability.endpoints>, typeof operations>;
   shopperBasketsV1: ProxyClient<Client<ShopperBasketsV1.endpoints>, typeof operations$1>;
@@ -2527,95 +3021,16 @@ type Clients = {
   auth: AuthNamespace;
   /** Basket helper utilities */
   basket: BasketHelpersNamespace;
+  /**
+   * Creates a generated SCAPI client with this instance's server-only authorization dispatcher.
+   * The dispatcher selects legacy guest, registered shopper, or CCT authorization per request.
+   */
+  createSCAPIClient: SCAPIClientFactory;
+  /** Creates a generated SLAS client that preserves SLAS endpoint authentication. */
+  createSLASClient: SLASClientFactory;
   use: (middleware: Middleware) => void;
 };
 declare function createCommerceApiClients(config: CommerceApiClientConfig): Clients;
-//#endregion
-//#region src/scapi-client/createClient.d.ts
-/**
- * Optional hooks for client behavior.
- */
-interface CreateClientOptions {
-  /** Callback invoked when an auth token is deemed invalid */
-  onAuthTokenInvalid?: (response: Response) => void;
-  /**
-   * Client family key — qualifies operation names for cache-config
-   * lookup. The runtime builds the operation cache key as
-   * `${clientKey}.${operationName}` and consults
-   * `getCacheOperationOverride()` for it. Built-in clients pass the
-   * SCAPI family (`'shopper-products'`); custom clients pass their
-   * registry key (`'loyalty'` etc.). Omit when no operation-level
-   * cache overrides should apply (legacy callers).
-   */
-  clientKey?: string;
-}
-/**
- * Global request parameters that are automatically merged into every API call.
- *
- * When provided to createClient, these values will be merged into every
- * operation call, eliminating the need to pass them manually each time.
- */
-interface GlobalRequestParameters {
-  /** Organization ID to merge into path parameters */
-  organizationId: string;
-  /** Site ID to merge into query parameters */
-  siteId: string;
-  /** Locale to merge into query parameters (optional) */
-  locale?: string;
-}
-/**
- * Create a proxied client with operation methods
- *
- * This function wraps an openapi-fetch client with a JavaScript Proxy that
- * intercepts property access. When an operation method is called, it:
- *
- * 1. Looks up the operation in the operation map
- * 2. Extracts the HTTP method (m) and path (b + s)
- * 3. Reconstructs the full path from base + suffix
- * 4. Calls the appropriate client method with the path and options
- *
- * Operation format uses abbreviated keys for bundle size optimization:
- * - m: HTTP method (GET, POST, etc.)
- * - b: Base path shared across operations
- * - s: Suffix path unique to this operation
- *
- * All other property accesses (like .use(), .eject(), etc.) are passed
- * through to the original client unchanged.
- *
- * @typeParam TClient - The openapi-fetch Client type
- * @typeParam TOperations - The operation map type
- *
- * @param client - The base openapi-fetch client instance
- * @param operations - The operation map object (generated at build time)
- * @param globalParams - Optional global request parameters to merge into every call (organizationId, siteId)
- * @returns A proxied client with operation methods
- *
- * @example
- * ```typescript
- * import createClient from 'openapi-fetch';
- * import { operations } from './generated/shopper-products-v1.operations';
- * import type { paths } from './generated/shopper-products-v1';
- *
- * const baseClient = createClient<paths>({ baseUrl: 'https://api.example.com' });
- *
- * // Without global params - caller must provide organizationId and siteId
- * const client = createClient(baseClient, operations);
- *
- * // With global params - organizationId and siteId are automatically merged
- * const clientWithGlobalParams = createClient(baseClient, operations, {
- *   organizationId: 'f_ecom_xxx',
- *   siteId: 'RefArch'
- * });
- *
- * // Now you can call operations without passing organizationId/siteId:
- * const response = await clientWithGlobalParams.getCategories({
- *   params: {
- *     query: { ids: ['root'] }
- *   }
- * });
- * ```
- */
-declare function createClient<TClient extends Client<any, any>, TOperations extends OperationMap>(client: TClient, operations: TOperations, globalParams?: GlobalRequestParameters, options?: CreateClientOptions): ProxyClient<TClient, TOperations>;
 //#endregion
 //#region src/scapi-client/ApiError.d.ts
 /**
@@ -3030,5 +3445,5 @@ type ConfirmedContextChangeRequired<T> = {
   candidate: T | null;
 };
 //#endregion
-export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, supportsFetchCancellation, validateTrustedAgentLogin };
+export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, supportsFetchCancellation, validateTrustedAgentLogin };
 //# sourceMappingURL=scapi.d.ts.map

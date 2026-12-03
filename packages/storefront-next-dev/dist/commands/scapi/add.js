@@ -1,11 +1,11 @@
-import { i as isBuiltInClientKey, n as deriveBasePath, o as writeSchemaMetadata, r as deriveClientKey, t as BUILT_IN_CLIENT_DEFAULTS } from "../../schema-utils.js";
+import { a as isBuiltInClientKey, i as deriveClientKey, n as deriveApiType, r as deriveBasePath, s as writeSchemaMetadata, t as BUILT_IN_CLIENT_DEFAULTS } from "../../schema-utils.js";
 import { t as generateCustomClientsFile } from "../../generate-custom-clients.js";
 import { Args, Flags } from "@oclif/core";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { OAuthCommand } from "@salesforce/b2c-tooling-sdk/cli";
 import { createScapiSchemasClient, toOrganizationId } from "@salesforce/b2c-tooling-sdk/clients";
-import YAML from "yaml";
+import YAML, { parse } from "yaml";
 
 //#region src/scapi/generate-operation-map.ts
 /**
@@ -94,13 +94,26 @@ function convertToOptimizedOperations(operations, basePath) {
 * @param outputFile - Path for the output .operations.ts file (defaults to same dir as input)
 * @returns The output file path
 */
-function generateOperationFile(inputFile, outputFile) {
+function generateOperationFile(inputFile, outputFile, schemaFile) {
 	const operations = extractOperationMap(inputFile);
 	const baseName = basename(inputFile, ".ts");
 	if (!outputFile) outputFile = join(dirname(inputFile), `${baseName}.operations.ts`);
 	if (Object.keys(operations).length === 0) throw new Error(`No operations found in ${baseName}.ts`);
 	const basePath = findCommonBasePath(operations);
 	const optimizedOps = convertToOptimizedOperations(operations, basePath);
+	if (schemaFile) {
+		const document = parse(readFileSync(schemaFile, "utf8"));
+		if (!isRecord(document) || !isRecord(document.paths)) throw new Error("OpenAPI document paths must be an object");
+		for (const [name, operation] of Object.entries(operations)) {
+			const pathItem = document.paths[operation.path];
+			const definition = isRecord(pathItem) ? pathItem[operation.method.toLowerCase()] : void 0;
+			if (!isRecord(definition) || definition.operationId !== name) throw new Error(`OpenAPI operation is missing for ${name}`);
+			const security = Object.hasOwn(definition, "security") ? definition.security : document.security;
+			if (security === void 0) optimizedOps[name].a = null;
+			else if (Array.isArray(security) && security.every(isRecord)) optimizedOps[name].a = security.map((requirement) => Object.keys(requirement));
+			else throw new Error(`Invalid OpenAPI security declaration for ${name}`);
+		}
+	}
 	const output = `/**
  * Auto-generated operation map for ${baseName}
  *
@@ -110,16 +123,20 @@ function generateOperationFile(inputFile, outputFile) {
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  */
 
 export const BASE_PATH = '${basePath}' as const;
 
 export const operations = {
-${Object.entries(optimizedOps).map(([name, { m, s }]) => `  ${name}: { m: '${m}' as const, b: BASE_PATH, s: '${s}' }`).join(",\n")}
+${Object.entries(optimizedOps).map(([name, { m, s, a }]) => `  ${name}: { m: '${m}' as const, b: BASE_PATH, s: '${s}'${a === void 0 ? "" : `, a: ${JSON.stringify(a)}`} }`).join(",\n")}
 } as const;
 `;
 	writeFileSync(outputFile, output, "utf-8");
 	return outputFile;
+}
+function isRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 //#endregion
@@ -142,7 +159,7 @@ async function generateFromSchema(schemaPath, outputDir, baseName) {
 	writeFileSync(typesFile, output, "utf-8");
 	return {
 		typesFile,
-		operationsFile: generateOperationFile(typesFile)
+		operationsFile: generateOperationFile(typesFile, void 0, schemaPath)
 	};
 }
 
@@ -289,7 +306,8 @@ var Add = class Add extends OAuthCommand {
 		const kind = isBuiltInClientKey(clientKey) ? "override" : "custom";
 		const builtInDefaults = isBuiltInClientKey(clientKey) ? BUILT_IN_CLIENT_DEFAULTS[clientKey] : void 0;
 		const supportsLocale = flags["supports-locale"] ?? builtInDefaults?.supportsLocale ?? false;
-		const orgPrefix = builtInDefaults ? false : true;
+		const apiType = deriveApiType(basePath);
+		const orgPrefix = builtInDefaults || apiType === "slas" ? false : true;
 		if (kind === "override") {
 			this.log(`Registering override for built-in client: ${clientKey}`);
 			this.log(`  Inheriting SDK defaults: supportsLocale=${supportsLocale}, orgPrefix=${orgPrefix}`);
@@ -299,6 +317,7 @@ var Add = class Add extends OAuthCommand {
 			basePath,
 			supportsLocale,
 			orgPrefix,
+			apiType,
 			kind
 		});
 		this.log("Generating TypeScript types...");

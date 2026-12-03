@@ -17,7 +17,12 @@ import { createContext, createCookie, type MiddlewareFunction, type RouterContex
 import { AuthTokenInvalidError, type ShopperBasketsV2 } from '@/scapi';
 import { onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { BASKET_COOKIE_NAME, validateBasketSnapshot, type BasketSnapshot } from '@/lib/basket/cookie';
+import {
+    BASKET_COOKIE_NAME,
+    isMissingBasketStatus,
+    validateBasketSnapshot,
+    type BasketSnapshot,
+} from '@/lib/basket/cookie';
 import { getCookieConfig, createCookie as createSiteCookie } from '@/lib/cookie-utils.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
@@ -591,8 +596,7 @@ export const getBasket = async (
         // here are transient (5xx, network, auth) — those must NOT clear the cookie or the basket is
         // lost on every blip. Only treat the basket as missing when the status genuinely indicates
         // it is no longer in SCAPI.
-        const isBasketMissing =
-            normalizedError.status === 400 || normalizedError.status === 404 || normalizedError.status === 410;
+        const isBasketMissing = isMissingBasketStatus(normalizedError.status);
         context.set(
             basketResourceContext,
             createBasketResource(isBasketMissing ? null : basketResource.snapshot, undefined, true, normalizedError)

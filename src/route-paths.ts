@@ -184,6 +184,7 @@ export const resourceRoutes = {
     lastOrder: '/resource/last-order',
     stores: '/resource/stores',
     analyticsProxy: '/resource/analytics-proxy',
+    analyticsIdentity: '/analytics-identity',
     apiClient: '/resource/api/client/:resource',
     passkeyStatus: '/resource/passkey-status',
     turnstileSession: '/resource/turnstile-session',

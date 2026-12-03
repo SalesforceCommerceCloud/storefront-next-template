@@ -87,6 +87,85 @@ describe('getLogger', () => {
         expect(mockConsoleLog).not.toHaveBeenCalled();
     });
 
+    it('applies level and correlation to runtime USID events', async () => {
+        const { createClientContextTokenResolver } = await import('@/scapi');
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        mockConsoleLog.mockClear();
+        try {
+            setLogLevel('warn');
+            const context = { get: (key: unknown) => (key === correlationContext ? 'request-123' : undefined) } as any;
+            const resolver = createClientContextTokenResolver({
+                clientSecret: 'private-secret',
+                siteId: 'site',
+                logger: getLogger(context),
+            });
+            await resolver.resolve({
+                enabled: true,
+                hasShopperAccessToken: false,
+                hasShopperRefreshToken: false,
+                usidCookieValue: 'invalid-cookie',
+                lifetimeSeconds: 3600,
+            });
+            expect(warn).not.toHaveBeenCalled();
+            expect(mockConsoleLog).not.toHaveBeenCalled();
+            expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private-secret|invalid-cookie/);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it('keeps each request correlation ID on CCT acquisition failures', async () => {
+        const { createCommerceApiClients } = await import('@/scapi');
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            setLogLevel('error');
+            const fetch = vi.fn(() => Promise.resolve(new Response('upstream-secret', { status: 503 })));
+            const makeClient = (correlationId: string, clientId: string) => {
+                const context = {
+                    get: (key: unknown) => (key === correlationContext ? correlationId : undefined),
+                } as any;
+                return createCommerceApiClients({
+                    baseUrl: 'https://test.example.com',
+                    organizationId: 'test-org',
+                    siteId: 'test-site',
+                    clientId,
+                    clientSecret: 'client-secret',
+                    redirectUri: 'https://example.com/callback',
+                    clientContextTokenEnabled: true,
+                    getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'test-usid' }),
+                    authLogger: getLogger(context),
+                    fetch,
+                });
+            };
+            const first = makeClient('correlation-one', 'same-client');
+            const second = makeClient('correlation-two', 'same-client');
+            await Promise.allSettled([
+                first.shopperProducts.getProduct({ params: { path: { id: 'one' } } }),
+                second.shopperProducts.getProduct({ params: { path: { id: 'two' } } }),
+            ]);
+            expect(error).toHaveBeenCalledWith(
+                'ERROR [CCT] acquisition failed',
+                JSON.stringify({
+                    correlationId: 'correlation-one',
+                    reason: 'slas_request_failed',
+                    status: 503,
+                })
+            );
+            expect(error).toHaveBeenCalledWith(
+                'ERROR [CCT] acquisition failed',
+                JSON.stringify({
+                    correlationId: 'correlation-two',
+                    reason: 'slas_request_failed',
+                    status: 503,
+                })
+            );
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(JSON.stringify(error.mock.calls)).not.toMatch(/client-secret|test-usid|upstream-secret/);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
     it('works without correlation ID in context', () => {
         const mockContext = {
             get: vi.fn(() => undefined),

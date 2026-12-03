@@ -16,7 +16,7 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import { getAuth } from '@/middlewares/auth.server';
 import { hasUsableShopperSession } from '@/middlewares/auth.utils';
-import { getWishlist } from '@/lib/api/wishlist.server';
+import { getWishlist, getWishlistCustomerId } from '@/lib/api/wishlist.server';
 
 /**
  * Loads wishlist product IDs for the current shopper so cart line wishlist UI matches
@@ -27,16 +27,17 @@ import { getWishlist } from '@/lib/api/wishlist.server';
  * Errors propagate to the cart route's `<Await errorElement={null}>` for silent
  * degradation (cart still renders; wishlist toggle defaults to "Add to wishlist" mode).
  *
- * Sessions without a valid access token or customerId return `[]` without calling SCAPI.
+ * Sessions without a usable shopper identity return `[]` without calling SCAPI.
  */
 export async function fetchWishlistProductIdsForCart(context: LoaderFunctionArgs['context']): Promise<string[]> {
     const session = getAuth(context);
 
-    if (!hasUsableShopperSession(session)) {
+    const customerId = getWishlistCustomerId(context);
+    if (!customerId || (session.authMode !== 'client-context-token' && !hasUsableShopperSession(session))) {
         return [];
     }
 
-    const { items } = await getWishlist(context, session.customerId);
+    const { items } = await getWishlist(context, customerId);
     const wishlistItems = Array.isArray(items) ? items : [];
     return wishlistItems
         .map((item: { productId?: string }) => item.productId)

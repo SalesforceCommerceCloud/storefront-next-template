@@ -610,6 +610,468 @@ describe('wishlist store — lazy load', () => {
     /** Bind a signed-in session whose lazy read has NOT run yet, so the load trigger is armed. */
     const seedGuest = (productIds: string[] = []) => seedWishlistStore('guest-1', productIds, { loaded: false });
 
+    test('CCT wishlist initializes from the uncached state response before a key is available', async () => {
+        fetchSpy.mockResolvedValue(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'derived-id' })));
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return { load: useWishlistLoader(), item: useIsInWishlist('sku-1'), actions: useWishlistActions() };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.item).toBe(true);
+        fetchSpy.mockResolvedValue(actionResponse({ success: true }));
+        await act(async () => {
+            expect((await result.current.actions.add('sku-2')).success).toBe(true);
+        });
+    });
+
+    test('an expired CCT session refreshes wishlist state before the already-saved fast path', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+        try {
+            fetchSpy.mockResolvedValueOnce(
+                new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'old', sessionExpiresAt: 2_000 }))
+            );
+            fetchSpy.mockResolvedValueOnce(
+                new Response(JSON.stringify({ productIds: [], sessionKey: 'new', sessionExpiresAt: 10_000 }))
+            );
+            fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+            const { result } = renderHook(() => {
+                useWishlistSession('guest', true, 'site');
+                return { load: useWishlistLoader(), actions: useWishlistActions(), saved: useIsInWishlist('sku-1') };
+            });
+            await act(async () => {
+                await result.current.load();
+            });
+            expect(result.current.saved).toBe(true);
+            now.mockReturnValue(2_000);
+            await act(async () => {
+                expect((await result.current.actions.add('sku-1')).success).toBe(true);
+            });
+            expect(fetchSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+                resourceRoutes.wishlistState,
+                resourceRoutes.wishlistState,
+                resourceRoutes.wishlistAdd,
+            ]);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
+    test('clears expired guest hearts on focus without fetching until the next interaction', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+        try {
+            fetchSpy.mockResolvedValueOnce(
+                new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'key', sessionExpiresAt: 2_000 }))
+            );
+            const { result } = renderHook(() => {
+                useWishlistSession('guest', true, 'site');
+                return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+            });
+            await act(async () => {
+                await result.current.load();
+            });
+            expect(result.current.saved).toBe(true);
+            now.mockReturnValue(2_000);
+            act(() => {
+                window.dispatchEvent(new Event('focus'));
+            });
+            expect(result.current.saved).toBe(false);
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
+    test('a renewed USID retains its wishlist when a toggle revalidates the session', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+        try {
+            fetchSpy.mockResolvedValueOnce(
+                new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'same', sessionExpiresAt: 2_000 }))
+            );
+            fetchSpy.mockResolvedValueOnce(
+                new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'same', sessionExpiresAt: 10_000 }))
+            );
+            fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+            const { result } = renderHook(() => {
+                useWishlistSession('guest', true, 'site');
+                return { load: useWishlistLoader(), actions: useWishlistActions() };
+            });
+            await act(async () => {
+                await result.current.load();
+            });
+            now.mockReturnValue(2_000);
+            await act(async () => {
+                expect((await result.current.actions.toggle('sku-1')).success).toBe(true);
+            });
+            expect(fetchSpy.mock.calls[2][0]).toBe(resourceRoutes.wishlistRemove);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
+    test('wishlist reads and writes use the configured base path', async () => {
+        window._BASE_PATH = '/shop';
+        try {
+            fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'key' })));
+            fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+            fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+            const { result } = renderHook(() => {
+                useWishlistSession(null, true);
+                return { load: useWishlistLoader(), actions: useWishlistActions() };
+            });
+            await act(async () => {
+                await result.current.load();
+            });
+            await act(async () => {
+                await result.current.actions.add('sku-1');
+            });
+            await act(async () => {
+                await result.current.actions.remove('sku-1');
+            });
+            expect(fetchSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+                '/shop/action/wishlist-state',
+                '/shop/action/wishlist-add',
+                '/shop/action/wishlist-remove',
+            ]);
+        } finally {
+            delete window._BASE_PATH;
+        }
+    });
+
+    test('retries a malformed wishlist response on the next load', async () => {
+        fetchSpy.mockResolvedValueOnce(new Response('null'));
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'key' })));
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.saved).toBe(false);
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.saved).toBe(true);
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+        ['guest', 'registered'],
+        ['registered', 'guest'],
+    ])('clears wishlist on shell unmount from %s to %s and waits for the next intent', async (before, after) => {
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['old-item'], sessionKey: 'old-key' }))
+        );
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['new-item'], sessionKey: 'new-key' }))
+        );
+        const first = renderHook(() => {
+            useWishlistSession(before, true);
+            return { load: useWishlistLoader(), old: useIsInWishlist('old-item') };
+        });
+        await act(async () => {
+            await first.result.current.load();
+        });
+        expect(first.result.current.old).toBe(true);
+        first.unmount();
+        const next = renderHook(() => {
+            useWishlistSession(after, true);
+            return {
+                load: useWishlistLoader(),
+                old: useIsInWishlist('old-item'),
+                current: useIsInWishlist('new-item'),
+            };
+        });
+        expect(next.result.current.old).toBe(false);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            await next.result.current.load();
+        });
+        expect(next.result.current.current).toBe(true);
+    });
+
+    test('ignores a wishlist response that completes after shell unmount', async () => {
+        let resolve!: (response: Response) => void;
+        fetchSpy.mockReturnValueOnce(
+            new Promise<Response>((done) => {
+                resolve = done;
+            })
+        );
+        const first = renderHook(() => {
+            useWishlistSession('guest', true);
+            return useWishlistLoader();
+        });
+        let pending!: Promise<void>;
+        act(() => {
+            pending = first.result.current();
+        });
+        first.unmount();
+        const next = renderHook(() => {
+            useWishlistSession('registered', true);
+            return useIsInWishlist('old-item');
+        });
+        await act(async () => {
+            resolve(new Response(JSON.stringify({ productIds: ['old-item'], sessionKey: 'old-key' })));
+            await pending;
+        });
+        expect(next.result.current).toBe(false);
+    });
+
+    test('ignores an old write after shell unmount even if the same key is loaded again', async () => {
+        let finishWrite!: (response: Response) => void;
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'same-key' })));
+        fetchSpy.mockReturnValueOnce(
+            new Promise<Response>((done) => {
+                finishWrite = done;
+            })
+        );
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'same-key' })));
+        const first = renderHook(() => {
+            useWishlistSession('guest', true);
+            return { load: useWishlistLoader(), actions: useWishlistActions() };
+        });
+        await act(async () => {
+            await first.result.current.load();
+        });
+        let pending!: Promise<unknown>;
+        await act(async () => {
+            pending = first.result.current.actions.add('old-item');
+            await Promise.resolve();
+        });
+        first.unmount();
+        const next = renderHook(() => {
+            useWishlistSession('guest', true);
+            return { load: useWishlistLoader(), old: useIsInWishlist('old-item') };
+        });
+        await act(async () => {
+            await next.result.current.load();
+        });
+        await act(async () => {
+            finishWrite(actionResponse({ success: true }));
+            await pending;
+        });
+        expect(next.result.current.old).toBe(false);
+    });
+
+    test('reloads wishlist ownership after login when CCT is enabled', async () => {
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['guest-item'], sessionKey: 'guest-id' }))
+        );
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['registered-item'], sessionKey: 'registered-id' }))
+        );
+        const { result, rerender } = renderHook(
+            ({ identity }) => {
+                useWishlistSession(identity, true);
+                return {
+                    load: useWishlistLoader(),
+                    guest: useIsInWishlist('guest-item'),
+                    registered: useIsInWishlist('registered-item'),
+                };
+            },
+            { initialProps: { identity: 'guest' } }
+        );
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.guest).toBe(true);
+        rerender({ identity: 'registered' });
+        expect(result.current.guest).toBe(false);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            await result.current.load();
+        });
+        await waitFor(() => expect(result.current.registered).toBe(true));
+        expect(result.current.guest).toBe(false);
+    });
+
+    test('CCT reloads the wishlist when a write reports a changed session', async () => {
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'old-id' })));
+        fetchSpy.mockResolvedValueOnce(actionResponse({ success: false, sessionChanged: true }, 409));
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['new-item'], sessionKey: 'new-id' }))
+        );
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return { load: useWishlistLoader(), actions: useWishlistActions(), item: useIsInWishlist('new-item') };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        await act(async () => {
+            expect((await result.current.actions.add('sku-1')).success).toBe(false);
+        });
+        await waitFor(() => expect(result.current.item).toBe(true));
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+    });
+
+    test('CCT can add after a recoverable read failure and retries the read later', async () => {
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: [], sessionKey: 'derived-id', readFailed: true }))
+        );
+        fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'derived-id' }))
+        );
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return { actions: useWishlistActions(), load: useWishlistLoader() };
+        });
+        await act(async () => {
+            expect((await result.current.actions.add('sku-1')).success).toBe(true);
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+    });
+
+    test('does not apply a wishlist response when the shopper hint changed in flight', async () => {
+        document.cookie = '__sfdc_wishlist_session_site=keyA; Path=/';
+        let finish!: (response: Response) => void;
+        fetchSpy.mockReturnValueOnce(
+            new Promise<Response>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { result } = renderHook(() => {
+            useWishlistSession('guest', true, 'site');
+            return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+        });
+        let pending!: Promise<void>;
+        act(() => {
+            pending = result.current.load();
+        });
+        document.cookie = '__sfdc_wishlist_session_site=keyB; Path=/';
+        await act(async () => {
+            finish(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'keyA' })));
+            await pending;
+        });
+        expect(result.current.saved).toBe(false);
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+    });
+
+    test('loads with a transition marker distinct from the session key', async () => {
+        document.cookie = '__sfdc_wishlist_session_site=transition-marker; Path=/';
+        fetchSpy.mockResolvedValueOnce(
+            new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'owner-key' }))
+        );
+        const { result } = renderHook(() => {
+            useWishlistSession('guest', true, 'site');
+            return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.saved).toBe(true);
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+    });
+
+    test('ignores a delayed wishlist response when an initially absent transition marker changes', async () => {
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+        let finish!: (response: Response) => void;
+        fetchSpy.mockReturnValueOnce(
+            new Promise<Response>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { result } = renderHook(() => {
+            useWishlistSession('guest', true, 'site');
+            return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+        });
+        let pending!: Promise<void>;
+        act(() => {
+            pending = result.current.load();
+        });
+        document.cookie = '__sfdc_wishlist_session_site=new-marker; Path=/';
+        await act(async () => {
+            finish(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'keyA' })));
+            await pending;
+        });
+        expect(result.current.saved).toBe(false);
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+    });
+
+    test('clears saved hearts when the tab regains focus after a session change', async () => {
+        document.cookie = '__sfdc_wishlist_session_site=keyA; Path=/';
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'keyA' })));
+        const { result } = renderHook(() => {
+            useWishlistSession('registered', true, 'site');
+            return { load: useWishlistLoader(), saved: useIsInWishlist('sku-1') };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.saved).toBe(true);
+        document.cookie = '__sfdc_wishlist_session_site=keyB; Path=/';
+        act(() => {
+            window.dispatchEvent(new Event('focus'));
+        });
+        expect(result.current.saved).toBe(false);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+    });
+
+    test('a changed wishlist identity cookie invalidates old hearts before toggle', async () => {
+        document.cookie = '__sfdc_wishlist_session_site=keyA; Path=/';
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'keyA' })));
+        const { result } = renderHook(() => {
+            useWishlistSession('registered', true, 'site');
+            return { load: useWishlistLoader(), actions: useWishlistActions(), saved: useIsInWishlist('sku-1') };
+        });
+        await act(async () => {
+            await result.current.load();
+        });
+        expect(result.current.saved).toBe(true);
+        document.cookie = '__sfdc_wishlist_session_site=keyB; Path=/';
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'keyB' })));
+        fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+        await act(async () => {
+            expect((await result.current.actions.toggle('sku-1')).success).toBe(true);
+        });
+        expect(fetchSpy.mock.calls[2][0]).toBe(resourceRoutes.wishlistAdd);
+        document.cookie = '__sfdc_wishlist_session_site=; Max-Age=0; Path=/';
+    });
+
+    test('CCT first add obtains the session before posting and sends its key', async () => {
+        fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ productIds: [], sessionKey: 'derived-id' })));
+        fetchSpy.mockResolvedValueOnce(actionResponse({ success: true }));
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return useWishlistActions();
+        });
+        await act(async () => {
+            expect((await result.current.add('sku-1')).success).toBe(true);
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy.mock.calls[1][1]).toMatchObject({ headers: { 'X-Wishlist-Session': 'derived-id' } });
+    });
+
+    test('CCT does not add when bootstrap has no verified session key', async () => {
+        fetchSpy.mockResolvedValue(new Response(JSON.stringify({ productIds: [] })));
+        const { result } = renderHook(() => {
+            useWishlistSession(null, true);
+            return useWishlistActions();
+        });
+        await act(async () => {
+            expect((await result.current.add('sku-1')).success).toBe(false);
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('CCT replays an intent that arrived before the session hook', async () => {
+        fetchSpy.mockResolvedValue(new Response(JSON.stringify({ productIds: ['sku-1'], sessionKey: 'derived-id' })));
+        const loader = renderHook(() => useWishlistLoader());
+        await act(async () => {
+            await loader.result.current();
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        renderHook(() => useWishlistSession(null, true));
+        await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    });
+
     test('load fetches /action/wishlist-state and fills the store', async () => {
         fetchSpy.mockImplementation(() => Promise.resolve(stateResponse(['sku-1', 'sku-2'])));
         seedGuest();

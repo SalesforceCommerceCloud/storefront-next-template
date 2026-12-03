@@ -137,6 +137,53 @@ describe('resource.analytics-proxy', () => {
         expect(setCookie).toBe(ecomCookie);
     });
 
+    it('forwards all upstream cookies for CCT sessions', async () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token' } as never);
+        const cookies = [
+            'usid_RefArchGlobal=plaintext; Path=/',
+            'cc-nx-g_RefArchGlobal=legacy; Path=/',
+            'cc-at_RefArchGlobal=legacy; Path=/',
+            'cqcid=analytics-id; Path=/',
+            'dwsid=analytics-session; Path=/',
+        ];
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => cookies });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual(cookies);
+    });
+
+    it('forwards legacy auth and analytics cookies for token sessions', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'guest', dwsid: 'existing-dwsid' } as never);
+        const cookies = [
+            'usid_RefArchGlobal=plaintext; Path=/',
+            'cc-nx-g_RefArchGlobal=legacy; Path=/',
+            'cc-at_RefArchGlobal=legacy; Path=/',
+            'enc_user_id_RefArchGlobal=legacy; Path=/',
+            'id_token_RefArchGlobal=legacy; Path=/',
+            'idp_refresh_token_RefArchGlobal=legacy; Path=/',
+            'dwsid=analytics-session; Path=/',
+        ];
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => cookies });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual(cookies);
+    });
+
+    it('forwards cc-nx for registered sessions', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'registered' } as never);
+        const cookie = 'cc-nx_RefArchGlobal=registered; Path=/';
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => [cookie] });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual([cookie]);
+    });
+
     it('should return no Set-Cookie when ECOM returns none', async () => {
         const mockResponse = new Response(null, { status: 200 });
         Object.defineProperty(mockResponse.headers, 'getSetCookie', {

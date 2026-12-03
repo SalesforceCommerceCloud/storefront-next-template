@@ -254,6 +254,21 @@ describe('Checkout Server Utils', () => {
             });
         });
 
+        it('loads checkout for a CCT guest without a customer ID or access token', async () => {
+            const { getBasket } = await import('@/middlewares/basket.server');
+            const basket = { basketId: 'guest-basket-id', shipments: [] };
+            vi.mocked(getBasket).mockResolvedValue({ current: basket, snapshot: null } as any);
+
+            const result = await getServerCheckoutData(
+                { context: mockContext } as any,
+                { authMode: 'client-context-token', userType: 'guest', usid: 'verified-usid' } as SessionData
+            );
+
+            expect(result.basket).toBe(basket);
+            expect(result.isRegisteredCustomer).toBe(false);
+            await expect(result.customerProfile).resolves.toBeNull();
+        });
+
         it('should handle guest user', async () => {
             const { getBasket } = await import('@/middlewares/basket.server');
             const { fetchShippingMethodsMapForBasket } = await import('@/lib/checkout/loaders.server');

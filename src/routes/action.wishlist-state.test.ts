@@ -18,9 +18,19 @@ import type { LoaderFunctionArgs } from 'react-router';
 import { getAuth } from '@/middlewares/auth.server';
 import { getOrCreateWishlist, getWishlist } from '@/lib/api/wishlist.server';
 import { loader } from './action.wishlist-state';
+import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { ApiError } from '@/scapi';
 
 vi.mock('@/middlewares/auth.server', () => ({ getAuth: vi.fn() }));
-vi.mock('@/lib/api/wishlist.server', () => ({ getWishlist: vi.fn(), getOrCreateWishlist: vi.fn() }));
+vi.mock('@/lib/api/wishlist.server', () => ({
+    getWishlist: vi.fn(),
+    getOrCreateWishlist: vi.fn(),
+    getWishlistSessionKey: vi.fn(() => Promise.resolve('opaque-key')),
+    getWishlistCustomerId: () => {
+        const session = vi.mocked(getAuth)({} as never);
+        return session.authMode === 'client-context-token' && session.usid ? 'normalized-id' : session.customerId;
+    },
+}));
 vi.mock('@/lib/logger.server', () => ({
     getLogger: vi.fn(() => ({
         info: vi.fn(),
@@ -80,6 +90,69 @@ describe('/action/wishlist-state loader', () => {
         expect(getOrCreateWishlist).not.toHaveBeenCalled(); // read-only, never provisions
         expect(json.productIds).toEqual(['sku-1', 'sku-2']);
         // Per-shopper body from a shared, query-less URL — must never be cached.
+        expect(cacheControl(result)).toBe('no-store');
+    });
+
+    test('reads wishlist state for a CCT guest', async () => {
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'verified',
+            usidExpiresAt: 123456789,
+        } as never);
+        vi.mocked(getWishlist).mockResolvedValue({
+            wishlist: { id: 'list-1' },
+            items: [{ id: 'item-1', productId: 'sku-1' }],
+            id: 'list-1',
+        } as never);
+        const result = await loader(makeArgs());
+        expect(getWishlist).toHaveBeenCalledWith(mockContext, 'normalized-id');
+        expect(await readJson(result)).toEqual({
+            productIds: ['sku-1'],
+            sessionKey: 'opaque-key',
+            sessionExpiresAt: 123456789,
+        });
+    });
+
+    test('surfaces CCT authorization failures without returning another shopper state', async () => {
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'verified',
+        } as never);
+        vi.mocked(getWishlist).mockRejectedValue(
+            new NormalizedApiError(
+                new ApiError({
+                    status: 403,
+                    statusText: 'Forbidden',
+                    headers: new Headers(),
+                    body: { type: 'Forbidden', title: 'Forbidden', detail: 'Missing scope' },
+                    rawBody: '',
+                    url: 'https://example.com',
+                    method: 'GET',
+                })
+            )
+        );
+        const result = await loader(makeArgs());
+        expect(result.init?.status).toBe(403);
+        expect(await readJson(result)).toEqual({ productIds: [] });
+    });
+
+    test('returns the opaque identity and retryable state after a recoverable CCT read failure', async () => {
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'verified',
+            usidExpiresAt: 123456789,
+        } as never);
+        vi.mocked(getWishlist).mockRejectedValue(new Error('temporary failure'));
+        const result = await loader(makeArgs());
+        expect(await readJson(result)).toEqual({
+            productIds: [],
+            sessionKey: 'opaque-key',
+            sessionExpiresAt: 123456789,
+            readFailed: true,
+        });
         expect(cacheControl(result)).toBe('no-store');
     });
 

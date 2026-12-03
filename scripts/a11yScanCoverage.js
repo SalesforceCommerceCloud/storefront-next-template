@@ -115,6 +115,7 @@ const ALLOWLIST = {
     '_app.cms.$': 'configuration-gated: requires a content prefix and deployed content fixture',
 
     // Non-visual handlers: return a Response, not a themed page.
+    'analytics-identity': 'non-visual: returns shopper analytics identity as JSON',
     '_empty.$': 'non-visual: catch-all that throws a 404 Response, no page chrome',
     '_empty.preview.component': 'non-visual: Page Designer preview harness, 404 unless in preview context',
     '_empty.logout': 'non-visual: server action only, invalidates the session and redirects, no rendered page',

@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// happy-dom removes DNT from Request headers; use Node to test server-side SCAPI requests.
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createClient } from './createClient';
 import { ApiError } from './ApiError';
@@ -22,6 +24,7 @@ import { readTierChannelOverride, type TierChannelOverride } from './tier-channe
 import { setCacheOverrides } from './cache-config';
 import type { Client } from 'openapi-fetch';
 import type { OperationMap } from './proxy-types';
+import type { ClientContextTokenManager } from './auth/types';
 
 // Mock client type for testing
 type MockPaths = {
@@ -199,6 +202,201 @@ describe('createClient', () => {
             expect(result.data).toEqual({ success: true });
             expect(result.response).toBeDefined();
             expect(result.response.status).toBe(200);
+        });
+    });
+
+    describe('client-context authorization', () => {
+        const getToken = vi.fn();
+        const recoverToken = vi.fn();
+        const cctManager: ClientContextTokenManager = {
+            getToken,
+            recoverToken,
+        };
+
+        async function runRequestMiddleware(options: any) {
+            const request = new Request('https://api.example.com/test/123', { headers: options.headers });
+            for (const middleware of options.middleware ?? []) await middleware.onRequest({ request });
+            options.headers = request.headers;
+        }
+
+        beforeEach(() => {
+            getToken.mockReset().mockResolvedValue({ clientContextToken: 'cct-a', cacheVersion: 'v1' });
+            recoverToken.mockReset().mockResolvedValue({ clientContextToken: 'cct-b', cacheVersion: 'v2' });
+        });
+
+        it('adds runtime-owned CCT and USID headers only to CCT-eligible operations', async () => {
+            mockOperations = {
+                getTest: {
+                    m: 'GET',
+                    b: '/api/v1',
+                    s: '/test/{id}',
+                    a: [['ShopperClientContextToken']],
+                },
+            };
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a', dnt: '1' }),
+                clientContextTokenManager: cctManager,
+            }) as any;
+
+            vi.mocked(mockClient.GET).mockImplementation(async (_path, options) => {
+                await runRequestMiddleware(options);
+                return { data: { success: true }, response: new Response() } as any;
+            });
+            await proxyClient.getTest({
+                params: {
+                    path: { id: '123' },
+                    header: {
+                        AUTHORIZATION: 'Bearer caller-token',
+                        SFDC_USID: 'caller-usid',
+                        Sfdc_Dw_Dnt: '0',
+                        DNT: '0',
+                    },
+                },
+                headers: { Authorization: 'Bearer caller-token', sfdc_usid: 'caller-usid' },
+            });
+
+            expect(getToken).toHaveBeenCalledOnce();
+            const requestOptions = vi.mocked(mockClient.GET).mock.calls[0][1] as {
+                headers: Headers;
+                params: { header: Record<string, string> };
+            };
+            expect(requestOptions.headers.get('Authorization')).toBe('Bearer cct-a');
+            expect(requestOptions.headers.get('sfdc_usid')).toBe('usid-a');
+            expect(requestOptions.headers.get('DNT')).toBe('1');
+            expect(requestOptions.headers.get('sfdc_dw_dnt')).toBeNull();
+            expect(requestOptions.params.header.AUTHORIZATION).toBeUndefined();
+            expect(requestOptions.params.header.SFDC_USID).toBeUndefined();
+            expect(requestOptions.params.header.Sfdc_Dw_Dnt).toBeUndefined();
+            expect(requestOptions.params.header.DNT).toBeUndefined();
+        });
+
+        it.each(['0', undefined] as const)('uses trusted DNT value %s and removes caller overrides', async (dnt) => {
+            mockOperations = {
+                getTest: { m: 'GET', b: '/api/v1', s: '/test/{id}', a: [['ShopperClientContextToken']] },
+            };
+            const client = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a', dnt }),
+                clientContextTokenManager: cctManager,
+            }) as any;
+            vi.mocked(mockClient.GET).mockImplementation(async (_path, options) => {
+                await runRequestMiddleware(options);
+                return { data: { success: true }, response: new Response() } as any;
+            });
+            await client.getTest({ params: { path: { id: '123' }, header: { dnt: '1' } }, headers: { DNT: '1' } });
+            const options = vi.mocked(mockClient.GET).mock.calls[0][1] as {
+                headers: Headers;
+                params: { header: Record<string, string> };
+            };
+            expect(options.headers.get('DNT')).toBe(dnt ?? null);
+            expect(options.headers.get('sfdc_dw_dnt')).toBeNull();
+            expect(options.params.header.dnt).toBeUndefined();
+        });
+
+        it('preserves legacy caller identity headers while replacing its bearer token', async () => {
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'legacy-guest', accessToken: 'legacy-token' }),
+            }) as any;
+
+            await proxyClient.getTest({
+                params: {
+                    path: { id: '123' },
+                    header: { Sfdc_Usid: 'caller-usid', SFDC_DW_DNT: '1' },
+                },
+                headers: {
+                    Authorization: 'Bearer caller-token',
+                    Sfdc_Usid: 'caller-usid',
+                    SFDC_DW_DNT: '1',
+                    DNT: '1',
+                },
+            });
+
+            const requestOptions = vi.mocked(mockClient.GET).mock.calls[0][1] as {
+                headers: Headers;
+                params: { header: Record<string, string> };
+            };
+            expect(requestOptions.headers.get('Authorization')).toBe('Bearer legacy-token');
+            expect(requestOptions.headers.get('sfdc_usid')).toBe('caller-usid');
+            expect(requestOptions.headers.get('sfdc_dw_dnt')).toBe('1');
+            expect(requestOptions.headers.get('DNT')).toBe('1');
+            expect(requestOptions.params.header.Sfdc_Usid).toBe('caller-usid');
+            expect(requestOptions.params.header.SFDC_DW_DNT).toBe('1');
+        });
+
+        it('fails closed before a CCT request calls an operation that does not allow CCT', async () => {
+            mockOperations = {
+                getTest: { m: 'GET', b: '/api/v1', s: '/test/{id}', a: [['ShopperToken']] },
+            };
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                clientContextTokenManager: cctManager,
+            }) as any;
+
+            await expect(proxyClient.getTest({ params: { path: { id: '123' } } })).rejects.toThrow(
+                'does not allow client-context authorization'
+            );
+            expect(mockClient.GET).not.toHaveBeenCalled();
+        });
+
+        it('retries one CCT rejection without invoking legacy token invalidation', async () => {
+            mockOperations = {
+                getTest: {
+                    m: 'GET',
+                    b: '/api/v1',
+                    s: '/test/{id}',
+                    a: [['ShopperClientContextToken']],
+                },
+            };
+            const rejectedResponse = new Response(null, { status: 401, statusText: 'Unauthorized' });
+            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/test/123' });
+            mockClient.GET = vi.fn().mockImplementation(async (_path, options) => {
+                await runRequestMiddleware(options);
+                return vi.mocked(mockClient.GET).mock.calls.length === 1
+                    ? { error: { title: 'Unauthorized' }, response: rejectedResponse }
+                    : { data: { success: true }, error: undefined, response: new Response() };
+            });
+            const onAuthTokenInvalid = vi.fn();
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                clientContextTokenManager: cctManager,
+                onAuthTokenInvalid,
+            }) as any;
+
+            await expect(proxyClient.getTest({ params: { path: { id: '123' } } })).resolves.toEqual(
+                expect.objectContaining({ data: { success: true } })
+            );
+
+            expect(recoverToken).toHaveBeenCalledWith('v1');
+            expect(onAuthTokenInvalid).not.toHaveBeenCalled();
+            const retryOptions = vi.mocked(mockClient.GET).mock.calls[1][1] as { headers: Headers };
+            expect(retryOptions.headers.get('Authorization')).toBe('Bearer cct-b');
+        });
+
+        it('surfaces a second CCT rejection without entering legacy-token recovery', async () => {
+            mockOperations = {
+                getTest: {
+                    m: 'GET',
+                    b: '/api/v1',
+                    s: '/test/{id}',
+                    a: [['ShopperClientContextToken']],
+                },
+            };
+            const rejectedResponse = new Response(null, { status: 401, statusText: 'Unauthorized' });
+            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/test/123' });
+            mockClient.GET = vi.fn().mockImplementation(async (_path, options) => {
+                await runRequestMiddleware(options);
+                return { error: { title: 'Unauthorized' }, response: rejectedResponse };
+            });
+            const onAuthTokenInvalid = vi.fn();
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                clientContextTokenManager: cctManager,
+                onAuthTokenInvalid,
+            }) as any;
+
+            await expect(proxyClient.getTest({ params: { path: { id: '123' } } })).rejects.toBeInstanceOf(ApiError);
+
+            expect(recoverToken).toHaveBeenCalledWith('v1');
+            expect(onAuthTokenInvalid).not.toHaveBeenCalled();
         });
     });
 

@@ -22,6 +22,7 @@ import {
     updateShopperContext,
 } from '@/lib/shopper-context/server-utils.server';
 import { getLogger } from '@/lib/logger.server';
+import { getHttpAuthErrorStatus } from '@/lib/api/normalized-api-error';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
 /**
  * Server-side middleware to update shopper context based on URL query parameters and cookies.
@@ -53,6 +54,7 @@ const shopperContextMiddleware: MiddlewareFunction<Response> = async ({ request,
         return await next();
     }
 
+    let updatingContext = true;
     try {
         const { qualifiers: newShopperContext, sourceCodeQualifiers } = extractQualifiersFromUrl(url);
         // A source code attributes the order to a campaign, which would misattribute an agent-placed order.
@@ -66,6 +68,7 @@ const shopperContextMiddleware: MiddlewareFunction<Response> = async ({ request,
             cookieHeader: request.headers.get('Cookie'),
         });
 
+        updatingContext = false;
         response = await next();
 
         for (const header of setCookieHeaders) {
@@ -75,11 +78,21 @@ const shopperContextMiddleware: MiddlewareFunction<Response> = async ({ request,
         logger.debug('ShopperContext: middleware succeeded');
         return response;
     } catch (error) {
-        logger.error('ShopperContext: middleware failed', {
-            error,
-            usid: session.usid,
-            url: new URL(request.url).pathname,
-        });
+        logger.error(
+            'ShopperContext: middleware failed',
+            session.authMode === 'client-context-token'
+                ? { url: new URL(request.url).pathname }
+                : { error, usid: session.usid, url: new URL(request.url).pathname }
+        );
+        if (session.authMode === 'client-context-token' && updatingContext) {
+            const status = getHttpAuthErrorStatus(error);
+            return new Response(
+                status ? 'Shopper Context authorization failed.' : 'Unable to update shopper context.',
+                {
+                    status: status ?? 500,
+                }
+            );
+        }
         return response ?? (await next());
     }
 };

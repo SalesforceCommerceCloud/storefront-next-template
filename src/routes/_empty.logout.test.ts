@@ -41,6 +41,17 @@ beforeEach(() => {
 });
 
 describe('logout reconciliation', () => {
+    it('clears a CCT guest locally without calling SLAS logout', async () => {
+        vi.mocked(getAuth).mockReturnValue({ authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' });
+        const context = new RouterContextProvider();
+        const response = await action({ context } as unknown as Parameters<typeof action>[0]);
+        expect(response.status).toBe(302);
+        expect(destroyAuth).toHaveBeenCalledWith(context);
+        expect(destroyBasket).toHaveBeenCalledWith(context);
+        expect(createApiClients).not.toHaveBeenCalled();
+        expect(logout).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])('keeps auth and basket destruction when SLAS logout fails=%s', async (fails) => {
         if (fails) logout.mockRejectedValueOnce(new Error('SLAS unavailable'));
         const context = new RouterContextProvider();

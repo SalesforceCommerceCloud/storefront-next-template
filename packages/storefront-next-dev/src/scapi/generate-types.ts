@@ -52,7 +52,7 @@ export async function generateFromSchema(
     writeFileSync(typesFile, output, 'utf-8');
 
     // Generate operation map from the types
-    const operationsFile = generateOperationFile(typesFile);
+    const operationsFile = generateOperationFile(typesFile, undefined, schemaPath);
 
     return { typesFile, operationsFile };
 }

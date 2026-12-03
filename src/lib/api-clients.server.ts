@@ -16,7 +16,6 @@
 import type { RouterContextProvider } from 'react-router';
 import {
     createCommerceApiClients,
-    createClient,
     createOpenApiFetchClient,
     createAuthHelpers,
     createTrustedAgentHelpers,
@@ -46,6 +45,7 @@ import { getLogger } from '@/lib/logger.server';
 import { maintenanceContext } from '@/lib/maintenance';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getScapiBaseUrl, isAbsoluteURL } from '@/lib/utils';
+import { maskSensitivePath } from '@/lib/utils.server';
 import { getAppOrigin } from '@/lib/origin';
 import { customClients, type AppClients } from '@/scapi/custom-clients';
 import { scapiMiddlewareContext } from '@/lib/scapi-middleware';
@@ -64,6 +64,7 @@ import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
 
 type CustomClientConfigEntry = {
     key: string;
+    apiType?: 'scapi' | 'slas';
     basePath: string;
     ops: OperationMap;
     locale: boolean;
@@ -167,14 +168,15 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | un
  */
 function maskUrl(url: string): string {
     const parsed = new URL(url);
+    const pathname = maskSensitivePath(parsed.pathname);
     const keys = [...parsed.searchParams.keys()].sort();
     if (!keys.length) {
-        return parsed.pathname;
+        return pathname;
     }
     const masked = [...new Set(keys)]
         .map((k) => (UNMASKED_QUERY_KEYS.has(k) ? `${k}=${parsed.searchParams.get(k) ?? ''}` : `${k}=*`))
         .join('&');
-    return `${parsed.pathname}?${masked}`;
+    return `${pathname}?${masked}`;
 }
 
 /**
@@ -207,7 +209,8 @@ export function getMrtRequestTimeoutMs(): number | null {
  * - **Mutations (POST/PUT/PATCH/DELETE)**: never cached. On settle (success or failure) they clear the entire
  *   registry so any subsequent read re-fetches. Concurrent in-flight reads are unaffected — they complete
  *   against their pre-mutation snapshot.
- * - **Rejections**: cached read entries are evicted on rejection so transient failures don't poison the cache.
+ * - **Rejections and 401 responses**: cached read entries are evicted so transient failures and rejected
+ *   credentials don't poison a subsequent retry.
  *
  * # Cache scope
  *
@@ -334,9 +337,20 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
 
         const promise = baseFetch(effectiveInput, effectiveInit);
         map.set(key, promise);
-        // Evict on rejection so transient failures don't poison subsequent identical reads. Concurrent callers
-        // awaiting this same promise still observe the rejection; only *new* calls after rejection retry.
-        promise.catch(() => map.delete(key));
+        // Evict on rejection so transient failures don't poison subsequent identical reads. A resolved 401 must
+        // also be evicted: CCT recovery retries the same operation with a replacement credential, and this
+        // request-scoped cache key intentionally does not include credentials. Concurrent callers awaiting this
+        // promise still observe its response; only *new* calls after eviction retry.
+        const evictIfCurrent = () => {
+            if (map.get(key) === promise) {
+                map.delete(key);
+            }
+        };
+        void promise.then((response) => {
+            if (response.status === 401) {
+                evictIfCurrent();
+            }
+        }, evictIfCurrent);
         return (await abortable(promise, callerSignal)).clone();
     };
 }
@@ -509,7 +523,7 @@ export function createHealthObserverFetch(context: ContextLike, baseFetch: typeo
  * Get the SLAS client secret from environment variable.
  * Only returns the secret on the server - client secrets must never reach client code.
  */
-const getSlasClientSecret = (): string | undefined => {
+export const getSlasClientSecret = (): string | undefined => {
     // Only access process.env on the server to avoid "process is not defined" on client
     if (typeof window !== 'undefined') {
         return undefined;
@@ -627,6 +641,14 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
         }
     };
 
+    const getRequestAuth = async () => {
+        const session = await context.get(authContext).ref;
+        return clients.auth.resolveSCAPIRequestAuth({
+            session,
+            trackingConsent: session?.trackingConsent,
+        });
+    };
+
     // The runtime picks the network call: the platform's `fetchScapi` when one is registered, else `globalThis.fetch`
     // (read at call time, so late stubs/polyfills are honored).
     const networkFetch = resolvePlatformFetch((input, init) => globalThis.fetch(input, init));
@@ -665,13 +687,16 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
         locale,
         clientId,
         clientSecret: getSlasClientSecret(),
+        clientContextTokenEnabled: config.auth?.clientContextTokenEnabled ?? false,
+        authLogger: getLogger(context),
+        getRequestAuth,
         redirectUri,
         onAuthTokenInvalid,
         proxyHost: scapiProxyHost, // SDK handles org ID rewriting and auth flow selection internally
         fetch: dedupedFetch,
     } as Parameters<typeof createCommerceApiClients>[0]);
 
-    // Add authentication middleware - inject Bearer token and sfdc_dwsid from auth context
+    // Keep DWSID session bridging in the template while runtime owns SCAPI authorization headers.
     const authMiddleware: Middleware = {
         async onRequest({ request }) {
             const url = new URL(request.url);
@@ -723,20 +748,17 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                 }
             }
 
-            // SLAS auth endpoints handle their own Authorization header (Basic auth or PKCE).
-            // Non-SLAS endpoints that already carry an explicit Authorization header (e.g. a
-            // service-account Bearer for custom APIs) keep it; all others get the shopper token.
-            if (!isSlasAuthEndpoint && !request.headers.has('Authorization')) {
-                if (!session) {
-                    throw new Error('No session found');
-                }
-                // A failed mint leaves no access token. Go straight to auth recovery
-                // instead of sending `Bearer undefined` for the platform to reject.
+            // CCT guests receive authorization from the runtime immediately before dispatch.
+            if (
+                !isSlasAuthEndpoint &&
+                session &&
+                session.authMode !== 'client-context-token' &&
+                !request.headers.has('Authorization')
+            ) {
                 if (!session.accessToken) {
                     onAuthTokenInvalid(undefined, request.url);
                     throw new AuthTokenInvalidError('No access token in session');
                 }
-                request.headers.set('Authorization', `Bearer ${session.accessToken}`);
             }
 
             return request;
@@ -865,7 +887,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                   );
             const personalizationMode = personalizationModes.get(id) ?? 'absent';
             personalizationModes.delete(id);
-            const message = `${LOGGER_PREFIX} fetch ${request.method} ${url.pathname}`;
+            const message = `${LOGGER_PREFIX} fetch ${request.method} ${maskSensitivePath(url.pathname)}`;
             if (response.status >= 400) {
                 logger.error(message, metadata);
             }
@@ -911,6 +933,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
 
     for (const {
         key,
+        apiType,
         basePath,
         ops,
         locale: supportsLocale,
@@ -919,14 +942,16 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     } of customClients as readonly CustomClientConfigEntry[]) {
         const orgPath = orgPrefix ? `/organizations/${organizationId}` : '';
         const expectedBaseUrl = `${baseUrl}${basePath}${orgPath}`;
-        const c = createClient(
+        // Older generated registries do not include apiType. Preserve their behavior
+        // by recognizing the canonical SLAS endpoint while new registries persist it.
+        const resolvedApiType =
+            apiType ?? (key === 'shopperLogin' || basePath === '/shopper/auth/v1' ? 'slas' : 'scapi');
+        const createCustomClient = resolvedApiType === 'slas' ? clients.createSLASClient : clients.createSCAPIClient;
+        const c = createCustomClient(
             createOpenApiFetchClient({ baseUrl: expectedBaseUrl, ...clientOptions }),
             ops,
             supportsLocale ? globalParams : globalParamsWithoutLocale,
-            {
-                ...(serviceAccount ? {} : { onAuthTokenInvalid }),
-                clientKey: key,
-            }
+            { clientKey: key, serviceAccount }
         );
 
         if (key in BUILT_IN_CLIENT_DEFAULTS) {
@@ -961,6 +986,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             shopperLoginClient: clients.shopperLogin as any,
             clientId,
             clientSecret: getSlasClientSecret(),
+            logger: getLogger(context),
             redirectUri,
             organizationId,
             siteId,

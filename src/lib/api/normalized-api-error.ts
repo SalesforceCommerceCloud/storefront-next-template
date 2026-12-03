@@ -16,6 +16,15 @@
 import { ApiError } from '@/scapi';
 import { getErrorMessage } from '@/lib/utils';
 
+/** Returns the HTTP authorization status from an API error or its cause. */
+export function getHttpAuthErrorStatus(error: unknown): 401 | 403 | undefined {
+    const cause = error instanceof Error && error.cause ? error.cause : error;
+    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+        return cause.status;
+    }
+    return undefined;
+}
+
 /**
  * Normalized error for API call failures.
  *

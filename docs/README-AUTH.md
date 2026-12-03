@@ -1,6 +1,6 @@
 # Authentication & Session Management
 
-This project uses a **server-only** auth architecture. All SLAS token management—guest login, refresh, registered login, social/passwordless flows, and cookie writing—happens in a single server middleware (`auth.server.ts`) that runs on every request. Tokens never reach the browser. Client components receive only a small, non-sensitive slice of session data.
+Authentication is handled on the server. The auth middleware (`auth.server.ts`) manages shopper sessions and cookies on every request; tokens remain server-side. For eligible guest requests, you can enable [Client Context Tokens](./README-CCT.md) in place of guest shopper tokens. Registered shoppers continue using the existing token flow.
 
 ## Architecture Overview
 
@@ -11,7 +11,9 @@ Two layers, one source of truth:
 
 Per project rules, route modules use only server `loader`/`action` — never `clientLoader`/`clientAction`.
 
-### Request Flow
+### Token-based request flow
+
+The following flow applies to registered shoppers and to guests when CCT is disabled. See [Client Context Tokens](./README-CCT.md) for the CCT guest flow.
 
 ```
 Browser request (full load or client navigation)
@@ -37,7 +39,7 @@ root loader: getAuth(context) → full SessionData
 
 ## Cookie Architecture
 
-All auth state is stored across separate cookies, each with its own purpose, expiry, and value source. **Every cookie is `HttpOnly`** — the browser sends them on each request (so server middleware and hybrid B2C Commerce both read them), but client JavaScript cannot. The client gets its auth state from the serialized loader data, not from reading cookies.
+Auth state uses separate cookies with distinct purposes and expiry. The table describes token-backed sessions; for CCT guests, `usid` contains a signed value and guest access and refresh tokens are not issued. See [Client Context Tokens](./README-CCT.md).
 
 | Cookie             | Purpose                                              | User type  | Expiry                                   | Value source            |
 | ------------------ | ---------------------------------------------------- | ---------- | ---------------------------------------- | ----------------------- |
@@ -54,20 +56,20 @@ All auth state is stored across separate cookies, each with its own purpose, exp
 | `cc-cv`            | OAuth2 PKCE code verifier                            | Both       | 5 minutes                                | Generated (social flow) |
 | `cc-auth-recover`  | 401-recovery loop guard                              | Both       | 30 seconds                               | Middleware              |
 
-> **Value source.** Token strings come verbatim from the SLAS `TokenResponse` body. The session _facts_ — `userType`, `customerId`, `usid`, `accessTokenExpiry`, tracking consent—are decoded from the access-token JWT, not read from the body, so they can never drift from the token. `dwsid` is the exception: it comes from the SLAS response's `Set-Cookie` header.
+> **Value source.** For token-backed sessions, token strings come from SLAS and session facts are decoded from the access token. `dwsid` comes from the SLAS response's `Set-Cookie` header. CCT guest identity comes from the verified signed USID cookie.
 
-> **`customerId` is not a cookie.** It is derived per-request from the access-token JWT and exposed through `getAuth()` (server) and `useAuth()` (client). The logout and error path also clears any legacy `customer_id` cookie left by older versions.
+> **`customerId` is not a cookie.** Token-backed sessions derive it from the access token. For CCT guests, wishlist operations derive it on the server from the verified USID. The logout and error path also clears any legacy `customer_id` cookie left by older versions.
 
 **Key design decisions:**
 
 - Mutually exclusive refresh tokens: Only one of `cc-nx-g` / `cc-nx` exists at a time. On a user-type transition the other is explicitly deleted (`Set-Cookie` with an expired date).
-- `userType` is never stored in a cookie: It is derived from the JWT (see below). The refresh-cookie name is only a _write-time_ decision for where to put the refresh token.
+- For token-backed sessions, `userType` is derived from the JWT. CCT sessions establish guest identity from the signed USID.
 - Namespacing: Cookies are suffixed with `siteId` (e.g. `cc-nx_RefArch`), **except** `dwsid` and `dw_dnt`, which are excluded (`COOKIE_NAMESPACE_EXCLUSIONS`) so external or B2C Commerce systems can read them directly.
-- `HttpOnly` everywhere: Protects every token from XSS. The client never needs cookie access because public session data arrives via the loader.
+- `HttpOnly` for every token and auth cookie: Protects tokens from XSS. The one exception is the non-authorizing `__sfdc_wishlist_session` hint cookie used for guest wishlists. Public session data otherwise arrives via the loader.
 
 ### User Type Detection
 
-`userType` comes from the access-token JWT (registered tokens carry an `rcid` identity claim that guest tokens lack), not from which refresh cookie exists. The refresh-cookie name is consulted only as a cold-start fallback, before any access token has been issued, and to decide which refresh cookie to write or delete on the response.
+For token-backed sessions, `userType` comes from the access-token JWT (registered tokens carry an `rcid` identity claim that guest tokens lack). CCT sessions establish the shopper as a guest without a shopper access token.
 
 ### Token Expiry Management
 
@@ -77,7 +79,7 @@ All auth state is stored across separate cookies, each with its own purpose, exp
 
 ### 401 recovery redirect
 
-When a SCAPI call returns **401** for a non-SLAS endpoint, the SCAPI client throws `AuthTokenInvalidError`. The middleware catches it in `handleAuthTokenInvalidation`, clears stale token state, and re-runs the refresh/guest flow. Successful recovery normally redirects back to the same URL with **307**, preserving the method. An action with a same-origin Referer instead returns **303** for a document GET. [Preferred-store recovery](./README-PREFERRED-STORE.md#late-preferred-store-read-recovery) uses a no-store **303** and never automatically replays set/clear. Recovery redirects carry `x-sfnext-auth-recovery` (`1`, or `session-cleared` at stage 1; observability only).
+For token-backed sessions, when a SCAPI call returns **401** for a non-SLAS endpoint, the SCAPI client throws `AuthTokenInvalidError`. The middleware catches it in `handleAuthTokenInvalidation`, clears stale token state, and re-runs the refresh/guest flow. Successful recovery normally redirects back to the same URL with **307**, preserving the method. An action with a same-origin Referer instead returns **303** for a document GET. [Preferred-store recovery](./README-PREFERRED-STORE.md#late-preferred-store-read-recovery) uses a no-store **303** and never automatically replays set/clear. Recovery redirects carry `x-sfnext-auth-recovery` (`1`, or `session-cleared` at stage 1; observability only). CCT guests do not use legacy guest-token recovery.
 
 To prevent loops, recovery is staged by a short-lived guard cookie `cc-auth-recover` (`Max-Age=30`, httpOnly). The guard value is the stage:
 
@@ -117,12 +119,17 @@ If a structurally invalid token is detected (decodable but missing required clai
 ### Environment variables (optional)
 
 ```bash
+# Override the signed USID lifetime (minimum 300 seconds, capped at 30 days)
+PUBLIC__app__commerce__api__guestSessionExpirySeconds=2592000
+
 # Override guest refresh token expiry (capped at 30 days)
 PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds=2592000
 
 # Override registered refresh token expiry (capped at 90 days)
 PUBLIC__app__commerce__api__registeredRefreshTokenExpirySeconds=7776000
 ```
+
+The signed USID lifetime and legacy guest refresh-token expiry are independent. Neither setting changes CCT expiry, which is controlled by SLAS.
 
 ### Trusted agent cookie keys
 
@@ -283,6 +290,8 @@ See [README-EMAIL-VERIFICATION.md](./README-EMAIL-VERIFICATION.md) for the OTP a
 
 ### New guest user
 
+With CCT enabled, the server creates a signed USID cookie and uses CCT for eligible guest calls. The following steps apply when CCT is disabled.
+
 1. User visits with no auth cookies.
 2. Server middleware finds no usable token → calls SLAS guest login.
 3. Server writes `cc-nx-g`, `cc-at`, `usid` (and any `dwsid` from the response).
@@ -307,7 +316,7 @@ If the Shopper Agent (Cimulate) widget is enabled, `<CimulateAgent>` detects the
 
 1. Action calls `destroyAuth(context)`.
 2. Middleware deletes all auth cookies via expired `Set-Cookie` headers (including the legacy `customer_id`).
-3. Next request finds no cookies → fresh guest login.
+3. The next request establishes a fresh guest session using the configured authentication mode.
 
 If the Shopper Agent widget is enabled, `<CimulateAgent>` requests termination of the current conversation without re-linking it. A new conversation links its guest identity when started; a failed termination request hides the widget until a full reload — see [Identity lifecycle](../src/components/cimulate/README.md#identity-lifecycle-login-logout-account-switch-guest-rotation).
 
@@ -412,3 +421,7 @@ src/
     ├── auth/                   # passwordless-login.server.ts, error-handler.ts
     └── api/auth/               # register, standard-login, social-login, reset-password (.server.ts)
 ```
+
+### Investigating client-context authentication
+
+Search the application logs by correlation ID for `[CCT]` events. Warnings and errors identify authentication failures and invalid signed identities; debug logs show USID lifecycle and cache events. Set `SFCC_LOG_LEVEL` to `debug` locally, or adjust the Managed Runtime log level for the environment. On Managed Runtime, `MRT_LOG_LEVEL` takes precedence when set. Debug logs include the raw USID, its cookie payload, and derived guest customer IDs; restrict access to these logs. The cookie signature is redacted; tokens and client secrets are omitted. Invalid signatures produce warnings and may increase after a client-secret rotation.

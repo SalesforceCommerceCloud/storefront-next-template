@@ -33,7 +33,7 @@ export {
 } from './inventory';
 export { SLAS_AUTH_ENDPOINTS } from './constants';
 export { createBasketHelpers } from './basket';
-export { createAuthHelpers } from './auth';
+export { createAuthHelpers, createClientContextTokenResolver } from './auth';
 export { createCodeVerifier } from './auth';
 export {
     createTrustedAgentHelpers,
@@ -65,6 +65,15 @@ export type {
     AuthConfig,
     AuthResponse,
     TokenResponse,
+    UsidNamespace,
+    Usid,
+    UsidSession,
+    UsidVerification,
+    UsidResolution,
+    ClientContextTokenResolver,
+    ClientContextTokenResolverConfig,
+    ResolveClientContextTokenOptions,
+    ClientContextTokenResolution,
     LoginAsGuestOptions,
     LoginWithCredentialsOptions,
     RefreshTokenOptions,

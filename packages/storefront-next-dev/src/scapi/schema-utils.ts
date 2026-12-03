@@ -45,6 +45,16 @@ export function deriveClientKey(apiName: string, apiVersion?: string): string {
 }
 
 /**
+ * Classify a schema's API endpoint for generated-client construction.
+ * SLAS endpoints preserve their own client authentication; all other SCAPI
+ * endpoints use the runtime's shopper authorization dispatcher.
+ */
+export function deriveApiType(basePath: string): 'scapi' | 'slas' {
+    const normalizedBasePath = basePath.replace(/\/+$/, '');
+    return /^\/shopper\/auth\/v[^/]+$/i.test(normalizedBasePath) ? 'slas' : 'scapi';
+}
+
+/**
  * Derive the SCAPI base path from an OpenAPI schema file.
  *
  * Parses the `servers[].url` field. SCAPI schemas typically have server URLs like:
@@ -99,6 +109,8 @@ export interface SchemaMetadata {
     /** Whether to inject /organizations/{organizationId} into the base URL.
      *  Custom SCAPI schemas typically don't include the org path segment. */
     orgPrefix: boolean;
+    /** Whether this schema targets SLAS or a commerce SCAPI endpoint. */
+    apiType?: 'scapi' | 'slas';
     /**
      * Whether this entry overrides a built-in SDK client (e.g., shopperProducts) or
      * adds a new custom API. Determined by whether `clientKey` is in BUILT_IN_CLIENT_KEYS.

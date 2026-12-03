@@ -15,6 +15,7 @@
  */
 
 import type { Client } from 'openapi-fetch';
+import type { Logger } from '../../logger';
 import type { ShopperLogin } from '../types';
 import type { ProxyClient } from '../proxy-types';
 import type { operations as shopperLoginOps } from '../generated/auth-v1.operations';
@@ -27,6 +28,9 @@ export type PublicKeyCredentialJson = ShopperLogin.schemas['PublicKeyCredentialJ
  * This is the base response structure from SLAS token endpoints.
  */
 export type TokenResponse = ShopperLogin.schemas['TokenResponse'];
+
+/** Unique shopper identifier returned by SLAS. */
+export type Usid = TokenResponse['usid'];
 
 /**
  * Authentication response returned by all auth methods.
@@ -115,6 +119,8 @@ export interface TrustedAgentHelpers {
  * by all auth methods automatically.
  */
 export interface AuthConfig {
+    /** Host logger controls level filtering and request correlation. */
+    logger?: Logger;
     /** The configured ShopperLogin client instance */
     shopperLoginClient: ShopperLoginClient;
     /** SLAS client ID */
@@ -131,6 +137,77 @@ export interface AuthConfig {
     baseUrl: string;
     /** Direct SCAPI proxy URL for workspace environments. When set, guest login uses client_credentials grant directly. */
     proxyHost?: string;
+}
+
+/** Internal CCT cache state for one server-derived cache key. */
+export interface ClientContextTokenCacheEntry {
+    clientContextToken: string;
+    expiresAt: number;
+    refreshAt: number;
+    /** Number of consecutive failed proactive refresh attempts for this CCT. */
+    refreshFailureCount?: number;
+    /** Earliest time a proactive refresh may retry while this CCT remains valid. */
+    nextRefreshAttemptAt?: number;
+    /** Prevents a late rejected request from deleting a newer cached CCT. */
+    cacheVersion: string;
+}
+
+/** Request-time view of the CCT selected from the cache. */
+export interface ClientContextTokenSnapshot {
+    clientContextToken: string;
+    /** Identifies the cached CCT used by this request for conditional invalidation. */
+    cacheVersion: string;
+}
+
+/**
+ * Internal asynchronous storage contract for CCT state.
+ *
+ * The default provider is module-local memory for a warm Lambda. This contract
+ * permits a future shared provider without changing the CCT manager.
+ */
+export interface ClientContextTokenCacheProvider {
+    get(key: string): Promise<ClientContextTokenCacheEntry | undefined>;
+    set(key: string, entry: ClientContextTokenCacheEntry): Promise<void>;
+    /** Replaces an entry only when its CCT version still matches. */
+    update(key: string, expectedCacheVersion: string, entry: ClientContextTokenCacheEntry): Promise<boolean>;
+    delete(key: string, expectedCacheVersion: string): Promise<boolean>;
+}
+
+/** Result of acquiring or joining the current CCT acquisition for a cache key. */
+export interface ClientContextTokenAcquisition {
+    promise: Promise<ClientContextTokenSnapshot>;
+    started: boolean;
+}
+
+/** CCT response fields derived from the generated SLAS token response. */
+export type ClientContextTokenResponse = Pick<TokenResponse, 'access_token' | 'expires_in' | 'token_type'>;
+
+/**
+ * CCT token request body derived from the generated SLAS token request.
+ *
+ * The checked-in SLAS schema does not yet declare the required CCT `hint`, so
+ * this adds only that platform field rather than duplicating the request type.
+ */
+export type ClientContextTokenRequest = ShopperLogin.schemas['TokenRequest'] & {
+    hint: 'client_context';
+};
+
+/** Dependencies for the server-only CCT manager. */
+export interface ClientContextTokenManagerConfig
+    extends Pick<AuthConfig, 'shopperLoginClient' | 'baseUrl' | 'organizationId' | 'clientId' | 'siteId' | 'logger'> {
+    /** Required because CCT acquisition uses a confidential SLAS client. */
+    clientSecret: string;
+    cacheProvider?: ClientContextTokenCacheProvider;
+    now?: () => number;
+    /** Supplies jitter for proactive refresh retry backoff. */
+    random?: () => number;
+    createVersion?: () => string;
+}
+
+/** Server-only CCT lifecycle methods. */
+export interface ClientContextTokenManager {
+    getToken(): Promise<ClientContextTokenSnapshot>;
+    recoverToken(rejectedCacheVersion: string): Promise<ClientContextTokenSnapshot>;
 }
 
 /**
@@ -621,6 +698,109 @@ export interface OtpNamespace {
     verify(options: OtpVerifyOptions): ReturnType<ShopperLoginClient['verifyOtp']>;
 }
 
+/** Resolved shopper identity and the opaque value the storefront persists. */
+export interface UsidSession {
+    /** Raw shopper identifier sent to SCAPI as the `sfdc_usid` header. */
+    usid: Usid;
+    /** Absolute expiry time, in milliseconds since the Unix epoch, used to expire the persisted session. */
+    expiresAt: number;
+    /** Opaque signed value persisted in the `usid` cookie. This value must not be sent as `sfdc_usid`. */
+    sessionValue: string;
+}
+
+export type UsidVerification =
+    | { valid: true; usid: Usid; expiresAt: number }
+    | { valid: false; reason: 'malformed' | 'invalid' | 'expired' };
+
+export type UsidResolution =
+    | { status: 'valid'; usid: Usid; expiresAt: number }
+    | ({ status: 'created' | 'renewed' | 'replaced' } & UsidSession);
+
+/** Server-only CCT state produced from a verified signed USID. */
+export interface ClientContextTokenSession {
+    authMode: 'client-context-token';
+    userType: 'guest';
+    usid: Usid;
+    /** Expiry of the verified signed USID, in milliseconds. */
+    usidExpiresAt?: number;
+}
+
+/** Cookie data the storefront persists using its existing HttpOnly `usid` cookie plumbing. */
+export interface ClientContextTokenCookieAction {
+    value: string;
+    expiresAt: number;
+}
+
+/** Result of resolving CCT state for one request. */
+export interface ClientContextTokenResolution {
+    session: ClientContextTokenSession;
+    cookieAction?: ClientContextTokenCookieAction;
+}
+
+/** Input for exchanging a legacy guest refresh token for a signed identity. */
+export interface MigrateLegacyGuestOptions {
+    refreshToken: string;
+    lifetimeSeconds: number;
+}
+
+/** Migrated guest state and the DNT value returned by SLAS, when available. */
+export interface MigrateLegacyGuestResult extends ClientContextTokenResolution {
+    trackingConsent?: '0' | '1';
+}
+
+/** Inputs needed to resolve whether a request enters CCT mode and establish its signed USID. */
+export interface ResolveClientContextTokenOptions {
+    enabled: boolean;
+    hasShopperAccessToken: boolean;
+    hasShopperRefreshToken: boolean;
+    usidCookieValue?: string | null;
+    lifetimeSeconds: number;
+}
+
+/** Server configuration needed to resolve signed-USID state without constructing SCAPI clients. */
+export type ClientContextTokenResolverConfig = Pick<AuthConfig, 'clientSecret' | 'siteId' | 'logger'>;
+
+/** Server-only resolver for CCT request state and optional USID cookie persistence. */
+export interface ClientContextTokenResolver {
+    resolve(options: ResolveClientContextTokenOptions): Promise<ClientContextTokenResolution | undefined>;
+}
+
+/** Minimal session data used by the runtime to select SCAPI authorization. */
+export interface SCAPIRequestAuthSession {
+    authMode?: 'client-context-token' | 'shopper' | 'trusted-agent';
+    accessToken?: string;
+    userType?: 'guest' | 'registered';
+    usid?: Usid;
+}
+
+/** Runtime-selected authorization passed to generated SCAPI operations. */
+export type SCAPIRequestAuth =
+    | { type: 'legacy-guest'; accessToken: string }
+    | { type: 'registered'; accessToken: string }
+    | { type: 'client-context-token'; usid: Usid; dnt?: '0' | '1' };
+
+export interface ResolveSCAPIRequestAuthOptions {
+    session?: SCAPIRequestAuthSession;
+    trackingConsent?: '0' | '1';
+}
+
+/**
+ * Server-only USID lifecycle.
+ *
+ * Returned session values are opaque. Storefront cookie handling remains responsible for persistence,
+ * site-ID namespacing, and environment-specific attributes.
+ */
+export interface UsidNamespace {
+    /** Create a new random shopper identity and its opaque session value. */
+    create(options: { lifetimeSeconds: number }): Promise<UsidSession>;
+    /** Verify the session value, site binding, payload shape, and expiry. Operational crypto failures reject. */
+    verify(value: string): Promise<UsidVerification>;
+    /** Reuse, renew, create, or replace an identity. Operational crypto failures reject rather than replacing it. */
+    resolve(options: { value?: string | null; lifetimeSeconds: number }): Promise<UsidResolution>;
+    /** Replace the current identity with a newly generated identity. */
+    rotate(options: { lifetimeSeconds: number }): Promise<UsidSession>;
+}
+
 /**
  * Core authentication namespace.
  *
@@ -636,6 +816,21 @@ export interface OtpNamespace {
  * and dwsid (automatically extracted from the Set-Cookie response header for hybrid storefronts).
  */
 export interface AuthNamespace {
+    /** Upgrade a legacy guest using the identity returned directly by SLAS. */
+    migrateLegacyGuest(options: MigrateLegacyGuestOptions): Promise<MigrateLegacyGuestResult | undefined>;
+    /** Normalize a verified USID using ECOM's customer identity format. */
+    normalizeUUID(usid: string): string;
+    /** @internal Derive a server-only, opaque key for browser session state. */
+    createSessionKey(identity: string): Promise<string>;
+    /** Server-only USID lifecycle helpers. */
+    usid: UsidNamespace;
+    /** Resolve CCT state and an optional signed-USID cookie action for the current request. */
+    resolveClientContextToken(
+        options: ResolveClientContextTokenOptions
+    ): Promise<ClientContextTokenResolution | undefined>;
+    /** Select CCT, legacy, or registered authorization for a generated SCAPI operation. */
+    resolveSCAPIRequestAuth(options: ResolveSCAPIRequestAuthOptions): SCAPIRequestAuth | undefined;
+
     /**
      * Login as a guest user.
      *

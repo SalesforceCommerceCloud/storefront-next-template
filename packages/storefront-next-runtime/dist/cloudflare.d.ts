@@ -1,3 +1,4 @@
+import "./logger2.js";
 import "./types.js";
 import { i as AuthResponse, n as cloudflareContextKey, r as ScapiCacheTier, t as CloudflarePlatformContext } from "./types2.js";
 

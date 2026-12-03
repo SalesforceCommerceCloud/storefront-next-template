@@ -253,7 +253,19 @@ export interface OperationInfo {
     b: string;
     /** Suffix path (abbreviated: s = suffix) */
     s: string;
+    /** OpenAPI security alternatives (abbreviated: a = authorization) */
+    a?: OperationAuthorizationPolicy;
 }
+
+/**
+ * OpenAPI security alternatives for an operation.
+ *
+ * Each inner array contains the schemes that must be satisfied together. The
+ * outer array contains alternatives. Null means neither the operation nor the
+ * OpenAPI document declares security. An empty array means the operation is
+ * explicitly anonymous.
+ */
+export type OperationAuthorizationPolicy = readonly (readonly string[])[] | null;
 
 /**
  * A mapping of operation names to their metadata

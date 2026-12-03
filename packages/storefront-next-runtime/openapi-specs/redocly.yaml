@@ -44,7 +44,7 @@ apis:
     x-openapi-ts:
       output: ../src/scapi-client/generated/auth-v1.ts
   shopper-orders-v1:
-    root: ./shopper-orders-oas-1.23.0/shopper-orders-oas-v1-public.yaml
+    root: ./shopper-orders-oas-1.24.0/shopper-orders-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-orders-v1.ts
   shopper-payments-v1:

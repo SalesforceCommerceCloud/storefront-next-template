@@ -513,8 +513,8 @@ describe('mapping activation windows', () => {
     const activeMapping: UrlMapping = { statusCode: 302, destinationUrl: '/sale' };
 
     test.each([
-        { onlineFrom: '2026-09-25T12:00:00.000Z', onlineTo: null },
-        { onlineFrom: null, onlineTo: '2026-09-25T12:00:00.000Z' },
+        { onlineFrom: '2026-09-25T12:00:00.000Z' },
+        { onlineTo: '2026-09-25T12:00:00.000Z' },
         { onlineFrom: '2026-09-25T11:00:00.000Z', onlineTo: '2026-09-25T13:00:00.000Z' },
     ])('accepts an active inclusive window: %o', (window) => {
         expect(resolveUrlMapping({ ...activeMapping, ...window }, options())).toMatchObject({ type: 'redirect' });

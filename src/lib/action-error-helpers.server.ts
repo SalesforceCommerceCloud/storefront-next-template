@@ -69,6 +69,8 @@ export function createActionError(args: { code?: string; message?: string; error
 
 function mapStatusCode(status: number): string | undefined {
     switch (status) {
+        case 400:
+            return ErrorCode.INVALID_INPUT;
         case 401:
             return ErrorCode.NOT_AUTHENTICATED;
         case 403:

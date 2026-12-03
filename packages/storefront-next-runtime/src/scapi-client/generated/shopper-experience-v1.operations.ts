@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,15 +21,15 @@
 export const BASE_PATH = '/organizations/{organizationId}' as const;
 
 export const operations = {
-  getPages: { m: 'GET' as const, b: BASE_PATH, s: '/pages' },
-  getPage: { m: 'GET' as const, b: BASE_PATH, s: '/pages/{pageId}' },
-  getSlot: { m: 'GET' as const, b: BASE_PATH, s: '/slots/{slotId}' },
-  getComponent: { m: 'GET' as const, b: BASE_PATH, s: '/components/{componentId}' },
-  getContent: { m: 'GET' as const, b: BASE_PATH, s: '/contents/{id}' },
-  getMultipleContent: { m: 'GET' as const, b: BASE_PATH, s: '/contents' },
-  searchContent: { m: 'GET' as const, b: BASE_PATH, s: '/content-search' },
-  getContentFolder: { m: 'GET' as const, b: BASE_PATH, s: '/folders/{id}' },
-  getContentFolders: { m: 'GET' as const, b: BASE_PATH, s: '/folders' },
-  applyPreviewContext: { m: 'POST' as const, b: BASE_PATH, s: '/preview-context/apply' },
-  resolveQualifiers: { m: 'POST' as const, b: BASE_PATH, s: '/qualifiers/resolve' }
+  getPages: { m: 'GET' as const, b: BASE_PATH, s: '/pages', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getPage: { m: 'GET' as const, b: BASE_PATH, s: '/pages/{pageId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getSlot: { m: 'GET' as const, b: BASE_PATH, s: '/slots/{slotId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getComponent: { m: 'GET' as const, b: BASE_PATH, s: '/components/{componentId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getContent: { m: 'GET' as const, b: BASE_PATH, s: '/contents/{id}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getMultipleContent: { m: 'GET' as const, b: BASE_PATH, s: '/contents', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  searchContent: { m: 'GET' as const, b: BASE_PATH, s: '/content-search', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getContentFolder: { m: 'GET' as const, b: BASE_PATH, s: '/folders/{id}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getContentFolders: { m: 'GET' as const, b: BASE_PATH, s: '/folders', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  applyPreviewContext: { m: 'POST' as const, b: BASE_PATH, s: '/preview-context/apply', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  resolveQualifiers: { m: 'POST' as const, b: BASE_PATH, s: '/qualifiers/resolve', a: [["ShopperToken"],["ShopperClientContextToken"]] }
 } as const;

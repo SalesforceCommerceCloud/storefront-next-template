@@ -22,6 +22,15 @@ function deriveClientKey(apiName, apiVersion) {
 	return camel;
 }
 /**
+* Classify a schema's API endpoint for generated-client construction.
+* SLAS endpoints preserve their own client authentication; all other SCAPI
+* endpoints use the runtime's shopper authorization dispatcher.
+*/
+function deriveApiType(basePath) {
+	const normalizedBasePath = basePath.replace(/\/+$/, "");
+	return /^\/shopper\/auth\/v[^/]+$/i.test(normalizedBasePath) ? "slas" : "scapi";
+}
+/**
 * Derive the SCAPI base path from an OpenAPI schema file.
 *
 * Parses the `servers[].url` field. SCAPI schemas typically have server URLs like:
@@ -73,4 +82,4 @@ function writeSchemaMetadata(schemasDir, schemaName, meta) {
 }
 
 //#endregion
-export { readAllSchemaMetadata as a, isBuiltInClientKey as i, deriveBasePath as n, writeSchemaMetadata as o, deriveClientKey as r, BUILT_IN_CLIENT_DEFAULTS as t };
+export { isBuiltInClientKey as a, deriveClientKey as i, deriveApiType as n, readAllSchemaMetadata as o, deriveBasePath as r, writeSchemaMetadata as s, BUILT_IN_CLIENT_DEFAULTS as t };

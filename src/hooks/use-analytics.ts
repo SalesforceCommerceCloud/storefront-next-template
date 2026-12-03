@@ -15,7 +15,11 @@
  */
 import { useRef, useEffect, useLayoutEffect } from 'react';
 import { useLocation } from 'react-router';
-import { useAuth } from '@/providers/auth';
+import { useAuth, useAnalyticsIdentity } from '@/providers/auth';
+import { TrackingConsent } from '@/types/tracking-consent';
+import { captureAnalyticsSession } from '@/lib/analytics-session';
+import { isAnalyticsConsentBlocked } from '@/lib/analytics-consent';
+import Cookies from 'js-cookie';
 import type { SessionData } from '@/lib/api/types';
 import type { ShopperBasketsV2, ShopperOrders, ShopperProducts, ShopperSearch } from '@/scapi';
 import {
@@ -120,10 +124,15 @@ async function dispatchAnalyticsEvent<TEventType extends AnalyticsEvent['eventTy
  */
 export const useAnalytics = () => {
     const auth = useAuth();
+    const resolveIdentity = useAnalyticsIdentity();
     const location = useLocation();
     const appConfig = useConfig();
     const { trackingConsent, isTrackingConsentEnabled, createConsentGuard } = useTrackingConsent();
+    const consentRef = useRef(trackingConsent);
+    consentRef.current = trackingConsent;
     const { site, locale, currency } = useSite();
+    const siteRef = useRef(site.id);
+    siteRef.current = site.id;
     const getCurrency = () =>
         resolveAnalyticsCurrency(
             document.cookie,
@@ -161,7 +170,26 @@ export const useAnalytics = () => {
     ): Promise<boolean> {
         const consentIsCurrent = createConsentGuard();
         const viewIsCurrent = args[7] ?? (() => true);
-        args[7] = () => consentIsCurrent() && viewIsCurrent();
+        const sessionIsCurrent = appConfig.auth?.clientContextTokenEnabled
+            ? captureAnalyticsSession(site.id, () => siteRef.current)
+            : () => true;
+        const consentAtStart = consentRef.current;
+        args[7] = () =>
+            consentIsCurrent() &&
+            viewIsCurrent() &&
+            sessionIsCurrent() &&
+            !(consentRef.current !== consentAtStart && consentRef.current === TrackingConsent.Declined) &&
+            !(appConfig.auth?.clientContextTokenEnabled && isAnalyticsConsentBlocked()) &&
+            !(
+                appConfig.auth?.clientContextTokenEnabled &&
+                isTrackingConsentEnabled &&
+                Cookies.get('dw_dnt') === TrackingConsent.Declined
+            );
+        if (appConfig.auth?.clientContextTokenEnabled) {
+            const resolve = args[0];
+            let pending: ReturnType<typeof resolve> | undefined;
+            args[0] = () => (pending ??= resolve());
+        }
         return dispatchAnalyticsEvent<TEventType>(...args);
     }
 
@@ -171,7 +199,21 @@ export const useAnalytics = () => {
     // Create a promise that resolves when auth is available
     // This promise is updated via useEffect when auth changes
     const authPromiseRef = useRef<Promise<SessionData | undefined>>(Promise.resolve(auth));
-    const getAuthPromise = () => authPromiseRef.current;
+    const getAuthPromise = async () => {
+        const current = await authPromiseRef.current;
+        if (!resolveIdentity) return current;
+        const isCurrentSession = captureAnalyticsSession(site.id, () => siteRef.current);
+        const identity = await resolveIdentity();
+        if (!identity || !isCurrentSession() || (identity.expiresAt !== undefined && identity.expiresAt <= Date.now()))
+            return undefined;
+        if (
+            appConfig.auth?.clientContextTokenEnabled &&
+            isTrackingConsentEnabled &&
+            identity.trackingConsent !== TrackingConsent.Accepted
+        )
+            return undefined;
+        return { ...current, ...identity };
+    };
 
     // Update the promise when auth changes
     useEffect(() => {

@@ -250,6 +250,51 @@ describe('action.place-order action', () => {
         expect(body.error).toEqual(expect.objectContaining({ message: 'Shipping address is required' }));
     });
 
+    test('places a CCT guest order without a shopper token or customer ID', async () => {
+        const basket = {
+            basketId: 'guest-basket',
+            customerInfo: { email: 'guest@example.com' },
+            productItems: [{ itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' }],
+            shipments: [
+                {
+                    shipmentId: 's1',
+                    shippingAddress: {
+                        address1: '123 Main St',
+                        city: 'Austin',
+                        postalCode: '78701',
+                        countryCode: 'US',
+                    },
+                    shippingMethod: { id: 'ground' },
+                },
+            ],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
+            orderTotal: 99.99,
+        };
+        vi.mocked(getBasket).mockResolvedValue({ current: basket } as any);
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'verified-usid',
+        } as any);
+        vi.mocked(getBasketCurrency).mockReturnValue('USD');
+        vi.mocked(calculateBasket).mockResolvedValue(basket as any);
+        const createOrder = vi.fn().mockResolvedValue({ data: { orderNo: 'guest-order' } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperOrders: { createOrder } } as any);
+
+        const request = createFormDataRequest(`http://localhost${resourceRoutes.placeOrder}`, 'POST', {});
+        const response = await action({
+            request,
+            context: mockContext,
+            params: {},
+            pattern: resourceRoutes.placeOrder,
+        } as ActionFunctionArgs);
+
+        expect(response.status).toBe(302);
+        expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ body: { basketId: 'guest-basket' } }));
+        expect(getCustomerProfileForCheckout).not.toHaveBeenCalled();
+    });
+
     test('calls savePaymentMethodToCustomerViaOrder when savePaymentToProfile is true and customer is logged in', async () => {
         const basketWithPayment = {
             basketId: 'b1',

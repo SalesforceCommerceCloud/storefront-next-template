@@ -32,7 +32,7 @@ import { PageViewTracker } from '@/analytics/page-view-tracker';
 
 vi.unmock('@/hooks/use-analytics');
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({ useConfig: vi.fn() }));
-vi.mock('@/providers/auth', () => ({ useAuth: vi.fn() }));
+vi.mock('@/providers/auth', () => ({ useAuth: vi.fn(), useAnalyticsIdentity: () => undefined }));
 vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/site-context')>()),
     useSite: () => ({ site: { id: 'test' }, locale: { id: 'en-US' } }),

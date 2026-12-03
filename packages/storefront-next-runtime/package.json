@@ -98,6 +98,12 @@
         "default": "./dist/events.js"
       }
     },
+    "./logger": {
+      "import": {
+        "types": "./dist/logger.d.ts",
+        "default": "./dist/logger.js"
+      }
+    },
     "./data-store": {
       "import": {
         "types": "./dist/data-store.d.ts",
@@ -253,7 +259,8 @@
     "shx": "^0.4.0",
     "tsdown": "^0.15.4",
     "typescript": "^5.6.0",
-    "vitest": "4.1.11"
+    "vitest": "4.1.11",
+    "yaml": "2.9.0"
   },
   "peerDependencies": {
     "@react-router/dev": ">=7.0.0",

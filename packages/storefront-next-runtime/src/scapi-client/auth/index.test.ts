@@ -15,32 +15,38 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createAuthHelpers } from './index';
+import { resetClientContextTokenCacheForTests } from './client-context-cache';
+import { ApiError } from '../ApiError';
 import type { AuthConfig, PasswordActionMode, TokenResponse } from './types';
 
 // Content-Type header constant (matches the one in index.ts)
 const FORM_URLENCODED_HEADER = { 'Content-Type': 'application/x-www-form-urlencoded' };
 
-// Mock the utils module
-vi.mock('./utils', () => ({
-    createCodeVerifier: vi.fn(() => 'mock-code-verifier-123'),
-    generateCodeChallenge: vi.fn(() => Promise.resolve('mock-code-challenge-456')),
-    getCodeAndUsidFromUrl: vi.fn((url: string) => {
-        const urlObj = new URL(url);
-        return {
-            code: urlObj.searchParams.get('code') || '',
-            usid: urlObj.searchParams.get('usid') || '',
-        };
-    }),
-    createBasicAuthHeader: vi.fn((clientId: string, secret: string) => `Basic ${btoa(`${clientId}:${secret}`)}`),
-    createSlasClientAuthHeader: vi.fn((clientId: string, secret: string) => btoa(`${clientId}:${secret}`)),
-    extractCookieFromResponse: vi.fn((response: Response, cookieName: string) => {
-        const setCookie = response.headers.get('set-cookie');
-        if (!setCookie) return undefined;
-        const regex = new RegExp(`${cookieName}=([^;]+)`);
-        const match = setCookie.match(regex);
-        return match?.[1];
-    }),
-}));
+// Mock only the OAuth utilities used by these tests. Preserve the USID lifecycle implementation.
+vi.mock('./utils', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./utils')>();
+    return {
+        ...actual,
+        createCodeVerifier: vi.fn(() => 'mock-code-verifier-123'),
+        generateCodeChallenge: vi.fn(() => Promise.resolve('mock-code-challenge-456')),
+        getCodeAndUsidFromUrl: vi.fn((url: string) => {
+            const urlObj = new URL(url);
+            return {
+                code: urlObj.searchParams.get('code') || '',
+                usid: urlObj.searchParams.get('usid') || '',
+            };
+        }),
+        createBasicAuthHeader: vi.fn((clientId: string, secret: string) => `Basic ${btoa(`${clientId}:${secret}`)}`),
+        createSlasClientAuthHeader: vi.fn((clientId: string, secret: string) => btoa(`${clientId}:${secret}`)),
+        extractCookieFromResponse: vi.fn((response: Response, cookieName: string) => {
+            const setCookie = response.headers.get('set-cookie');
+            if (!setCookie) return undefined;
+            const regex = new RegExp(`${cookieName}=([^;]+)`);
+            const match = setCookie.match(regex);
+            return match?.[1];
+        }),
+    };
+});
 
 describe('createAuthHelpers', () => {
     const mockTokenResponse: TokenResponse = {
@@ -88,6 +94,181 @@ describe('createAuthHelpers', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    describe('client-context token authorization', () => {
+        beforeEach(() => {
+            resetClientContextTokenCacheForTests();
+            mockShopperLoginClient.getAccessToken.mockReset();
+        });
+        const cctResponse = () => ({
+            data: { access_token: 'cct', expires_in: 86400, token_type: 'Bearer' },
+            response: new Response(),
+        });
+
+        it('migrates a legacy guest only from a fresh SLAS refresh response', async () => {
+            const usid = '11111111-2222-4333-8444-555555555555';
+            const payload = {
+                sub: `cc-slas::scid:client::usid:${usid}`,
+                isb: 'upn:Guest::gcid:guest',
+                exp: Math.floor(Date.now() / 1000) + 1800,
+            };
+            const token = `header.${btoa(JSON.stringify(payload)).replace(/=/g, '')}.signature`;
+            mockShopperLoginClient.getAccessToken.mockResolvedValueOnce(cctResponse()).mockResolvedValue({
+                data: { ...mockTokenResponse, access_token: token },
+                response: new Response(),
+            });
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            const migrated = await auth.migrateLegacyGuest({
+                refreshToken: 'legacy-refresh',
+                lifetimeSeconds: 3600,
+            });
+            expect(mockShopperLoginClient.getAccessToken).toHaveBeenCalledTimes(2);
+            expect(mockShopperLoginClient.getAccessToken.mock.calls[1][0].body.grant_type).toBe('refresh_token');
+            expect(migrated?.session.usid).toBe(usid);
+            if (!migrated?.cookieAction) throw new Error('Expected a signed USID cookie');
+            expect(await auth.usid.verify(migrated.cookieAction.value)).toMatchObject({ valid: true, usid });
+        });
+
+        it.each([
+            [true, '1'],
+            [false, '0'],
+            ['1', '1'],
+            ['0', '0'],
+            ['true', '1'],
+            ['false', '0'],
+            ['unexpected', undefined],
+            [undefined, undefined],
+        ])('returns recognized DNT from the fresh guest token: %s', async (dnt, trackingConsent) => {
+            const payload = { sub: 'x::usid:guest-usid', isb: 'gcid:guest', exp: 4102444800, dnt };
+            const token = `header.${btoa(JSON.stringify(payload)).replace(/=/g, '')}.signature`;
+            mockShopperLoginClient.getAccessToken.mockResolvedValueOnce(cctResponse()).mockResolvedValue({
+                data: { ...mockTokenResponse, access_token: token },
+                response: new Response(),
+            });
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            const result = await auth.migrateLegacyGuest({ refreshToken: 'legacy-refresh', lifetimeSeconds: 3600 });
+            expect(result?.trackingConsent).toBe(trackingConsent);
+        });
+
+        it.each([
+            ['registered shopper', { sub: 'x::usid:guest-usid', isb: 'gcid:guest::rcid:registered', exp: 4102444800 }],
+            ['expired token', { sub: 'x::usid:guest-usid', isb: 'gcid:guest', exp: 1 }],
+            ['missing guest claim', { sub: 'x::usid:guest-usid', isb: '', exp: 4102444800 }],
+            ['ambiguous USID', { sub: 'x::usid:guest-usid::usid:other', isb: 'gcid:guest', exp: 4102444800 }],
+        ])('rejects a %s during migration', async (_label, payload) => {
+            const token = `header.${btoa(JSON.stringify(payload)).replace(/=/g, '')}.signature`;
+            mockShopperLoginClient.getAccessToken.mockResolvedValueOnce(cctResponse()).mockResolvedValue({
+                data: { ...mockTokenResponse, access_token: token },
+                response: new Response(),
+            });
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            await expect(
+                auth.migrateLegacyGuest({ refreshToken: 'legacy-refresh', lifetimeSeconds: 3600 })
+            ).resolves.toBeUndefined();
+        });
+
+        it('allows a new guest identity when the SLAS refresh fails', async () => {
+            mockShopperLoginClient.getAccessToken
+                .mockResolvedValueOnce(cctResponse())
+                .mockRejectedValue(new Error('SLAS unavailable'));
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            await expect(
+                auth.migrateLegacyGuest({
+                    refreshToken: 'legacy-refresh',
+                    lifetimeSeconds: 3600,
+                })
+            ).resolves.toBeUndefined();
+        });
+
+        it('does not consume a legacy refresh token when CCT acquisition fails', async () => {
+            mockShopperLoginClient.getAccessToken.mockRejectedValue(new Error('CCT unavailable'));
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            await expect(
+                auth.migrateLegacyGuest({ refreshToken: 'legacy-refresh', lifetimeSeconds: 3600 })
+            ).rejects.toThrow('CCT unavailable');
+            expect(mockShopperLoginClient.getAccessToken).toHaveBeenCalledOnce();
+            expect(mockShopperLoginClient.getAccessToken.mock.calls[0][0].body.hint).toBe('client_context');
+        });
+
+        it.each([
+            '{"error":"invalid_grant"}',
+            '{"status_code":400,"message":"invalid refresh_token"}',
+        ])('rejects a revoked legacy refresh token without signing the cookie: %s', async (rawBody) => {
+            mockShopperLoginClient.getAccessToken.mockResolvedValueOnce(cctResponse()).mockRejectedValue(
+                new ApiError({
+                    status: 400,
+                    statusText: 'Bad Request',
+                    headers: new Headers(),
+                    body: { type: 'Unknown Error', title: 'Bad Request', detail: 'Invalid request' },
+                    rawBody,
+                    url: 'https://example.com/token',
+                    method: 'POST',
+                })
+            );
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            await expect(
+                auth.migrateLegacyGuest({
+                    refreshToken: 'invalid',
+                    lifetimeSeconds: 3600,
+                })
+            ).resolves.toBeUndefined();
+        });
+
+        it('shares an in-flight legacy refresh within the same server runtime', async () => {
+            const usid = 'guest-usid';
+            const payload = { sub: `x::usid:${usid}`, isb: 'gcid:guest', exp: 4102444800 };
+            const token = `header.${btoa(JSON.stringify(payload)).replace(/=/g, '')}.signature`;
+            let finish!: (value: unknown) => void;
+            mockShopperLoginClient.getAccessToken.mockResolvedValueOnce(cctResponse()).mockReturnValue(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            const options = { refreshToken: 'legacy-refresh', lifetimeSeconds: 3600 };
+            const first = auth.migrateLegacyGuest(options);
+            const second = auth.migrateLegacyGuest(options);
+            await vi.waitFor(() => expect(mockShopperLoginClient.getAccessToken).toHaveBeenCalledTimes(2));
+            finish({ data: { ...mockTokenResponse, access_token: token }, response: new Response() });
+            const results = await Promise.all([first, second]);
+            expect(results.map((result) => result?.session.usid)).toEqual([usid, usid]);
+        });
+
+        it('resolves CCT state and SCAPI authorization without exposing USID lifecycle to callers', async () => {
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+
+            const result = await auth.resolveClientContextToken({
+                enabled: true,
+                hasShopperAccessToken: false,
+                hasShopperRefreshToken: false,
+                usidCookieValue: undefined,
+                lifetimeSeconds: 60,
+            });
+
+            expect(result?.session).toMatchObject({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usidExpiresAt: result?.cookieAction?.expiresAt,
+            });
+            expect(result?.cookieAction).toMatchObject({ value: expect.any(String), expiresAt: expect.any(Number) });
+            expect(
+                auth.resolveSCAPIRequestAuth({
+                    session: result?.session,
+                    trackingConsent: '1',
+                })
+            ).toMatchObject({ type: 'client-context-token', dnt: '1' });
+        });
+
+        it('preserves shopper-token authorization when client-context state is absent', () => {
+            const auth = createAuthHelpers(baseConfig);
+
+            expect(
+                auth.resolveSCAPIRequestAuth({
+                    session: { accessToken: 'registered-token', userType: 'registered' },
+                })
+            ).toEqual({ type: 'registered', accessToken: 'registered-token' });
+        });
     });
 
     describe('loginAsGuest', () => {

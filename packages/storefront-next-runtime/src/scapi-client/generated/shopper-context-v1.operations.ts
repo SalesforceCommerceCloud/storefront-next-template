@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,8 +21,8 @@
 export const BASE_PATH = '/organizations/{organizationId}/shopper-context/{usid}' as const;
 
 export const operations = {
-  getShopperContext: { m: 'GET' as const, b: BASE_PATH, s: '' },
-  createShopperContext: { m: 'PUT' as const, b: BASE_PATH, s: '' },
-  deleteShopperContext: { m: 'DELETE' as const, b: BASE_PATH, s: '' },
-  updateShopperContext: { m: 'PATCH' as const, b: BASE_PATH, s: '' }
+  getShopperContext: { m: 'GET' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  createShopperContext: { m: 'PUT' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  deleteShopperContext: { m: 'DELETE' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  updateShopperContext: { m: 'PATCH' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] }
 } as const;

@@ -3,7 +3,7 @@ info:
   x-api-type: Shopper
   x-api-family: Checkout
   title: Shopper Orders
-  version: 1.23.0
+  version: 1.24.0
   description: |-
     [Download API specification](https://developer.salesforce.com/static/commercecloud/commerce-api/shopper-orders/shopper-orders-oas-v1-public.yaml)
 
@@ -1349,11 +1349,6 @@ components:
           description: The user who created the price adjustment. It is read only.
           example: Support
           type: string
-        creationDate:
-          description: The timestamp when the price adjustment was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         custom:
           description: |-
             A flag indicating whether this price adjustment was created by custom logic. This
@@ -1364,11 +1359,6 @@ components:
         itemText:
           description: The text describing the item.
           type: string
-        lastModified:
-          description: The timestamp when the price adjustment was last modified. It is read only.
-          example: '2021-02-25T09:58:08.715Z'
-          type: string
-          format: date-time
         manual:
           description: |-
             A flag indicating whether this price adjustment was created by a manual process.
@@ -1396,6 +1386,18 @@ components:
         reasonCode:
           description: The reason for the price adjustment.
           type: string
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
       type: object
       additionalProperties:
         title: Additional Property Support
@@ -2570,11 +2572,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CouponItem'
-        creationDate:
-          description: The timestamp when the basket was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         currency:
           $ref: '#/components/schemas/CurrencyCode'
         customerInfo:
@@ -2596,11 +2593,6 @@ components:
         inventoryReservationExpiry:
           description: The expiration datetime of the inventory reservation. It is read only.
           example: '2015-05-19T15:30:18.000Z'
-          type: string
-          format: date-time
-        lastModified:
-          description: The timestamp when the basket was last modified. It is read only.
-          example: '2015-05-19T15:25:18.000Z'
           type: string
           format: date-time
         merchandizeTotalTax:
@@ -2697,6 +2689,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ApproachingDiscount'
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
       type: object
     OrderNo:
       description: The order number
@@ -2814,6 +2818,11 @@ components:
           description: URL to track the shipment
           type: string
           example: https://www.ups.com/track?loc=en_US&tracknum=123456789
+        createdDate:
+          description: When the shipment was created.
+          type: string
+          format: date-time
+          example: '2025-11-10T16:00:00.000Z'
         expectedDeliveryDate:
           description: Expected delivery date and time
           type: string
@@ -2829,6 +2838,190 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OmsShipmentItem'
+    OmsReturnItem:
+      description: An item of a return. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the return item applies to.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - quantity
+      oneOf:
+        - required:
+            - productItemId
+        - required:
+            - shippingItemId
+      properties:
+        id:
+          description: Unique identifier for the return item.
+          type: string
+          maxLength: 255
+          example: 0SnLT00000039A10AI
+        productItemId:
+          description: Reference to the product item in the order. Same id as `productItemId` in `omsData.shipments[].shipmentItems[]`. Set when the return item is a product.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ACYAY
+        shippingItemId:
+          description: Reference to the shipping item in the order. Set when the return item is a shipping charge.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ADYAY
+        quantity:
+          description: Quantity the shopper requested to return.
+          type: number
+          format: double
+          minimum: 0
+          example: 1
+        quantityReceived:
+          description: Quantity received by the merchant.
+          type: number
+          format: double
+          minimum: 0
+          example: 1
+        quantityRejected:
+          description: Quantity the merchant rejected.
+          type: number
+          format: double
+          minimum: 0
+          example: 0
+        reason:
+          description: The reason code the shopper selected for the return request. One of the `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API).
+          type: string
+          maxLength: 255
+          example: Defect
+        reasonText:
+          description: The free text the shopper wrote to explain the return request. Not translated, taken verbatim from the OMS.
+          type: string
+          maxLength: 255
+          example: The shoes are one size too small.
+        reasonForRejection:
+          description: The reason the merchant gave for rejecting the return of this item. Not translated, taken verbatim from the OMS.
+          type: string
+          maxLength: 255
+          example: Damaged Item
+        changeId:
+          description: |-
+            Id of the change in `omsData.changes` that carried out the return and holds its monetary adjustment.
+            - Present once the shopper has returned the quantity and the merchant has approved the return.
+            - Absent while the item is pending, or if the return was closed or canceled before the item was carried out.
+          type: string
+          maxLength: 255
+          example: 802LT000018zeQ2YAY
+    OmsReturn:
+      description: A return request that the shopper started for items of the order. Can be also started by the merchant in OMS directly. The request is carried out when the shopper has returned the items and the merchant has approved the return.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - status
+        - createdDate
+        - items
+      properties:
+        id:
+          description: Unique identifier for the return.
+          type: string
+          maxLength: 255
+          example: 2oNLT00000026A1AAI
+        returnNumber:
+          description: Number of the return.
+          type: string
+          maxLength: 255
+          example: RO-0021
+        status:
+          description: |-
+            Status category of the return in the order management system.
+            - `draft`: the return is being prepared and was not submitted.
+            - `activated`: the return was submitted and is being processed.
+            - `pending`: the return is waiting for an action, for example for the items to arrive.
+            - `closed`: the return was completed.
+            - `canceled`: the return was canceled.
+          type: string
+          enum:
+            - draft
+            - activated
+            - pending
+            - closed
+            - canceled
+          example: closed
+        createdDate:
+          description: When the return was initiated.
+          type: string
+          format: date-time
+          example: '2026-10-08T11:20:00.000Z'
+        items:
+          description: The items of the return.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsReturnItem'
+    OmsChange:
+      description: A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - createdDate
+        - quantity
+      oneOf:
+        - required:
+            - productItemId
+        - required:
+            - shippingItemId
+      properties:
+        id:
+          description: Unique identifier for the change.
+          type: string
+          maxLength: 255
+          example: 802LT000018zeQ2YAY
+        type:
+          description: |-
+            Type of the change.
+            - `cancel`: items were canceled.
+            - `return`: items were returned.
+            - `return_fee`: a fee was charged for a return.
+            - `cancel_fee`: a fee was charged for a cancellation.
+          type: string
+          enum:
+            - cancel
+            - return
+            - return_fee
+            - cancel_fee
+          example: return
+        reason:
+          description: The reason code for the change. When the shopper requested the change, this is one of the `cancelReasonCodes` or `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API). Otherwise it is the default set by the OMS.
+          type: string
+          maxLength: 255
+          example: Defect
+        createdDate:
+          description: When the change was carried out.
+          type: string
+          format: date-time
+          example: '2026-10-12T14:05:00.000Z'
+        productItemId:
+          description: Reference to the product item in the order. Set for a `cancel` or `return` of a product.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ACYAY
+        shippingItemId:
+          description: Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, and for a `return_fee` or `cancel_fee`, where it references the fee item.
+          type: string
+          maxLength: 255
+          example: 10uLT000013a1ADYAY
+        quantity:
+          description: 'Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee.'
+          type: number
+          format: double
+          example: -1
+        amount:
+          description: Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged.
+          type: number
+          format: double
+          example: -138
+        taxAmount:
+          description: Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged.
+          type: number
+          format: double
+          example: -6.9
     OmsData:
       description: "Additional information retrieved from Order Management (OMS) \nSee https://developer.salesforce.com/docs/atlas.en-us.order_management_developer_guide.meta/order_management_developer_guide/sforce_api_objects_ordersummary.htm for more information."
       additionalProperties: false
@@ -2842,6 +3035,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OmsShipment'
+        returns:
+          description: Return requests (RMAs) of the order. Once a request is carried out, a change in `changes` records it.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsReturn'
+        changes:
+          description: All changes that were carried out on the order.
+          type: array
+          items:
+            $ref: '#/components/schemas/OmsChange'
       type: object
     Order:
       description: Document representing an order.
@@ -2910,11 +3113,6 @@ components:
             If a job created the order, this value is System. Otherwise, this value is the name of the user who created the order. It is read only.
           example: Customer
           type: string
-        creationDate:
-          description: The timestamp when the order was created. It is read only.
-          example: '2015-05-19T15:23:18.000Z'
-          type: string
-          format: date-time
         currency:
           description: The ISO 4217 mnemonic code of the currency. It is read only.
           allOf:
@@ -2949,11 +3147,6 @@ components:
           description: The Customer 360 Global Party ID associated with the shopper. It is read only.
           example: GP_1234
           type: string
-        lastModified:
-          description: The timestamp when the order was last modified. It is read only.
-          example: '2021-02-25T09:58:08.715Z'
-          type: string
-          format: date-time
         merchandizeTotalTax:
           format: double
           description: |-
@@ -3103,6 +3296,18 @@ components:
           description: The registration status of the customer. It is read only.
           type: boolean
           example: true
+        creationDate:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was created.
+          example: '2024-01-15T10:30:00Z'
+        lastModified:
+          type: string
+          format: date-time
+          readOnly: true
+          description: The date and time the resource was last modified.
+          example: '2024-01-15T11:00:00Z'
     ErrorResponse:
       type: object
       additionalProperties: true

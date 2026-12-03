@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { LoaderFunctionArgs } from 'react-router';
-import { type ShopperCustomers, type ShopperProducts } from '@/scapi';
+import { ApiError, type ShopperCustomers, type ShopperProducts } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
@@ -32,6 +32,41 @@ import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 type CustomerProductList = ShopperCustomers.schemas['CustomerProductList'];
 type CustomerProductListItem = ShopperCustomers.schemas['CustomerProductListItem'];
 type Product = ShopperProducts.schemas['Product'];
+
+/** Resolve the ID used by product-list operations from the current server session. */
+export function getWishlistCustomerId(context: LoaderFunctionArgs['context']): string | undefined {
+    const session = getAuth(context);
+    if (session.authMode === 'client-context-token') {
+        if (!session.usid) return undefined;
+        const customerId = createApiClients(context).auth.normalizeUUID(session.usid);
+        getLogger(context).debug('[CCT] wishlist: derived customer ID', { customerId });
+        return customerId;
+    }
+    return session.customerId;
+}
+
+/** Derive an opaque wishlist owner from the authenticated server session. */
+export async function getWishlistSessionKey(context: LoaderFunctionArgs['context']): Promise<string | undefined> {
+    const session = getAuth(context);
+    const identity = session.authMode === 'client-context-token' ? session.usid : session.customerId;
+    if (!identity) return undefined;
+    return createApiClients(context).auth.createSessionKey(
+        JSON.stringify([session.authMode ?? session.userType, identity])
+    );
+}
+
+/** Reject stale wishlist state before a write; the supplied key never authorizes the request. */
+export async function hasStaleWishlistSession(
+    request: Request,
+    context: LoaderFunctionArgs['context']
+): Promise<boolean> {
+    const key = request.headers.get('X-Wishlist-Session');
+    return key !== null && key !== (await getWishlistSessionKey(context));
+}
+
+function wishlistLogContext(context: LoaderFunctionArgs['context'], customerId: string) {
+    return getAuth(context)?.authMode === 'client-context-token' ? {} : { customerId };
+}
 
 /** Shared response shape returned by wishlist action routes and consumed by the useWishlist hook. */
 export type WishlistActionResponse = {
@@ -157,7 +192,10 @@ export async function getWishlist(
                 id: wishlist.id || null,
             };
         } catch (error) {
-            logger.error('shopperCustomers.getCustomerProductList failed', { customerId, listId });
+            logger.error('shopperCustomers.getCustomerProductList failed', {
+                ...wishlistLogContext(context, customerId),
+                listId,
+            });
             throw new NormalizedApiError(error);
         }
     }
@@ -183,7 +221,7 @@ export async function getWishlist(
             id: wishlist.id || null,
         };
     } catch (error) {
-        logger.error('shopperCustomers.getCustomerProductLists failed', { customerId });
+        logger.error('shopperCustomers.getCustomerProductLists failed', wishlistLogContext(context, customerId));
         throw new NormalizedApiError(error);
     }
 }
@@ -214,7 +252,7 @@ export async function getOrCreateWishlist(
                 return wishlist;
             }
 
-            logger.warn('Wishlist: indexing delay, retrying getWishlist', { customerId });
+            logger.warn('Wishlist: indexing delay, retrying getWishlist', wishlistLogContext(context, customerId));
             await new Promise((resolve) => setTimeout(resolve, WISHLIST_RETRY_DELAY_MS));
 
             const { wishlist: retryWishlist, id: retryListId } = await getWishlist(context, customerId);
@@ -223,7 +261,7 @@ export async function getOrCreateWishlist(
                 return retryWishlist;
             }
 
-            logger.error('Wishlist: listId still missing after retry', { customerId });
+            logger.error('Wishlist: listId still missing after retry', wishlistLogContext(context, customerId));
             throw new Error(t('account:wishlist.unableToRetrieveId'));
         }
 
@@ -249,19 +287,31 @@ export async function getOrCreateWishlist(
         }
 
         logger.warn('Wishlist: createCustomerProductList returned without an id, waiting for index propagation', {
-            customerId,
+            ...wishlistLogContext(context, customerId),
         });
         await new Promise((resolve) => setTimeout(resolve, WISHLIST_CREATION_DELAY_MS));
 
         const { wishlist: createdWishlist, id: createdListId } = await getWishlist(context, customerId);
 
         if (!createdWishlist || !createdListId) {
-            logger.error('Wishlist: createCustomerProductList returned without a usable list', { customerId });
+            logger.error(
+                'Wishlist: createCustomerProductList returned without a usable list',
+                wishlistLogContext(context, customerId)
+            );
             throw new Error(t('account:wishlist.failedToCreate'));
         }
         return createdWishlist;
     } catch (error) {
-        logger.warn('Wishlist: getOrCreateWishlist primary path failed, falling back to first list', { customerId });
+        if (
+            (error instanceof NormalizedApiError || error instanceof ApiError) &&
+            (error.status === 401 || error.status === 403)
+        ) {
+            throw error;
+        }
+        logger.warn(
+            'Wishlist: getOrCreateWishlist primary path failed, falling back to first list',
+            wishlistLogContext(context, customerId)
+        );
         // If creating fails, try to get the first available list
         try {
             const { data: productLists } = await clients.shopperCustomers.getCustomerProductLists({
@@ -274,7 +324,10 @@ export async function getOrCreateWishlist(
                 return firstList;
             }
         } catch (fallbackError) {
-            logger.error('Wishlist: fallback getCustomerProductLists also failed', { customerId, fallbackError });
+            logger.error('Wishlist: fallback getCustomerProductLists also failed', {
+                ...wishlistLogContext(context, customerId),
+                fallbackError,
+            });
         }
         throw error;
     }
@@ -329,11 +382,15 @@ export async function captureGuestWishlistSnapshot(
     const logger = getLogger(context);
     const session = getAuth(context);
 
-    if (!hasUsableShopperSession(session) || session.userType !== 'guest') {
+    if (
+        session.userType !== 'guest' ||
+        (session.authMode !== 'client-context-token' && !hasUsableShopperSession(session))
+    ) {
         return null;
     }
 
-    const guestCustomerId = session.customerId;
+    const guestCustomerId = getWishlistCustomerId(context);
+    if (!guestCustomerId) return null;
 
     try {
         const { items, id: guestListId } = await getWishlist(context, guestCustomerId);
@@ -545,15 +602,14 @@ export async function loadWishlistPageData(context: LoaderFunctionArgs['context'
     const logger = getLogger(context);
     const session = getAuth(context);
 
-    if (!hasUsableShopperSession(session)) {
+    const customerId = getWishlistCustomerId(context);
+    if (!customerId || (session.authMode !== 'client-context-token' && !hasUsableShopperSession(session))) {
         return {
             wishlist: null,
             items: [],
             productsByProductId: Promise.resolve({}),
         };
     }
-
-    const { customerId } = session;
 
     try {
         const { wishlist, items, id: listId } = await getWishlist(context, customerId);
@@ -572,7 +628,11 @@ export async function loadWishlistPageData(context: LoaderFunctionArgs['context'
             productsByProductId: fetchProductsForWishlist(context, items),
         };
     } catch (error) {
-        if (error instanceof NormalizedApiError && (error.status === 401 || error.status === 403)) {
+        if (
+            session.authMode !== 'client-context-token' &&
+            error instanceof NormalizedApiError &&
+            (error.status === 401 || error.status === 403)
+        ) {
             logger.warn('Wishlist: auth error, returning empty wishlist', { status: error.status });
             return {
                 wishlist: null,

@@ -165,6 +165,8 @@ type DeepWritable<T> = T extends object ? { -readonly [K in keyof T]: DeepWritab
 
 export type AppConfig = {
     auth: {
+        /** Enable server-only Client Context Token authorization for eligible guest operations. */
+        clientContextTokenEnabled?: boolean;
         otpLength: 6 | 8;
     };
     commerce: {
@@ -175,6 +177,8 @@ export type AppConfig = {
             callback?: string;
             registeredRefreshTokenExpirySeconds?: number;
             guestRefreshTokenExpirySeconds?: number;
+            /** Override the CCT guest session lifetime in seconds. */
+            guestSessionExpirySeconds?: number;
             /**
              * SCAPI cache overrides. The SDK reads these from
              * `commerce.api.scapiCache` and applies them automatically

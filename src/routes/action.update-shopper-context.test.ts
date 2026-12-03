@@ -20,6 +20,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { updateShopperContext } from '@/lib/shopper-context/server-utils.server';
 import { createFormDataRequest } from '@/test-utils/request-helpers';
 import { expectStatus } from '@/lib/test-utils';
+import { ApiError } from '@/scapi';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
 
@@ -71,6 +72,42 @@ describe('action.update-shopper-context', () => {
 
     afterEach(() => {
         vi.clearAllMocks();
+    });
+
+    test('does not expose the CCT guest USID when the context update fails', async () => {
+        mockGetAuth.mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'private-usid',
+        } as never);
+        mockUpdateShopperContext.mockRejectedValue(new Error('SCAPI request /shopper-context/private-usid failed'));
+        const response = await action(createArgs('{"src":"email"}'));
+        expectStatus(response, 500);
+        expect(JSON.stringify(response.data)).not.toContain('private-usid');
+        const logger = vi.mocked(getLogger).mock.results.at(-1)?.value;
+        expect(logger?.error).toHaveBeenCalledWith('UpdateShopperContext: failed');
+    });
+
+    test('returns an explicit error for a CCT authorization failure', async () => {
+        mockGetAuth.mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'private-usid',
+        } as never);
+        const cause = new ApiError({
+            status: 403,
+            statusText: 'Forbidden',
+            headers: new Headers(),
+            body: {} as any,
+            rawBody: '',
+            url: '/shopper-context/private-usid',
+            method: 'PUT',
+        });
+        mockUpdateShopperContext.mockRejectedValue(new Error('context update failed', { cause }));
+        const response = await action(createArgs('{"src":"email"}'));
+        expectStatus(response, 403);
+        expect(response.data.error?.code).toBe('NOT_AUTHORIZED');
+        expect(JSON.stringify(response.data)).not.toContain('private-usid');
     });
 
     describe('when qualifiers payload is invalid or empty', () => {

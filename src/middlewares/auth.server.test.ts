@@ -22,6 +22,7 @@ import {
     type AuthStorageData,
     AUTH_TOKEN_INVALID_ERROR,
     authStorageContext,
+    MAX_GUEST_SESSION_EXPIRY,
     authTokenInvalidApiContext,
     supersededCredentialsContext,
 } from '@/middlewares/auth.utils';
@@ -69,6 +70,16 @@ const mockLogger = {
     debug: vi.fn(),
 };
 
+const mockCreateClientContextTokenResolver = vi.hoisted(() => vi.fn());
+
+vi.mock('@/scapi', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/scapi')>();
+    return {
+        ...actual,
+        createClientContextTokenResolver: mockCreateClientContextTokenResolver,
+    };
+});
+
 vi.mock('@/lib/logger.server', () => ({
     getLogger: vi.fn(() => mockLogger),
     loggerContext: {},
@@ -76,6 +87,9 @@ vi.mock('@/lib/logger.server', () => ({
 
 // Mock createApiClients to return mocked auth namespace
 const mockAuth = {
+    resolveClientContextToken: vi.fn(),
+    migrateLegacyGuest: vi.fn(),
+    usid: { verify: vi.fn() },
     refreshToken: vi.fn(),
     loginAsGuest: vi.fn(),
     logout: vi.fn(),
@@ -100,11 +114,14 @@ const mockAuth = {
         finishAuthentication: vi.fn(),
     },
 };
+const mockGetBasket = vi.fn();
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(() => ({
         auth: mockAuth,
+        shopperBasketsV2: { getBasket: mockGetBasket },
     })),
+    getSlasClientSecret: vi.fn(() => 'test-secret'),
 }));
 
 // Mock cookie-utils
@@ -567,6 +584,12 @@ describe('auth middleware (server)', () => {
 
         // Reset mock implementations
         mockAuth.refreshToken.mockReset();
+        mockAuth.resolveClientContextToken.mockReset();
+        mockAuth.migrateLegacyGuest.mockReset();
+        mockAuth.usid.verify.mockReset();
+        mockGetBasket.mockReset();
+        mockCreateClientContextTokenResolver.mockReset();
+        mockCreateClientContextTokenResolver.mockReturnValue({ resolve: mockAuth.resolveClientContextToken });
         mockAuth.loginAsGuest.mockReset();
         mockAuth.loginWithCredentials.mockReset();
         mockAuth.passwordless.authorize.mockReset();
@@ -2194,6 +2217,7 @@ describe('auth middleware (server)', () => {
             await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, next);
 
             expect(storage.get('userType')).toBe('guest');
+            expect(mockAuth.migrateLegacyGuest).not.toHaveBeenCalled();
         });
 
         it('should derive userType=registered from a registered-shaped JWT (gcid+rcid)', async () => {
@@ -2593,6 +2617,759 @@ describe('auth middleware (server)', () => {
             // Should fall back to guest login when no cookies present
             expect(mockAuth.loginAsGuest).toHaveBeenCalled();
             expect(next).toHaveBeenCalled();
+        });
+
+        it('uses the guest session override instead of the legacy refresh-token override for CCT', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            appConfig.commerce.api.guestSessionExpirySeconds = 1_800;
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+            });
+            const request = new Request('https://example.com/test');
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.objectContaining({ lifetimeSeconds: 1_800 })
+            );
+        });
+
+        it('caps the guest session override at the existing 30-day limit', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestSessionExpirySeconds = MAX_GUEST_SESSION_EXPIRY + 1;
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+            });
+            const request = new Request('https://example.com/test');
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.objectContaining({ lifetimeSeconds: MAX_GUEST_SESSION_EXPIRY })
+            );
+        });
+
+        it('uses the default signed USID lifetime independently of the legacy refresh-token setting', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+                cookieAction: { value: 'v1.payload.signature', expiresAt: Date.now() + 3_600_000 },
+            });
+
+            const request = new Request('https://example.com/test');
+            const next = vi.fn().mockResolvedValue(new Response('OK'));
+
+            await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, next);
+
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith({
+                enabled: true,
+                hasShopperAccessToken: false,
+                hasShopperRefreshToken: false,
+                usidCookieValue: null,
+                lifetimeSeconds: 2_592_000,
+            });
+            expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+            const serialize = mockCreateCookie.mock.results[3].value.serialize;
+            expect(serialize).toHaveBeenCalledWith(
+                'v1.payload.signature',
+                expect.objectContaining({ expires: expect.any(Date) })
+            );
+        });
+
+        it('upgrades a legacy guest and clears legacy tokens without overwriting the signed USID', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestRefreshTokenExpirySeconds = 3600;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            const next = vi.fn(() => Promise.resolve(new Response('OK')));
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+            expect(next).not.toHaveBeenCalled();
+            expect((response as Response).status).toBe(307);
+            expect((response as Response).headers.get('Location')).toBe('/test');
+            expect((response as Response).headers.get('Cache-Control')).toBe('no-store');
+            expect(getAuth(context)).toMatchObject({ authMode: 'client-context-token', usid: 'guest-usid' });
+            expect(mockAuth.migrateLegacyGuest).toHaveBeenCalledWith({
+                refreshToken: 'legacy-refresh',
+                lifetimeSeconds: 2_592_000,
+            });
+            expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[0].value.serialize).toHaveBeenCalledWith(
+                '',
+                expect.objectContaining({ expires: new Date(0) })
+            );
+            expect(mockCreateCookie.mock.results[2].value.serialize).toHaveBeenCalledWith(
+                '',
+                expect.objectContaining({ expires: new Date(0) })
+            );
+            expect(mockCreateCookie.mock.results[3].value.serialize).toHaveBeenCalledWith(
+                'v1.signed.value',
+                expect.objectContaining({ expires: expect.any(Date) })
+            );
+            expect(mockCreateCookie.mock.results[3].value.serialize).not.toHaveBeenCalledWith(
+                'guest-usid',
+                expect.anything()
+            );
+        });
+
+        it.each([
+            ['POST', '/action/cart', '*/*'],
+            ['GET', '/category.data', '*/*'],
+            ['GET', '/resource/example', 'text/html'],
+        ])('continues a %s non-document request during guest migration', async (method, path, accept) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            const request = new Request(`https://example.com${path}`, {
+                method,
+                headers: { 'Sec-Fetch-Dest': 'empty', Accept: accept },
+            });
+            const next = vi.fn(() => Promise.resolve(new Response('OK')));
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+            expect(next).toHaveBeenCalledOnce();
+            expect((response as Response).status).toBe(200);
+            expect(mockCreateCookie.mock.results[3].value.serialize).toHaveBeenCalledWith(
+                'v1.signed.value',
+                expect.anything()
+            );
+        });
+
+        it('checks access to the existing basket before committing migration', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            mockGetBasket.mockImplementation(() => {
+                expect(getAuth(context)).toMatchObject({ authMode: 'client-context-token', usid: 'guest-usid' });
+                return Promise.resolve({ data: { basketId: 'basket-id' } });
+            });
+            const snapshot = btoa(JSON.stringify({ basketId: 'basket-id', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
+            });
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn()
+            );
+            expect(mockGetBasket).toHaveBeenCalledWith({ params: { path: { basketId: 'basket-id' } } });
+            expect((response as Response).status).toBe(307);
+        });
+
+        it('does not clear legacy cookies if the basket cannot be verified', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            mockGetBasket.mockRejectedValue(new Error('Basket unavailable'));
+            const snapshot = btoa(JSON.stringify({ basketId: 'basket-id', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
+            });
+            await expect(
+                authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, vi.fn())
+            ).rejects.toThrow('Basket unavailable');
+            expect(mockCreateCookie.mock.results[0].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[2].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[3].value.serialize).not.toHaveBeenCalled();
+        });
+
+        it.each([400, 404, 410])('clears a stale basket snapshot after a %s response', async (status) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            mockGetBasket.mockRejectedValue(
+                new ApiError({
+                    status,
+                    statusText: 'Basket unavailable',
+                    headers: new Headers(),
+                    body: { type: '', title: '', detail: '' },
+                    rawBody: '',
+                    url: 'https://example.com/baskets/id',
+                    method: 'GET',
+                })
+            );
+            const snapshot = btoa(JSON.stringify({ basketId: 'basket-id', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
+            });
+            const next = vi.fn();
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+            expect((response as Response).status).toBe(307);
+            expect(next).not.toHaveBeenCalled();
+            expect((response as Response).headers.getSetCookie()).toEqual(
+                expect.arrayContaining([
+                    expect.stringMatching(/^__sfdc_basket=.*Expires=Thu, 01 Jan 1970 00:00:00 GMT/i),
+                ])
+            );
+            expect(mockCreateCookie.mock.results[3].value.serialize).toHaveBeenCalledWith(
+                'v1.signed.value',
+                expect.anything()
+            );
+        });
+
+        it.each([
+            401, 403, 429, 500,
+        ])('preserves legacy cookies when basket verification returns %s', async (status) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            const error = new ApiError({
+                status,
+                statusText: 'Request failed',
+                headers: new Headers(),
+                body: { type: '', title: '', detail: '' },
+                rawBody: '',
+                url: 'https://example.com/baskets/id',
+                method: 'GET',
+            });
+            mockGetBasket.mockRejectedValue(error);
+            const snapshot = btoa(JSON.stringify({ basketId: 'basket-id', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
+            });
+            await expect(
+                authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, vi.fn())
+            ).rejects.toBe(error);
+            expect(mockCreateCookie.mock.results[0].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[2].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[3].value.serialize).not.toHaveBeenCalled();
+        });
+
+        it('retains legacy cookies when the migration service is unavailable', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'guest-usid' });
+            mockAuth.migrateLegacyGuest.mockRejectedValue(new Error('SLAS unavailable'));
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            const next = vi.fn();
+            await expect(
+                authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, next)
+            ).rejects.toThrow('SLAS unavailable');
+            expect(next).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[0].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[2].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[3].value.serialize).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            { 'cc-nx-g': 'invalid-refresh', usid: 'untrusted-usid' },
+            { 'cc-at': 'invalid-access', usid: 'untrusted-usid' },
+        ])('clears the basket when replacing an untrusted legacy identity: %o', async (cookies) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue(cookies);
+            mockAuth.migrateLegacyGuest.mockResolvedValue(undefined);
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'new-usid' },
+                cookieAction: { value: 'v1.new.signed', expiresAt: Date.now() + 3600000 },
+            });
+            const snapshot = btoa(JSON.stringify({ basketId: 'old-basket', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, Accept: 'text/html' },
+            });
+            const next = vi.fn();
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+            expect((response as Response).status).toBe(307);
+            expect(next).not.toHaveBeenCalled();
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.not.objectContaining({ usidCookieValue: 'untrusted-usid' })
+            );
+            expect(getAuth(context).usid).toBe('new-usid');
+            expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+            expect((response as Response).headers.getSetCookie()).toEqual(
+                expect.arrayContaining([
+                    expect.stringMatching(/^__sfdc_basket=.*Expires=Thu, 01 Jan 1970 00:00:00 GMT/i),
+                ])
+            );
+        });
+
+        it.each([
+            { downstreamCookie: '__sfdc_basket=new-snapshot; Path=/', expected: '__sfdc_basket=new-snapshot; Path=/' },
+            {
+                downstreamCookie: '__sfdc_basket=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+                expected: '__sfdc_basket=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+            },
+            { downstreamCookie: '__sfdc_basket_other=value; Path=/', expected: undefined },
+            { downstreamCookie: undefined, expected: undefined },
+        ])('preserves downstream basket cookie during identity replacement: $downstreamCookie', async ({
+            downstreamCookie,
+            expected,
+        }) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'invalid-refresh', usid: 'old-usid' });
+            mockAuth.migrateLegacyGuest.mockResolvedValue(undefined);
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'new-usid' },
+                cookieAction: { value: 'v1.new.signed', expiresAt: Date.now() + 3600000 },
+            });
+            const snapshot = btoa(JSON.stringify({ basketId: 'old-basket', totalItemCount: 1, uniqueProductCount: 1 }));
+            const request = new Request('https://example.com/action/cart', {
+                method: 'POST',
+                headers: { Cookie: `__sfdc_basket=${snapshot}`, 'Sec-Fetch-Dest': 'empty' },
+            });
+            const downstream = new Response('OK');
+            if (downstreamCookie) downstream.headers.append('Set-Cookie', downstreamCookie);
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(downstream)
+            );
+            const basketCookies = (response as Response).headers
+                .getSetCookie()
+                .filter((cookie) => cookie.startsWith('__sfdc_basket='));
+            expect(basketCookies).toHaveLength(1);
+            if (expected) expect(basketCookies[0]).toBe(expected);
+            else expect(basketCookies[0]).toMatch(/Expires=Thu, 01 Jan 1970 00:00:00 GMT/i);
+        });
+
+        it('uses the refreshed identity when a signed USID and legacy refresh token coexist', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'v1.signed.value' });
+            mockAuth.usid.verify.mockResolvedValue({ valid: true, usid: 'old-usid', expiresAt: Date.now() + 3600000 });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'refreshed-usid' },
+                cookieAction: { value: 'v1.refreshed.signed', expiresAt: Date.now() + 3600000 },
+            });
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn(() => Promise.resolve(new Response('OK')))
+            );
+            expect(mockAuth.migrateLegacyGuest).toHaveBeenCalledOnce();
+            expect(mockAuth.usid.verify).not.toHaveBeenCalled();
+            expect(getAuth(context).usid).toBe('refreshed-usid');
+            expect((response as Response).status).toBe(307);
+        });
+
+        it('creates a new identity when the legacy refresh token is no longer usable', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'legacy-refresh', usid: 'v1.signed.value' });
+            mockAuth.usid.verify.mockResolvedValue({
+                valid: true,
+                usid: 'guest-usid',
+                expiresAt: Date.now() + 3600000,
+            });
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'new-usid' },
+                cookieAction: { value: 'v1.new.signed', expiresAt: Date.now() + 3600000 },
+            });
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            const next = vi.fn(() => Promise.resolve(new Response('OK')));
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+            expect((response as Response).status).toBe(307);
+            expect(next).not.toHaveBeenCalled();
+            expect(mockAuth.migrateLegacyGuest).toHaveBeenCalledOnce();
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.not.objectContaining({ usidCookieValue: 'v1.signed.value' })
+            );
+            expect(mockCreateCookie.mock.results[0].value.serialize).toHaveBeenCalledWith(
+                '',
+                expect.objectContaining({ expires: new Date(0) })
+            );
+            expect(mockCreateCookie.mock.results[3].value.serialize).toHaveBeenCalledWith(
+                'v1.new.signed',
+                expect.anything()
+            );
+        });
+
+        it('preserves the consent cookie when a legacy guest token has a different DNT claim', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.engagement.analytics.trackingConsent = {
+                ...appConfig.engagement.analytics.trackingConsent,
+                enabled: true,
+                defaultTrackingConsent: TrackingConsent.Accepted,
+            };
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({
+                'cc-nx-g': 'legacy-refresh',
+                'cc-at': buildMockAccessToken({ usid: 'guest-usid', extra: { dnt: '0' } }),
+                usid: 'guest-usid',
+                dw_dnt: TrackingConsent.Declined,
+            });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+            });
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, vi.fn());
+            expect(getAuth(context).trackingConsent).toBe(TrackingConsent.Declined);
+        });
+
+        it.each([
+            [undefined, TrackingConsent.Declined, true, TrackingConsent.Declined],
+            [undefined, TrackingConsent.Accepted, true, TrackingConsent.Accepted],
+            [TrackingConsent.Accepted, TrackingConsent.Declined, true, TrackingConsent.Accepted],
+            [undefined, undefined, true, undefined],
+            [undefined, TrackingConsent.Declined, false, undefined],
+        ])('uses the existing consent cookie or the refreshed DNT claim', async (cookie, refreshedConsent, enabled, expected) => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.engagement.analytics.trackingConsent = {
+                ...appConfig.engagement.analytics.trackingConsent,
+                enabled,
+                defaultTrackingConsent: TrackingConsent.Accepted,
+            };
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({
+                'cc-nx-g': 'legacy-refresh',
+                ...(cookie !== undefined ? { dw_dnt: cookie } : {}),
+            });
+            mockAuth.migrateLegacyGuest.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.signed.value', expiresAt: Date.now() + 3600000 },
+                trackingConsent: refreshedConsent,
+            });
+            const request = new Request('https://example.com/test', { headers: { Accept: 'text/html' } });
+            await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, vi.fn());
+            expect(getAuth(context).trackingConsent).toBe(expected);
+            if (expected !== undefined) {
+                expect(
+                    mockCreateCookie.mock.results.some((result: { value: { serialize: ReturnType<typeof vi.fn> } }) =>
+                        result.value.serialize.mock.calls.some((call: unknown[]) => call[0] === expected)
+                    )
+                ).toBe(true);
+            }
+        });
+
+        it('persists CCT tracking consent without rewriting the signed USID or issuing shopper tokens', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.engagement.analytics.trackingConsent = {
+                ...appConfig.engagement.analytics.trackingConsent,
+                enabled: true,
+                defaultTrackingConsent: TrackingConsent.Accepted,
+            };
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockParseAllCookies.mockReturnValue({ usid: 'v1.payload.signature' });
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+            });
+            const request = new Request('https://example.com/test');
+            const next = vi.fn(() => {
+                updateAuth(context, (session) => ({ ...session, trackingConsent: TrackingConsent.Declined }));
+                return Promise.resolve(new Response('OK'));
+            });
+
+            await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, next);
+
+            expect(mockCreateCookie.mock.results[3].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[0].value.serialize).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[2].value.serialize).not.toHaveBeenCalled();
+            expect(
+                mockCreateCookie.mock.results.some((result: { value: { serialize: ReturnType<typeof vi.fn> } }) =>
+                    result.value.serialize.mock.calls.some((call: unknown[]) => call[0] === TrackingConsent.Declined)
+                )
+            ).toBe(true);
+        });
+
+        it('writes the registered USID when a CCT guest signs in during the request', async () => {
+            const { appConfig } = mockContext({});
+            const context = new RouterContextProvider();
+            appConfig.auth.clientContextTokenEnabled = true;
+            context.set(appConfigContext, appConfig);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.guest.signature', expiresAt: Date.now() + 3_600_000 },
+            });
+            const request = new Request('https://example.com/test');
+            const next = vi.fn(() => {
+                updateAuth(
+                    context,
+                    buildMockTokenResponse({ accessToken: { rcid: 'registered', usid: 'registered-usid' } })
+                );
+                return Promise.resolve(new Response('OK'));
+            });
+            await authMiddleware({ request, context, params: {}, pattern: '/', url: new URL(request.url) }, next);
+            const serialize = mockCreateCookie.mock.results[3].value.serialize;
+            expect(serialize).toHaveBeenCalledWith(
+                'registered-usid',
+                expect.objectContaining({ expires: expect.any(Date) })
+            );
+            expect(serialize).not.toHaveBeenCalledWith('v1.guest.signature', expect.anything());
+        });
+
+        it('preserves CCT guest identity when registered login fails', async () => {
+            const { appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            const context = new RouterContextProvider();
+            context.set(appConfigContext, appConfig);
+            context.set(performanceTimerContext, mockPerformanceTimer as never);
+            context.set(siteContext, {
+                site: mockAltSiteObject,
+                locale: mockAltSiteObject.supportedLocales[0],
+                currency: mockAltSiteObject.defaultCurrency,
+            } as SiteContext);
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'guest-usid' },
+                cookieAction: { value: 'v1.guest.signature', expiresAt: Date.now() + 3_600_000 },
+            });
+            mockAuth.loginWithCredentials.mockRejectedValue(new Error('Invalid credentials'));
+            const request = new Request('https://example.com/test');
+            const next = vi.fn(async () => {
+                await expect(loginRegisteredUser(context, 'guest@example.com', 'wrong')).rejects.toThrow(
+                    'Invalid credentials'
+                );
+                expect(getAuth(context)).toMatchObject({
+                    authMode: 'client-context-token',
+                    userType: 'guest',
+                    usid: 'guest-usid',
+                });
+                return new Response('Invalid credentials', { status: 401 });
+            });
+
+            const response = await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            );
+
+            expect(response).toBeInstanceOf(Response);
+            expect((response as Response).status).toBe(401);
+            expect(mockAuth.loginWithCredentials).toHaveBeenCalledWith(expect.objectContaining({ usid: 'guest-usid' }));
+            expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+            expect(mockCreateCookie.mock.results[3].value.serialize).toHaveBeenCalledWith(
+                'v1.guest.signature',
+                expect.objectContaining({ expires: expect.any(Date) })
+            );
+        });
+
+        it('uses the default guest session lifetime when CCT has no expiry override', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+                cookieAction: {
+                    value: 'v1.payload.signature',
+                    expiresAt: Date.now() + MAX_GUEST_SESSION_EXPIRY * 1_000,
+                },
+            });
+
+            const request = new Request('https://example.com/test');
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith({
+                enabled: true,
+                hasShopperAccessToken: false,
+                hasShopperRefreshToken: false,
+                usidCookieValue: null,
+                lifetimeSeconds: MAX_GUEST_SESSION_EXPIRY,
+            });
+        });
+
+        it('does not replace a registered shopper session with CCT auth', async () => {
+            const appConfig = structuredClone(mockConfig);
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            const mockAccessToken = buildMockAccessToken({ rcid: 'registered-customer' });
+            mockParseAllCookies.mockReturnValue({
+                'cc-nx': 'registered-refresh-token',
+                'cc-at': mockAccessToken,
+            });
+
+            const request = new Request('https://example.com/test', {
+                headers: { Cookie: 'cc-nx=registered-refresh-token; cc-at=access-token' },
+            });
+            const context = new RouterContextProvider();
+            const storage = new Map<keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]>();
+            vi.spyOn(context, 'get').mockImplementation((key) => {
+                if (key === performanceTimerContext) return mockPerformanceTimer;
+                if (key === appConfigContext) return appConfig;
+                if (key === siteContext) {
+                    return {
+                        site: mockAltSiteObject,
+                        locale: mockAltSiteObject.supportedLocales[0],
+                        currency: mockAltSiteObject.defaultCurrency,
+                    } as SiteContext;
+                }
+                return storage;
+            });
+            vi.spyOn(context, 'set').mockImplementation((_key, value) => {
+                if (value instanceof Map) value.forEach((entry, key) => storage.set(key, entry));
+            });
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(storage.get('userType')).toBe('registered');
+            expect(storage.get('authMode')).toBeUndefined();
+            expect(mockAuth.migrateLegacyGuest).not.toHaveBeenCalled();
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.objectContaining({ hasShopperAccessToken: true, hasShopperRefreshToken: true })
+            );
+        });
+
+        it('establishes CCT after an expired access token without a refresh token', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            appConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            mockParseAllCookies.mockReturnValue({
+                'cc-at': buildMockAccessToken({ exp: Math.floor(Date.now() / 1_000) - 60 }),
+            });
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+                cookieAction: { value: 'v1.payload.signature', expiresAt: Date.now() + 3_600_000 },
+            });
+
+            const request = new Request('https://example.com/test');
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
+                expect.objectContaining({ hasShopperAccessToken: false, hasShopperRefreshToken: false })
+            );
+            expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
         });
 
         it('should pick the registered refresh-cookie on cold start when both refresh-cookies exist', async () => {

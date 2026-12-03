@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,7 +21,7 @@
 export const BASE_PATH = '/organizations/{organizationId}/subscriptions' as const;
 
 export const operations = {
-  getSubscriptions: { m: 'GET' as const, b: BASE_PATH, s: '' },
-  updateSubscription: { m: 'POST' as const, b: BASE_PATH, s: '' },
-  updateSubscriptions: { m: 'POST' as const, b: BASE_PATH, s: '/actions/bulk' }
+  getSubscriptions: { m: 'GET' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  updateSubscription: { m: 'POST' as const, b: BASE_PATH, s: '', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  updateSubscriptions: { m: 'POST' as const, b: BASE_PATH, s: '/actions/bulk', a: [["ShopperToken"],["ShopperClientContextToken"]] }
 } as const;

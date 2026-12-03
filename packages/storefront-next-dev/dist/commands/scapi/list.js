@@ -1,5 +1,5 @@
 import { i as commonFlags } from "../../flags.js";
-import { a as readAllSchemaMetadata, i as isBuiltInClientKey } from "../../schema-utils.js";
+import { a as isBuiltInClientKey, o as readAllSchemaMetadata } from "../../schema-utils.js";
 import { Command } from "@oclif/core";
 import { join } from "node:path";
 

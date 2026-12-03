@@ -13,6 +13,7 @@
  * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
  * - b: Base path shared across operations
  * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
  *
  * DO NOT EDIT MANUALLY - Changes will be overwritten on next generation
  */
@@ -20,11 +21,11 @@
 export const BASE_PATH = '/organizations/{organizationId}' as const;
 
 export const operations = {
-  getProducts: { m: 'GET' as const, b: BASE_PATH, s: '/products' },
-  getProduct: { m: 'GET' as const, b: BASE_PATH, s: '/products/{id}' },
-  getProductImages: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/images' },
-  getProductPrices: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/prices' },
-  getProductPromotions: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/promotions' },
-  getCategories: { m: 'GET' as const, b: BASE_PATH, s: '/categories' },
-  getCategory: { m: 'GET' as const, b: BASE_PATH, s: '/categories/{id}' }
+  getProducts: { m: 'GET' as const, b: BASE_PATH, s: '/products', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getProduct: { m: 'GET' as const, b: BASE_PATH, s: '/products/{id}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getProductImages: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/images', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getProductPrices: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/prices', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getProductPromotions: { m: 'GET' as const, b: BASE_PATH, s: '/products/{productId}/promotions', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getCategories: { m: 'GET' as const, b: BASE_PATH, s: '/categories', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  getCategory: { m: 'GET' as const, b: BASE_PATH, s: '/categories/{id}', a: [["ShopperToken"],["ShopperClientContextToken"]] }
 } as const;

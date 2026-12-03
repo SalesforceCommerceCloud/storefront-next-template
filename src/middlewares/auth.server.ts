@@ -26,6 +26,7 @@ import type { AppConfig } from '@/types/config';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import {
     createContext,
+    createCookie as createRouterCookie,
     createCookie as createPlainCookie,
     type MiddlewareFunction,
     type RouterContextProvider,
@@ -35,6 +36,7 @@ import {
     ApiError,
     type AuthResponse,
     AuthTokenInvalidError,
+    createClientContextTokenResolver,
     type ShopperLogin,
     type TrustedAgentResponse,
 } from '@/scapi';
@@ -54,6 +56,7 @@ import {
     getCustomerIdFromClaims,
     deriveUserTypeFromClaims,
     isTrackingConsentEnabled,
+    MAX_GUEST_SESSION_EXPIRY,
     AUTH_TOKEN_INVALID_ERROR,
     registeredLoginCompletedContext,
     completedLoginRecoveryContext,
@@ -79,7 +82,7 @@ import { isAbsoluteURL, getBasePath } from '@/lib/utils';
 import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getLogger } from '@/lib/logger.server';
-import { createApiClients } from '@/lib/api-clients.server';
+import { createApiClients, getSlasClientSecret } from '@/lib/api-clients.server';
 import { performanceTimerContext, PERFORMANCE_MARKS } from '@/middlewares/performance-metrics';
 import { shopperSpecificErrorContext } from '@/middlewares/error-cache-control.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
@@ -88,7 +91,7 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { TrackingConsent, trackingConsentToBoolean } from '@/types/tracking-consent';
 import { SHOPPER_CONTEXT_COOKIE_NAME_BASE, SOURCE_CODE_COOKIE_NAME_BASE } from '@/lib/shopper-context/constants';
-import { BASKET_COOKIE_NAME } from '@/lib/basket/cookie';
+import { BASKET_COOKIE_NAME, isMissingBasketStatus, parseBasketCookie } from '@/lib/basket/cookie';
 import { ATTRIBUTION_COOKIE_NAME } from '@/lib/attribution';
 import { USERTYPE_COOKIE_NAME } from '@/lib/auth/user-type-hint';
 import {
@@ -878,7 +881,7 @@ export async function deletePasskeyCredential(
  * Server-side utility to retrieve/verify the validity of stored Commerce API auth information.
  * Validates access token expiry using the expiry injected from JWT during middleware initialization.
  */
-type AuthAction = 'tokenValid' | 'tokenRefreshed' | 'guestLogin';
+type AuthAction = 'tokenValid' | 'tokenRefreshed' | 'guestLogin' | 'clientContextToken';
 
 const retrieveAuthStorageData = async (
     context: Readonly<RouterContextProvider>,
@@ -1537,6 +1540,8 @@ export async function recoverCompletedLogin(context: Readonly<RouterContextProvi
  */
 const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
     const logger = getLogger(context);
+    const appConfig = getConfig(context);
+    const clientContextTokenEnabled = appConfig.auth.clientContextTokenEnabled ?? false;
     logger.debug('Auth middleware: start');
     const assisted = await restoreTrustedAgentState(request, context);
     if (assisted.lifecycleRoute || assisted.lifecycle.mode !== 'none')
@@ -1690,7 +1695,12 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
 
         // Validate tracking consent value from token matches cookie - if they differ, mark cookie for deletion
         // Only validate if tracking consent feature is enabled
-        if (isTrackingConsentEnabled(context) && claims?.trackingConsent !== null && trackingConsent !== undefined) {
+        if (
+            !(clientContextTokenEnabled && userType === 'guest') &&
+            isTrackingConsentEnabled(context) &&
+            claims?.trackingConsent !== null &&
+            trackingConsent !== undefined
+        ) {
             if (claims?.trackingConsent !== trackingConsent) {
                 logger.info('Auth middleware: tracking consent mismatch detected', {
                     tokenConsent: claims?.trackingConsent,
@@ -1759,15 +1769,140 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
     context.set(authStorageContext, authStorage);
     context.set(authCacheContext, authCache);
 
+    let signedUsidCookieAction: { value: string; expiresAt: number } | undefined;
+    let clientContextTokenAuthEstablished = false;
+    let clearLegacyGuestCookies = false;
+    let bootstrapLegacyGuest = false;
+    let migratedLegacyGuest = false;
+    let clearStaleBasketCookie = false;
+    let migrationClients: ReturnType<typeof createApiClients> | undefined;
+    const hasShopperAccessToken = claims?.expiry !== null && claims?.expiry !== undefined && claims.expiry > Date.now();
+    const hasShopperRefreshToken = typeof refreshToken === 'string' && refreshToken.length > 0;
+    if (clientContextTokenEnabled) {
+        const guestLifetime = Math.min(
+            appConfig.commerce.api.guestSessionExpirySeconds ?? MAX_GUEST_SESSION_EXPIRY,
+            MAX_GUEST_SESSION_EXPIRY
+        );
+        const siteId = context.get(siteContext)?.site?.id;
+        if (!siteId) {
+            throw new Error('Site context must be initialized before client-context authorization.');
+        }
+        const resolver = createClientContextTokenResolver({
+            logger,
+            clientSecret: getSlasClientSecret(),
+            siteId,
+        });
+        let clientContextToken;
+        if (userType === 'guest' && (refreshTokenGuest || accessToken)) {
+            migrationClients = createApiClients(context);
+            const existingSignedUsid =
+                !refreshTokenGuest && usidCookieValue
+                    ? await migrationClients.auth.usid.verify(usidCookieValue)
+                    : undefined;
+            if (refreshTokenGuest) {
+                const migrated = await migrationClients.auth.migrateLegacyGuest({
+                    refreshToken: refreshTokenGuest,
+                    lifetimeSeconds: guestLifetime,
+                });
+                clientContextToken = migrated;
+                migratedLegacyGuest = !!clientContextToken;
+                if (
+                    trackingConsent === undefined &&
+                    isTrackingConsentEnabled(context) &&
+                    (migrated?.trackingConsent === TrackingConsent.Accepted ||
+                        migrated?.trackingConsent === TrackingConsent.Declined)
+                ) {
+                    authStorage.set('trackingConsent', migrated.trackingConsent);
+                }
+            }
+            if (!refreshTokenGuest && existingSignedUsid?.valid) {
+                clientContextToken = await resolver.resolve({
+                    enabled: true,
+                    hasShopperAccessToken: false,
+                    hasShopperRefreshToken: false,
+                    usidCookieValue,
+                    lifetimeSeconds: guestLifetime,
+                });
+            }
+            clientContextToken ??= await resolver.resolve({
+                enabled: true,
+                hasShopperAccessToken: false,
+                hasShopperRefreshToken: false,
+                lifetimeSeconds: guestLifetime,
+            });
+            if (
+                !migratedLegacyGuest &&
+                (refreshTokenGuest || !existingSignedUsid?.valid) &&
+                cookieHeader &&
+                parseBasketCookie(cookieHeader)
+            ) {
+                clearStaleBasketCookie = true;
+            }
+            clearLegacyGuestCookies = true;
+            bootstrapLegacyGuest = !!clientContextToken?.cookieAction;
+            authStorage.delete('accessToken');
+            authStorage.delete('accessTokenExpiry');
+            authStorage.delete('refreshToken');
+            authStorage.delete('refreshTokenExpiry');
+            authStorage.delete('customerId');
+            authStorage.set('isUpdated', true);
+        } else {
+            clientContextToken = await resolver.resolve({
+                enabled: clientContextTokenEnabled,
+                hasShopperAccessToken,
+                hasShopperRefreshToken,
+                usidCookieValue,
+                lifetimeSeconds: guestLifetime,
+            });
+        }
+        if (clientContextToken) {
+            authStorage.set('authMode', clientContextToken.session.authMode);
+            authStorage.set('userType', clientContextToken.session.userType);
+            authStorage.set('usid', clientContextToken.session.usid);
+            if (clientContextToken.session.usidExpiresAt !== undefined) {
+                authStorage.set('usidExpiresAt', clientContextToken.session.usidExpiresAt);
+            }
+            clientContextTokenAuthEstablished = true;
+        }
+        if (clientContextToken?.cookieAction) {
+            signedUsidCookieAction = clientContextToken.cookieAction;
+            authStorage.set('isUpdated', true);
+        }
+        if (clientContextToken) {
+            authCache.ref = unpackStorage<AuthData>(authStorage);
+            authPromiseCache.ref = createAuthPromise(context, authCache.ref);
+        }
+        if (migratedLegacyGuest && cookieHeader && migrationClients) {
+            const basket = parseBasketCookie(cookieHeader);
+            if (basket) {
+                try {
+                    const result = await migrationClients.shopperBasketsV2.getBasket({
+                        params: { path: { basketId: basket.basketId } },
+                    });
+                    if (result.data?.basketId !== basket.basketId) {
+                        throw new Error('Unable to verify the guest basket during migration');
+                    }
+                } catch (error) {
+                    if (!(error instanceof ApiError) || !isMissingBasketStatus(error.status)) throw error;
+                    clearStaleBasketCookie = true;
+                }
+            }
+        }
+    }
+
     // Before calling the handler: Verify existing Commerce API auth data or retrieve new information
     let authAction: AuthAction | undefined;
-    await retrieveAuthStorageData(context, authStorage, authCache)
-        .then((action) => {
-            authAction = action;
-        })
-        .catch((error) => {
-            logger.warn('Auth middleware: retrieveAuthStorageData failed', { error });
-        });
+    if (clientContextTokenAuthEstablished) {
+        authAction = 'clientContextToken';
+    } else {
+        await retrieveAuthStorageData(context, authStorage, authCache)
+            .then((action) => {
+                authAction = action;
+            })
+            .catch((error) => {
+                logger.warn('Auth middleware: retrieveAuthStorageData failed', { error });
+            });
+    }
 
     assertAuthResponseFresh(context);
     const generationId = context.get(authGenerationContext)?.current?.id;
@@ -1809,15 +1944,27 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
                 throw new AuthTokenInvalidError('SLAS access token isb claim is missing the customer ID (gcid/rcid)');
             }
         }
-        // Refresh and guest login both failed for a registered shopper: no token exists and the post-handler
-        // replaces the response with the login redirect. Skip the render so loaders do not call SCAPI without a
-        // token (or trigger a second recovery during a SLAS outage). With the guard set, no redirect is built, so render.
-        response =
+        const fetchDestination = request.headers.get('Sec-Fetch-Dest');
+        const isDocumentRequest =
+            fetchDestination === 'document' ||
+            (!fetchDestination && request.method === 'GET' && !!request.headers.get('Accept')?.includes('text/html'));
+        if (
             authStorage.get('error') === SESSION_EXPIRED_REDIRECT &&
             authStorage.has('isDestroyed') &&
             !hasAuthRecoveryGuard
-                ? new Response(null)
-                : await next();
+        ) {
+            response = new Response(null);
+        } else if (bootstrapLegacyGuest && clientContextTokenAuthEstablished && isDocumentRequest) {
+            // Commit the signed identity before replaying session-bound requests.
+            const url = new URL(request.url);
+            const pathname = `/${url.pathname.replace(/^\/+/, '')}`;
+            response = new Response(null, {
+                status: 307,
+                headers: { Location: `${pathname}${url.search}`, 'Cache-Control': 'no-store' },
+            });
+        } else {
+            response = await next();
+        }
     } catch (error) {
         // Only handle auth-token invalidation; everything else should bubble.
         if (!isAuthTokenInvalidError(error)) {
@@ -1968,6 +2115,37 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
         authCache.ref = entry;
         authPromiseCache.ref = createAuthPromise(context, entry);
 
+        // Basket middleware may have already replaced or cleared the stale snapshot.
+        if (
+            clearStaleBasketCookie &&
+            authStorage.get('authMode') === 'client-context-token' &&
+            !response.headers.getSetCookie().some((cookie) => cookie.startsWith(`${BASKET_COOKIE_NAME}=`))
+        ) {
+            const basketCookie = createRouterCookie(
+                BASKET_COOKIE_NAME,
+                getCookieConfig(
+                    { httpOnly: false, encode: (value: string) => value, decode: (value: string) => value },
+                    context
+                )
+            );
+            response.headers.append(
+                'Set-Cookie',
+                await basketCookie.serialize(
+                    { basketId: '', totalItemCount: 0, uniqueProductCount: 0, lastModified: '' },
+                    { expires: new Date(0) }
+                )
+            );
+        }
+
+        if (clearLegacyGuestCookies && authStorage.get('authMode') === 'client-context-token') {
+            const deleteCookieConfig = getCookieConfig({ maxAge: undefined, expires: new Date(0) }, context);
+            response.headers.append('Set-Cookie', await refreshTokenGuestCookie.serialize('', deleteCookieConfig));
+            response.headers.append('Set-Cookie', await accessTokenCookie.serialize('', deleteCookieConfig));
+            logger.info('Auth middleware: legacy guest transition', {
+                outcome: migratedLegacyGuest ? 'migrated' : bootstrapLegacyGuest ? 'replaced' : 'already_migrated',
+            });
+        }
+
         // Get expiry times (calculated from token response) and user type
         const accessTokenExpiryValue = authStorage.get('accessTokenExpiry') as number | undefined;
         const refreshTokenExpiryValue = authStorage.get('refreshTokenExpiry') as number | undefined;
@@ -2031,6 +2209,25 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
             );
         }
 
+        // Set the runtime-issued signed USID for CCT. The opaque value stays in the
+        // HttpOnly, site-namespaced `usid` cookie; only its verified raw value reaches SCAPI.
+        const activeSignedUsidCookieAction =
+            authStorage.get('authMode') === 'client-context-token' ? signedUsidCookieAction : undefined;
+        if (activeSignedUsidCookieAction) {
+            response.headers.append(
+                'Set-Cookie',
+                await usidCookie.serialize(
+                    activeSignedUsidCookieAction.value,
+                    getCookieConfig(
+                        {
+                            expires: new Date(activeSignedUsidCookieAction.expiresAt),
+                        },
+                        context
+                    )
+                )
+            );
+        }
+
         // Set usid cookie. The cookie value mirrors the JWT-derived usid so hybrid storefronts
         // can forward it to ECOM, which does not parse the access token for usid. sf-next
         // reads usid from the JWT, not from this cookie (except as a cold-start continuity
@@ -2038,7 +2235,12 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
         // access-token expiry on the drift-recovery path where no token refresh occurred.
         const usidValue = authStorage.get('usid');
         const usidCookieExpiry = refreshTokenExpiryValue ?? accessTokenExpiryValue;
-        if (usidValue && typeof usidValue === 'string' && usidCookieExpiry) {
+        if (
+            authStorage.get('authMode') !== 'client-context-token' &&
+            usidValue &&
+            typeof usidValue === 'string' &&
+            usidCookieExpiry
+        ) {
             response.headers.append(
                 'Set-Cookie',
                 await usidCookie.serialize(
