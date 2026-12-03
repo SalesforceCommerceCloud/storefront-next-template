@@ -140,7 +140,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
                 registrationMode: 'passwordless',
             });
             // Remember the email for the magic-link landing page; the link doesn't carry it
-            return redirect(`${url.pathname}?${params.toString()}`, {
+            return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`), {
                 headers: { 'Set-Cookie': await serializePasswordlessEmailCookie(context, email) },
             });
         } catch (error) {
@@ -210,7 +210,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
 
         if (wishlistMergeResult) {
             const { url: redirectUrl, setCookie } = appendWishlistMergeFlag(context, returnUrl, wishlistMergeResult);
-            return redirect(redirectUrl, { headers: { 'Set-Cookie': setCookie } });
+            return redirect(getSafeReturnUrl(redirectUrl), { headers: { 'Set-Cookie': setCookie } });
         }
         return redirect(returnUrl);
     }
@@ -228,7 +228,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
             returnUrl,
             registrationMode: 'password',
         });
-        return redirect(`${url.pathname}?${params.toString()}`);
+        return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`));
     } catch (error) {
         logger.error('Signup: OTP request failed after password registration, redirecting to returnUrl', {
             error,

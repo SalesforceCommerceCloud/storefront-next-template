@@ -395,6 +395,27 @@ describe('maintenanceMiddleware', () => {
     });
 
     describe('Maintenance Recovery (Redirect from Maintenance Page)', () => {
+        test.each([
+            ['http://shop.example', 'http:evil.example'],
+            ['https://shop.example', 'https:evil.example'],
+            ['http://shop.example', '/.//evil.example'],
+            ['https://shop.example', '/%2e//evil.example'],
+            ['http://shop.example', 'http://shop.example/cart'],
+        ])('rejects recovery target %s / %s', async (origin, target) => {
+            mockMaintenancePromise = Promise.resolve(true);
+            mockNext.mockResolvedValue(createMockResponse(200));
+            const request = createMockRequest(`${origin}/maintenance?${new URLSearchParams({ returnTo: target })}`);
+            const response = await Promise.resolve(
+                maintenanceMiddleware(
+                    { context: mockContext, params: {}, request, url: new URL(request.url), pattern: 'maintenance' },
+                    mockNext
+                )
+            ).catch((error: unknown) => error);
+            expect(response).toBeInstanceOf(Response);
+            expect((response as Response).status).toBe(302);
+            expect((response as Response).headers.get('Location')).toBe('/');
+        });
+
         test('redirects to returnTo path when maintenance resolves and on maintenance page', async () => {
             // Mock a scenario where maintenance.promise resolves to true
             // This means critical data was handled successfully

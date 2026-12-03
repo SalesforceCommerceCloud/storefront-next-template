@@ -130,6 +130,33 @@ afterEach(() => {
 
 describe('trusted agent auth middleware', () => {
     it.each([
+        '//attacker.example/phish',
+        '///attacker.example/phish',
+        '/.//attacker.example/phish',
+    ])('keeps pending-action cleanup on the storefront for %s', async (path) => {
+        const cookies = await activeCookies();
+        const { context } = makeContext();
+        const { response, next } = await run(
+            context,
+            request(`${path}?action=addToWishlist&actionParams=secret`, cookies)
+        );
+        expect(response.status).toBe(303);
+        expect(response.headers.get('Location')).toBe('/');
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(next).not.toHaveBeenCalled();
+    });
+    it('preserves site and MRT paths while removing pending actions', async () => {
+        const cookies = await activeCookies();
+        const { context } = makeContext();
+        const { response } = await run(
+            context,
+            request('/shop/global/en-GB/cart?coupon=20%25&action=addToWishlist&actionParams=secret', cookies)
+        );
+        expect(response.status).toBe(303);
+        expect(response.headers.get('Location')).toBe('/shop/global/en-GB/cart?coupon=20%25');
+    });
+
+    it.each([
         undefined,
         'previous-ordinary-context',
         'previous-assisted-shopper',

@@ -17,7 +17,7 @@ import type { RouterContextProvider } from 'react-router';
 import { buildUrl, siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
-import { getBasePath } from '@/lib/utils';
+import { getBasePath, getSafeReturnUrl } from '@/lib/utils';
 
 /** Remove the known MRT base path from an externally supplied internal URL before it is rebuilt. */
 export function stripMrtBasePathFromUrl(to: string): string {
@@ -31,7 +31,8 @@ export function stripMrtBasePathFromUrl(to: string): string {
     if (pathname === basePath) return `/${suffix}`;
     if (!pathname.startsWith(`${basePath}/`)) return to;
 
-    return `${pathname.slice(basePath.length)}${suffix}`;
+    // Removing a prefix can expose an authority path such as /shop//host.
+    return getSafeReturnUrl(`${pathname.slice(basePath.length)}${suffix}`);
 }
 
 /**

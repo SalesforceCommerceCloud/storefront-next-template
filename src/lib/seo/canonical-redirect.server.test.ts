@@ -41,6 +41,14 @@ afterEach(() => {
 });
 
 describe('redirectToCanonicalPath', () => {
+    it.each([
+        'https://shop.example//attacker.example/phish/',
+        'https://shop.example/.//attacker.example/phish/',
+        'https://shop.example///',
+    ])('does not emit an unsafe trailing-slash redirect for %s', (url) => {
+        expect(catchRedirect(url)).toBeUndefined();
+    });
+
     it('301-redirects a trailing-slash path to the slash-free path', () => {
         const response = catchRedirect('https://www.example.com/product/123/');
 
@@ -72,6 +80,14 @@ describe('redirectToCanonicalPath', () => {
 });
 
 describe('getCanonicalResourceRedirect', () => {
+    it.each([
+        '/.//attacker.example/phish',
+        '/a/..//attacker.example/phish',
+        '/%2e//attacker.example/phish',
+    ])('rejects a normalized canonical authority path: %s', (canonicalPath) => {
+        expect(getResourceRedirect('https://shop.example/p/old', canonicalPath)).toBeUndefined();
+    });
+
     it('redirects a stale path once while preserving the request query', () => {
         const response = getResourceRedirect(
             'https://internal.example/global/en/p/old-slug/p1?color=blue&utm_source=news',

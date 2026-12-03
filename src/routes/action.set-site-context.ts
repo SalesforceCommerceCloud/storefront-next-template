@@ -20,6 +20,7 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
 import { resolveCookieDomain } from '@/lib/cookie-utils.server';
 import { routes } from '@/route-paths';
+import { getSafeReturnUrl } from '@/lib/utils';
 
 /**
  * Unified server action for all site context changes (site, locale, currency).
@@ -104,7 +105,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
             }
 
             // Restrict redirect to same-origin relative paths to prevent open redirects
-            const redirectTo = pathname && pathname.startsWith('/') ? pathname : routes.home;
+            const redirectTo = getSafeReturnUrl(pathname, routes.home);
 
             const domain = resolveCookieDomain(context);
             const cookieHeader = await cookies.localeCookie.serialize(locale, domain ? { domain } : undefined);

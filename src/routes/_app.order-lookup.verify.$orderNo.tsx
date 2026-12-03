@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 
 import { type ReactElement, useState } from 'react';
 import type { Route } from './+types/_app.order-lookup.verify.$orderNo';
@@ -69,7 +70,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             if (orderState.verified) {
                 // Already verified — send straight to the results page
                 throw redirect(
-                    buildUrlFromContext(`/order-lookup/results/${encodeURIComponent(orderNumberResult.value)}`, context)
+                    getSafeReturnUrl(
+                        buildUrlFromContext(
+                            `/order-lookup/results/${encodeURIComponent(orderNumberResult.value)}`,
+                            context
+                        )
+                    )
                 );
             }
 

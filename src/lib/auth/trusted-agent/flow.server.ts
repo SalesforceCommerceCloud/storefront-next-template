@@ -121,7 +121,7 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
         const clean = new URL(buildUrlFromContext(routes.agentLogin, context), getAppOrigin(context));
         if (url.searchParams.has('returnUrl'))
             clean.searchParams.set('returnUrl', returnDestination(url.searchParams.get('returnUrl'), context));
-        const response = redirectDocument(`${clean.pathname}${clean.search}`, {
+        const response = redirectDocument(getSafeReturnUrl(`${clean.pathname}${clean.search}`), {
             status: 303,
             headers: trustedAgentPrivateHeaders,
         });
@@ -198,7 +198,7 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
     if (intent === 'end') {
         destroyAuth(context);
         destroyBasket(context);
-        const response = redirectDocument(buildUrlFromContext(routes.home, context), {
+        const response = redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.home, context)), {
             status: 303,
             headers: trustedAgentPrivateHeaders,
         });
@@ -233,7 +233,7 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
         popup: body.get('popup') === 'true',
         ...(renewal && { renewal: { agentId: renewal.agentId, usid: renewal.usid } }),
     });
-    return redirectDocument(buildUrlFromContext(routes.agentAuthorize, context), {
+    return redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.agentAuthorize, context)), {
         status: 303,
         headers: trustedAgentPrivateHeaders,
     });
@@ -244,7 +244,7 @@ export async function authorizeTrustedAgentTransaction(request: Request, context
     if (request.method !== 'GET') fail(405, 'Method not allowed');
     const state = requireEnabled(context);
     if (state.lifecycle.mode !== 'pending')
-        return redirectDocument(buildUrlFromContext(routes.agentLogin, context), {
+        return redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.agentLogin, context)), {
             status: 303,
             headers: trustedAgentPrivateHeaders,
         });
@@ -261,10 +261,13 @@ export async function authorizeTrustedAgentTransaction(request: Request, context
         requireTrustedAgentReauthorization(context);
         state.invalidated = false;
         if (transaction.popup) return redirectToCompletion(context, transaction, 'error');
-        return redirectDocument(`${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`, {
-            status: 303,
-            headers: trustedAgentPrivateHeaders,
-        });
+        return redirectDocument(
+            getSafeReturnUrl(`${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`),
+            {
+                status: 303,
+                headers: trustedAgentPrivateHeaders,
+            }
+        );
     }
 }
 
@@ -284,7 +287,7 @@ async function redirectToCompletion(
         status,
         contextVersion,
     };
-    const response = redirectDocument(buildUrlFromContext(routes.agentComplete, context), {
+    const response = redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.agentComplete, context)), {
         status: 303,
         headers: trustedAgentPrivateHeaders,
     });
@@ -304,10 +307,13 @@ async function redirectToCompletion(
 export async function completeTrustedAgentAuthorization(request: Request, context: Readonly<RouterContextProvider>) {
     const state = requireEnabled(context);
     if (state.lifecycle.mode !== 'pending')
-        return redirectDocument(`${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`, {
-            status: 303,
-            headers: trustedAgentPrivateHeaders,
-        });
+        return redirectDocument(
+            getSafeReturnUrl(`${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`),
+            {
+                status: 303,
+                headers: trustedAgentPrivateHeaders,
+            }
+        );
     const transaction = state.lifecycle.transaction;
     const url = new URL(request.url);
     let status: 'success' | 'error' = 'error';
@@ -362,13 +368,16 @@ export async function loadTrustedAgentCompletion(request: Request, context: Read
                 ? completion.returnUrl
                 : `${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`;
         if (!completion.popup)
-            return redirectDocument(destination, { status: 303, headers: trustedAgentPrivateHeaders });
+            return redirectDocument(getSafeReturnUrl(destination), {
+                status: 303,
+                headers: trustedAgentPrivateHeaders,
+            });
         return data(
             { correlation: completion.correlation, status: completion.status, destination },
             { headers: trustedAgentPrivateHeaders }
         );
     } catch {
-        return redirectDocument(buildUrlFromContext(routes.agentLogin, context), {
+        return redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.agentLogin, context)), {
             status: 303,
             headers: trustedAgentPrivateHeaders,
         });

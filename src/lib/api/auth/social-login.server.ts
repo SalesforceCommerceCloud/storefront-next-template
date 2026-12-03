@@ -16,7 +16,7 @@
 import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from 'react-router';
 import { getAuth, updateAuth } from '@/middlewares/auth.server';
 import { isTrackingConsentEnabled } from '@/middlewares/auth.utils';
-import { getErrorMessage, isAbsoluteURL } from '@/lib/utils';
+import { getErrorMessage, isAbsoluteURL, getSafeReturnUrl } from '@/lib/utils';
 import { getAppOrigin } from '@/lib/origin';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
@@ -181,7 +181,7 @@ export async function handleSocialLoginLanding({ request, context }: LoaderFunct
         if (error) {
             logger.error('SocialLogin: provider returned error', { error });
             const errorMessage = t('socialCallback:socialError');
-            return redirect(`${routes.login}?error=${encodeURIComponent(errorMessage)}`);
+            return redirect(getSafeReturnUrl(`${routes.login}?error=${encodeURIComponent(errorMessage)}`));
         }
 
         // Handle successful authorization with code
@@ -220,31 +220,32 @@ export async function handleSocialLoginLanding({ request, context }: LoaderFunct
                 }
 
                 // Redirect to redirectURL if provided, otherwise redirect to home
-                const redirectTo = redirectUrl ? decodeURIComponent(redirectUrl) : '/';
+                // URLSearchParams already decoded the callback parameter. Preserve encoded path data.
+                const redirectTo = getSafeReturnUrl(redirectUrl);
                 if (wishlistMergeResult) {
                     const { url: finalUrl, setCookie } = appendWishlistMergeFlag(
                         context,
                         redirectTo,
                         wishlistMergeResult
                     );
-                    return redirect(finalUrl, { headers: { 'Set-Cookie': setCookie } });
+                    return redirect(getSafeReturnUrl(finalUrl), { headers: { 'Set-Cookie': setCookie } });
                 }
                 return redirect(redirectTo);
             } else {
                 logger.error('SocialLogin: login failed', { error: result.error });
                 const errorMessage = t('errors:genericTryAgain');
-                return redirect(`${routes.login}?error=${encodeURIComponent(errorMessage)}`);
+                return redirect(getSafeReturnUrl(`${routes.login}?error=${encodeURIComponent(errorMessage)}`));
             }
         } else {
             logger.error('SocialLogin: missing authorization code');
             const errorMessage = t('errors:genericTryAgain');
-            return redirect(`${routes.login}?error=${encodeURIComponent(errorMessage)}`);
+            return redirect(getSafeReturnUrl(`${routes.login}?error=${encodeURIComponent(errorMessage)}`));
         }
     } catch (error) {
         // oxlint-disable-next-line typescript/only-throw-error -- A document callback must render the router error boundary.
         if (error instanceof CommerceContextError) throw commerceContextRecoveryResponse(error, context);
         logger.error('SocialLogin: landing handler failed', { error });
         const errorMessage = t('errors:genericTryAgain');
-        return redirect(`${routes.login}?error=${encodeURIComponent(errorMessage)}`);
+        return redirect(getSafeReturnUrl(`${routes.login}?error=${encodeURIComponent(errorMessage)}`));
     }
 }

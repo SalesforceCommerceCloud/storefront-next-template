@@ -37,6 +37,14 @@ root loader: getAuth(context) → full SessionData
 <AuthProvider value={clientAuth}> → useAuth() in components
 ```
 
+## Return destinations
+
+Validate shopper-controlled return destinations with `getSafeReturnUrl` from `@/lib/utils` immediately before redirecting or rendering a retry link. It accepts rooted local paths and preserves query strings, fragments, literal percent signs, and encoded path data. External URLs, protocol-relative paths, backslashes, control characters, and paths that normalize to an authority path use the caller's trusted fallback (default `/`).
+
+Use the value after transport decoding and do not decode it again. Revalidate after URL transformations that could expose an unsafe destination, such as removing a base-path prefix. A fallback must come from trusted application code.
+
+Social-login initiation encodes the return destination as a callback query parameter while preserving the configured callback URI's spelling. The callback validates the destination again before navigation. The external identity-provider authorization URL has a separate trust boundary from the shopper's local return path.
+
 ## Cookie Architecture
 
 Auth state uses separate cookies with distinct purposes and expiry. The table describes token-backed sessions; for CCT guests, `usid` contains a signed value and guest access and refresh tokens are not issued. See [Client Context Tokens](./README-CCT.md).

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 import { redirect, type RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { createApiClients } from '@/lib/api-clients.server';
@@ -29,7 +30,7 @@ export function redirectLocalInventorySearch(context: Context, url: URL) {
     const next = normalizeLocalInventorySearch(url.searchParams, local?.inventoryId, local?.storeId);
     if (next.toString() !== url.searchParams.toString()) {
         // oxlint-disable-next-line @typescript-eslint/only-throw-error -- React Router expects a thrown redirect Response.
-        throw redirect(`${url.pathname}${next.size ? `?${next}` : ''}`, {
+        throw redirect(getSafeReturnUrl(`${url.pathname}${next.size ? `?${next}` : ''}`), {
             headers: { 'Cache-Control': 'private, no-store' },
         });
     }

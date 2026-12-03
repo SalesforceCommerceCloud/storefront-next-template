@@ -542,6 +542,30 @@ describe('mapping activation windows', () => {
 });
 
 describe('redirect mappings', () => {
+    test.each([
+        '/.//attacker.example/phish',
+        '/a/..//attacker.example/phish',
+        '/%2e//attacker.example/phish',
+        'https://shop.example/.//attacker.example/phish',
+    ])('rejects normalized authority destination %s', (destinationUrl) => {
+        expect(resolveUrlMapping({ statusCode: 302, destinationUrl }, options())).toEqual({ type: 'rejected' });
+        expect(resolveUrlMapping({ statusCode: 302, destinationUrl }, options({ legacyRoutes: ['/*'] }))).toEqual({
+            type: 'rejected',
+        });
+    });
+    test('preserves an approved external origin with repeated path slashes', () => {
+        expect(
+            resolveUrlMapping(
+                { statusCode: 302, destinationUrl: 'https://approved.example//sale?campaign=mapped#offers' },
+                options()
+            )
+        ).toEqual({
+            type: 'redirect',
+            status: 302,
+            location: 'https://approved.example//sale?campaign=mapped#offers',
+        });
+    });
+
     test.each([301, 302, 307])('accepts redirect status %s', (statusCode) => {
         expect(resolveUrlMapping({ statusCode, destinationUrl: '/sale?campaign=mapped#offers' }, options())).toEqual({
             type: 'redirect',

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { RouterContextProvider } from 'react-router';
+import { redirect, RouterContextProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
@@ -40,6 +40,16 @@ function createUrlContext(siteAlias = 'global'): RouterContextProvider {
 }
 
 describe('buildUrlFromContext', () => {
+    it.each([
+        '/login',
+        '/c/50%-off?coupon=20%25#summary',
+    ])('preserves site, locale, and base path when redirecting to %s', (target) => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        const response = redirect(buildUrlFromContext(target, createUrlContext()));
+        expect(response.headers.get('Location')).toBe(`/shop/global/en-US${target}`);
+    });
+
     it('keeps the MRT base path when the site alias matches it', () => {
         vi.stubGlobal('window', undefined);
         vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
@@ -76,6 +86,16 @@ describe('buildUrlFromContext', () => {
 });
 
 describe('stripMrtBasePathFromUrl', () => {
+    it.each([
+        '/shop//evil.example',
+        '/shop/.//evil.example',
+        '/shop/\\\\evil.example',
+    ])('rejects destinations made unsafe by removing the MRT prefix: %s', (target) => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        expect(stripMrtBasePathFromUrl(target)).toBe('/');
+    });
+
     it('removes an MRT base path while preserving query parameters and fragments', () => {
         vi.stubGlobal('window', undefined);
         vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');

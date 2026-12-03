@@ -28,7 +28,11 @@ import type { ShopperProducts } from '@/scapi';
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
 import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { applyLocalInventory, getLocalInventoryContext, readCandidateStoreInventory } from './local-inventory.server';
-import { scopeLocalInventorySearch, applyLocalSearchInventory } from './local-inventory-search.server';
+import {
+    redirectLocalInventorySearch,
+    scopeLocalInventorySearch,
+    applyLocalSearchInventory,
+} from './local-inventory-search.server';
 import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { validateCartInventory } from '@/lib/cart/inventory-validation';
 import { isInStock, isStoreOutOfStock } from './inventory-utils';
@@ -523,5 +527,21 @@ describe('complete native result windows', () => {
         expect(scopeLocalInventorySearch(context, { refine: ['ilids=other', 'orderable_only=false'] }).refine).toEqual([
             'orderable_only=false',
         ]);
+    });
+});
+
+describe('inventory search redirect paths', () => {
+    it.each(['/c/50%-off', '/caf%E9', '/search'])('preserves %s while normalizing inventory parameters', (path) => {
+        const url = new URL(`${path}?q=milk&inventoryStore=old&offset=48`, 'https://shop.example');
+        try {
+            redirectLocalInventorySearch(setup(), url);
+            expect.fail('Expected inventory normalization redirect');
+        } catch (error) {
+            expect(error).toBeInstanceOf(Response);
+            const response = error as Response;
+            expect(response.status).toBe(302);
+            expect(response.headers.get('Location')).toBe(`${path}?q=milk&inventoryStore=A`);
+            expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        }
     });
 });

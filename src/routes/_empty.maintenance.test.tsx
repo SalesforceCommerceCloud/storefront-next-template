@@ -64,6 +64,43 @@ describe('MaintenancePage', () => {
     });
 
     describe('Component Rendering', () => {
+        test.each([null, '<h1>Custom Maintenance</h1>'])('validates retry links with content %j', async (content) => {
+            const router = createMemoryRouter(
+                [{ path: '/maintenance', element: <MaintenancePage />, loader: () => content }],
+                {
+                    initialEntries: ['/maintenance?returnTo=https%3A%2F%2Fevil.example%2Fphish'],
+                }
+            );
+            render(
+                <I18nextProvider i18n={i18next}>
+                    <AllProvidersWrapper>
+                        <RouterProvider router={router} />
+                    </AllProvidersWrapper>
+                </I18nextProvider>
+            );
+            const link = await screen.findByRole('link', { name: /try again/i });
+            expect(link.getAttribute('href')).toBe('/global/en-GB/');
+        });
+        test('preserves a safe maintenance retry destination', async () => {
+            const target = '/cart?coupon=20%25#summary';
+            const router = createMemoryRouter(
+                [{ path: '/maintenance', element: <MaintenancePage />, loader: () => null }],
+                {
+                    initialEntries: [`/maintenance?${new URLSearchParams({ returnTo: target }).toString()}`],
+                }
+            );
+            render(
+                <I18nextProvider i18n={i18next}>
+                    <AllProvidersWrapper>
+                        <RouterProvider router={router} />
+                    </AllProvidersWrapper>
+                </I18nextProvider>
+            );
+            expect((await screen.findByRole('link', { name: /try again/i })).getAttribute('href')).toBe(
+                `/global/en-GB${target}`
+            );
+        });
+
         test('renders fallback maintenance message', async () => {
             const router = createMemoryRouter(
                 [

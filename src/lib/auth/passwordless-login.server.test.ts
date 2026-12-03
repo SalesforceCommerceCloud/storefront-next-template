@@ -54,7 +54,8 @@ vi.mock('@/lib/notify/notify.server', () => ({
 }));
 
 // Mock utility functions
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/utils')>()),
     getErrorMessage: vi.fn(),
     getBasePath: vi.fn(() => ''),
 }));

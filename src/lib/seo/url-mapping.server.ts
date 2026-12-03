@@ -24,6 +24,7 @@ import {
 import { appendSuffix, findLegacyRoute, type LegacyRoute } from '@/middlewares/legacy-routes';
 import type { SeoFallbackSitePolicy } from '@/types/config';
 import { parseRfc3339Timestamp } from '@/lib/rfc3339';
+import { getSafeReturnUrl } from '@/lib/utils';
 
 type UrlMapping = ShopperSeo.schemas['UrlMapping'];
 type QueryResource = keyof SeoFallbackSitePolicy['allowedQueryParameters'];
@@ -160,6 +161,8 @@ function parseDestination(destination: string, publicOrigin: URL): URL | null {
             parsed.origin === publicOrigin.origin;
         if ((parsed.protocol !== 'https:' && !isRelativeLocalDestination) || parsed.username || parsed.password)
             return null;
+        // Dot segments can normalize a local destination into a protocol-relative Location.
+        if (parsed.origin === publicOrigin.origin && !getSafeReturnUrl(parsed.pathname, '')) return null;
         return parsed;
     } catch {
         return null;

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 import { type MiddlewareFunction, redirect } from 'react-router';
 import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
 import { getLogger } from '@/lib/logger.server';
@@ -45,7 +46,7 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
             url.searchParams.delete('email');
             const returnPath = `${url.pathname}${url.search}`;
             // oxlint-disable-next-line @typescript-eslint/only-throw-error
-            throw redirect(`${routes.maintenance}?returnTo=${encodeURIComponent(returnPath)}`);
+            throw redirect(getSafeReturnUrl(`${routes.maintenance}?returnTo=${encodeURIComponent(returnPath)}`));
         }
     }
 
@@ -57,18 +58,8 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
         const returnTo = url.searchParams.get('returnTo');
         if (returnTo) {
             logger.info('Maintenance: redirecting back from maintenance page', { returnTo });
-            // Validate same-origin by resolving against the request URL — this rejects
-            // absolute URLs, protocol-relative paths (//evil.com), and backslash-based
-            // bypasses (/\evil.com) that browsers normalize to external origins.
-            let isSafeReturnTo = false;
-            try {
-                const resolved = new URL(returnTo, request.url);
-                isSafeReturnTo = resolved.origin === new URL(request.url).origin;
-            } catch {
-                // returnTo could not be parsed as a URL — reject it
-            }
-            // oxlint-disable-next-line @typescript-eslint/only-throw-error
-            throw redirect(isSafeReturnTo ? returnTo : buildUrlFromContext('/', context));
+            // oxlint-disable-next-line @typescript-eslint/only-throw-error -- React Router expects a thrown redirect Response.
+            throw redirect(getSafeReturnUrl(returnTo, buildUrlFromContext(routes.home, context)));
         }
     }
 

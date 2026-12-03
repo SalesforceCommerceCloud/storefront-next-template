@@ -149,7 +149,7 @@ async function completePasswordlessLogin(
         target = redirectUrl;
         headers.append('Set-Cookie', setCookie);
     }
-    return redirect(target, { headers });
+    return redirect(getSafeReturnUrl(target), { headers });
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -169,7 +169,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         customerId
     ) {
         logger.debug('Login: already authenticated, redirecting');
-        return redirect(buildUrlFromContext(returnUrl || routes.home, context));
+        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl || routes.home, context)));
     }
 
     const passwordlessSent = url.searchParams.get('passwordless') === 'sent';
@@ -338,9 +338,16 @@ export async function action({
             const socialLoginRedirectURI = isAbsoluteURL(socialCallback)
                 ? socialCallback
                 : `${getAppOrigin(context)}${buildUrlFromContext(socialCallback, context)}`;
-            const finalRedirectURI = redirectPath
-                ? `${socialLoginRedirectURI}?redirectUrl=${redirectPath}`
-                : socialLoginRedirectURI;
+            // Preserve the registered callback's spelling (including explicit default ports).
+            // URL serialization here would differ from the callback used for token exchange.
+            let finalRedirectURI = socialLoginRedirectURI;
+            if (redirectPath) {
+                const hashIndex = socialLoginRedirectURI.indexOf('#');
+                const callback = hashIndex === -1 ? socialLoginRedirectURI : socialLoginRedirectURI.slice(0, hashIndex);
+                const fragment = hashIndex === -1 ? '' : socialLoginRedirectURI.slice(hashIndex);
+                const returnParam = new URLSearchParams({ redirectUrl: getSafeReturnUrl(redirectPath) });
+                finalRedirectURI = `${callback}${callback.includes('?') ? '&' : '?'}${returnParam}${fragment}`;
+            }
             const result = await authorizeIDP(context, {
                 hint: provider,
                 redirectURI: finalRedirectURI,
@@ -537,9 +544,9 @@ export async function action({
             const prepareRedirect = (target: string) => {
                 if (wishlistMergeResult) {
                     const { url, setCookie } = appendWishlistMergeFlag(context, target, wishlistMergeResult);
-                    return doRedirect(url, { headers: { 'Set-Cookie': setCookie } });
+                    return doRedirect(getSafeReturnUrl(url), { headers: { 'Set-Cookie': setCookie } });
                 }
-                return doRedirect(target);
+                return doRedirect(getSafeReturnUrl(target));
             };
 
             // Login successful - redirect to returnUrl if provided, otherwise home

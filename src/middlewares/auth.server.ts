@@ -78,7 +78,8 @@ import {
     authTokenInvalidApiContext,
     type AuthRecoveryStage,
 } from '@/middlewares/auth.utils';
-import { isAbsoluteURL, getBasePath } from '@/lib/utils';
+import { isAbsoluteURL, getBasePath, getSafeReturnUrl } from '@/lib/utils';
+import { routes } from '@/route-paths';
 import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getLogger } from '@/lib/logger.server';
@@ -1037,7 +1038,9 @@ const buildSessionExpiredRedirect = (
     new Response(null, {
         status: loginReturn.status,
         headers: {
-            Location: `${buildUrlFromContext('/login', context)}?returnUrl=${encodeURIComponent(loginReturn.path)}&error=session_expired`,
+            Location: getSafeReturnUrl(
+                `${buildUrlFromContext('/login', context)}?returnUrl=${encodeURIComponent(loginReturn.path)}&error=session_expired`
+            ),
             'Cache-Control': 'no-store',
         },
     });
@@ -1293,7 +1296,7 @@ function trustedAgentRecoveryResponse(
     headers.set('x-sfnext-auth-recovery-url', login);
     if (isDocument) {
         headers.delete('Content-Length');
-        headers.set('Location', login);
+        headers.set('Location', getSafeReturnUrl(login));
         return new Response(null, { status: 303, headers });
     }
     // Retain a failed action's original body/status for reconciliation, especially createOrder.
@@ -1330,7 +1333,10 @@ async function handleTrustedAgentRequest(
         return new Response(null, {
             status: 303,
             headers: {
-                Location: `${navigation.pathname}${navigation.search}`,
+                Location: getSafeReturnUrl(
+                    `${navigation.pathname}${navigation.search}`,
+                    getSafeReturnUrl(buildUrlFromContext(routes.home, context))
+                ),
                 'Cache-Control': 'private, no-store',
                 'Referrer-Policy': 'no-referrer',
             },

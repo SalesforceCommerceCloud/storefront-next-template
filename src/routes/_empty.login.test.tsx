@@ -124,12 +124,10 @@ vi.mock('@/lib/url.server', () => ({
     stripMrtBasePathFromUrl: vi.fn((to: string) => (to.startsWith('/shop/') ? to.slice('/shop'.length) : to)),
 }));
 
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/utils')>()),
     isPasswordlessLoginEnabled: false,
     isAbsoluteURL: vi.fn((url: string) => /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url)),
-    getSafeReturnUrl: vi.fn((url: string | null | undefined, fallback = '/') =>
-        !url || /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url) ? fallback : url
-    ),
     extractResponseError: vi.fn((err?: unknown) => ({
         responseMessage: err instanceof Error ? err.message : 'error',
     })),
@@ -1499,6 +1497,52 @@ describe('Login Route', () => {
     });
 
     describe('action - Social Login', () => {
+        it.each([
+            ['https://shop.example:443/social-callback', undefined],
+            ['https://SHOP.example:443/social-callback', '/cart?coupon=20%25#summary'],
+            ['https://shop.example:443/social-callback?channel=web%20shop', '/checkout'],
+        ])('preserves the configured social callback base %s', async (callbackUri, redirectPath) => {
+            const config = mockGetConfig();
+            mockGetConfig.mockReturnValueOnce({
+                ...config,
+                features: { ...config.features, socialLogin: { ...config.features.socialLogin, callbackUri } },
+            });
+            mockAuthorizeIDP.mockResolvedValue({ success: true, redirectUrl: 'https://idp.example/authorize' });
+            const body = new URLSearchParams({ loginMode: 'social', provider: 'Google' });
+            if (redirectPath) body.set('redirectPath', redirectPath);
+            const request = new Request('http://localhost:5173/login', { method: 'POST', body });
+            await action(
+                createActionArgs<Route.ActionArgs>(request, { get: vi.fn(), set: vi.fn() }, { pattern: '/login' })
+            );
+            const expected = redirectPath
+                ? `${callbackUri}${callbackUri.includes('?') ? '&' : '?'}${new URLSearchParams({ redirectUrl: redirectPath })}`
+                : callbackUri;
+            expect(mockAuthorizeIDP.mock.calls[0][1].redirectURI).toBe(expected);
+        });
+
+        it.each([
+            ['https://evil.example', '/'],
+            ['//evil.example', '/'],
+            ['/\\evil.example', '/'],
+            [
+                '/cart?coupon=20%25&redirectUrl=https://evil.example#summary',
+                '/cart?coupon=20%25&redirectUrl=https://evil.example#summary',
+            ],
+        ])('encodes a validated social return destination %j', async (redirectPath, expected) => {
+            mockAuthorizeIDP.mockResolvedValue({ success: true, redirectUrl: 'https://idp.example/authorize' });
+            const request = new Request('http://localhost:5173/login', {
+                method: 'POST',
+                body: new URLSearchParams({ loginMode: 'social', provider: 'Google', redirectPath }),
+            });
+            const response = await action(
+                createActionArgs<Route.ActionArgs>(request, { get: vi.fn(), set: vi.fn() }, { pattern: '/login' })
+            );
+            expect((response as Response).headers.get('Location')).toBe('https://idp.example/authorize');
+            const callback = new URL(mockAuthorizeIDP.mock.calls[0][1].redirectURI ?? '');
+            expect(callback.searchParams.getAll('redirectUrl')).toEqual([expected]);
+            expect(callback.hash).toBe('');
+        });
+
         it('should handle successful social login authorization', async () => {
             mockGetAuth.mockReturnValue({ userType: 'guest' });
             mockAuthorizeIDP.mockResolvedValue({

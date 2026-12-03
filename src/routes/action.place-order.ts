@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 import { redirect } from 'react-router';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { LocalInventoryError } from '@/lib/product/local-inventory.server';
@@ -526,7 +527,7 @@ export async function action({ request, context }: Route.ActionArgs) {
             registration:
                 registeredViaCheckout && order.customerInfo?.email ? { email: order.customerInfo.email } : undefined,
         });
-        return redirect(orderConfirmationUrl);
+        return redirect(getSafeReturnUrl(orderConfirmationUrl));
     } catch (error) {
         logger.error('[Checkout] place-order: unexpected error', { error });
         // Surface an inventory rejection specifically. The client stepper now blocks over-quantity

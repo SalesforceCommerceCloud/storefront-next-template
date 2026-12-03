@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { type ActionFunctionArgs, type LoaderFunctionArgs, redirect, type RouterContextProvider } from 'react-router';
-import { getErrorMessage } from '@/lib/utils';
+import { getErrorMessage, getSafeReturnUrl } from '@/lib/utils';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { sendNotification, validateSlasCallbackToken } from '@/lib/notify/notify.server';
@@ -134,5 +134,5 @@ export function handlePasswordlessLanding({ request }: LoaderFunctionArgs) {
     params.set('token', token);
     if (redirectUrl) params.set('returnUrl', redirectUrl);
 
-    return redirect(`${routes.login}?${params.toString()}`);
+    return redirect(getSafeReturnUrl(`${routes.login}?${params.toString()}`));
 }
