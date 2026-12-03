@@ -25,7 +25,7 @@ describe('runtime registry', () => {
     it('defaults to MRT when nothing is registered', () => {
         expect(getRuntime()).toEqual({
             id: 'mrt',
-            capabilities: { dataStore: true, fetchCancellation: true, renderer: 'node' },
+            capabilities: { dataStore: true, renderer: 'node' },
         });
     });
 
@@ -35,7 +35,6 @@ describe('runtime registry', () => {
             id: 'cloudflare',
             capabilities: {
                 dataStore: false,
-                fetchCancellation: false,
                 renderer: 'web',
             },
         });

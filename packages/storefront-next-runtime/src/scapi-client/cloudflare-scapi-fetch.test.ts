@@ -135,6 +135,96 @@ describe('createCloudflareScapiFetch', () => {
         const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
         expect(opts).toMatchObject({ method: 'GET' });
     });
+
+    describe('abort signal', () => {
+        const neverSettles = () => new Promise<Response>(() => {});
+
+        it('rejects with the signal reason without calling fetchScapi when the signal is already aborted', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const reason = new DOMException('fetch timed out after 5ms', 'TimeoutError');
+            await expect(f('https://x/y', { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+        });
+
+        it('rejects with the signal reason when init.signal aborts during the call', async () => {
+            const Cloudflare = makeCloudflareStub();
+            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            const reason = new DOMException('fetch timed out after 5ms', 'TimeoutError');
+            const result = f('https://x/y', { signal: controller.signal });
+            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            controller.abort(reason);
+            await expect(result).rejects.toBe(reason);
+        });
+
+        it('rejects with the signal reason while the request body is still being buffered, without calling fetchScapi', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            const reason = new DOMException('fetch timed out after 5ms', 'TimeoutError');
+            const stalledBody = new ReadableStream<Uint8Array>({ start() {} });
+            const req = new Request('https://x/y', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: stalledBody,
+                duplex: 'half',
+            } as RequestInit);
+            const result = f(req, { signal: controller.signal });
+            await new Promise((r) => setTimeout(r, 0));
+            controller.abort(reason);
+            await expect(result).rejects.toBe(reason);
+            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+        });
+
+        it('honours a signal carried on a Request input', async () => {
+            const Cloudflare = makeCloudflareStub();
+            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            const reason = new Error('request-borne abort');
+            const result = f(new Request('https://x/y', { signal: controller.signal }));
+            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            controller.abort(reason);
+            await expect(result).rejects.toBe(reason);
+        });
+
+        it('prefers init.signal over a Request-borne signal', async () => {
+            const Cloudflare = makeCloudflareStub();
+            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const requestController = new AbortController();
+            const initController = new AbortController();
+            const reason = new Error('init abort');
+            const result = f(new Request('https://x/y', { signal: requestController.signal }), {
+                signal: initController.signal,
+            });
+            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            initController.abort(reason);
+            await expect(result).rejects.toBe(reason);
+        });
+
+        it('removes its abort listener once the call completes', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            const add = vi.spyOn(controller.signal, 'addEventListener');
+            const remove = vi.spyOn(controller.signal, 'removeEventListener');
+            const resp = await f('https://x/y', { signal: controller.signal });
+            expect(await resp.text()).toBe('ok');
+            const [, listener] = add.mock.calls.find(([type]) => type === 'abort') ?? [];
+            expect(listener).toBeTypeOf('function');
+            expect(remove).toHaveBeenCalledWith('abort', listener);
+        });
+
+        it('resolves normally when no signal is given', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const resp = await f('https://x/y');
+            expect(await resp.text()).toBe('ok');
+        });
+    });
 });
 
 describe('resolvePlatformFetch', () => {

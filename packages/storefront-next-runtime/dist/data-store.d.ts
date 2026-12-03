@@ -1,11 +1,33 @@
 import { t as Logger } from "./logger2.js";
 import { r as Site } from "./types3.js";
-import { t as supportsDataStore } from "./capabilities.js";
-import * as react_router5 from "react-router";
+import * as react_router7 from "react-router";
 import { MiddlewareFunction, RouterContextProvider, createContext } from "react-router";
 import { Tracer } from "@opentelemetry/api";
 import { DataStore, DataStoreNotFoundError, DataStoreServiceError, DataStoreUnavailableError } from "@salesforce/mrt-utilities/data-store";
 
+//#region src/runtime/capabilities.d.ts
+
+/**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/**
+ * Whether the MRT Data Store (an AWS-backed service) is reachable from the current runtime.
+ * `false` on the Cloudflare runtime, which has no AWS access.
+ */
+declare function supportsDataStore(): boolean;
+//#endregion
 //#region src/data-store/utils.d.ts
 
 type DataStoreContextKey<T> = ReturnType<typeof createContext<T | null>>;
@@ -194,7 +216,7 @@ type DataStoreLogger = Logger;
  * Defaults to `null` (not `undefined`) because React Router's
  * `context.get()` throws when `defaultValue === undefined`.
  */
-declare const dataStoreLoggerContext: react_router5.RouterContext<Logger | null>;
+declare const dataStoreLoggerContext: react_router7.RouterContext<Logger | null>;
 /**
  * Read the data-store logger from router context, falling back to a
  * console-based default when nothing has been injected.
@@ -222,7 +244,7 @@ declare function getDataStoreLogger(context: Readonly<RouterContextProvider>): D
  * Defaults to `null` (not `undefined`) because React Router's `context.get()`
  * throws when `defaultValue === undefined`.
  */
-declare const dataStoreTracerContext: react_router5.RouterContext<Tracer | null>;
+declare const dataStoreTracerContext: react_router7.RouterContext<Tracer | null>;
 /**
  * Read the data-store tracer from router context, or `null` when nothing has
  * been injected. Callers treat `null` as "tracing disabled" and run the work
@@ -416,7 +438,7 @@ declare function getSitesFromDataStoreLazy(context: Readonly<RouterContextProvid
  * `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw` to opt into fail-fast. The env var
  * is read once at module load.
  */
-declare const sitesMiddlewareLazy: react_router5.MiddlewareFunction<Response>;
+declare const sitesMiddlewareLazy: react_router7.MiddlewareFunction<Response>;
 //#endregion
 //#region src/data-store/middleware/shopper-configurations.d.ts
 /**
@@ -435,7 +457,7 @@ type MemoizedShopperConfigurationsLoader = () => Promise<ShopperConfigurationsPr
  * Holds the request's memoized Shopper Configurations loader, registered by
  * {@link createShopperConfigurationsLoaderMiddleware}. Read through {@link readShopperConfigurations}.
  */
-declare const shopperConfigurationsLoaderContext: react_router5.RouterContext<MemoizedShopperConfigurationsLoader | null>;
+declare const shopperConfigurationsLoaderContext: react_router7.RouterContext<MemoizedShopperConfigurationsLoader | null>;
 /**
  * Creates a middleware that registers a Shopper Configurations loader for the request. The data-store preference
  * getters use it as their source when the MRT data store is unavailable (for example, a storefront not hosted on
@@ -481,13 +503,13 @@ declare function readShopperConfigurations(context: Readonly<RouterContextProvid
  * routes that never read the values. The lazy bundle defers the site/global/login reads until a
  * consumer actually reads them.
  */
-declare const dataStoreMiddleware: react_router5.MiddlewareFunction<Response>[];
+declare const dataStoreMiddleware: react_router7.MiddlewareFunction<Response>[];
 /**
  * Preferred data-store middleware bundle. All four preferences are registered lazily — each
  * DynamoDB read fires only when a loader reads the value via the matching `get*Lazy` accessor,
  * so no request pays for an entry it never reads.
  */
-declare const dataStoreMiddlewareLazy: react_router5.MiddlewareFunction<Response>[];
+declare const dataStoreMiddlewareLazy: react_router7.MiddlewareFunction<Response>[];
 //#endregion
 export { AlternateSourceValue, type CustomGlobalPreferences, type DalSite, DataStore, type DataStoreContextKey, type DataStoreEntry, type DataStoreEntryKey, type DataStoreFailureReason, type DataStoreFallbackValue, type DataStoreLogger, type DataStoreMiddlewareOptions, DataStoreNotFoundError, DataStoreServiceError, DataStoreUnavailableError, type GcpPreferences, type LoginPreferences, type ShopperConfigurationsLoader, type ShopperConfigurationsPreferences, type SitePreferences, createDataStoreContext, createDataStoreMiddleware, createLazyDataStoreMiddleware, createShopperConfigurationsLoaderMiddleware, dataStoreLoggerContext, dataStoreMiddleware, dataStoreMiddlewareLazy, dataStoreTracerContext, getCustomGlobalPreferences, getCustomGlobalPreferencesLazy, getDataStoreEntry, getDataStoreLogger, getDataStoreTracer, getGcpApiKey, getGcpApiKeyLazy, getGcpPreferences, getGcpPreferencesLazy, getLoginPreferences, getLoginPreferencesLazy, getSitePreferences, getSitePreferencesLazy, getSitesFromDataStoreLazy, readLazyDataStoreEntry, readShopperConfigurations, shopperConfigurationsLoaderContext, sitesMiddlewareLazy, supportsDataStore };
 //# sourceMappingURL=data-store.d.ts.map

@@ -2241,6 +2241,51 @@ const BUILT_IN_CLIENT_DEFAULTS = {
 const BUILT_IN_CLIENT_KEYS = Object.keys(BUILT_IN_CLIENT_DEFAULTS);
 
 //#endregion
+//#region src/scapi-client/abortable.ts
+/**
+* Copyright 2026 Salesforce, Inc.
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with the
+* signal's reason (an `AbortError` when it carries none) and `promise` is left to settle on its own; if `promise`
+* settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
+*
+* This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
+* no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
+* to abandon its own `await` without tearing down the shared work.
+*/
+async function abortable(promise, signal) {
+	if (!signal) return promise;
+	if (signal.aborted) {
+		promise.catch(() => void 0);
+		throw signal.reason ?? new DOMException("Aborted", "AbortError");
+	}
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+	});
+}
+
+//#endregion
 //#region src/scapi-client/cloudflare-scapi-fetch.ts
 /**
 * Build a `fetch`-shaped function that routes every SCAPI request
@@ -2251,7 +2296,7 @@ const BUILT_IN_CLIENT_KEYS = Object.keys(BUILT_IN_CLIENT_DEFAULTS);
 * adapter unwraps `openapi-fetch`'s `Request` argument into the
 * `(pathAndQuery, init)` shape the platform RpcTarget expects.
 *
-* Three concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
+* Four concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
 *
 *   1. **URL stripping.** SDK clients build absolute URLs like
 *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
@@ -2272,9 +2317,20 @@ const BUILT_IN_CLIENT_KEYS = Object.keys(BUILT_IN_CLIENT_DEFAULTS);
 *      `Content-Type: text/plain;charset=UTF-8` on the wire and SCAPI
 *      rejects with 415. Presence of `Content-Type` is the
 *      authoritative signal that a body actually exists.
+*   4. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
+*      arguments, so an `AbortSignal` cannot cross it. The caller's signal
+*      (`init.signal`, else the one carried on a `Request` input) is raced
+*      against body buffering and the call instead: on abort the returned
+*      promise rejects with the signal's reason, the platform call is not
+*      started if the abort came first, and a call already started is left
+*      to finish on its own. Timeouts and caller aborts therefore behave as they do
+*      on a runtime whose `fetch` honours the signal, except that the
+*      upstream request is not cancelled.
 */
 function createCloudflareScapiFetch(platformContext) {
 	return async (input, init) => {
+		const signal = init?.signal ?? (input instanceof Request ? input.signal : void 0);
+		signal?.throwIfAborted();
 		const req = input instanceof Request ? input : new Request(input, init);
 		const url = new URL(req.url);
 		const pathAndQuery = url.pathname + url.search;
@@ -2283,15 +2339,15 @@ function createCloudflareScapiFetch(platformContext) {
 			headers[k] = v;
 		});
 		const override = readTierChannelOverride(req);
-		const body = req.headers.has("content-type") ? await req.clone().text() : void 0;
-		return platformContext.fetchScapi(pathAndQuery, {
+		const body = req.headers.has("content-type") ? await abortable(req.clone().text(), signal) : void 0;
+		return abortable(platformContext.fetchScapi(pathAndQuery, {
 			method: req.method || "GET",
 			headers,
 			body,
 			...override?.tier !== void 0 && { tier: override.tier },
 			...override?.freshMs !== void 0 && { freshMs: override.freshMs },
 			...override?.staleMs !== void 0 && { staleMs: override.staleMs }
-		});
+		}), signal);
 	};
 }
 function resolvePlatformFetch(fallback) {

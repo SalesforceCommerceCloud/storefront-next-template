@@ -35,8 +35,6 @@ type Runtime = (typeof Runtime)[keyof typeof Runtime];
 interface RuntimeCapabilities {
   /** MRT Data Store (AWS-backed) reachable. */
   dataStore: boolean;
-  /** In-flight outbound fetch can be cancelled via `AbortSignal`. */
-  fetchCancellation: boolean;
   /** Which server renderer to use. */
   renderer: 'node' | 'web';
 }

@@ -1508,13 +1508,32 @@ interface AuthNamespace {
 declare function resolvePlatformFetch(fallback: typeof fetch): typeof fetch;
 declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | undefined;
 //#endregion
-//#region src/runtime/capabilities.d.ts
+//#region src/scapi-client/abortable.d.ts
 /**
- * Whether an in-flight outbound `fetch` can be cancelled through an `AbortSignal`.
- * `false` on the Cloudflare runtime, where the `fetchScapi` RPC has no cancellation surface, so a
- * timer would log a timeout without aborting the call.
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
-declare function supportsFetchCancellation(): boolean;
+/**
+ * Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with the
+ * signal's reason (an `AbortError` when it carries none) and `promise` is left to settle on its own; if `promise`
+ * settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
+ *
+ * This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
+ * no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
+ * to abandon its own `await` without tearing down the shared work.
+ */
+declare function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T>;
 //#endregion
 //#region src/scapi-client/createClient.d.ts
 /** Server-only authentication state resolved for an individual SCAPI request. */
@@ -3445,5 +3464,5 @@ type ConfirmedContextChangeRequired<T> = {
   candidate: T | null;
 };
 //#endregion
-export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, supportsFetchCancellation, validateTrustedAgentLogin };
+export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin };
 //# sourceMappingURL=scapi.d.ts.map

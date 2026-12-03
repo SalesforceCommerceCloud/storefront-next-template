@@ -23,7 +23,7 @@ import {
     defaultQuerySerializer,
     BUILT_IN_CLIENT_DEFAULTS,
     resolvePlatformFetch,
-    supportsFetchCancellation,
+    abortable,
     SLAS_AUTH_ENDPOINTS,
     type OperationMap,
     type Middleware,
@@ -122,37 +122,6 @@ function buildDedupeKey(method: string, url: string): string {
     const normalized = new URL(url);
     normalized.searchParams.sort();
     return `${method.toUpperCase()} ${normalized.toString()}`;
-}
-
-/**
- * Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with
- * an `AbortError` and `promise` is left to settle on its own; if `promise` settles first, the abort listener is
- * removed.
- *
- * Used by `createDedupedFetch` so each caller can abort their own `await` without cascading the abort to the
- * shared underlying fetch (which other callers are also awaiting).
- */
-async function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
-    if (!signal) {
-        return promise;
-    }
-    if (signal.aborted) {
-        throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-    }
-    return new Promise<T>((resolve, reject) => {
-        const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-        signal.addEventListener('abort', onAbort, { once: true });
-        promise.then(
-            (value) => {
-                signal.removeEventListener('abort', onAbort);
-                resolve(value);
-            },
-            (error) => {
-                signal.removeEventListener('abort', onAbort);
-                reject(error);
-            }
-        );
-    });
 }
 
 /**
@@ -292,6 +261,8 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
         // fetch that other callers are still awaiting. Each caller awaits its own copy via `abortable(...)`.
         // `init.signal` takes precedence over a Request-borne signal, mirroring the Fetch spec.
         const callerSignal = init?.signal ?? (isRequest ? input.signal : null) ?? null;
+        // Like native `fetch`, send nothing when the caller has already aborted: no request, no registry entry.
+        callerSignal?.throwIfAborted();
         let effectiveInput: typeof input = input;
         let effectiveInit: typeof init = init;
         if (isRequest) {
@@ -359,16 +330,16 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * Wrap a base `fetch` with a hard timeout. When `timeoutMs` is `null`, returns `baseFetch` unchanged so the
  * wrapper has zero overhead and zero behavior change for environments that don't opt in. When `timeoutMs` is a
  * positive number, every call gets a fresh `AbortController` whose signal is forwarded to `baseFetch`; if the
- * timer fires before the fetch settles, the controller aborts the underlying network request with a
+ * timer fires before the fetch settles, the controller aborts with a
  * `DOMException('fetch timed out after Nms', 'TimeoutError')`.
  *
  * # Why "hard"
  *
- * Aborting the underlying fetch — not just the caller's `await` — is deliberate. With this layered *under* the
+ * The abort is delivered to `baseFetch`, not just to the caller's `await`. With this layered *under* the
  * dedupe wrapper (see `createApiClients`), the abort propagates: the shared promise stored in the dedupe registry
  * rejects, the registry entry is evicted, and every caller awaiting that same promise (via `abortable(...)`)
- * rejects with the same `TimeoutError`. No orphaned in-flight fetch survives the timeout, and a subsequent call
- * to the same URL starts fresh.
+ * rejects with the same `TimeoutError`. A subsequent call to the same URL starts fresh. Whether the network
+ * request itself is cancelled depends on the `baseFetch`: see below.
  *
  * # Composition with `createDedupedFetch`
  *
@@ -378,8 +349,9 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * would arm a fresh timer for every caller of a deduped fetch, which is wasteful and produces N log lines per
  * underlying timeout event.
  *
- * Not applied where the runtime cannot cancel an in-flight fetch (see `supportsFetchCancellation`; e.g. the Cloudflare
- * runtime's `fetchScapi` RPC has no signal surface): a timer there would log a timeout without aborting the call.
+ * Applies on every runtime. Where the underlying call can be cancelled (MRT's `fetch`), the timeout aborts it. Where it
+ * cannot (Cloudflare's `fetchScapi` RPC), the SCAPI adapter releases the caller on abort and the call finishes in the
+ * background, so the rejection and the log line are the same on both.
  *
  * # Logging
  *
@@ -396,8 +368,8 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * # Signal handling
  *
  * The caller's `AbortSignal` (from `init.signal`, or carried on a `Request` input per the fetch spec) is merged
- * with the timeout controller's signal via `AbortSignal.any`, so an abort from either source aborts the
- * underlying fetch. Whichever fires first wins; the rejection carries that source's reason
+ * with the timeout controller's signal via `AbortSignal.any`, so an abort from either source is delivered to
+ * `baseFetch` (which cancels the network request where it can; see above). Whichever fires first wins; the rejection carries that source's reason
  * (`TimeoutError` for the timer, the caller's reason for an external abort).
  *
  * When this wrapper is composed *under* `createDedupedFetch` (the wired-in case for `createApiClients`), the
@@ -405,7 +377,7 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * a no-op signal. So the merge is functionally just the controller's signal, and caller aborts are still raced
  * against each caller's `await` separately by the dedupe wrapper. This means caller aborts never tear down the
  * underlying fetch in the dedupe-composed case, which is intentional: shared fetches must outlive any single
- * caller's abort. In standalone use (no dedupe), the merge ensures caller aborts reach the network.
+ * caller's abort. In standalone use (no dedupe), the merge ensures caller aborts reach `baseFetch`.
  *
  * @param context - Used for the request-scoped logger. Not used as a cache or registry key.
  * @param baseFetch - The underlying `fetch` to invoke and time out.
@@ -417,7 +389,7 @@ export function createTimeoutFetch(
     baseFetch: typeof fetch,
     timeoutMs: number | null
 ): typeof fetch {
-    if (timeoutMs == null || !supportsFetchCancellation()) {
+    if (timeoutMs == null) {
         return baseFetch;
     }
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
@@ -553,17 +525,16 @@ export const getSlasClientSecret = (): string | undefined => {
  * # Hard timeout (opt-in)
  *
  * When the `MRT_REQUEST_TIMEOUT` environment variable is set (Managed Runtime provides this to communicate the
- * platform's per-request budget), every outgoing SCAPI fetch is bracketed with a hard timeout sourced from
- * that value. The timeout layer sits *under* the dedupe layer, so one timer governs each real network call: on
- * expiry the underlying fetch aborts, the dedupe registry evicts the entry, and every caller awaiting the same
- * deduped promise rejects with a `TimeoutError`. When the env var is unset (or invalid) the wrapper is a no-op.
- * See `createTimeoutFetch`.
+ * platform's per-request budget), every outgoing SCAPI fetch is bracketed with a hard timeout sourced from that
+ * value. The timeout layer sits *under* the dedupe layer, so one timer governs each real network call: on expiry
+ * the dedupe registry evicts the entry and every caller awaiting the same deduped promise rejects with a
+ * `TimeoutError`. When the env var is unset (or invalid) the wrapper is a no-op. See `createTimeoutFetch`.
  *
  * # Cloudflare routing
  *
  * The network fetch is resolved by the runtime (`resolvePlatformFetch`): the platform's `fetchScapi` where one is
- * registered, `globalThis.fetch` otherwise. The hard timeout applies only where the runtime can cancel a fetch. Both
- * apply to built-in and custom-API clients alike.
+ * registered, `globalThis.fetch` otherwise. The hard timeout applies on both. Both apply to built-in and
+ * custom-API clients alike.
  *
  * ## Lifetime
  *
@@ -662,7 +633,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     };
 
     // Wrap the base fetch so every SCAPI request participates in request-scoped GET/HEAD deduplication and
-    // mutation invalidation. Layer order is `dedupe(timeout(healthObserver(globalThis.fetch)))`:
+    // mutation invalidation. Layer order is `dedupe(timeout(healthObserver(originBound(networkFetch))))`:
     //   - SCAPI health observer innermost: every real network response is inspected so we log SCAPI's
     //     `sfdc_load_status` capacity pressure and HTTP 429 rate limiting once per actual fetch (not once per
     //     deduped caller). Detection/logging only — no retry.
@@ -670,8 +641,6 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     //     MRT-provided `MRT_REQUEST_TIMEOUT` env var.
     //   - dedupe outermost: identical concurrent reads collapse to one underlying fetch and one timer, then
     //     receive cloned copies of the resolved response.
-    // `createTimeoutFetch` is a pass-through where the runtime has no cancellation surface (e.g. Cloudflare's
-    // `fetchScapi`), leaving `dedupe(healthObserver(fetchScapi))` there.
     // See `createHealthObserverFetch`, `createTimeoutFetch`, and `createDedupedFetch`.
     const dedupedFetch = createDedupedFetch(
         context,

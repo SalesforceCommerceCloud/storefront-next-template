@@ -148,7 +148,7 @@ export function createCloudflareWorker(
     }
 
     // Process/isolate-level runtime identity, not per request: capability checks (data store,
-    // fetch cancellation, renderer) read it everywhere downstream.
+    // renderer) read it everywhere downstream.
     registerRuntime(Runtime.CLOUDFLARE);
 
     // Memoized request handler: a `SFCC_DEBUG` env var flips React

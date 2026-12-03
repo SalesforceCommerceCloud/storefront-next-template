@@ -41,7 +41,6 @@ const DESCRIPTORS = Object.freeze({
 		id: Runtime.MRT,
 		capabilities: {
 			dataStore: true,
-			fetchCancellation: true,
 			renderer: "node"
 		}
 	}),
@@ -49,7 +48,6 @@ const DESCRIPTORS = Object.freeze({
 		id: Runtime.CLOUDFLARE,
 		capabilities: {
 			dataStore: false,
-			fetchCancellation: false,
 			renderer: "web"
 		}
 	})

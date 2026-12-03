@@ -17,6 +17,7 @@
 import type { CloudflarePlatformContext } from '../cloudflare/types';
 import { readTierChannelOverride } from './tier-channel';
 import { getCloudflareContext } from './cloudflare-wire';
+import { abortable } from './abortable';
 
 /**
  * Build a `fetch`-shaped function that routes every SCAPI request
@@ -27,7 +28,7 @@ import { getCloudflareContext } from './cloudflare-wire';
  * adapter unwraps `openapi-fetch`'s `Request` argument into the
  * `(pathAndQuery, init)` shape the platform RpcTarget expects.
  *
- * Three concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
+ * Four concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
  *
  *   1. **URL stripping.** SDK clients build absolute URLs like
  *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
@@ -48,11 +49,22 @@ import { getCloudflareContext } from './cloudflare-wire';
  *      `Content-Type: text/plain;charset=UTF-8` on the wire and SCAPI
  *      rejects with 415. Presence of `Content-Type` is the
  *      authoritative signal that a body actually exists.
+ *   4. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
+ *      arguments, so an `AbortSignal` cannot cross it. The caller's signal
+ *      (`init.signal`, else the one carried on a `Request` input) is raced
+ *      against body buffering and the call instead: on abort the returned
+ *      promise rejects with the signal's reason, the platform call is not
+ *      started if the abort came first, and a call already started is left
+ *      to finish on its own. Timeouts and caller aborts therefore behave as they do
+ *      on a runtime whose `fetch` honours the signal, except that the
+ *      upstream request is not cancelled.
  */
 export function createCloudflareScapiFetch(
     platformContext: Pick<CloudflarePlatformContext, 'fetchScapi'>
 ): typeof fetch {
     return async (input, init) => {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        signal?.throwIfAborted();
         const req = input instanceof Request ? input : new Request(input as string, init);
         const url = new URL(req.url);
         const pathAndQuery = url.pathname + url.search;
@@ -65,16 +77,19 @@ export function createCloudflareScapiFetch(
         const override = readTierChannelOverride(req);
 
         const hasBody = req.headers.has('content-type');
-        const body = hasBody ? await req.clone().text() : undefined;
+        const body = hasBody ? await abortable(req.clone().text(), signal) : undefined;
 
-        return platformContext.fetchScapi(pathAndQuery, {
-            method: req.method || 'GET',
-            headers,
-            body,
-            ...(override?.tier !== undefined && { tier: override.tier }),
-            ...(override?.freshMs !== undefined && { freshMs: override.freshMs }),
-            ...(override?.staleMs !== undefined && { staleMs: override.staleMs }),
-        });
+        return abortable(
+            platformContext.fetchScapi(pathAndQuery, {
+                method: req.method || 'GET',
+                headers,
+                body,
+                ...(override?.tier !== undefined && { tier: override.tier }),
+                ...(override?.freshMs !== undefined && { freshMs: override.freshMs }),
+                ...(override?.staleMs !== undefined && { staleMs: override.staleMs }),
+            }),
+            signal
+        );
     };
 }
 

@@ -15,7 +15,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { supportsDataStore, supportsFetchCancellation } from './capabilities';
+import { supportsDataStore } from './capabilities';
 import { Runtime, registerRuntime } from './runtime';
 
 afterEach(() => {
@@ -27,17 +27,12 @@ describe('platform capabilities', () => {
         it('supports the MRT data store', () => {
             expect(supportsDataStore()).toBe(true);
         });
-
-        it('supports fetch cancellation', () => {
-            expect(supportsFetchCancellation()).toBe(true);
-        });
     });
 
     describe('MRT runtime registered', () => {
         it('reports MRT capabilities', () => {
             registerRuntime(Runtime.MRT);
             expect(supportsDataStore()).toBe(true);
-            expect(supportsFetchCancellation()).toBe(true);
         });
     });
 
@@ -45,11 +40,6 @@ describe('platform capabilities', () => {
         it('does not support the MRT data store', () => {
             registerRuntime(Runtime.CLOUDFLARE);
             expect(supportsDataStore()).toBe(false);
-        });
-
-        it('does not support fetch cancellation', () => {
-            registerRuntime(Runtime.CLOUDFLARE);
-            expect(supportsFetchCancellation()).toBe(false);
         });
     });
 });

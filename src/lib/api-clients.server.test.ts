@@ -21,6 +21,7 @@ import {
     type CloudflarePlatformContext,
 } from '@salesforce/storefront-next-runtime/cloudflare';
 import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/runtime';
+import { resolvePlatformFetch } from '@/scapi';
 import {
     AUTH_TOKEN_INVALID_ERROR,
     authContext,
@@ -1177,6 +1178,37 @@ describe('createApiClients', () => {
             expect(b.status).toBe(200);
         });
 
+        it('applies the MRT_REQUEST_TIMEOUT hard timeout to a fetchScapi call that never settles', async () => {
+            vi.useFakeTimers();
+            vi.stubEnv('MRT_REQUEST_TIMEOUT', '1000');
+            try {
+                const fetchScapi = vi.fn(() => new Promise<Response>(() => {}));
+                const warn = vi.fn();
+                mockContextProvider.set(loggerContext, { info: vi.fn(), warn, error: vi.fn() } as never);
+
+                registerRuntime(Runtime.CLOUDFLARE);
+                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, () => {
+                    createApiClients(mockContextProvider);
+                    return Promise.resolve();
+                });
+                const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+
+                const pending = dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y');
+                await Promise.all([
+                    expect(pending).rejects.toMatchObject({
+                        name: 'TimeoutError',
+                        message: 'fetch timed out after 1000ms',
+                    }),
+                    vi.advanceTimersByTimeAsync(1000),
+                ]);
+                expect(fetchScapi).toHaveBeenCalledOnce();
+                expect(warn).toHaveBeenCalledOnce();
+            } finally {
+                vi.unstubAllEnvs();
+                vi.useRealTimers();
+            }
+        });
+
         it('does not route through fetchScapi when no Cloudflare context is registered', async () => {
             const stubFetch = vi.fn(
                 () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -1648,6 +1680,36 @@ describe('createDedupedFetch', () => {
             );
         });
 
+        it.each([
+            'GET',
+            'HEAD',
+            'POST',
+            'PUT',
+            'PATCH',
+            'DELETE',
+        ])('does not call the underlying fetch for a %s when the caller signal is already aborted', async (method) => {
+            const ctx = makeContext();
+            const baseFetch = makeBaseFetch();
+            const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+            const reason = new Error('already gone');
+
+            await expect(
+                fetch('https://api.example.com/x', { method, signal: AbortSignal.abort(reason) })
+            ).rejects.toBe(reason);
+            expect(baseFetch).not.toHaveBeenCalled();
+        });
+
+        it('does not call the underlying fetch when a Request input carries an already-aborted signal', async () => {
+            const ctx = makeContext();
+            const baseFetch = makeBaseFetch();
+            const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+            const reason = new Error('already gone');
+            const req = new Request('https://api.example.com/x', { method: 'POST', signal: AbortSignal.abort(reason) });
+
+            await expect(fetch(req)).rejects.toBe(reason);
+            expect(baseFetch).not.toHaveBeenCalled();
+        });
+
         it('does not forward a signal carried on a Request input to the underlying fetch', async () => {
             const ctx = makeContext();
             const { baseFetch, resolve } = makeControllableFetch();
@@ -1776,13 +1838,23 @@ describe('createTimeoutFetch', () => {
         expect(ctx.logger.warn).not.toHaveBeenCalled();
     });
 
-    it('returns baseFetch unchanged on Cloudflare, where the runtime cannot cancel an in-flight fetch', async () => {
+    it('rejects with a TimeoutError and logs once on Cloudflare when fetchScapi never settles', async () => {
         const ctx = makeContext();
-        const baseFetch = vi.fn();
-        const wrapped = await withCloudflare(() =>
-            createTimeoutFetch(ctx, baseFetch as unknown as typeof globalThis.fetch, 15_000)
+        const fetchScapi = vi.fn(() => new Promise<Response>(() => {}));
+        registerRuntime(Runtime.CLOUDFLARE);
+        const platformFetch = await runWithCloudflareContext(
+            { fetchScapi } as unknown as CloudflarePlatformContext,
+            () => Promise.resolve(resolvePlatformFetch(globalThis.fetch))
         );
-        expect(wrapped).toBe(baseFetch);
+        const wrapped = createTimeoutFetch(ctx, platformFetch, 1000);
+
+        const promise = wrapped('https://api.example.com/x?token=secret');
+        await Promise.all([
+            expect(promise).rejects.toMatchObject({ name: 'TimeoutError', message: 'fetch timed out after 1000ms' }),
+            vi.advanceTimersByTimeAsync(1000),
+        ]);
+        expect(fetchScapi).toHaveBeenCalledTimes(1);
+        expect(ctx.logger.warn).toHaveBeenCalledTimes(1);
     });
 
     describe('input validation (fail-open with warning)', () => {

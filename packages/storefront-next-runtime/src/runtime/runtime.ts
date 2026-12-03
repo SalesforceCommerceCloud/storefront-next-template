@@ -38,8 +38,6 @@ export type Runtime = (typeof Runtime)[keyof typeof Runtime];
 export interface RuntimeCapabilities {
     /** MRT Data Store (AWS-backed) reachable. */
     dataStore: boolean;
-    /** In-flight outbound fetch can be cancelled via `AbortSignal`. */
-    fetchCancellation: boolean;
     /** Which server renderer to use. */
     renderer: 'node' | 'web';
 }
@@ -61,18 +59,16 @@ const DESCRIPTORS: Readonly<Record<Runtime, Readonly<RuntimeDescriptor>>> = Obje
         id: Runtime.MRT,
         capabilities: {
             dataStore: true,
-            fetchCancellation: true,
             renderer: 'node',
         },
     }),
     /**
-     * Cloudflare Workers. No AWS access, and the `fetchScapi` RPC has no cancellation surface.
+     * Cloudflare Workers. No AWS access.
      */
     [Runtime.CLOUDFLARE]: define({
         id: Runtime.CLOUDFLARE,
         capabilities: {
             dataStore: false,
-            fetchCancellation: false,
             renderer: 'web',
         },
     }),

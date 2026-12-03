@@ -30,12 +30,3 @@ import { getRuntime } from './runtime';
 export function supportsDataStore(): boolean {
     return getRuntime().capabilities.dataStore;
 }
-
-/**
- * Whether an in-flight outbound `fetch` can be cancelled through an `AbortSignal`.
- * `false` on the Cloudflare runtime, where the `fetchScapi` RPC has no cancellation surface, so a
- * timer would log a timeout without aborting the call.
- */
-export function supportsFetchCancellation(): boolean {
-    return getRuntime().capabilities.fetchCancellation;
-}

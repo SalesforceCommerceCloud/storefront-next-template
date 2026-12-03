@@ -16,7 +16,7 @@
 export * from 'openapi-fetch';
 export { createOpenApiFetchClient } from './createOpenApiFetchClient';
 export { resolvePlatformFetch } from './cloudflare-scapi-fetch';
-export { supportsFetchCancellation } from '../runtime/capabilities';
+export { abortable } from './abortable';
 export type * from './types';
 export * from './createClients';
 export * from './createClient';
