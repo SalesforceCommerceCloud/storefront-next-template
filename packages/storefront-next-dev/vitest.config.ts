@@ -1,6 +1,14 @@
+import { createRequire } from 'node:module';
 import { defineConfig } from 'vitest/config';
 
+const require = createRequire(import.meta.url);
+
 export default defineConfig({
+    resolve: {
+        // Node loads `graphql` as CommonJS for the externalized Codegen packages, while Vite resolves the sources under
+        // test to its ES module build. Codegen's core rejects a schema built by the other instance, so both use one.
+        alias: [{ find: /^graphql$/, replacement: require.resolve('graphql') }],
+    },
     test: {
         environment: 'node',
         globals: true,
@@ -35,12 +43,12 @@ export default defineConfig({
                 functions: 90,
                 branches: 88,
                 statements: 90,
+                // GraphQL tooling: fully covered, matching files are excluded from the global thresholds above.
+                'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
+                'src/plugins/graphqlOperations.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
             },
         },
         include: ['src/**/*.test.{ts,tsx}', 'src/**/*.spec.{ts,tsx}'],
-        exclude: [
-            '**/node_modules/**',
-            '**/dist/**',
-        ],
+        exclude: ['**/node_modules/**', '**/dist/**'],
     },
 });

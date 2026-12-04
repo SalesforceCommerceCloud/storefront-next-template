@@ -69,6 +69,23 @@ export default defineConfig([
         external: [/node_modules/],
         hash: false,
     },
+    // 1d. Public GraphQL build-time subpath exports (the only entries that load `graphql`): the generator and Vite
+    // plugin, the Codegen preset, and the Codegen loader (its own file so a string `loader` specifier resolves to it)
+    {
+        entry: {
+            index: 'src/graphql/index.ts',
+            codegen: 'src/graphql/codegen.ts',
+            'codegen-loader': 'src/graphql/codegen-loader.ts',
+        },
+        platform: 'node',
+        target: 'node24',
+        format: ['esm'],
+        dts: true,
+        outDir: 'dist/graphql',
+        clean: false,
+        external: [/node_modules/],
+        hash: false,
+    },
     // 2. React Router Scripts component
     {
         entry: {
@@ -208,6 +225,10 @@ export default defineConfig([
             'commands/cloudflare/activate': 'src/commands/cloudflare/activate.ts',
             'commands/cloudflare/rollback': 'src/commands/cloudflare/rollback.ts',
             'commands/cloudflare/prune': 'src/commands/cloudflare/prune.ts',
+            // GraphQL commands
+            'commands/graphql/generate': 'src/commands/graphql/generate.ts',
+            'commands/graphql/schema-approve': 'src/commands/graphql/schema-approve.ts',
+            'commands/graphql/schema-diff': 'src/commands/graphql/schema-diff.ts',
             // Site audit commands
             'commands/audit/prepare': 'src/commands/audit/prepare.ts',
             'commands/audit/finalize': 'src/commands/audit/finalize.ts',

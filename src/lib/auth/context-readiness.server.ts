@@ -53,7 +53,8 @@ export function toPublicContextReadiness(readiness: ContextReadiness): PublicCon
 /** Code thrown when a context-dependent read is attempted while reconciliation is unavailable. */
 export const CONTEXT_DEGRADED_CODE = 'CONTEXT_DEGRADED';
 
-export const contextReadinessContext = createContext<ContextReadiness>({ status: 'ready' });
+/** The default is shared by every request that records no failure, so it is frozen: set a new value, never edit one. */
+export const contextReadinessContext = createContext<ContextReadiness>(Object.freeze({ status: 'ready' }));
 
 /**
  * Page routes that can render context-independent content when reconciliation fails. Everything else

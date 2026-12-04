@@ -21,7 +21,10 @@ import { write } from '../__fixtures__/bundle';
 import { buildForAnalysis, detectPackageManager } from './build';
 
 describe('buildForAnalysis', () => {
-    it('runs the project script twice with the visualizer switched on, then off, and never opens a browser', async () => {
+    // Spawns the project build script twice: slow on Windows runners.
+    it('runs the project script twice with the visualizer switched on, then off, and never opens a browser', {
+        timeout: 30_000,
+    }, async () => {
         const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'sfnext-build-')));
         const project = path.join(root, 'store');
         const run = path.join(root, 'run');
@@ -68,7 +71,8 @@ if (process.env.BUNDLES_SIZE_ANALYZE) writeFileSync('build/client-bundle-size.ht
         }
     });
 
-    it('turns a failing or missing build into a note, and never uses stale output', async () => {
+    // Spawns the project build script repeatedly: slow on Windows runners.
+    it('turns a failing or missing build into a note, and never uses stale output', { timeout: 30_000 }, async () => {
         const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'sfnext-build-')));
         const project = path.join(root, 'store');
         const run = path.join(root, 'run');

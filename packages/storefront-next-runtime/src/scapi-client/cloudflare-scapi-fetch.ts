@@ -88,10 +88,12 @@ export function createCloudflareScapiFetch(
  *
  * `createCommerceApiClients` and `createOpenApiFetchClient` each resolve
  * this exact choice already — this function is the one place that logic
- * lives, so both (and any caller building its own fetch wrapper, like the
- * template's request-scoped dedupe) stay in sync.
+ * lives. A caller that layers its own fetch wrapper (timeouts, request-scoped
+ * dedupe, counting) builds it with `wrapPlatformFetch`, which resolves the
+ * transport here and marks the result so that `createCommerceApiClients` keeps
+ * it on Cloudflare.
  *
- * # Why callers that layer their own fetch wrapper should use this
+ * # Why a layered fetch must be built on the platform transport
  *
  * `createOpenApiFetchClient` only auto-wires Cloudflare routing when its caller
  * passes **no** explicit `fetch` — an explicit `fetch` always wins, so
@@ -103,10 +105,11 @@ export function createCloudflareScapiFetch(
  * calls would reach the real SCAPI host directly instead of the
  * platform's `fetchScapi`.
  *
- * Calling `resolvePlatformFetch(globalThis.fetch)` as the *base* of such
- * a wrapper (rather than closing over `globalThis.fetch` directly) fixes
- * this: off-Cloudflare nothing changes, and on Cloudflare the wrapper's real network
- * call becomes `fetchScapi`.
+ * Building the wrapper with `wrapPlatformFetch` (rather than closing over
+ * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
+ * on Cloudflare the wrapper's real network call becomes `fetchScapi`.
+ * `createCommerceApiClients` replaces a wrapper that was not built this way by
+ * `fetchScapi` on Cloudflare, dropping its layers.
  *
  * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
  *   own "no override" case, which falls through to `openapi-fetch`'s own default.
@@ -116,4 +119,33 @@ export function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | un
 export function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | undefined {
     const platformContext = getCloudflareContext();
     return platformContext ? createCloudflareScapiFetch(platformContext) : fallback;
+}
+
+const platformBasedFetches = new WeakSet<typeof fetch>();
+
+/**
+ * Builds a `fetch` for `createCommerceApiClients` (and `createOpenApiFetchClient`) from a layer around the runtime's
+ * own transport: timeouts, request-scoped dedupe, counting and the like. Pass the result as the `fetch` option.
+ *
+ * `layer` receives the transport, which is the platform's `fetchScapi` on Cloudflare and `globalThis.fetch`
+ * elsewhere, and returns the fetch that wraps it. Where a Cloudflare context is registered, the result is marked as
+ * built on the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option,
+ * and a fetch built where no context was registered, is replaced there by the platform's `fetchScapi`, because it
+ * would reach the SCAPI host directly.
+ *
+ * Call it inside the request, where the Cloudflare context is registered: the transport is chosen when `wrapPlatformFetch`
+ * runs. Off Cloudflare, `globalThis.fetch` itself is read when each call is made. A layer that never calls the
+ * transport answers the request itself; nothing prevents that.
+ *
+ * @param layer - receives the transport and returns the fetch that builds on it
+ */
+export function wrapPlatformFetch(layer: (transport: typeof fetch) => typeof fetch): typeof fetch {
+    const wrapped = layer(resolvePlatformFetch((input, init) => globalThis.fetch(input, init)));
+    if (getCloudflareContext()) platformBasedFetches.add(wrapped);
+    return wrapped;
+}
+
+/** Whether `candidate` was built by `wrapPlatformFetch` where a Cloudflare context was registered, on the platform transport. */
+export function isPlatformBasedFetch(candidate: typeof fetch): boolean {
+    return platformBasedFetches.has(candidate);
 }

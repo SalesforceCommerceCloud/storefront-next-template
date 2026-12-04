@@ -18,6 +18,13 @@ import { createContext } from 'react-router';
 export type Maintenance = {
     set: <T>(req: Request, promise: Promise<T>) => Promise<T>;
     gate: (req: Request) => boolean;
+    /** Records that the first SCAPI response of the request reported maintenance. */
+    detect: () => void;
+    /**
+     * Whether `detect` was called. `promise` carries the same signal only until that first response arrives; this
+     * stays, for the code that reads it after the route has finished.
+     */
+    readonly detected: boolean;
     readonly size: number;
     readonly promise: Promise<boolean>;
 };
@@ -29,6 +36,7 @@ export function createMaintenance(): Maintenance {
     const requests = new Map<Request, Promise<unknown>>();
 
     let isLocked = false;
+    let detected = false;
 
     const obj = {
         set: <T = unknown>(req: Request, promise: Promise<T>): Promise<T> => {
@@ -46,8 +54,12 @@ export function createMaintenance(): Maintenance {
             }
             return false;
         },
+        detect: (): void => {
+            detected = true;
+        },
     };
 
+    Object.defineProperty(obj, 'detected', { get: () => detected });
     Object.defineProperty(obj, 'size', { get: () => requests.size });
     Object.defineProperty(obj, 'promise', {
         get: () => {
@@ -76,3 +88,10 @@ export function createMaintenance(): Maintenance {
  * Context key for the maintenance data.
  */
 export const maintenanceContext = createContext<Maintenance>();
+
+/**
+ * Builds the response for an API client whose request met maintenance; `null` for every other request. The guard of the
+ * API endpoints sets it. The maintenance middleware answers those clients with it instead of redirecting, since they
+ * cannot follow a redirect to a page.
+ */
+export const maintenanceResponseContext = createContext<(() => Response) | null>(null);

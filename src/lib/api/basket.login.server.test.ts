@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RouterContextProvider } from 'react-router';
 import { mergeBasket } from './basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
+import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { updateBasketResource } from '@/middlewares/basket.server';
 
 vi.mock('@/lib/api-clients.server', () => ({ createApiClients: vi.fn() }));
@@ -69,5 +70,48 @@ describe('basket transfer after login', () => {
             status: 503,
         });
         expect(updateBasketResource).not.toHaveBeenCalled();
+    });
+});
+
+describe('basket transfer for a request whose credentials are a bearer token', () => {
+    const bearerContext = () => {
+        const ctx = new RouterContextProvider();
+        ctx.set(scapiAuthenticationContext, { type: 'bearer', token: 'registered-token' });
+        return ctx;
+    };
+
+    it('transfers and reprices with the request context, and leaves the basket resource alone', async () => {
+        const ctx = bearerContext();
+        const basket = await mergeBasket(ctx);
+        expect(createApiClients).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(createApiClients).mock.calls.map(([context]) => context)).toEqual([ctx, ctx]);
+        expect(transfer).toHaveBeenCalledWith({ params: { query: { merge: true, populateCustomerDetails: true } } });
+        expect(calculate).toHaveBeenCalledWith({
+            params: { path: { basketId: 'existing-basket' } },
+            body: { currency: 'GBP' },
+        });
+        expect(basket?.basketId).toBe('existing-basket');
+        expect(updateBasketResource).not.toHaveBeenCalled();
+    });
+    it('still publishes the basket resource for a session request', async () => {
+        const ctx = new RouterContextProvider();
+        ctx.set(scapiAuthenticationContext, { type: 'session' });
+        const basket = await mergeBasket(ctx);
+        expect(updateBasketResource).toHaveBeenCalledWith(ctx, basket);
+    });
+    it('returns undefined without repricing when neither shopper had a basket', async () => {
+        transfer.mockResolvedValueOnce({ data: undefined });
+        expect(await mergeBasket(bearerContext())).toBeUndefined();
+        expect(calculate).not.toHaveBeenCalled();
+    });
+    it('propagates a failed transfer so the caller can retry', async () => {
+        transfer.mockRejectedValueOnce(new Error('transfer failed'));
+        await expect(mergeBasket(bearerContext())).rejects.toThrow('transfer failed');
+    });
+    it('surfaces failed repricing as unavailable qualification', async () => {
+        calculate.mockRejectedValueOnce(new Error('calculation failed'));
+        await expect(mergeBasket(bearerContext())).rejects.toMatchObject({
+            code: 'BASKET_QUALIFICATION_UNAVAILABLE',
+        });
     });
 });

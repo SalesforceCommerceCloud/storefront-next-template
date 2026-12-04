@@ -227,6 +227,10 @@ describe('defaultQuerySerializer', () => {
             expect(result).toBe('ids=Flour%252C1KG,1%2525Milk');
         });
 
+        it('should URL-encode a slash in a category slug once, as SCAPI expects (mens%2Fclothing)', () => {
+            expect(defaultQuerySerializer({ ids: ['mens/clothing', 'cat-1'] })).toBe('ids=mens%2Fclothing,cat-1');
+        });
+
         it('should round-trip through SCAPI decode-then-split back to the original ids', () => {
             const wire = defaultQuerySerializer({ ids: ['Flour,1KG', '1%Milk'] }).replace('ids=', '');
             // Model SCAPI: URL-decode once, split on comma, URL-decode each id.

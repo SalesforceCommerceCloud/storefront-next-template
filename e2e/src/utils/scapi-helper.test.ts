@@ -17,6 +17,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getScapiConfig, isRateLimitError, withSlasRetry } from './scapi-helper';
 
+// `getScapiConfig` falls back to the storefront app's gitignored `.env` for any key missing from `process.env`.
+// Report that file as absent so these tests see only the `process.env` they set, whatever the local checkout holds.
+vi.mock('fs', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('fs')>()),
+    existsSync: () => false,
+}));
+
 const SCAPI_KEYS = [
     'PUBLIC__app__commerce__api__clientId',
     'PUBLIC__app__commerce__api__organizationId',

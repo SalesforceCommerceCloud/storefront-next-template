@@ -28,6 +28,7 @@ describe('httpStatusForErrorCode', () => {
         [ErrorCode.CONFLICT, 409],
         [ErrorCode.EXPIRED, 410],
         [ErrorCode.RATE_LIMITED, 429],
+        [ErrorCode.SERVICE_UNAVAILABLE, 503],
     ])('maps %s to HTTP %i', (code, status) => {
         expect(httpStatusForErrorCode(code)).toBe(status);
     });

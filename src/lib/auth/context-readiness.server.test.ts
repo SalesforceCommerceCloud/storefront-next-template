@@ -158,6 +158,10 @@ describe('readiness context', () => {
         expect(isContextDegraded(context)).toBe(true);
     });
 
+    it('shares an immutable default between requests that record no failure', () => {
+        expect(Object.isFrozen(getContextReadiness(new RouterContextProvider()))).toBe(true);
+    });
+
     it('raises a 503 CommerceContextError with the degraded code', () => {
         expect(contextDegradedError()).toMatchObject({ code: CONTEXT_DEGRADED_CODE, status: 503 });
     });

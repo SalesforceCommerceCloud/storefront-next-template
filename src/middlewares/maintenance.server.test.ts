@@ -17,10 +17,11 @@
 /* oxlint-disable @typescript-eslint/unbound-method */
 /* oxlint-disable prefer-template */
 import { describe, test, expect, vi, beforeEach, type Mock } from 'vitest';
-import type { RouterContextProvider } from 'react-router';
+import { RouterContextProvider } from 'react-router';
 
 // Mock maintenance creation with ability to inject custom promise
 let mockMaintenancePromise: Promise<boolean> = Promise.resolve(false);
+let mockMaintenanceDetected = false;
 
 vi.mock('@/lib/maintenance', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/lib/maintenance')>();
@@ -29,6 +30,10 @@ vi.mock('@/lib/maintenance', async (importOriginal) => {
         createMaintenance: vi.fn(() => ({
             set: vi.fn((_req: Request, promise: Promise<unknown>) => promise),
             gate: vi.fn(() => false),
+            detect: vi.fn(),
+            get detected() {
+                return mockMaintenanceDetected;
+            },
             size: 0,
             get promise() {
                 return mockMaintenancePromise;
@@ -61,6 +66,7 @@ vi.mock('react-router', async (importOriginal) => {
 
 // Import after mocking
 import { maintenanceMiddleware } from './maintenance.server';
+import { maintenanceResponseContext } from '@/lib/maintenance';
 
 // Helper to create mock context
 function createMockContext(): RouterContextProvider {
@@ -83,6 +89,18 @@ function createMockResponse(status = 200, body = 'OK'): Response {
     return new Response(body, { status });
 }
 
+/** Runs `run` and returns the `Response` it throws; fails when it returns or throws anything else. */
+const thrownResponse = async (run: () => unknown): Promise<Response> => {
+    const result = await Promise.resolve()
+        .then(run)
+        .then(
+            () => null,
+            (e: unknown) => e
+        );
+    expect(result).toBeInstanceOf(Response);
+    return result as Response;
+};
+
 describe('maintenanceMiddleware', () => {
     let mockContext: RouterContextProvider;
     let mockRequest: Request;
@@ -94,6 +112,7 @@ describe('maintenanceMiddleware', () => {
         mockNext = vi.fn<() => Promise<Response>>();
         // Reset mock maintenance promise to default (no maintenance)
         mockMaintenancePromise = Promise.resolve(false);
+        mockMaintenanceDetected = false;
     });
 
     describe('Normal Operation (No Maintenance)', () => {
@@ -200,8 +219,8 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -210,17 +229,121 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'products',
                     },
                     mockNext
+                )
+            );
+            expect(error.status).toBe(302); // Redirect status
+            const location = error.headers.get('Location');
+            expect(location).toBeTruthy();
+            expect(location).toContain('/maintenance');
+            expect(location).toContain('returnTo=');
+        });
+
+        describe('API requests', () => {
+            type Signal = 'locked' | 'early' | 'none';
+            const unavailable = () => Response.json({ error: 'unavailable' }, { status: 503 });
+            /**
+             * `locked`: the gate locked on the first response, so `promise` resolves `false` and only the flag is left.
+             * `early`: `promise` was still pending at that response and rejects. `none`: no maintenance.
+             */
+            const handle = async (
+                respondWith: (() => Response) | null,
+                url: string,
+                signal: Signal = 'locked',
+                downstream: Response = createMockResponse(200)
+            ) => {
+                mockMaintenancePromise =
+                    signal === 'early'
+                        ? Promise.reject(new Response('Service Unavailable', { status: 503 }))
+                        : Promise.resolve(false);
+                // A real provider, so an unset context reads as its declared default.
+                const context = new RouterContextProvider();
+                if (respondWith) context.set(maintenanceResponseContext, respondWith);
+                mockMaintenanceDetected = signal !== 'none';
+                mockNext.mockResolvedValue(downstream);
+                return maintenanceMiddleware(
+                    {
+                        context,
+                        params: {},
+                        request: createMockRequest(url, 'POST'),
+                        url: new URL(url),
+                        pattern: new URL(url).pathname,
+                    },
+                    mockNext
+                ) as Promise<Response>;
+            };
+
+            test.each<Signal>([
+                'locked',
+                'early',
+            ])('answers an API request with the response its endpoint names instead of a redirect (%s gate)', async (signal) => {
+                const result = await handle(unavailable, 'http://localhost:3000/api/graphql', signal);
+
+                expect(result.status).toBe(503);
+                expect(result.headers.get('Location')).toBeNull();
+                expect(await result.json()).toEqual({ error: 'unavailable' });
+            });
+
+            test('keeps the Set-Cookie headers of the response it replaces', async () => {
+                const downstream = createMockResponse(200);
+                downstream.headers.append('Set-Cookie', 'cc-nx-g=refresh; Path=/');
+                downstream.headers.append('Set-Cookie', 'cc-at=access; Path=/');
+
+                const result = await handle(unavailable, 'http://localhost:3000/api/graphql', 'locked', downstream);
+
+                expect(result.headers.getSetCookie()).toEqual(['cc-nx-g=refresh; Path=/', 'cc-at=access; Path=/']);
+            });
+
+            test('cancels the body of the response it replaces, so an open stream does not outlive the request', async () => {
+                const cancel = vi.fn();
+                const downstream = new Response(new ReadableStream({ cancel }), { status: 200 });
+
+                await handle(unavailable, 'http://localhost:3000/api/graphql', 'locked', downstream);
+
+                expect(cancel).toHaveBeenCalledTimes(1);
+            });
+
+            test('still answers 503, with the cookies, when the replaced body is locked and cannot be cancelled', async () => {
+                const downstream = new Response(new ReadableStream(), { status: 200 });
+                downstream.headers.append('Set-Cookie', 'cc-at=access; Path=/');
+                downstream.body?.getReader();
+
+                const result = await handle(unavailable, 'http://localhost:3000/api/graphql', 'locked', downstream);
+
+                expect(result.status).toBe(503);
+                expect(result.headers.getSetCookie()).toEqual(['cc-at=access; Path=/']);
+            });
+
+            test('leaves the body of the route response alone when no maintenance was reported', async () => {
+                const cancel = vi.fn();
+                const downstream = new Response(new ReadableStream({ cancel }), { status: 200 });
+
+                const result = await handle(unavailable, 'http://localhost:3000/api/graphql', 'none', downstream);
+
+                expect(result).toBe(downstream);
+                expect(cancel).not.toHaveBeenCalled();
+            });
+
+            test('returns the route response when no maintenance was reported', async () => {
+                const result = await handle(unavailable, 'http://localhost:3000/api/graphql', 'none');
+
+                expect(result.status).toBe(200);
+            });
+
+            test('still redirects a request that addresses no API endpoint', async () => {
+                const redirect = await handle(null, 'http://localhost:3000/cart', 'early').then(
+                    () => null,
+                    (thrown: Response) => thrown
                 );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    expect(error.status).toBe(302); // Redirect status
-                    const location = error.headers.get('Location');
-                    expect(location).toBeTruthy();
-                    expect(location).toContain('/maintenance');
-                    expect(location).toContain('returnTo=');
-                }
-            }
+
+                expect(redirect?.status).toBe(302);
+                expect(redirect?.headers.get('Location')).toContain('/maintenance');
+            });
+
+            test('ignores the flag on a request that addresses no API endpoint', async () => {
+                const result = await handle(null, 'http://localhost:3000/cart', 'locked');
+
+                expect(result.status).toBe(200);
+            });
         });
 
         test('includes returnTo parameter with original path in redirect', async () => {
@@ -228,8 +351,8 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -238,16 +361,12 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'product',
                     },
                     mockNext
-                );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).toBeTruthy();
-                    expect(location).toContain('/maintenance?returnTo=');
-                    expect(location).toContain(encodeURIComponent('/product/12345?color=blue'));
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).toBeTruthy();
+            expect(location).toContain('/maintenance?returnTo=');
+            expect(location).toContain(encodeURIComponent('/product/12345?color=blue'));
         });
 
         test('removes _routes parameter from returnTo path', async () => {
@@ -255,8 +374,8 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -265,17 +384,13 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'products',
                     },
                     mockNext
-                );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).toBeTruthy();
-                    expect(location).not.toContain('_routes');
-                    // Query params are URL encoded in returnTo
-                    expect(location).toContain('filter');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).toBeTruthy();
+            expect(location).not.toContain('_routes');
+            // Query params are URL encoded in returnTo
+            expect(location).toContain('filter');
         });
 
         test('does NOT redirect when already on maintenance page', async () => {
@@ -283,25 +398,18 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            // When on maintenance page, the error should be re-thrown, not redirected
-            try {
-                await maintenanceMiddleware(
-                    {
-                        context: mockContext,
-                        params: {},
-                        request: createMockRequest('http://localhost:3000/maintenance'),
-                        url: new URL('http://localhost:3000/maintenance'),
-                        pattern: 'maintenance',
-                    },
-                    mockNext
-                );
-                expect.fail('Should have thrown an error');
-            } catch (error) {
-                if (error instanceof Response) {
-                    // Should be the original 503, not a 302 redirect
-                    expect(error.status).toBe(503);
-                }
-            }
+            // The 503 is swallowed on the maintenance page itself: no redirect loop, the page renders.
+            const result = (await maintenanceMiddleware(
+                {
+                    context: mockContext,
+                    params: {},
+                    request: createMockRequest('http://localhost:3000/maintenance'),
+                    url: new URL('http://localhost:3000/maintenance'),
+                    pattern: 'maintenance',
+                },
+                mockNext
+            )) as Response;
+            expect(result.status).toBe(200);
         });
 
         test('handles 503 with query parameters correctly', async () => {
@@ -309,8 +417,8 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -321,23 +429,19 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'search',
                     },
                     mockNext
-                );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).toBeTruthy();
-                    expect(location).toContain('/maintenance?returnTo=');
-                    // Decode the returnTo parameter to check query params
-                    const url = new URL(location as string, 'http://localhost:3000');
-                    const returnTo = url.searchParams.get('returnTo');
-                    expect(returnTo).toBeTruthy();
-                    expect(returnTo).toContain('q=shoes');
-                    expect(returnTo).toContain('size=10');
-                    expect(returnTo).toContain('page=2');
-                    expect(returnTo).not.toContain('_routes');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).toBeTruthy();
+            expect(location).toContain('/maintenance?returnTo=');
+            // Decode the returnTo parameter to check query params
+            const url = new URL(location as string, 'http://localhost:3000');
+            const returnTo = url.searchParams.get('returnTo');
+            expect(returnTo).toBeTruthy();
+            expect(returnTo).toContain('q=shoes');
+            expect(returnTo).toContain('size=10');
+            expect(returnTo).toContain('page=2');
+            expect(returnTo).not.toContain('_routes');
         });
 
         test('re-throws non-503 errors without redirecting', async () => {
@@ -449,8 +553,8 @@ describe('maintenanceMiddleware', () => {
 
             const maliciousRequest = createMockRequest('http://localhost:3000/maintenance?returnTo=https://evil.com');
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -459,15 +563,11 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'maintenance',
                     },
                     mockNext
-                );
-                expect.fail('Expected a redirect');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).not.toContain('evil.com');
-                    expect(location).toBe('/');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).not.toContain('evil.com');
+            expect(location).toBe('/');
         });
 
         test('rejects protocol-relative returnTo URL to prevent open redirect', async () => {
@@ -476,8 +576,8 @@ describe('maintenanceMiddleware', () => {
 
             const maliciousRequest = createMockRequest('http://localhost:3000/maintenance?returnTo=//evil.com');
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -486,15 +586,11 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'maintenance',
                     },
                     mockNext
-                );
-                expect.fail('Expected a redirect');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).not.toContain('evil.com');
-                    expect(location).toBe('/');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).not.toContain('evil.com');
+            expect(location).toBe('/');
         });
 
         test('rejects backslash-based returnTo URL to prevent open redirect bypass', async () => {
@@ -503,8 +599,8 @@ describe('maintenanceMiddleware', () => {
 
             const maliciousRequest = createMockRequest('http://localhost:3000/maintenance?returnTo=/\\evil.com');
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -513,15 +609,11 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'maintenance',
                     },
                     mockNext
-                );
-                expect.fail('Expected a redirect');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).not.toContain('evil.com');
-                    expect(location).toBe('/');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).not.toContain('evil.com');
+            expect(location).toBe('/');
         });
 
         test('allows safe relative returnTo URL', async () => {
@@ -530,8 +622,8 @@ describe('maintenanceMiddleware', () => {
 
             const safeRequest = createMockRequest('http://localhost:3000/maintenance?returnTo=%2Fproduct%2F123');
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -540,14 +632,10 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'maintenance',
                     },
                     mockNext
-                );
-                expect.fail('Expected a redirect');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).toBe('/product/123');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).toBe('/product/123');
         });
 
         test('does not redirect when maintenance page accessed directly (no returnTo)', async () => {
@@ -633,8 +721,8 @@ describe('maintenanceMiddleware', () => {
             mockMaintenancePromise = Promise.reject(error503);
             mockNext.mockResolvedValue(createMockResponse(200));
 
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -643,17 +731,13 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'search',
                     },
                     mockNext
-                );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    const location = error.headers.get('Location');
-                    expect(location).toBeTruthy();
-                    expect(location).toContain('/maintenance?returnTo=');
-                    // URL encoding should be preserved
-                    expect(location).toContain('%');
-                }
-            }
+                )
+            );
+            const location = error.headers.get('Location');
+            expect(location).toBeTruthy();
+            expect(location).toContain('/maintenance?returnTo=');
+            // URL encoding should be preserved
+            expect(location).toContain('%');
         });
 
         test('handles multiple concurrent requests', async () => {
@@ -749,8 +833,8 @@ describe('maintenanceMiddleware', () => {
             mockNext.mockResolvedValue(createMockResponse(200));
 
             let redirectLocation = '';
-            try {
-                await maintenanceMiddleware(
+            const error = await thrownResponse(() =>
+                maintenanceMiddleware(
                     {
                         context: mockContext,
                         params: {},
@@ -759,13 +843,9 @@ describe('maintenanceMiddleware', () => {
                         pattern: 'products',
                     },
                     mockNext
-                );
-                expect.fail('Should have thrown a redirect Response');
-            } catch (error) {
-                if (error instanceof Response) {
-                    redirectLocation = error.headers.get('Location') || '';
-                }
-            }
+                )
+            );
+            redirectLocation = error.headers.get('Location') || '';
 
             expect(redirectLocation).toBeTruthy();
             expect(redirectLocation).toContain('/maintenance?returnTo=');

@@ -166,6 +166,15 @@ const ALLOWLIST = {
     '_empty.login_.agent_.callback': 'loader-only redirect after the SLAS callback, renders no page',
     '_empty.login_.agent_.complete':
         'deferred:auto-discovery,popup handoff page reachable only after a completed authorization, no Scenario yet',
+    'api.graphql': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.login': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.logout': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.otp.request': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.otp.verify': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.passwordless.authorize': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.passwordless.token': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.refresh': 'deferred:auto-discovery,auth-gated, no Scenario yet',
 };
 
 // =============================================================================

@@ -95,10 +95,10 @@ const MAX_PREFERENCE_COOKIE_LENGTH = 4096;
 export const STORE_SELECTION_QUALIFIER = 'sfnextStoreSelection';
 export const shoppingContext = createContext<ShoppingContext | null>(null);
 // Request-scoped: middleware repairs and action writes contribute to the same outcome.
-const storeSelectionEffectsContext = createContext<StoreSelectionEffects>({
-    storeSelection: 'unchanged',
-    nativeContext: 'unchanged',
-});
+// The default is shared by every request that changes nothing, so it is frozen: set a new value, never edit one.
+const storeSelectionEffectsContext = createContext<StoreSelectionEffects>(
+    Object.freeze({ storeSelection: 'unchanged', nativeContext: 'unchanged' })
+);
 export function getStoreSelectionEffects(context: Context): StoreSelectionEffects {
     return context.get(storeSelectionEffectsContext);
 }

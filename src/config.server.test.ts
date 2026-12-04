@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import config from '@/config/server';
 
 describe('test site configuration', () => {
@@ -27,5 +27,21 @@ describe('test site configuration', () => {
         expect(config.app.defaultSiteId).toBe('RefArchGlobal');
         expect(siteIds).toEqual(['RefArchGlobal', 'RefArch']);
         expect(aliasesBySite).toEqual({ RefArchGlobal: 'global', RefArch: 'us' });
+    });
+});
+
+describe('security-relevant config paths', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+    });
+
+    it('refuses to let an environment variable decide whether /api/graphql accepts cookie sessions', async () => {
+        vi.stubEnv('PUBLIC__app__security__graphql__allowCookieSessions', 'true');
+        vi.resetModules();
+
+        await expect(import('../config.server')).rejects.toThrow(
+            /protected config path "app__security__graphql__allowCookieSessions"/
+        );
     });
 });

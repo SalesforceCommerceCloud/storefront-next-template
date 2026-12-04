@@ -67,6 +67,9 @@ export default defineConfig((configEnv) =>
                         replacement: resolve(__dirname, 'src/test-utils/__mocks__/virtual-action-hooks.ts'),
                     },
                 ],
+                // Runtime sources are transformed by Vite while GraphQL packages would otherwise load through Node's
+                // CJS loader; inline them so `graphql` resolves to a single module instance.
+                server: { deps: { inline: [/graphql(-yoga)?\//, /@graphql-/, /@envelop\//, /@whatwg-node\//] } },
                 globals: true,
                 environment: 'jsdom',
                 // Exercise real close-button visibility rather than Vitest's default empty CSS stub.
@@ -83,7 +86,7 @@ export default defineConfig((configEnv) =>
                 testTimeout: 15000,
                 coverage: {
                     reporter: [...new Set([...coverageConfigDefaults.reporter, 'json', 'json-summary'])],
-                    include: ['src/**/*.{ts,tsx}'],
+                    include: ['src/**/*.{ts,tsx}', 'vite-plugins/graphql-operations.ts'],
                     exclude: [
                         'src/**/*.d.ts',
                         'src/components/ui/**/*',
@@ -91,6 +94,7 @@ export default defineConfig((configEnv) =>
                         'src/**/*-snapshot.tsx',
                         'src/**/mocks/**/*',
                         'src/**/__mocks__/**/*',
+                        'src/graphql/__fixtures__/**',
                         'src/**/__snapshots__/**/*',
                         'src/**/*.test.{ts,tsx}',
                         'src/test-utils/*',
@@ -110,6 +114,15 @@ export default defineConfig((configEnv) =>
                             functions: 100,
                             branches: 100,
                         },
+                        // GraphQL: fully covered, matching files are excluded from the global thresholds above.
+                        'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
+                        'vite-plugins/graphql-operations.ts': {
+                            statements: 100,
+                            branches: 100,
+                            functions: 100,
+                            lines: 100,
+                        },
+                        'src/routes/api.graphql.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
                     },
                 },
             },

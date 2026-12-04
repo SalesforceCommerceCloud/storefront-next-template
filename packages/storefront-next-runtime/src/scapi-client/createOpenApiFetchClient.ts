@@ -30,9 +30,8 @@ import { resolvePlatformFetch } from './cloudflare-scapi-fetch';
  *
  * Explicit `fetch` always wins so tests and unusual setups can opt out
  * without touching the registry — but see
- * {@link resolvePlatformFetch} if the explicit `fetch` is itself a
- * layered wrapper (timeout, dedupe, …) built on `globalThis.fetch`: that
- * wrapper should resolve its own base through the same function, or it
+ * `wrapPlatformFetch` (see `./cloudflare-scapi-fetch`) if the explicit `fetch` is itself a
+ * layered wrapper (timeout, dedupe, …): build it with that function, or it
  * will silently defeat this auto-wiring for every call that goes
  * through it.
  */

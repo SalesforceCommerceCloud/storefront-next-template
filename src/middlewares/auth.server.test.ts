@@ -13,6 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import {
+    getCookieNameWithSiteId as staticGetCookieNameWithSiteId,
+    parseAllCookies as staticParseAllCookies,
+} from '@/lib/cookie-utils.server';
 import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
 import { createStaticHandler, RouterContextProvider } from 'react-router';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
@@ -21,6 +25,8 @@ import type { SessionData as AuthData } from '@/lib/api/types';
 import {
     type AuthStorageData,
     AUTH_TOKEN_INVALID_ERROR,
+    type AuthRequestPolicy,
+    authRequestPolicyContext,
     authStorageContext,
     MAX_GUEST_SESSION_EXPIRY,
     authTokenInvalidApiContext,
@@ -41,6 +47,7 @@ import { buildMockAccessToken, buildMockTokenResponse } from '@/test-utils/auth'
 import { TrackingConsent } from '@/types/tracking-consent';
 import { getBasePath } from '@/lib/utils';
 import { advanceAuthGeneration } from '@/lib/auth/auth-generation.server';
+import graphqlGuardMiddleware from '@/middlewares/graphql-guard.server';
 import authMiddleware, {
     refreshAccessToken,
     loginGuestUser,
@@ -62,6 +69,7 @@ import authMiddleware, {
     getSlasLocale,
 } from './auth.server';
 import { ApiError, type ShopperLogin } from '@/scapi';
+import { createApiClients } from '@/lib/api-clients.server';
 
 const mockLogger = {
     error: vi.fn(),
@@ -116,10 +124,12 @@ const mockAuth = {
 };
 const mockGetBasket = vi.fn();
 
-vi.mock('@/lib/api-clients.server', () => ({
+vi.mock('@/lib/api-clients.server', async (importOriginal) => ({
+    BEARER_CONTEXT_HEADERS: (await importOriginal<typeof import('@/lib/api-clients.server')>()).BEARER_CONTEXT_HEADERS,
     createApiClients: vi.fn(() => ({
         auth: mockAuth,
         shopperBasketsV2: { getBasket: mockGetBasket },
+        use: vi.fn(),
     })),
     getSlasClientSecret: vi.fn(() => 'test-secret'),
 }));
@@ -942,6 +952,21 @@ describe('auth middleware (server)', () => {
     });
 
     describe('loginRegisteredUser', () => {
+        it('binds the SCAPI clients to the given signal and surfaces its abort reason', async () => {
+            const { provider } = mockContext(getMockRegisteredAuthData());
+            const controller = new AbortController();
+            const reason = new Error('cancelled');
+            controller.abort(reason);
+            mockAuth.loginWithCredentials.mockRejectedValue(reason);
+
+            await expect(
+                loginRegisteredUser(provider, 'test@example.com', 'password', { signal: controller.signal })
+            ).rejects.toBe(reason);
+
+            expect(createApiClients).toHaveBeenCalledWith(provider, { signal: controller.signal });
+            expect(mockLogger.error).toHaveBeenCalledWith('Auth: loginRegisteredUser failed', { error: reason });
+        });
+
         it('should login registered user successfully', async () => {
             const authData = getMockRegisteredAuthData();
             // Remove trackingConsent so dnt is not included by default
@@ -2161,6 +2186,7 @@ describe('auth middleware (server)', () => {
             vi.spyOn(context, 'get').mockImplementation((key) => {
                 if (key === performanceTimerContext) return mockPerformanceTimer;
                 if (key === appConfigContext) return appConfig;
+                if (key === authRequestPolicyContext) return {};
                 return undefined;
             });
 
@@ -3698,6 +3724,38 @@ describe('auth middleware (server)', () => {
             expect(response.headers.get('x-sfnext-auth-recovery')).toBe('1');
             expect(mockAuth.refreshToken).toHaveBeenCalled();
             expect(serializeCalls.some(([value]) => value === '1')).toBe(true);
+        });
+
+        it('answers with the request policy response instead of the redirect on recovery', async () => {
+            const mockTokenResponse = getMockTokenResponse();
+            mockAuth.refreshToken.mockResolvedValue(getMockAuthResponse(mockTokenResponse));
+            mockAuth.loginAsGuest.mockResolvedValue(getMockAuthResponse(mockTokenResponse));
+            const mockAccessToken = buildMockAccessToken({ exp: Math.floor(Date.now() / 1000) + 1800 });
+            mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'guest-refresh-token', 'cc-at': mockAccessToken });
+            const request = new Request('https://example.com/test', {
+                method: 'POST',
+                headers: { Cookie: `cc-nx-g=guest-refresh-token; cc-at=${mockAccessToken}` },
+            });
+            const context = new RouterContextProvider();
+            const recovered = vi.fn(() => new Response('retry', { status: 401 }));
+            context.set(authRequestPolicyContext, { recovered });
+            const originalGet = context.get.bind(context);
+            vi.spyOn(context, 'get').mockImplementation((key) => {
+                if (key === performanceTimerContext) return mockPerformanceTimer;
+                if (key === appConfigContext) return { ...mockConfig };
+                return originalGet(key);
+            });
+            const next = vi.fn().mockRejectedValue(createAuthTokenInvalidError());
+
+            const response = (await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                next
+            )) as Response;
+
+            expect(recovered).toHaveBeenCalledOnce();
+            expect(response.status).toBe(401);
+            expect(await response.text()).toBe('retry');
+            expect(response.headers.get('Location')).toBeNull();
         });
 
         it('should redirect to request.url for non-action routes on recovery', async () => {
@@ -5545,6 +5603,171 @@ describe('auth middleware (server)', () => {
                 getCookieNameWithSiteId: vi.fn((name: string) => name),
                 parseAllCookies: vi.fn(),
             }));
+        });
+
+        describe('authMiddleware request policy', () => {
+            const runWithPolicy = async (policy: AuthRequestPolicy, cookies: Record<string, string>) => {
+                vi.mocked(staticParseAllCookies).mockReturnValue(cookies);
+                vi.mocked(staticGetCookieNameWithSiteId).mockImplementation((name: string) => name);
+                const request = new Request('https://example.com/api/graphql', { method: 'POST' });
+                const context = new RouterContextProvider();
+                context.set(authRequestPolicyContext, policy);
+                const originalGet = context.get.bind(context);
+                vi.spyOn(context, 'get').mockImplementation((key) => {
+                    if (key === performanceTimerContext) return mockPerformanceTimer;
+                    if (key === appConfigContext) return structuredClone(mockConfig);
+                    return originalGet(key);
+                });
+                const next = vi.fn().mockResolvedValue(new Response('OK'));
+                const response = (await authMiddleware(
+                    { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                    next
+                )) as Response;
+                return { response, next, context };
+            };
+
+            test('passes an authenticated request through without reading cookies, refreshing or logging in', async () => {
+                const { response, next } = await runWithPolicy({ authenticated: true }, { 'cc-nx-g': 'refresh' });
+
+                expect(response.status).toBe(200);
+                expect(next).toHaveBeenCalledOnce();
+                expect(staticParseAllCookies).not.toHaveBeenCalled();
+                expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+                expect(mockAuth.refreshToken).not.toHaveBeenCalled();
+            });
+
+            test('answers a request without session cookies with the policy response instead of a guest login', async () => {
+                const missingSession = vi.fn(() => new Response('no session', { status: 401 }));
+
+                const { response, next } = await runWithPolicy({ missingSession }, {});
+
+                expect(response.status).toBe(401);
+                expect(missingSession).toHaveBeenCalledOnce();
+                expect(next).not.toHaveBeenCalled();
+                expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+            });
+
+            test('does not consult missingSession when a session cookie is present', async () => {
+                const missingSession = vi.fn(() => new Response('no session', { status: 401 }));
+                const accessToken = buildMockAccessToken({ exp: Math.floor(Date.now() / 1000) + 1800 });
+
+                const { response, next } = await runWithPolicy({ missingSession }, { 'cc-at': accessToken });
+
+                expect(response.status).toBe(200);
+                expect(missingSession).not.toHaveBeenCalled();
+                expect(next).toHaveBeenCalledOnce();
+            });
+
+            test('without a policy a request without session cookies bootstraps a guest session', async () => {
+                mockAuth.loginAsGuest.mockResolvedValue(getMockAuthResponse(getMockTokenResponse()));
+
+                const { next } = await runWithPolicy({}, {});
+
+                expect(mockAuth.loginAsGuest).toHaveBeenCalled();
+                expect(next).toHaveBeenCalledOnce();
+            });
+
+            describe('behind the GraphQL guard', () => {
+                const runGuarded = async (
+                    url: string,
+                    init: RequestInit,
+                    cookies: Record<string, string>,
+                    allowCookieSessions = true
+                ) => {
+                    vi.mocked(staticParseAllCookies).mockReturnValue(cookies);
+                    vi.mocked(staticGetCookieNameWithSiteId).mockImplementation((name: string) => name);
+                    const request = new Request(url, init);
+                    const context = new RouterContextProvider();
+                    const config = structuredClone(mockConfig);
+                    config.security = { ...config.security, graphql: { allowCookieSessions } };
+                    config.url = { ...config.url, excludeRoutes: ['/api/graphql/**', '/api/v1/sessions/**'] };
+                    const originalGet = context.get.bind(context);
+                    vi.spyOn(context, 'get').mockImplementation((key) => {
+                        if (key === performanceTimerContext) return mockPerformanceTimer;
+                        if (key === appConfigContext) return config;
+                        return originalGet(key);
+                    });
+                    const downstream = vi.fn().mockResolvedValue(new Response('OK'));
+                    const args = { request, context, params: {}, pattern: '/', url: new URL(request.url) };
+                    const response = (await graphqlGuardMiddleware(
+                        args,
+                        () => authMiddleware(args, downstream) as Promise<Response>
+                    )) as Response;
+                    return { response, downstream };
+                };
+                const json = { 'Content-Type': 'application/json' };
+
+                test('a session API request neither reads cookies nor logs in', async () => {
+                    const { response, downstream } = await runGuarded(
+                        'https://example.com/api/v1/sessions',
+                        { method: 'POST', headers: { ...json, Cookie: 'cc-nx-g=refresh' } },
+                        { 'cc-nx-g': 'refresh' }
+                    );
+
+                    expect(response.status).toBe(200);
+                    expect(downstream).toHaveBeenCalledOnce();
+                    expect(staticParseAllCookies).not.toHaveBeenCalled();
+                    expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+                });
+
+                test('a session API request ignores an Authorization header', async () => {
+                    const { response, downstream } = await runGuarded(
+                        'https://example.com/api/v1/sessions/login',
+                        { method: 'POST', headers: { ...json, Authorization: 'Bearer garbage' } },
+                        {}
+                    );
+
+                    expect(response.status).toBe(200);
+                    expect(downstream).toHaveBeenCalledOnce();
+                });
+
+                test('a GraphQL bearer request does not touch cookies even when cookie sessions are allowed', async () => {
+                    const token = buildMockAccessToken({ exp: Math.floor(Date.now() / 1000) + 1800 });
+
+                    const { response, downstream } = await runGuarded(
+                        'https://example.com/api/graphql',
+                        { method: 'POST', headers: { Authorization: `Bearer ${token}`, Cookie: 'cc-nx-g=refresh' } },
+                        { 'cc-nx-g': 'refresh' }
+                    );
+
+                    expect(response.status).toBe(200);
+                    expect(downstream).toHaveBeenCalledOnce();
+                    expect(staticParseAllCookies).not.toHaveBeenCalled();
+                    expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+                });
+
+                test('a GraphQL request without bearer token or session cookie gets 401, not a guest session', async () => {
+                    const { response, downstream } = await runGuarded(
+                        'https://example.com/api/graphql',
+                        { method: 'POST' },
+                        {}
+                    );
+
+                    expect(response.status).toBe(401);
+                    expect(await response.json()).toEqual({ error: 'authentication_required' });
+                    expect(downstream).not.toHaveBeenCalled();
+                    expect(mockAuth.loginAsGuest).not.toHaveBeenCalled();
+                });
+
+                test.each([
+                    ['cc-nx-g'],
+                    ['cc-nx'],
+                    ['cc-at'],
+                ])('a GraphQL request with only the %s cookie reaches the cookie session flow', async (name) => {
+                    const value =
+                        name === 'cc-at'
+                            ? buildMockAccessToken({ exp: Math.floor(Date.now() / 1000) + 1800 })
+                            : 'refresh';
+
+                    const { response } = await runGuarded(
+                        'https://example.com/api/graphql',
+                        { method: 'POST', headers: { Cookie: `${name}=${value}` } },
+                        { [name]: value }
+                    );
+
+                    expect(response.status).not.toBe(401);
+                });
+            });
         });
     });
 

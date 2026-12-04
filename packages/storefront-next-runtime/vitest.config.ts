@@ -5,12 +5,16 @@ export default defineConfig({
     plugins: [react()],
     test: {
         environment: 'happy-dom',
+        // Inline GraphQL packages so Vite-transformed sources and dependencies share one `graphql` module instance.
+        server: { deps: { inline: [/graphql/] } },
         coverage: {
             thresholds: {
                 statements: 89,
                 branches: 82,
                 functions: 87,
                 lines: 89,
+                // GraphQL kernel: fully covered, matching files are excluded from the global thresholds above.
+                'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
             },
             include: ['src/**/*.{ts,tsx}'],
             exclude: [

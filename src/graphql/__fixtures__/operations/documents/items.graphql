@@ -1,0 +1,6 @@
+query FileItems {
+    alphaItems {
+        id
+        tag
+    }
+}

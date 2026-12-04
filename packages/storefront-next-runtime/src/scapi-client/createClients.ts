@@ -47,7 +47,7 @@ import { createClientContextTokenManager } from './auth/client-context';
 import type { ClientContextTokenManager } from './auth/types';
 import type { Logger } from '../logger';
 import { getCloudflareContext } from './cloudflare-wire';
-import { resolvePlatformFetch } from './cloudflare-scapi-fetch';
+import { isPlatformBasedFetch, resolvePlatformFetch } from './cloudflare-scapi-fetch';
 
 /**
  * Configuration for creating Commerce API clients.
@@ -190,12 +190,16 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
     } = config;
 
     const registeredContext = getCloudflareContext();
-    // openapi-fetch's `ClientOptions.fetch` is typed narrower (`(input: Request) => ...`) than the
-    // `typeof fetch` `resolvePlatformFetch` expects, but every real caller supplies a full
-    // fetch-compatible function (the narrower type only exists because openapi-fetch always calls
-    // it with a `Request`) — widening here is safe and matches the type `effectiveFetch` already
-    // had before this call existed.
-    const effectiveFetch = resolvePlatformFetch(customFetch as typeof fetch | undefined);
+    // openapi-fetch's `ClientOptions.fetch` is typed narrower (`(input: Request) => ...`) than the `typeof fetch` that
+    // `resolvePlatformFetch` and `isPlatformBasedFetch` expect, but every real caller supplies a full fetch-compatible
+    // function (the narrower type only exists because openapi-fetch always calls it with a `Request`), so widening it
+    // here is safe.
+    const platformBasedFetch = customFetch && isPlatformBasedFetch(customFetch as typeof fetch);
+    // On Cloudflare, a `fetch` that is not built on the platform transport (see `wrapPlatformFetch`) would reach the
+    // SCAPI host directly, so the platform's `fetchScapi` is used instead.
+    const effectiveFetch = platformBasedFetch
+        ? (customFetch as typeof fetch)
+        : resolvePlatformFetch(customFetch as typeof fetch | undefined);
     const effectiveAuth: AuthAdapter | undefined = registeredContext || undefined;
     const effectiveClientSecret = registeredContext ? undefined : clientSecret;
 

@@ -1,0 +1,779 @@
+# Generated from the schema module by the graphqlOperations plugin. Do not edit.
+"""
+The SCAPI `expand` values a field needs when it is selected: `product` for fields reached from a product root,
+`search` for fields reached from a search root. See `scapi/expansions.server.ts`.
+"""
+directive @expand(product: [String!], search: [String!]) on FIELD_DEFINITION
+
+"""
+Directs the executor to defer this fragment when the `if` argument is true or undefined.
+"""
+directive @defer(
+  """Deferred when true or undefined."""
+  if: Boolean! = true
+
+  """Unique name"""
+  label: String
+) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+"""
+Directs the executor to stream plural fields when the `if` argument is true or undefined.
+"""
+directive @stream(
+  """Number of items to return immediately"""
+  initialCount: Int! = 0
+
+  """Stream when true or undefined."""
+  if: Boolean! = true
+
+  """Unique name"""
+  label: String
+) on FIELD
+
+scalar JSON
+
+type Query {
+  _ping: Boolean!
+  product(id: ID!, inventoryIds: [String!], expand: [String!], allImages: Boolean, imgTypes: String, perPricebook: Boolean): Product
+  products(ids: [String!]!, inventoryIds: [String!], expand: [String!], allImages: Boolean, imgTypes: String, perPricebook: Boolean): [Product!]!
+  productRecommendations(id: ID!): [Recommendation!]!
+
+  """Search by `q`. `orderableOnly` adds SCAPI's orderable_only refinement."""
+  productSearch(q: String, refine: [ProductSearchRefinementInput!], orderableOnly: Boolean, sort: String, expand: [String!], allImages: Boolean, imgTypes: String, perPricebook: Boolean, limit: Int = 10, offset: Int = 0): ProductSearchResult!
+  category(id: ID!, levels: Int = 0): Category
+  categories(ids: [String!]!, levels: Int = 0): [Category!]!
+
+  """
+  Reads the session's basket. Null when there is none or it no longer exists. `basketId` is for bearer
+  clients only (pass the id `addToCart` returned); cookie sessions ignore it.
+  """
+  basket(basketId: String): Basket
+
+  """The signed-in registered customer, or null for a guest session."""
+  customer: Customer
+
+  """
+  The shopper's consent subscriptions with per-channel status. Works for guest and registered sessions. Null,
+  with an error entry, when consent preferences are unavailable to the session.
+  """
+  consentSubscriptions: [ConsentSubscription!]
+
+  """
+  Shipping methods applicable to the basket's default shipment for its current shipping address. Null when
+  there is no basket or it no longer exists. `basketId` is for bearer clients only; cookie sessions use
+  their own basket and ignore it.
+  """
+  shippingMethods(basketId: String): CheckoutShippingMethods
+  alphaItem: AlphaItem
+  alphaItems: [AlphaItem!]!
+  alphaSlow: String
+  alphaMarker: String
+  betaRequestHeaders: String!
+  betaHeader(name: String!): String
+}
+
+type Mutation {
+  _ping: Boolean!
+
+  """
+  Adds one product to the session's basket, creating the basket in the site's currency when there is none. Bearer clients omit
+  `basketId` to create one and pass the returned id on later calls.
+  """
+  addToCart(input: AddToCartInput!): Basket!
+
+  """
+  Sets the quantity of the session basket's line holding the product; quantity 0 removes the line.
+  """
+  updateCartItem(input: UpdateCartItemInput!): Basket!
+
+  """Applies a coupon code to the session's basket."""
+  applyCoupon(input: ApplyCouponInput!): Basket!
+
+  """
+  Removes a coupon line, by its `couponItemId`, from the session's basket.
+  """
+  removeCoupon(input: RemoveCouponInput!): Basket!
+
+  """
+  Registers a customer. It does not sign them in. Must be the only root field in its operation.
+  """
+  registerCustomer(input: RegisterCustomerInput!): RegisterCustomerPayload!
+
+  """
+  Updates the signed-in customer's profile and returns the updated customer.
+  """
+  updateCustomerProfile(input: UpdateCustomerProfileInput!): Customer!
+
+  """
+  Changes the signed-in customer's password and signs them in again with it. The new session arrives as cookies,
+  or, for bearer clients, in `session`. Must be the only root field in its operation.
+  """
+  updateCustomerPassword(input: UpdateCustomerPasswordInput!): UpdateCustomerPasswordPayload!
+
+  """Adds an address to the signed-in customer's address book."""
+  createCustomerAddress(addressId: ID!, input: CustomerAddressInput!): CustomerAddress!
+
+  """Updates the given fields of one of the signed-in customer's addresses."""
+  updateCustomerAddress(addressId: ID!, input: CustomerAddressInput!): CustomerAddress!
+
+  """Removes one of the signed-in customer's addresses."""
+  removeCustomerAddress(addressId: ID!): Boolean!
+
+  """
+  Opts the shopper in or out of consent subscriptions. Returns one result per update; a partial failure is
+  reported through each result's success and error rather than as a GraphQL error.
+  """
+  updateMarketingConsent(input: UpdateMarketingConsentInput!): [ConsentSubscriptionResult!]!
+
+  """Sets the order contact email on the basket."""
+  setCheckoutEmail(input: SetCheckoutEmailInput!): CheckoutBasket!
+
+  """
+  Sets the default shipment's shipping address. It also becomes the billing address unless the shopper
+  already chose a different one, and an applied shipping method that no longer applies is swapped for the
+  default.
+  """
+  setShippingAddress(input: SetShippingAddressInput!): CheckoutBasket!
+
+  """Selects the default shipment's shipping method."""
+  setShippingMethod(input: SetShippingMethodInput!): CheckoutBasket!
+
+  """
+  Replaces the basket's payment with a card and sets the billing address. The card type is resolved from the
+  site's payment methods; a card no method accepts fails with UNSUPPORTED_CARD.
+  """
+  setPaymentCard(input: SetPaymentCardInput!): CheckoutBasket!
+
+  """
+  Recalculates the basket and turns it into an order. The basket no longer exists afterwards: cookie sessions
+  lose it and bearer clients must drop their `basketId`. Fails with CHECKOUT_INCOMPLETE, naming the missing
+  step, when a step is incomplete.
+  """
+  placeOrder(input: PlaceOrderInput): CheckoutOrder!
+  betaTouch: Boolean!
+}
+
+type Product {
+  id: ID!
+  name: String
+  shortDescription: String
+  longDescription: String
+  brand: String
+  type: ProductType
+  price: Float
+  currency: String
+  minOrderQuantity: Float
+  stepQuantity: Float
+  primaryCategoryId: String
+  primaryCategory: ProductCategory
+  imageGroups: [ImageGroup!]!
+  variationAttributes: [VariationAttribute!]!
+  variationValues: [VariationValue!]!
+  variants: [Variant!]!
+  inventory: Inventory
+
+  """Site default plus the stores named by `inventoryIds`."""
+  inventories: [Inventory!]!
+  pageDescription: String
+  pageMetaTags: [PageMetaTag!]!
+  slug: String
+  ean: String
+  manufacturerName: String
+  manufacturerSku: String
+  priceMax: Float
+  pricePerUnit: Float
+  priceRanges: [PriceRange!]!
+  tieredPrices: [TieredPrice!]!
+  productPromotions: [ProductPromotion!]!
+
+  """
+  The `c_` custom attributes named by `keys` (all of them without `keys`); null when none exist.
+  """
+  customAttributes(keys: [String!]): JSON
+}
+
+type ProductCategory {
+  id: ID
+  name: String
+  slug: String
+  parentCategoryTree: [CategoryPathEntry!]!
+}
+
+type CategoryPathEntry {
+  id: ID
+  name: String
+  slug: String
+}
+
+type PageMetaTag {
+  id: String
+  type: String
+  value: String
+}
+
+type PriceRange {
+  pricebook: String
+  minPrice: Float
+  maxPrice: Float
+}
+
+type TieredPrice {
+  pricebook: String
+  price: Float
+  quantity: Float
+}
+
+type ProductPromotion {
+  promotionId: String
+  calloutMsg: String
+  promotionalPrice: Float
+}
+
+type ProductType {
+  item: Boolean
+  master: Boolean
+  variant: Boolean
+  variationGroup: Boolean
+  set: Boolean
+  bundle: Boolean
+  option: Boolean
+}
+
+type Image {
+  link: String
+  disBaseLink: String
+  alt: String
+  title: String
+}
+
+type ImageGroup {
+  viewType: String
+  images: [Image!]!
+
+  """
+  The variation values this group shows, e.g. the color. Empty for the generic group.
+  """
+  variationAttributes: [VariationAttribute!]!
+}
+
+type VariationValue {
+  name: String!
+  value: String
+}
+
+type VariationAttributeValue {
+  name: String
+  value: String!
+  description: String
+  orderable: Boolean
+}
+
+type VariationAttribute {
+  id: ID!
+  name: String
+  values: [VariationAttributeValue!]!
+}
+
+type Variant {
+  productId: ID!
+  orderable: Boolean
+  price: Float
+  variationValues: [VariationValue!]!
+  tieredPrices: [TieredPrice!]!
+  productPromotions: [ProductPromotion!]!
+}
+
+type Inventory {
+  id: String
+  orderable: Boolean
+  ats: Float
+  stockLevel: Float
+  backorderable: Boolean
+  preorderable: Boolean
+  inStockDate: String
+}
+
+type RecommendationType {
+  value: Int
+  displayValue: String
+}
+
+type Recommendation {
+  name: String
+  shortDescription: String
+  longDescription: String
+  recommendedItemId: String
+  recommendationType: RecommendationType
+  callToActionText: String
+  callToActionUrl: String
+}
+
+input ProductSearchRefinementInput {
+  attributeId: String!
+  values: [String!]!
+}
+
+type ProductSearchResult {
+  total: Int!
+  limit: Int
+  offset: Int
+  query: String
+  hits: [ProductHit!]!
+  refinements: [ProductSearchRefinement!]!
+  sortingOptions: [SortingOption!]!
+}
+
+type ProductHit {
+  productId: ID!
+  productName: String
+  price: Float
+  currency: String
+  orderable: Boolean
+  image: Image
+  hitType: String
+  productType: ProductType
+  representedProduct: ProductRef
+  representedProducts: [ProductRef!]!
+  imageGroups: [ImageGroup!]!
+  variationAttributes: [VariationAttribute!]!
+  variants: [Variant!]!
+  slug: String
+  priceMax: Float
+  priceRanges: [PriceRange!]!
+  tieredPrices: [TieredPrice!]!
+  productPromotions: [ProductPromotion!]!
+
+  """
+  The `c_` custom attributes named by `keys` (all of them without `keys`); null when none exist.
+  """
+  customAttributes(keys: [String!]): JSON
+}
+
+type ProductRef {
+  id: ID
+}
+
+type ProductSearchRefinement {
+  attributeId: String!
+  label: String
+  values: [ProductSearchRefinementValue!]!
+}
+
+type ProductSearchRefinementValue {
+  value: String!
+  label: String
+  hitCount: Int
+  presentationId: String
+  values: [ProductSearchRefinementValue!]
+}
+
+type SortingOption {
+  id: String!
+  label: String
+}
+
+type Category {
+  id: ID!
+  name: String
+  pageTitle: String
+  pageDescription: String
+  description: String
+  slug: String
+  onlineSubCategoriesCount: Int
+  parentCategoryId: String
+  parentCategoryTree: [CategoryPathEntry!]!
+  image: String
+  thumbnail: String
+  categories: [Category!]!
+}
+
+input AddToCartInput {
+  productId: String!
+
+  """Number between 0.01 and 999."""
+  quantity: Float!
+
+  """
+  Bearer clients only: the basket to change. Cookie sessions ignore this.
+  """
+  basketId: String
+}
+
+input UpdateCartItemInput {
+  productId: String!
+
+  """New absolute quantity, a number between 0 and 999; 0 removes the line."""
+  quantity: Float!
+
+  """
+  Bearer clients only: the basket to change. Cookie sessions ignore this.
+  """
+  basketId: String
+}
+
+type Basket {
+  basketId: ID!
+  currency: String
+  productSubTotal: Float
+  productTotal: Float
+  shippingTotal: Float
+  taxTotal: Float
+  orderTotal: Float
+  items: [BasketItem!]!
+  couponItems: [CouponItem!]!
+}
+
+type BasketItem {
+  itemId: ID!
+  productId: ID
+  productName: String
+  quantity: Float
+  price: Float
+  basePrice: Float
+  shipmentId: String
+}
+
+input ApplyCouponInput {
+  code: String!
+
+  """
+  Bearer clients only: the basket to change. Cookie sessions ignore this.
+  """
+  basketId: String
+}
+
+input RemoveCouponInput {
+  couponItemId: String!
+
+  """
+  Bearer clients only: the basket to change. Cookie sessions ignore this.
+  """
+  basketId: String
+}
+
+type CouponItem {
+  couponItemId: ID
+  code: String!
+
+  """
+  SCAPI's status of the coupon line, for example applied or no_applicable_promotion.
+  """
+  statusCode: String
+
+  """True when the status is applied or no_applicable_promotion."""
+  valid: Boolean
+}
+
+type Customer {
+  customerId: ID
+  customerNo: String
+  login: String
+  email: String
+  firstName: String
+  lastName: String
+  phoneHome: String
+  phoneMobile: String
+  gender: Int
+  birthday: String
+  addresses: [CustomerAddress!]!
+}
+
+type CustomerAddress {
+  addressId: ID!
+  firstName: String
+  lastName: String
+  companyName: String
+  address1: String
+  address2: String
+  city: String
+  stateCode: String
+  postalCode: String
+  countryCode: String
+  phone: String
+  preferred: Boolean
+}
+
+input CustomerAddressInput {
+  firstName: String!
+  lastName: String!
+  countryCode: String!
+  companyName: String
+  address1: String
+  address2: String
+  city: String
+  stateCode: String
+  postalCode: String
+  phone: String
+  preferred: Boolean
+}
+
+input RegisterCustomerInput {
+  """Login and contact email for the new account."""
+  email: String!
+
+  """Must satisfy the storefront password policy."""
+  password: String!
+  firstName: String!
+  lastName: String!
+}
+
+type RegisterCustomerPayload {
+  customer: Customer!
+}
+
+input UpdateCustomerProfileInput {
+  firstName: String!
+  lastName: String!
+
+  """
+  Stored as both phoneHome and phoneMobile. Omitted, null, or blank leaves the stored phone unchanged.
+  """
+  phone: String
+
+  """1 (male) or 2 (female). Omit to leave unchanged; null clears it."""
+  gender: Int
+
+  """
+  YYYY-MM-DD. Omitted, null, or blank leaves the stored birthday unchanged.
+  """
+  birthday: String
+}
+
+input UpdateCustomerPasswordInput {
+  currentPassword: String!
+
+  """Must satisfy the storefront password policy."""
+  password: String!
+}
+
+type UpdateCustomerPasswordPayload {
+  updated: Boolean!
+
+  """
+  The new tokens for a bearer client; null for cookie sessions, which receive cookies.
+  """
+  session: SessionTokens
+}
+
+enum ConsentChannel {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum ConsentStatus {
+  OPT_IN
+  OPT_OUT
+}
+
+type ConsentSubscription {
+  subscriptionId: ID!
+  channels: [ConsentChannel!]!
+  consentStatus: [ConsentChannelStatus!]
+  title: String
+  subtitle: String
+  consentType: String
+  consentRequired: Boolean
+  defaultStatus: ConsentStatus
+}
+
+type ConsentChannelStatus {
+  channel: ConsentChannel!
+  contactPointValue: String!
+  status: ConsentStatus!
+}
+
+type ConsentSubscriptionError {
+  code: String!
+  message: String!
+}
+
+type ConsentSubscriptionResult {
+  subscriptionId: ID!
+  channel: ConsentChannel!
+  contactPointValue: String!
+  status: ConsentStatus!
+  success: Boolean!
+  error: ConsentSubscriptionError
+}
+
+input ConsentSubscriptionUpdateInput {
+  subscriptionId: ID!
+  channel: ConsentChannel!
+
+  """The email address or phone number the subscription applies to."""
+  contactPointValue: String!
+  status: ConsentStatus!
+}
+
+input UpdateMarketingConsentInput {
+  """Between 1 and 50 updates."""
+  subscriptions: [ConsentSubscriptionUpdateInput!]!
+}
+
+input CheckoutAddressInput {
+  firstName: String!
+  lastName: String!
+  address1: String!
+  address2: String
+  city: String!
+
+  """State or province code."""
+  stateCode: String!
+  postalCode: String!
+
+  """ISO 3166-1 alpha-2 country code. Defaults to US."""
+  countryCode: String
+  phone: String
+}
+
+input SetCheckoutEmailInput {
+  """
+  Bearer clients only: the basket to check out. Cookie sessions ignore this.
+  """
+  basketId: String
+  email: String!
+}
+
+input SetShippingAddressInput {
+  """
+  Bearer clients only: the basket to check out. Cookie sessions ignore this.
+  """
+  basketId: String
+  address: CheckoutAddressInput!
+}
+
+input SetShippingMethodInput {
+  """
+  Bearer clients only: the basket to check out. Cookie sessions ignore this.
+  """
+  basketId: String
+
+  """An id from shippingMethods.applicableShippingMethods."""
+  shippingMethodId: String!
+}
+
+input SetPaymentCardInput {
+  """
+  Bearer clients only: the basket to check out. Cookie sessions ignore this.
+  """
+  basketId: String
+
+  """
+  Full card number. Only a masked copy is stored on the basket. Never send the security code.
+  """
+  cardNumber: String!
+
+  """Name on the card."""
+  holder: String!
+
+  """1-12."""
+  expirationMonth: Int!
+
+  """Four-digit year."""
+  expirationYear: Int!
+
+  """Omit to bill to the shipping address."""
+  billingAddress: CheckoutAddressInput
+}
+
+input PlaceOrderInput {
+  """
+  Bearer clients only: the basket to check out. Cookie sessions ignore this.
+  """
+  basketId: String
+}
+
+type CheckoutShippingMethods {
+  defaultShippingMethodId: String
+  applicableShippingMethods: [CheckoutShippingMethod!]!
+}
+
+type CheckoutShippingMethod {
+  id: ID!
+  name: String
+  description: String
+  price: Float
+}
+
+type CheckoutAddress {
+  firstName: String
+  lastName: String
+  address1: String
+  address2: String
+  city: String
+  stateCode: String
+  postalCode: String
+  countryCode: String
+  phone: String
+}
+
+type CheckoutShipment {
+  shipmentId: ID
+  shippingAddress: CheckoutAddress
+  shippingMethod: CheckoutShippingMethod
+}
+
+type CheckoutPaymentInstrument {
+  paymentInstrumentId: ID
+  paymentMethodId: String
+  amount: Float
+
+  """Masked card number; the full number is never stored."""
+  maskedNumber: String
+  cardType: String
+}
+
+type CheckoutBasket {
+  basketId: ID!
+  currency: String
+  customerEmail: String
+  productTotal: Float
+  shippingTotal: Float
+  taxTotal: Float
+  orderTotal: Float
+  billingAddress: CheckoutAddress
+  shipments: [CheckoutShipment!]!
+  paymentInstruments: [CheckoutPaymentInstrument!]!
+}
+
+type CheckoutOrder {
+  orderNo: ID
+
+  """Proof of ownership for a guest's order lookup."""
+  orderToken: String
+  status: String
+  currency: String
+  customerEmail: String
+  creationDate: String
+  productTotal: Float
+  shippingTotal: Float
+  taxTotal: Float
+  orderTotal: Float
+  billingAddress: CheckoutAddress
+  shipments: [CheckoutShipment!]!
+  paymentInstruments: [CheckoutPaymentInstrument!]!
+}
+
+"""
+SLAS tokens of a bearer client's session. Store them and send the access token on later requests.
+"""
+type SessionTokens {
+  accessToken: String!
+  refreshToken: String!
+  idToken: String!
+
+  """Access token lifetime in seconds."""
+  expiresIn: Int!
+
+  """Refresh token lifetime in seconds."""
+  refreshTokenExpiresIn: Int!
+  usid: String!
+  customerId: String!
+}
+
+type AlphaItem {
+  id: ID!
+  tag: String
+  boom: String
+}

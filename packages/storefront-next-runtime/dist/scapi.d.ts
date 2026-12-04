@@ -18,9 +18,8 @@ export * from "openapi-fetch";
  *
  * Explicit `fetch` always wins so tests and unusual setups can opt out
  * without touching the registry — but see
- * {@link resolvePlatformFetch} if the explicit `fetch` is itself a
- * layered wrapper (timeout, dedupe, …) built on `globalThis.fetch`: that
- * wrapper should resolve its own base through the same function, or it
+ * `wrapPlatformFetch` (see `./cloudflare-scapi-fetch`) if the explicit `fetch` is itself a
+ * layered wrapper (timeout, dedupe, …): build it with that function, or it
  * will silently defeat this auto-wiring for every call that goes
  * through it.
  */
@@ -1480,10 +1479,12 @@ interface AuthNamespace {
  *
  * `createCommerceApiClients` and `createOpenApiFetchClient` each resolve
  * this exact choice already — this function is the one place that logic
- * lives, so both (and any caller building its own fetch wrapper, like the
- * template's request-scoped dedupe) stay in sync.
+ * lives. A caller that layers its own fetch wrapper (timeouts, request-scoped
+ * dedupe, counting) builds it with `wrapPlatformFetch`, which resolves the
+ * transport here and marks the result so that `createCommerceApiClients` keeps
+ * it on Cloudflare.
  *
- * # Why callers that layer their own fetch wrapper should use this
+ * # Why a layered fetch must be built on the platform transport
  *
  * `createOpenApiFetchClient` only auto-wires Cloudflare routing when its caller
  * passes **no** explicit `fetch` — an explicit `fetch` always wins, so
@@ -1495,16 +1496,34 @@ interface AuthNamespace {
  * calls would reach the real SCAPI host directly instead of the
  * platform's `fetchScapi`.
  *
- * Calling `resolvePlatformFetch(globalThis.fetch)` as the *base* of such
- * a wrapper (rather than closing over `globalThis.fetch` directly) fixes
- * this: off-Cloudflare nothing changes, and on Cloudflare the wrapper's real network
- * call becomes `fetchScapi`.
+ * Building the wrapper with `wrapPlatformFetch` (rather than closing over
+ * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
+ * on Cloudflare the wrapper's real network call becomes `fetchScapi`.
+ * `createCommerceApiClients` replaces a wrapper that was not built this way by
+ * `fetchScapi` on Cloudflare, dropping its layers.
  *
  * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
  *   own "no override" case, which falls through to `openapi-fetch`'s own default.
  */
 declare function resolvePlatformFetch(fallback: typeof fetch): typeof fetch;
 declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | undefined;
+/**
+ * Builds a `fetch` for `createCommerceApiClients` (and `createOpenApiFetchClient`) from a layer around the runtime's
+ * own transport: timeouts, request-scoped dedupe, counting and the like. Pass the result as the `fetch` option.
+ *
+ * `layer` receives the transport, which is the platform's `fetchScapi` on Cloudflare and `globalThis.fetch`
+ * elsewhere, and returns the fetch that wraps it. Where a Cloudflare context is registered, the result is marked as
+ * built on the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option,
+ * and a fetch built where no context was registered, is replaced there by the platform's `fetchScapi`, because it
+ * would reach the SCAPI host directly.
+ *
+ * Call it inside the request, where the Cloudflare context is registered: the transport is chosen when `wrapPlatformFetch`
+ * runs. Off Cloudflare, `globalThis.fetch` itself is read when each call is made. A layer that never calls the
+ * transport answers the request itself; nothing prevents that.
+ *
+ * @param layer - receives the transport and returns the fetch that builds on it
+ */
+declare function wrapPlatformFetch(layer: (transport: typeof fetch) => typeof fetch): typeof fetch;
 //#endregion
 //#region src/scapi-client/abortable.d.ts
 /**
@@ -3450,5 +3469,5 @@ type ConfirmedContextChangeRequired<T> = {
   candidate: T | null;
 };
 //#endregion
-export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin };
+export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin, wrapPlatformFetch };
 //# sourceMappingURL=scapi.d.ts.map

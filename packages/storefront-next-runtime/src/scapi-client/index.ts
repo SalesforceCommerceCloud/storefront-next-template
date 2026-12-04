@@ -15,7 +15,7 @@
  */
 export * from 'openapi-fetch';
 export { createOpenApiFetchClient } from './createOpenApiFetchClient';
-export { resolvePlatformFetch } from './cloudflare-scapi-fetch';
+export { resolvePlatformFetch, wrapPlatformFetch } from './cloudflare-scapi-fetch';
 export { abortable } from './abortable';
 export type * from './types';
 export * from './createClients';

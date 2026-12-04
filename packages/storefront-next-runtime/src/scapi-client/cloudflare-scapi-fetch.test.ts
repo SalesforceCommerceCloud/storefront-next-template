@@ -15,7 +15,12 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { createCloudflareScapiFetch, resolvePlatformFetch } from './cloudflare-scapi-fetch';
+import {
+    createCloudflareScapiFetch,
+    isPlatformBasedFetch,
+    resolvePlatformFetch,
+    wrapPlatformFetch,
+} from './cloudflare-scapi-fetch';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
 
@@ -210,5 +215,69 @@ describe('resolvePlatformFetch', () => {
 
         expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce();
         expect(fallback).not.toHaveBeenCalled();
+    });
+});
+
+describe('wrapPlatformFetch', () => {
+    it('hands the layer globalThis.fetch as its transport where no Cloudflare context is registered', async () => {
+        const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
+        try {
+            const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
+            await wrapped('https://x/y');
+
+            expect(globalFetch).toHaveBeenCalledOnce();
+        } finally {
+            globalFetch.mockRestore();
+        }
+    });
+
+    it('reads globalThis.fetch when the call is made, so a stub installed after the wrap is honored', async () => {
+        const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
+        const lateFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok'));
+        try {
+            await wrapped('https://x/y');
+
+            expect(lateFetch).toHaveBeenCalledOnce();
+        } finally {
+            lateFetch.mockRestore();
+        }
+    });
+
+    it('hands the layer fetchScapi as its transport when a context is registered', async () => {
+        const Cloudflare = makeCloudflareStub();
+
+        await runWithCloudflareContext(Cloudflare as unknown as CloudflarePlatformContext, async () => {
+            const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
+            await wrapped('https://x/y?z=1');
+        });
+
+        expect(Cloudflare.fetchScapi).toHaveBeenCalledWith('/y?z=1', expect.objectContaining({ method: 'GET' }));
+    });
+
+    it('returns what the layer returns, marked as built on the platform transport where a context is registered', async () => {
+        const built = vi.fn() as unknown as typeof fetch;
+
+        const wrapped = await runWithCloudflareContext(
+            makeCloudflareStub() as unknown as CloudflarePlatformContext,
+            async () => wrapPlatformFetch(() => built)
+        );
+
+        expect(wrapped).toBe(built);
+        expect(isPlatformBasedFetch(built)).toBe(true);
+    });
+
+    it('does not mark what the layer returns where no context is registered, as its transport is not the platform', () => {
+        const built = vi.fn() as unknown as typeof fetch;
+
+        const wrapped = wrapPlatformFetch(() => built);
+
+        expect(wrapped).toBe(built);
+        expect(isPlatformBasedFetch(built)).toBe(false);
+    });
+});
+
+describe('isPlatformBasedFetch', () => {
+    it('is false for a fetch not built by wrapPlatformFetch', () => {
+        expect(isPlatformBasedFetch(vi.fn() as unknown as typeof fetch)).toBe(false);
     });
 });

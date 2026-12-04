@@ -623,7 +623,7 @@ for builders, validation rules, and examples.
 ```typescript
 url: {
     prefix: '/:siteId/:localeId',
-    excludeRoutes: ['/resource/**', '/action/**'],
+    excludeRoutes: ['/resource/**', '/action/**', '/api/graphql/**', '/api/v1/sessions/**'],
     seoRoutes: {
         RefArchGlobal: {
             product: {prefix: 'p'},
@@ -641,7 +641,7 @@ url: {
 
 - `prefix` adds site and locale path segments to page routes.
 - `search` optionally places site or locale references in query parameters.
-- `excludeRoutes` keeps resource and action routes outside the outer prefix.
+- `excludeRoutes` keeps resource, action and BFF routes (GraphQL, headless session API) outside the outer prefix.
 - `seoRoutes` mirrors each site's Business Manager prefixes. Product and
   category are required per site; content is optional. Category mode is
   `id-suffix` or `slug-path`.
@@ -777,6 +777,10 @@ PUBLIC__app__auth__otpLength=6
 ### `security.headers`
 
 Default security response headers (CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy). Empty `{}` uses SDK defaults. See [README-SECURITY-HEADERS.md](./README-SECURITY-HEADERS.md) for the defaults table and extension recipes.
+
+### `security.graphql.allowCookieSessions`
+
+Whether the HTTP endpoint `/api/graphql` accepts storefront cookie sessions. Default: `false` when `NODE_ENV=production`, `true` otherwise. When `false`, only `Authorization: Bearer` requests and CORS preflights pass; any other request answers `401 {"error":"authentication_required"}`, cookies or not. Bearer requests and CORS preflights never read or write cookies, whatever this value: the `Cookie` request header is ignored and no response carries `Set-Cookie`. In-process `execute` (the storefront's own loaders and actions) is not affected. Protected: set it in `config.server.ts`; a `PUBLIC__app__security__graphql__allowCookieSessions` environment variable fails startup. See [README-GRAPHQL.md](./README-GRAPHQL.md#who-is-the-caller).
 
 ---
 

@@ -419,4 +419,64 @@ describe('API client non-personalized response integration', () => {
             expect(requests).toHaveLength(1);
         });
     });
+
+    it('treats a call that the network rejects like any failed fetch for the maintenance gate', async () => {
+        const rejection = new Error('network down');
+        const context = createContext();
+        vi.stubGlobal('fetch', () => Promise.reject(rejection));
+        const clients = createApiClients(context);
+
+        await expect(clients.shopperProducts.getCategory({ params: { path: { id: 'category-id' } } })).rejects.toBe(
+            rejection
+        );
+
+        expect(requests).toHaveLength(0);
+        // The gate reports the original error, not a 503 `Response`, so the route middleware does not redirect to the
+        // maintenance page.
+        await expect(context.get(maintenanceContext).promise).rejects.toBe(rejection);
+    });
+
+    describe('maintenance detection', () => {
+        const respond =
+            (headers: Record<string, string> = {}) =>
+            () =>
+                Promise.resolve(new Response('{}', { status: headers.sfdc_maintenance ? 503 : 200, headers }));
+        const getCategory = (clients: ReturnType<typeof createApiClients>) =>
+            clients.shopperProducts.getCategory({ params: { path: { id: 'category-id' } } }).catch(() => undefined);
+
+        it.each([
+            'system',
+            'site',
+        ])('remembers on the request that the first response reports %s maintenance, after the gate locked', async (kind) => {
+            const context = createContext();
+            vi.stubGlobal('fetch', respond({ sfdc_maintenance: kind }));
+            const clients = createApiClients(context);
+
+            await getCategory(clients);
+
+            expect(context.get(maintenanceContext).detected).toBe(true);
+            // The lock is the reason the flag exists: the signal is gone from `promise` once the response arrived.
+            await expect(context.get(maintenanceContext).promise).resolves.toBe(false);
+        });
+
+        it('does not flag a response without the maintenance header', async () => {
+            const context = createContext();
+            vi.stubGlobal('fetch', respond());
+
+            await getCategory(createApiClients(context));
+
+            expect(context.get(maintenanceContext).detected).toBe(false);
+        });
+
+        it('does not flag a maintenance header on a response after the first one', async () => {
+            const context = createContext();
+            vi.stubGlobal('fetch', respond());
+            await getCategory(createApiClients(context));
+
+            vi.stubGlobal('fetch', respond({ sfdc_maintenance: 'system' }));
+            await getCategory(createApiClients(context));
+
+            expect(context.get(maintenanceContext).detected).toBe(false);
+        });
+    });
 });

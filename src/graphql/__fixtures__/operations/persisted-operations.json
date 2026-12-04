@@ -1,0 +1,27 @@
+[
+    {
+        "id": "0bc3e3702920e08f190915e331a269e19c30f00ddb5165174b223e04e72e991d",
+        "document": "query FileItems {\n  alphaItems {\n    id\n    tag\n  }\n}",
+        "name": "FileItems"
+    },
+    {
+        "id": "0d595226f41f379a8d0d2e08fcb9083497f89f92b99b5fc3bf21cdeefaf6dd0e",
+        "document": "query HttpInline {\n  alphaItem {\n    id\n    ... @defer {\n      tag\n    }\n  }\n}",
+        "name": "HttpInline"
+    },
+    {
+        "id": "1e42dcd2566f4b7e49c2d365dddaba960c1cf11fe61aeb8b7ad949ef65830b12",
+        "document": "query DeferStream {\n  alphaItem {\n    id\n    ... @defer {\n      tag\n    }\n  }\n  alphaItems @stream(initialCount: 1) {\n    id\n  }\n}",
+        "name": "DeferStream"
+    },
+    {
+        "id": "45ecdde03e36be68bcef8a6aeb7c71968005abb970302ca8538399b77b02ae13",
+        "document": "query MergedDefer {\n  alphaItem {\n    id\n  }\n  ... @defer {\n    alphaItem {\n      tag\n    }\n  }\n}",
+        "name": "MergedDefer"
+    },
+    {
+        "id": "eeadcf3470ed2891270870e1cb7574a9886448989a158f356ab0aeba7ccf382a",
+        "document": "query InlineItem {\n  alphaItem {\n    id\n    tag\n  }\n}",
+        "name": "InlineItem"
+    }
+]

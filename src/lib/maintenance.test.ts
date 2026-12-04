@@ -25,6 +25,7 @@ describe('maintenance.ts', () => {
                 expect(maintenance).toBeDefined();
                 expect(maintenance.set).toBeTypeOf('function');
                 expect(maintenance.gate).toBeTypeOf('function');
+                expect(maintenance.detect).toBeTypeOf('function');
                 expect(maintenance.size).toBe(0);
             });
 
@@ -145,6 +146,32 @@ describe('maintenance.ts', () => {
                 maintenance.gate(req1);
 
                 expect(maintenance.size).toBe(0);
+            });
+        });
+
+        describe('detect method', () => {
+            it('should start undetected', () => {
+                expect(createMaintenance().detected).toBe(false);
+            });
+
+            it('should remember the detection after the gate locked and the promise settled', async () => {
+                const maintenance = createMaintenance();
+                const req = new Request('https://example.com');
+                void maintenance.set(req, Promise.resolve());
+                maintenance.gate(req);
+                maintenance.detect();
+
+                await expect(maintenance.promise).resolves.toBe(false);
+                expect(maintenance.detected).toBe(true);
+            });
+
+            it('should be read-only', () => {
+                const maintenance = createMaintenance();
+
+                expect(() => {
+                    // @ts-expect-error - Testing runtime behavior
+                    maintenance.detected = true;
+                }).toThrow();
             });
         });
 

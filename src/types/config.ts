@@ -664,6 +664,19 @@ export type AppConfig = {
          * See docs/README-SECURITY-HEADERS.md for the defaults table and recipes.
          */
         headers?: SecurityConfig;
+        /** Access policy of the HTTP GraphQL endpoint (`/api/graphql`). In-process `execute` is not affected. */
+        graphql?: {
+            /**
+             * Whether `/api/graphql` accepts storefront cookie sessions. When `false`, only `Authorization: Bearer`
+             * requests (and CORS preflights) pass; any other request is answered
+             * `401 {"error":"authentication_required"}`, cookies or not. Bearer requests and preflights never read or
+             * write cookies, whatever this value: the `Cookie` request header is ignored and no response sets cookies.
+             * Default: `false` when `NODE_ENV` is `production`, `true` otherwise (so GraphiQL keeps working locally).
+             * Set it in `config.server.ts`: the path is protected, so a
+             * `PUBLIC__app__security__graphql__allowCookieSessions` environment variable fails startup.
+             */
+            allowCookieSessions?: boolean;
+        };
     };
 };
 

@@ -25,7 +25,6 @@ import { createRecoveryErrorResponse } from '@/lib/auth/recovery-error.server';
 import type { AppConfig } from '@/types/config';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import {
-    createContext,
     createCookie as createRouterCookie,
     createCookie as createPlainCookie,
     type MiddlewareFunction,
@@ -44,7 +43,9 @@ import type { SessionData as AuthData } from '@/lib/api/types';
 import { invalidateAuthenticatedCommerce } from '@/lib/auth/commerce-context.server';
 import { clearStorage, type StorageErrorData, unpackStorage } from '@/lib/storage-map';
 import {
+    authCacheContext,
     authContext,
+    authRequestPolicyContext,
     authStorageContext,
     type AuthStorageData,
     createAuthPromise,
@@ -298,11 +299,15 @@ export async function loginRegisteredUser(
     context: Readonly<RouterContextProvider>,
     email: string,
     password: string,
-    options?: { customParameters?: Record<string, unknown>; skipUsid?: boolean }
+    options?: {
+        customParameters?: Record<string, unknown>;
+        skipUsid?: boolean;
+        signal?: AbortSignal;
+    }
 ): Promise<AuthResponse> {
     if (getAuth(context).authMode === 'trusted-agent') throw new Error('End agent mode before changing authentication');
     const logger = getLogger(context);
-    const clients = createApiClients(context);
+    const clients = createApiClients(context, { signal: options?.signal });
     const performanceTimer = context.get(performanceTimerContext);
     // Skip the session USID when requested (e.g. after an email update where the current
     // USID is tied to the old loginId identity). Omitting it lets SLAS create a fresh session.
@@ -1214,6 +1219,12 @@ const handleAuthTokenInvalidation = async ({
         }
     }
 
+    // A request policy (e.g. the GraphQL guard) can replace the redirect with a response its client can act on.
+    const recovered = context.get(authRequestPolicyContext).recovered;
+    if (recovered) {
+        return { authRecoveryTriggered: true, response: recovered() };
+    }
+
     logger.info(
         destroySession
             ? 'Auth: session destroyed by token invalidation recovery, redirecting'
@@ -1251,8 +1262,6 @@ const handleAuthTokenInvalidation = async ({
         }),
     };
 };
-
-const authCacheContext = createContext<{ ref: AuthData | undefined }>();
 
 /** Publish all auth views together; never leave bearer injection waiting on an in-flight exchange. */
 export function publishTrustedAgentSession(context: Readonly<RouterContextProvider>): void {
@@ -1569,6 +1578,13 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
         }
     }
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+    // A request policy can mark the request as already authenticated (or as needing no auth): nothing to read or refresh.
+    const policy = context.get(authRequestPolicyContext);
+    if (policy.authenticated) {
+        return next();
+    }
+
     // Before calling the handler: Load current Commerce API data from incoming cookies, if applicable
     const cookieConfig = getCookieConfig({ httpOnly: true }, context);
     const cookieHeader = request.headers.get('Cookie');
@@ -1591,6 +1607,12 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
     const refreshTokenGuest = getAuthCookie(COOKIE_REFRESH_TOKEN_GUEST);
     const refreshTokenRegistered = getAuthCookie(COOKIE_REFRESH_TOKEN_REGISTERED);
     const accessToken = getAuthCookie(COOKIE_ACCESS_TOKEN);
+
+    // A request policy can refuse a request without session cookies instead of bootstrapping a guest session.
+    if (policy.missingSession && !accessToken && !refreshTokenGuest && !refreshTokenRegistered) {
+        return policy.missingSession();
+    }
+
     const encUserId = getAuthCookie(COOKIE_ENC_USER_ID);
     const idpAccessToken = getAuthCookie(COOKIE_IDP_ACCESS_TOKEN);
     const idToken = getAuthCookie(COOKIE_ID_TOKEN);

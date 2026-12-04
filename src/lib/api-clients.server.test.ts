@@ -27,6 +27,7 @@ import {
     authContext,
     authStorageContext,
     authTokenInvalidApiContext,
+    scapiAuthenticationContext,
     supersededCredentialsContext,
 } from '@/middlewares/auth.utils';
 import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
@@ -40,6 +41,7 @@ import {
     createDedupedFetch,
     createHealthObserverFetch,
     createTimeoutFetch,
+    type ScapiAuthentication,
 } from './api-clients.server';
 
 const scapiMocks = vi.hoisted(() => {
@@ -161,7 +163,8 @@ const createMockContextProvider = (): RouterContextProvider => {
     const store = new Map<unknown, unknown>();
     return {
         get(key: unknown) {
-            return store.get(key);
+            // Like the router's provider, a context nobody set answers with its default value.
+            return store.has(key) ? store.get(key) : (key as { defaultValue?: unknown }).defaultValue;
         },
         set(key: unknown, value: unknown) {
             store.set(key, value);
@@ -170,13 +173,13 @@ const createMockContextProvider = (): RouterContextProvider => {
     } as unknown as RouterContextProvider;
 };
 
-// Mock the createCommerceApiClients function. `resolvePlatformFetch` is spread through from
+// Mock the createCommerceApiClients function. `wrapPlatformFetch` is spread through from
 // the real module (via `importOriginal`) rather than mocked — `api-clients.server.ts` calls it
 // directly while constructing `dedupedFetch`, so a plain object mock without it would make that
 // call `undefined(...)` and throw for every test. Using the real implementation also lets the
 // Cloudflare-routing tests below register a real Cloudflare context and observe real resolution behavior.
 vi.mock('@salesforce/storefront-next-runtime/scapi', async (importOriginal) => {
-    const actual = await importOriginal<typeof vi.importActual>();
+    const actual = await importOriginal<typeof import('@salesforce/storefront-next-runtime/scapi')>();
     return {
         ...actual,
         BUILT_IN_CLIENT_DEFAULTS: {
@@ -218,6 +221,10 @@ describe('createApiClients', () => {
     let mockContextProvider: RouterContextProvider;
     let mockGetConfig: ReturnType<typeof vi.fn>;
     let mockCreateCommerceApiClients: ReturnType<typeof vi.fn>;
+
+    /** The `fetch` that the clients of the latest `createCommerceApiClients` call send through. */
+    const sdkFetch = (): typeof fetch =>
+        (mockCreateCommerceApiClients.mock.calls[0][0] as { fetch: typeof fetch }).fetch;
 
     beforeEach(async () => {
         vi.clearAllMocks();
@@ -779,6 +786,79 @@ describe('createApiClients', () => {
         expect(storage.has('error')).toBe(false);
     });
 
+    describe('request origin', () => {
+        it('rejects a request to another origin before it reaches the network', async () => {
+            vi.stubGlobal('window', undefined);
+            const networkFetch = vi.fn(() => Promise.resolve(new Response('{}')));
+            vi.stubGlobal('fetch', networkFetch);
+            const clients = createApiClients(mockContextProvider);
+
+            await expect(sdkFetch()('https://elsewhere.example/path')).rejects.toThrow(
+                'SCAPI request origin does not match the configured origin'
+            );
+            expect(networkFetch).not.toHaveBeenCalled();
+            expect(clients.stats.calls()).toBe(0);
+        });
+    });
+
+    describe('request signal', () => {
+        const scapiUrl = 'https://kv7kzm78.api.commercecloud.salesforce.com/path';
+
+        /** The `fetch` the SDK clients were created with, plus the signal the network call received. */
+        async function callSdkFetch(requestOptions?: { signal?: AbortSignal }, init: RequestInit = {}) {
+            vi.stubGlobal('window', undefined);
+            const networkFetch = vi.fn(() => Promise.resolve(new Response('{}')));
+            vi.stubGlobal('fetch', networkFetch);
+            createApiClients(mockContextProvider, requestOptions);
+            await sdkFetch()(scapiUrl, { method: 'POST', ...init });
+            return (networkFetch.mock.calls[0] as unknown as [string, RequestInit])[1].signal;
+        }
+
+        it('aborts the network call when the parent signal aborts', async () => {
+            const parent = new AbortController();
+
+            const signal = await callSdkFetch({ signal: parent.signal });
+
+            expect(signal?.aborted).toBe(false);
+            parent.abort(new Error('gone'));
+            expect(signal?.aborted).toBe(true);
+        });
+
+        it('sends the call without a signal when there is no parent signal', async () => {
+            expect(await callSdkFetch()).toBeUndefined();
+        });
+
+        it('aborts the network call on the fetch timeout while a parent signal is also set', async () => {
+            vi.stubEnv('MRT_REQUEST_TIMEOUT', '1000');
+            vi.useFakeTimers();
+            try {
+                vi.stubGlobal('window', undefined);
+                let networkSignal: AbortSignal | undefined;
+                vi.stubGlobal(
+                    'fetch',
+                    vi.fn((_input: unknown, init?: RequestInit) => {
+                        networkSignal = init?.signal ?? undefined;
+                        return new Promise<Response>((_resolve, reject) => {
+                            networkSignal?.addEventListener('abort', () => reject(networkSignal?.reason));
+                        });
+                    })
+                );
+                const parent = new AbortController();
+                createApiClients(mockContextProvider, { signal: parent.signal });
+
+                const pending = sdkFetch()(scapiUrl, { method: 'POST' }).catch((error: unknown) => error);
+                await vi.advanceTimersByTimeAsync(1100);
+
+                expect(networkSignal?.aborted).toBe(true);
+                expect(parent.signal.aborted).toBe(false);
+                await expect(pending).resolves.toMatchObject({ name: 'TimeoutError' });
+            } finally {
+                vi.useRealTimers();
+                vi.unstubAllEnvs();
+            }
+        });
+    });
+
     describe('authentication middleware', () => {
         let authMiddleware: { onRequest: (args: { request: Request }) => Promise<Request> };
 
@@ -1117,7 +1197,7 @@ describe('createApiClients', () => {
             // Both the built-in clients and every custom-API client in the registry loop receive
             // the exact same wrapped fetch — this is what lets Cloudflare routing apply uniformly
             // without this file (or the SDK) branching per client.
-            const builtInFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch;
+            const builtInFetch = sdkFetch();
             const customFetchArg = scapiMocks.mockCreateOpenApiFetchClient.mock.calls[0]?.[0];
             const customFetch = (customFetchArg as { fetch: unknown }).fetch;
             expect(builtInFetch).toBe(customFetch);
@@ -1132,7 +1212,7 @@ describe('createApiClients', () => {
             // back to a real console logger.
             mockContextProvider.set(loggerContext, { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never);
 
-            // `resolvePlatformFetch` reads the registered Cloudflare context synchronously while
+            // `wrapPlatformFetch` reads the registered Cloudflare context synchronously while
             // `createApiClients` builds `dedupedFetch` — the context must be active for this call.
             // `createApiClients` itself is synchronous; the `Promise.resolve()` return just
             // satisfies `runWithCloudflareContext`'s `() => Promise<T>` signature.
@@ -1142,7 +1222,7 @@ describe('createApiClients', () => {
                 return Promise.resolve();
             });
 
-            const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+            const dedupedFetch = sdkFetch();
 
             // Two concurrent identical GET calls collapse to one real call — proving dedupe still
             // applies — and that one real call reached the platform's `fetchScapi` RPC rather than
@@ -1196,10 +1276,166 @@ describe('createApiClients', () => {
 
             createApiClients(mockContextProvider);
 
-            const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+            const dedupedFetch = sdkFetch();
             await dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y');
 
             expect(stubFetch).toHaveBeenCalledOnce();
+        });
+    });
+
+    describe('credential source', () => {
+        const scapiUrl = 'https://kv7kzm78.api.commercecloud.salesforce.com/test';
+        const slasUrl =
+            'https://kv7kzm78.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/o/oauth2/token';
+        const bearer: ScapiAuthentication = {
+            type: 'bearer',
+            token: 'client-token',
+            contextHeaders: { sfdc_usid: 'usid-1', sfdc_dw_dnt: '1', sfdc_shopper_context: 'ctx' },
+        };
+
+        function setSession(authMode?: SessionData['authMode'], extra: Partial<SessionData> = {}) {
+            mockContextProvider.set(authContext, {
+                ref: Promise.resolve({
+                    accessToken: 'session-token',
+                    accessTokenExpiry: Date.now() + 60_000,
+                    customerId: 'c',
+                    userType: 'guest',
+                    dwsid: 'session-dwsid',
+                    authMode,
+                    ...extra,
+                } satisfies SessionData),
+            });
+        }
+
+        /** The middleware of clients created after the request's credential source was set, as the edge sets it. */
+        function middlewareFor(authentication?: ScapiAuthentication) {
+            scapiMocks.mockBuiltInUse.mockClear();
+            if (authentication) mockContextProvider.set(scapiAuthenticationContext, authentication);
+            createApiClients(mockContextProvider);
+            return scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+        }
+
+        beforeEach(() => setSession());
+
+        it('ignores a credential source passed as a request option: only the request itself sets it', async () => {
+            scapiMocks.mockBuiltInUse.mockClear();
+            createApiClients(mockContextProvider, { authentication: bearer } as never);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+
+            const result = await middleware.onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('defaults to the session when the request set no credential source', async () => {
+            const result = await middlewareFor().onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('bridges the session DWSID when the request published the session as its source', async () => {
+            const result = await middlewareFor({ type: 'session' }).onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('reads the source when the request is sent, so a source published later applies', async () => {
+            scapiMocks.mockBuiltInUse.mockClear();
+            createApiClients(mockContextProvider);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+            mockContextProvider.set(scapiAuthenticationContext, bearer);
+
+            const result = await middleware.onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+        });
+
+        describe('bearer', () => {
+            it('sends the token and the context headers and never the session DWSID', async () => {
+                const result = await middlewareFor(bearer).onRequest({ request: new Request(scapiUrl) });
+
+                expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                expect(result.headers.get('sfdc_usid')).toBe('usid-1');
+                expect(result.headers.get('sfdc_dw_dnt')).toBe('1');
+                expect(result.headers.get('sfdc_shopper_context')).toBe('ctx');
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+            });
+
+            it('replaces an existing Authorization header and drops context headers it was not given', async () => {
+                const request = new Request(scapiUrl, {
+                    headers: { Authorization: 'Bearer other', sfdc_usid: 'stale', sfdc_dwsid: 'stale' },
+                });
+
+                const result = await middlewareFor({ type: 'bearer', token: 'client-token' }).onRequest({ request });
+
+                expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                expect(result.headers.get('sfdc_usid')).toBeNull();
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+            });
+
+            it.each([
+                ['token exchange', slasUrl],
+                ['credential login', slasUrl.replace('/oauth2/token', '/oauth2/login')],
+            ])('lets SLAS authenticate its own %s call: no bearer token, no session DWSID, no context headers', async (_name, url) => {
+                setSession(undefined, { dwsid: 'session-dwsid' });
+                const request = new Request(url, { headers: { sfdc_dwsid: 'stale' } });
+
+                const result = await middlewareFor(bearer).onRequest({ request });
+
+                expect(result.headers.get('Authorization')).toBeNull();
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+                expect(result.headers.get('sfdc_usid')).toBeNull();
+                expect(result.headers.get('sfdc_dw_dnt')).toBeNull();
+                expect(result.headers.get('sfdc_shopper_context')).toBeNull();
+            });
+        });
+
+        // The credential source (where the credentials come from) and `authMode` (whose identity the session carries)
+        // are separate axes. Every combination is either served with the credentials of its source or refused.
+        describe.each([
+            { source: 'session', authentication: { type: 'session' } as ScapiAuthentication },
+            { source: 'bearer', authentication: bearer },
+        ])('credential source $source', ({ source, authentication }) => {
+            it.each([
+                'shopper',
+                'client-context-token',
+                undefined,
+            ] as const)('serves a session whose authMode is %s with the credentials of its source', async (authMode) => {
+                setSession(authMode);
+
+                const result = await middlewareFor(authentication).onRequest({ request: new Request(scapiUrl) });
+
+                if (source === 'bearer') {
+                    expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                    expect(result.headers.get('sfdc_dwsid')).toBeNull();
+                } else {
+                    expect(result.headers.get('Authorization')).toBeNull();
+                    expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+                }
+            });
+
+            it('does not serve a trusted-agent session unless it is the active cookie session of its agent', async () => {
+                setSession('trusted-agent');
+                const middleware = middlewareFor(authentication);
+
+                // No active trusted-agent lifecycle exists in this request: neither source may carry its identity.
+                const outcome = middleware.onRequest({ request: new Request(scapiUrl) });
+
+                if (source === 'bearer') {
+                    await expect(outcome).rejects.toThrow('Bearer authentication cannot carry a trusted agent session');
+                } else {
+                    await expect(outcome).rejects.toMatchObject({ name: 'AuthTokenInvalidError' });
+                }
+            });
         });
     });
 });

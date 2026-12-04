@@ -61,5 +61,5 @@ export type BuiltInClientKey = keyof typeof BUILT_IN_CLIENT_DEFAULTS;
 export const BUILT_IN_CLIENT_KEYS = Object.keys(BUILT_IN_CLIENT_DEFAULTS) as readonly BuiltInClientKey[];
 
 export function isBuiltInClientKey(key: string): key is BuiltInClientKey {
-    return key in BUILT_IN_CLIENT_DEFAULTS;
+    return Object.hasOwn(BUILT_IN_CLIENT_DEFAULTS, key);
 }

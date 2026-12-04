@@ -15,7 +15,7 @@
  */
 import { getSafeReturnUrl } from '@/lib/utils';
 import { type MiddlewareFunction, redirect } from 'react-router';
-import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
+import { createMaintenance, maintenanceResponseContext, maintenanceContext } from '@/lib/maintenance';
 import { getLogger } from '@/lib/logger.server';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { routes } from '@/route-paths';
@@ -31,14 +31,16 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
     const maintenance = createMaintenance();
     context.set(maintenanceContext, maintenance);
     const response = await next();
+    const respond = context.get(maintenanceResponseContext);
     let redirectHome = false;
 
     try {
         const handledCriticalData = await maintenance.promise;
         redirectHome = handledCriticalData && pattern === 'maintenance';
     } catch (e) {
-        // 503 Error -> Redirect to maintenance page
-        if (e instanceof Response && e.status === 503 && pattern !== 'maintenance') {
+        // 503 Error -> Redirect to maintenance page. API clients cannot follow a redirect to a page; they are
+        // given a response below.
+        if (e instanceof Response && e.status === 503 && pattern !== 'maintenance' && !respond) {
             logger.info('Maintenance: redirecting to maintenance page');
             // Preserve the `returnPath` and filter out internal/PII parameters
             const url = new URL(request.url);
@@ -48,6 +50,19 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
             // oxlint-disable-next-line @typescript-eslint/only-throw-error
             throw redirect(getSafeReturnUrl(`${routes.maintenance}?returnTo=${encodeURIComponent(returnPath)}`));
         }
+    }
+
+    // `maintenance.promise` only carries the signal until the first SCAPI response arrives, which a route that awaits
+    // its upstream calls has long seen. The request's flag stays.
+    if (respond && maintenance.detected) {
+        logger.info('Maintenance: responding to API request with 503');
+        const unavailable = respond();
+        // The replaced response may be an open stream (`@defer`/`@stream`); nothing reads it from here on. A body that
+        // is already locked or closed rejects the cancel, which leaves nothing to release.
+        response.body?.cancel().catch(() => undefined);
+        // Cookies the inner middlewares set (token refresh, consent) are session state: they outlive the replaced response.
+        for (const cookie of response.headers.getSetCookie()) unavailable.headers.append('Set-Cookie', cookie);
+        return unavailable;
     }
 
     // Redirect to the initial page, or home, when the maintenance page is refreshed

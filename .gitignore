@@ -39,6 +39,10 @@ storybook-static/
 .storybook/.static-assets/
 .storybook/tests/generated-stories/
 
+# GraphQL schema contract: a pending breaking-change decision (the committed contract is schema.graphql)
+src/graphql/generated/schema.draft.graphql
+src/graphql/generated/schema.exceptions.json
+
 # OS
 .DS_Store
 Thumbs.db

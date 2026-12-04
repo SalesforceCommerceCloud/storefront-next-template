@@ -28,6 +28,17 @@ minimumReleaseAgeExclude:
   - '@salesforce/playhouse'            # transitive via storefront-next-dev (site audit); bare entry auto-pinned by prepare-standalone-template.js
   - '@salesforce/b2c-cli@2.15.0'      # template devDependency; keep in lockstep with package.json
 
+# GraphQL Hive and Mesh devDependencies (integration tests) declare graphql 14-16 peers but run on the app's graphql 17.
+# @envelop/generic-auth and @envelop/extended-validation (via the Hive Gateway runtime) want @envelop/core 6
+# and run on its isolated 5.x copy. The persisted-operations plugin pinned in package.json overrides wants
+# graphql-yoga 6, while the Hive Gateway runtime brings its own yoga 5.
+peerDependencyRules:
+  allowedVersions:
+    graphql: '17'
+    '@envelop/generic-auth>@envelop/core': '5'
+    '@envelop/extended-validation>@envelop/core': '5'
+    '@graphql-yoga/plugin-persisted-operations>graphql-yoga': '5'
+
 # Prevent lockfile version downgrades.
 # (https://pnpm.io/settings#trustpolicy)
 trustPolicy: no-downgrade

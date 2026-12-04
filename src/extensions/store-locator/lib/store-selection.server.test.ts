@@ -2287,6 +2287,10 @@ describe.each([true, false])('fulfillment selection using shared context (native
 });
 
 describe('authoritative store-selection effects', () => {
+    it('shares an immutable default between requests that change nothing', () => {
+        expect(Object.isFrozen(getStoreSelectionEffects(new RouterContextProvider()))).toBe(true);
+    });
+
     it.each([
         true,
         false,

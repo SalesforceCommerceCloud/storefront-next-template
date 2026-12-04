@@ -667,14 +667,21 @@ try {
 }
 ```
 
-### With Custom Fetch
+### Layering the Transport
+
+Timeouts, request-scoped dedupe, counting and the like wrap the runtime's own transport (the platform's `fetchScapi` where one is registered, else `globalThis.fetch`). `wrapPlatformFetch` hands that transport to a layer and marks the result as built on it. Pass the result as `fetch`:
 
 ```typescript
 const clients = createCommerceApiClients({
   baseUrl: 'https://your-instance.api.commercecloud.salesforce.com',
-  fetch: customFetch // e.g., with auth headers, logging, etc.
+  fetch: wrapPlatformFetch((transport) => (input, init) => {
+    // e.g. timing, counting, request-scoped dedupe
+    return transport(input, init);
+  })
 });
 ```
+
+Where a platform is registered (Cloudflare), a `fetch` option not built by `wrapPlatformFetch` is replaced by the platform's `fetchScapi`. Call `wrapPlatformFetch` inside the request, where the platform is registered. A layer that never calls its transport answers the call itself.
 
 ### With Middleware
 

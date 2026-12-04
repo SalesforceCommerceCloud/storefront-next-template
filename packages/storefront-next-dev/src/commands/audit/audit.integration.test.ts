@@ -214,7 +214,8 @@ describe('audit finalize', () => {
         expect(audit.summary.guidance).toBe('go');
     });
 
-    it('names the ai-analysis file it rejects', async () => {
+    // Eight prepare + finalize rounds, each copying the archive fixture: slow on Windows runners.
+    it('names the ai-analysis file it rejects', { timeout: 30_000 }, async () => {
         const cases: Array<[string, unknown, RegExp]> = [
             [
                 'ai-analysis/categories/seo/rules/meta-description.json',

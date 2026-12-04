@@ -158,6 +158,18 @@
         "default": "./dist/i18n-client.js"
       }
     },
+    "./graphql": {
+      "import": {
+        "types": "./dist/graphql.d.ts",
+        "default": "./dist/graphql.js"
+      }
+    },
+    "./graphql/assert": {
+      "import": {
+        "types": "./dist/graphql-assert.d.ts",
+        "default": "./dist/graphql-assert.js"
+      }
+    },
     "./security": {
       "import": {
         "types": "./dist/security.d.ts",
@@ -232,15 +244,35 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260418.0",
+    "@graphql-hive/core": "0.24.0",
+    "@graphql-hive/gateway-runtime": "3.0.0",
+    "@graphql-hive/logger": "1.2.0",
+    "@graphql-hive/yoga": "0.50.2",
+    "@graphql-mesh/cache-inmemory-lru": "0.11.3",
+    "@graphql-mesh/graphql": "0.107.3",
+    "@graphql-mesh/merger-bare": "0.108.3",
+    "@graphql-mesh/runtime": "0.109.3",
+    "@graphql-mesh/store": "0.107.3",
+    "@graphql-mesh/transport-http": "2.0.0",
+    "@graphql-mesh/utils": "0.107.3",
+    "@graphql-tools/federation": "5.0.0",
+    "@graphql-tools/schema": "11.0.9",
+    "@graphql-tools/stitch": "11.0.0",
+    "@graphql-tools/stitching-directives": "5.0.0",
+    "@graphql-tools/utils": "13.2.2",
+    "@graphql-yoga/plugin-persisted-operations": "4.1.1",
     "@react-router/dev": "7.18.2",
     "@react-router/fs-routes": "7.18.2",
     "@testing-library/react": "^16.1.0",
+    "@theguild/federation-composition": "0.27.3",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/semver": "^7.5.8",
     "@vitejs/plugin-react": "5.0.3",
     "@vitest/coverage-v8": "4.1.11",
+    "graphql": "17.1.0",
+    "graphql-yoga": "6.1.1",
     "happy-dom": "21.0.4",
     "i18next": "25.5.3",
     "i18next-browser-languagedetector": "8.2.0",
@@ -251,14 +283,18 @@
     "react-router": "7.18.2",
     "remix-i18next": "7.4.2",
     "shx": "^0.4.0",
+    "sofa-api": "0.18.10",
     "tsdown": "^0.15.4",
     "typescript": "^5.6.0",
     "vitest": "4.1.11",
     "yaml": "2.9.0"
   },
   "peerDependencies": {
+    "@graphql-tools/schema": ">=11.0.0",
+    "@graphql-tools/utils": ">=13.0.0",
     "@react-router/dev": ">=7.0.0",
     "@react-router/fs-routes": ">=7.0.0",
+    "graphql": ">=17.0.0",
     "i18next": ">=25.0.0",
     "i18next-browser-languagedetector": ">=8.0.0",
     "react": ">=19.0.0",
@@ -268,10 +304,19 @@
     "remix-i18next": ">=7.0.0"
   },
   "peerDependenciesMeta": {
+    "@graphql-tools/schema": {
+      "optional": true
+    },
+    "@graphql-tools/utils": {
+      "optional": true
+    },
     "@react-router/dev": {
       "optional": true
     },
     "@react-router/fs-routes": {
+      "optional": true
+    },
+    "graphql": {
       "optional": true
     },
     "i18next": {

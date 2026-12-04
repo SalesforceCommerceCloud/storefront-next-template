@@ -8,6 +8,11 @@ const commonFlags = { [PROJECT_DIRECTORY_FLAG]: Flags.string({
 	description: "Project directory",
 	default: process.cwd()
 }) };
+/** The GraphQL schema contract the `graphql` commands read, relative to the project directory. */
+const schemaFlag = Flags.string({
+	description: "Schema file, relative to the project directory",
+	default: "src/graphql/generated/schema.graphql"
+});
 /** Supported MRT bundle format versions for `--bundle-version`. Add new versions here. */
 const BUNDLE_VERSIONS = ["1", "2"];
 /**
@@ -29,4 +34,4 @@ function withLegacyMrtShortFlags(baseFlags) {
 }
 
 //#endregion
-export { withLegacyMrtShortFlags as a, commonFlags as i, PROJECT_DIRECTORY_CHAR as n, PROJECT_DIRECTORY_FLAG as r, BUNDLE_VERSIONS as t };
+export { schemaFlag as a, commonFlags as i, PROJECT_DIRECTORY_CHAR as n, withLegacyMrtShortFlags as o, PROJECT_DIRECTORY_FLAG as r, BUNDLE_VERSIONS as t };

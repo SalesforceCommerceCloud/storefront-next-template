@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { createCommerceApiClients, type Clients } from './createClients';
 import { ApiError } from './ApiError';
 import createFetchClient, { type Middleware } from 'openapi-fetch';
+import { wrapPlatformFetch } from './cloudflare-scapi-fetch';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
 
@@ -523,7 +524,7 @@ describe('createCommerceApiClients', () => {
 
     describe('type safety and runtime integration tests', () => {
         // Type mockFetch as Mock with fetch signature for Vitest 4.x compatibility
-        let mockFetch: Mock<(input: Request) => Promise<Response>>;
+        let mockFetch: Mock<typeof fetch>;
 
         // Helper to create a proper mock Response object
         const createMockResponse = (data: unknown, status = 200, ok = true) => {
@@ -1243,33 +1244,103 @@ describe('createCommerceApiClients', () => {
         });
 
         describe('Cloudflare SCAPI fetch wiring', () => {
-            it('routes a built-in GET call through fetchScapi instead of the configured fetch when a Cloudflare context is registered', async () => {
+            const productResponse = () =>
+                new Response(JSON.stringify({ id: 'product123' }), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                });
+            const getProduct = (clients: ReturnType<typeof createCommerceApiClients>) =>
+                clients.shopperProducts.getProduct({
+                    params: {
+                        path: { organizationId: 'org123', id: 'product123' },
+                        query: { siteId: 'RefArch' },
+                    },
+                });
+
+            it('routes a built-in GET call through fetchScapi when no fetch is configured', async () => {
                 const fakeCloudflare = makeFakeCloudflareContext();
-                fakeCloudflare.fetchScapi.mockResolvedValue(
-                    new Response(JSON.stringify({ id: 'product123' }), {
-                        status: 200,
-                        headers: { 'content-type': 'application/json' },
-                    })
-                );
-                const mockFetch = vi.fn();
+                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
-                    const clients = createCommerceApiClients({ ...defaultConfig, fetch: mockFetch });
-
-                    await clients.shopperProducts.getProduct({
-                        params: {
-                            path: { organizationId: 'org123', id: 'product123' },
-                            query: { siteId: 'RefArch' },
-                        },
-                    });
+                    await getProduct(createCommerceApiClients(defaultConfig));
                 });
 
                 expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
                 const [path] = fakeCloudflare.fetchScapi.mock.calls[0] as [string];
                 expect(path).toContain('/organizations/org123/products/product123');
-                // The configured `fetch` is ignored on Cloudflare — this is what `resolvePlatformFetch`
-                // guarantees for built-in clients, matching the custom-client behavior.
-                expect(mockFetch).not.toHaveBeenCalled();
+            });
+
+            it('honors a fetch built by wrapPlatformFetch: its layer runs and its base is fetchScapi', async () => {
+                const fakeCloudflare = makeFakeCloudflareContext();
+                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                const layerRan = vi.fn();
+
+                await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                    const wrapped = wrapPlatformFetch((transport) => (input, init) => {
+                        layerRan();
+                        return transport(input, init);
+                    });
+                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                });
+
+                expect(layerRan).toHaveBeenCalledOnce();
+                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+            });
+
+            it('replaces a fetch that wrapPlatformFetch built outside the context, whose base is globalThis.fetch', async () => {
+                const fakeCloudflare = makeFakeCloudflareContext();
+                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(productResponse());
+                try {
+                    const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
+
+                    await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                        await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                    });
+
+                    expect(globalFetch).not.toHaveBeenCalled();
+                    expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+                } finally {
+                    globalFetch.mockRestore();
+                }
+            });
+
+            it('lets a layer of wrapPlatformFetch that never calls its base answer the call itself', async () => {
+                const fakeCloudflare = makeFakeCloudflareContext();
+                const answer = vi.fn().mockResolvedValue(productResponse());
+
+                await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                    const wrapped = wrapPlatformFetch(() => answer);
+                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                });
+
+                expect(answer).toHaveBeenCalledOnce();
+                expect(fakeCloudflare.fetchScapi).not.toHaveBeenCalled();
+            });
+
+            it('replaces a fetch not built by wrapPlatformFetch with fetchScapi', async () => {
+                const fakeCloudflare = makeFakeCloudflareContext();
+                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                const plain = vi.fn().mockResolvedValue(productResponse());
+
+                await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
+                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: plain }));
+                });
+
+                expect(plain).not.toHaveBeenCalled();
+                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+            });
+
+            it('uses a fetch built by wrapPlatformFetch as given where no platform is registered', async () => {
+                const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(productResponse());
+                try {
+                    const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
+                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+
+                    expect(globalFetch).toHaveBeenCalledOnce();
+                } finally {
+                    globalFetch.mockRestore();
+                }
             });
         });
     });

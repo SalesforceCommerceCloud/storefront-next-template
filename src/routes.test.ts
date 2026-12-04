@@ -15,6 +15,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { matchRoutes, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,6 +31,35 @@ describe('routes.ts', () => {
 
     afterEach(() => {
         globalThis.__reactRouterAppDirectory = originalReactRouterAppDirectory;
+    });
+
+    it.each([
+        '/api/graphql',
+        '/api/v1/sessions',
+        '/api/v1/sessions/login',
+        '/api/v1/sessions/logout',
+        '/api/v1/sessions/refresh',
+        '/api/v1/sessions/otp/request',
+        '/api/v1/sessions/otp/verify',
+        '/api/v1/sessions/passwordless/authorize',
+        '/api/v1/sessions/passwordless/token',
+    ])('serves %s at one path for all sites, not under the site/locale prefix', async (path) => {
+        const { default: routes } = await import('./routes');
+        const toRouteObject = (entry: any): RouteObject => ({
+            id: entry.id,
+            path: entry.path,
+            index: entry.index,
+            children: entry.children?.map(toRouteObject),
+        });
+        const routeObjects = (await routes).map(toRouteObject);
+
+        const bare = matchRoutes(routeObjects, path);
+        const prefixed = matchRoutes(routeObjects, `/us/en${path}`);
+
+        expect(bare?.at(-1)?.route.id).toMatch(/^routes\/api\./);
+        expect(bare?.at(-1)?.params).toEqual({});
+        expect(prefixed?.at(-1)?.route.id).not.toMatch(/^routes\/api\./);
+        expect(JSON.stringify(await routes)).not.toContain('--bare');
     });
 
     it('should export the routes object', async () => {

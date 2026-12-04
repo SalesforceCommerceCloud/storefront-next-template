@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 import { createContext, type RouterContextProvider } from 'react-router';
+import type { ScapiAuthentication } from '@/lib/api-clients.server';
+import type { Logger } from '@/lib/logger';
 import { AuthTokenInvalidError, type ShopperLogin } from '@/scapi';
 import type { SessionData as AuthData, PublicSessionData } from '@/lib/api/types';
 import {
@@ -80,7 +82,7 @@ export const getScapiApiName = (url: string): string | null => {
  * during this request. A 401 for one of them comes from a loader that was still in flight, so it must not
  * flag the request as token-invalid again and fail a recovery that succeeded.
  */
-export const supersededCredentialsContext = createContext<readonly string[]>([]);
+export const supersededCredentialsContext = createContext<readonly string[]>(Object.freeze([]));
 // Explicit login completion is distinct from refresh/setup: its proof cannot be replayed.
 export const registeredLoginCompletedContext = createContext(false);
 export const completedLoginRecoveryContext = createContext<{
@@ -234,6 +236,60 @@ export const getRefreshTokenExpiry = (
 export type AuthStorageData = AuthData & StorageMetaData & StorageErrorData;
 export const authContext = createContext<{ ref: Promise<AuthData | undefined> }>();
 export const authStorageContext = createContext<Map<keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]>>();
+
+/** Holds the auth data of the current request for `getAuth` and its synchronous readers. */
+export const authCacheContext = createContext<{ ref: AuthData | undefined }>();
+
+/**
+ * Lets an earlier middleware shape how the auth middleware treats a request, without the auth middleware knowing why.
+ * Unset, the auth middleware runs its cookie session flow unchanged.
+ */
+export interface AuthRequestPolicy {
+    /**
+     * `authContext`, `authStorageContext` and `authCacheContext` already hold the request's auth data: the auth
+     * middleware passes the request through without reading cookies or logging in.
+     */
+    authenticated?: boolean;
+    /** Response for a request that carries no session cookie and so must not bootstrap a guest session. */
+    missingSession?: () => Response;
+    /** Response that replaces the recovery redirect once a rotated session has been established. */
+    recovered?: () => Response;
+}
+/** The default is shared by every request that sets no policy, so it is frozen: set a new policy, never edit one. */
+export const authRequestPolicyContext = createContext<AuthRequestPolicy>(Object.freeze({}));
+
+const SESSION_AUTHENTICATION: ScapiAuthentication = Object.freeze({ type: 'session' });
+
+/**
+ * Where the credentials of this request's outgoing SCAPI calls come from (see {@link ScapiAuthentication}). A property
+ * of the request, not of a call: only the request's edge sets it, through {@link publishRequestAuth}; `createApiClients`
+ * reads it and no caller can override it. It is independent of `AuthData.authMode`, which says whose identity the
+ * session carries. The default is shared by every request that sets no source, so it is frozen: set a new value,
+ * never edit one.
+ */
+export const scapiAuthenticationContext = createContext<ScapiAuthentication>(SESSION_AUTHENTICATION);
+
+/**
+ * Publishes the final auth state of a request the auth middleware must not resolve itself, and sets the policy that
+ * makes it skip its cookie flow. Without `authData` the request is unauthenticated. `authentication` names where the
+ * request's outgoing SCAPI calls get their credentials (see {@link ScapiAuthentication}); it is always replaced, so a
+ * request never keeps the source of an earlier identity.
+ */
+export function publishRequestAuth(
+    context: Readonly<RouterContextProvider>,
+    authData?: Partial<AuthStorageData>,
+    authentication: ScapiAuthentication = SESSION_AUTHENTICATION
+): void {
+    const storage = new Map<keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]>(
+        Object.entries(authData ?? {}) as [keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]][]
+    );
+    const cache: { ref: AuthData | undefined } = { ref: authData as AuthData | undefined };
+    context.set(authStorageContext, storage);
+    context.set(authCacheContext, cache);
+    context.set(authContext, { ref: Promise.resolve(cache.ref) });
+    context.set(scapiAuthenticationContext, authentication);
+    context.set(authRequestPolicyContext, { authenticated: true });
+}
 
 /**
  * Shared utility to write Commerce API auth information from a given token response into the given storage container.
@@ -656,6 +712,39 @@ export function deriveUserTypeFromClaims(claims: SLASAccessTokenClaims): 'guest'
     return isRegisteredTokenClaims(claims) ? 'registered' : 'guest';
 }
 
+/** Extracts a token only from the exact `Authorization: Bearer <token>` form. */
+export const getBearerAccessToken = (request: Request): string | null => {
+    const authorization = request.headers.get('Authorization');
+    if (!authorization?.startsWith('Bearer ')) return null;
+    return authorization.slice('Bearer '.length).trim() || null;
+};
+
+/**
+ * Auth data of a request that carries its own SLAS access token, derived from the token's claims. The claims are
+ * decoded, not signature-verified: this only rejects malformed or expired tokens early. SCAPI verifies the token on
+ * every call, so nothing may authorize an action from these claims without a SCAPI round trip.
+ */
+export function authDataFromAccessToken(
+    accessToken: string
+):
+    | { authData: Partial<AuthStorageData> & { usid: string; customerId: string; userType: 'guest' | 'registered' } }
+    | { error: 'invalid_token' | 'token_expired' } {
+    const claims = getSLASAccessTokenClaims(accessToken);
+    const customerId = getCustomerIdFromClaims(claims);
+    // SLAS always issues usid (sub) and gcid/rcid (isb) claims, for guest and registered tokens alike.
+    if (claims.expiry === null || !claims.usid || !customerId) return { error: 'invalid_token' };
+    if (claims.expiry <= Date.now()) return { error: 'token_expired' };
+    return {
+        authData: {
+            accessToken,
+            accessTokenExpiry: claims.expiry,
+            usid: claims.usid,
+            userType: deriveUserTypeFromClaims(claims),
+            customerId,
+        },
+    };
+}
+
 /**
  * Select the correct customer ID from decoded token claims.
  *
@@ -669,4 +758,34 @@ export function deriveUserTypeFromClaims(claims: SLASAccessTokenClaims): 'guest'
  */
 export function getCustomerIdFromClaims(claims: SLASAccessTokenClaims): string | null {
     return claims.rcid ?? claims.gcid;
+}
+
+/**
+ * Records a request the BFF endpoints (`/api/graphql`, `/api/v1/sessions`) denied, in the repo's audit format. The
+ * caller is unauthenticated at this point and token claims are not signature-verified, so the actor is always
+ * `anonymous` and nothing from the request is logged; the request's client IP and correlation ID come from the
+ * request logger's bindings. `warn` keeps denials visible at the default production log level. Callers do not audit
+ * expired tokens: they expire routinely and every client refreshes them.
+ */
+export function auditDenied(
+    logger: Logger,
+    action: 'headless-session-request' | 'graphql-request',
+    target: string,
+    reason:
+        | 'browser-request'
+        | 'non-json-content-type'
+        | 'invalid-token'
+        | 'guest-token-rejected'
+        | 'cookie-sessions-disabled'
+        | 'no-credentials'
+): void {
+    logger.warn('Auth audit', {
+        category: 'auth-audit',
+        actor: 'anonymous',
+        action,
+        target,
+        timestamp: new Date().toISOString(),
+        outcome: 'denied',
+        reason,
+    });
 }

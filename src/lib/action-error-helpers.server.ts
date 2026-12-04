@@ -87,10 +87,11 @@ function mapStatusCode(status: number): string | undefined {
 }
 
 /**
- * Inverse of `mapStatusCode`. Returns the canonical HTTP status for an
- * `ErrorCode` so action routes don't have to spell out both halves of the pair
- * inline (and drift apart later). Codes without a canonical 1:1 status fall
- * through to 500.
+ * Inverse of `mapStatusCode`, plus `SERVICE_UNAVAILABLE`: only the maintenance
+ * middleware raises that code, so no upstream status maps to it. Returns the
+ * canonical HTTP status for an `ErrorCode` so action routes don't have to spell
+ * out both halves of the pair inline (and drift apart later). Codes without a
+ * canonical 1:1 status fall through to 500.
  */
 export function httpStatusForErrorCode(code: string): number {
     switch (code) {
@@ -111,6 +112,8 @@ export function httpStatusForErrorCode(code: string): number {
             return 410;
         case ErrorCode.RATE_LIMITED:
             return 429;
+        case ErrorCode.SERVICE_UNAVAILABLE:
+            return 503;
         default:
             return 500;
     }

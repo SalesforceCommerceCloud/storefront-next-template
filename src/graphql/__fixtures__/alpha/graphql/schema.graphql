@@ -1,0 +1,12 @@
+type AlphaItem {
+    id: ID!
+    tag: String
+    boom: String
+}
+
+extend type Query {
+    alphaItem: AlphaItem
+    alphaItems: [AlphaItem!]!
+    alphaSlow: String
+    alphaMarker: String
+}

@@ -1,4 +1,4 @@
-import { a as withLegacyMrtShortFlags, i as commonFlags } from "../../flags.js";
+import { i as commonFlags, o as withLegacyMrtShortFlags } from "../../flags.js";
 import { ux } from "@oclif/core";
 import fs from "fs-extra";
 import chalk from "chalk";

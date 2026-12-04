@@ -27,6 +27,8 @@ import { bundlesize } from './vite-plugins/bundlesize';
 import { bundleVisualizer } from './vite-plugins/bundle-visualizer';
 import { hybridProxy } from './vite-plugins/hybrid-proxy';
 import { themeBreakpoints } from './vite-plugins/theme-breakpoints';
+import { graphqlOperations } from './vite-plugins/graphql-operations';
+import { serverOnlyConfigGuard } from './vite-plugins/server-only-config-guard';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const imageGalleryDirectory = `${normalizePath(resolve(__dirname, 'src/components/image-gallery'))}/`;
@@ -85,6 +87,8 @@ export default defineConfig(({ mode }) => {
             tsconfigPaths(),
             devtoolsJson(),
             storefrontNext(),
+            graphqlOperations(__dirname),
+            serverOnlyConfigGuard(),
             bundlesize(),
             bundleVisualizer(),
             hybridProxy({ mode, env }),

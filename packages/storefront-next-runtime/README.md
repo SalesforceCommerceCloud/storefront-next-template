@@ -83,6 +83,22 @@ React orders stylesheet precedence groups by their first appearance, not by comp
 
 CSS stylesheet containing design layer styles for Page Designer integration. Provides visual overlays, selection indicators, and design-time UI elements. Can be imported and consumed in various ways depending on your bundler configuration and build setup.
 
+### `/graphql` GraphQL Kernel
+
+The transport-independent core of the storefront's GraphQL layer: `createEngine` (validation with optional extra rules, operation and field middleware, and incremental execution with `@defer` / `@stream`), `createInProcessExecutor` (the in-process executor that loaders and actions call as `execute({ request, context }, { query, variables })`), and `composeSchema` (builds the executable schema from a base `SchemaExtension` and further extensions, declares `@defer` and `@stream`, throws when two sources implement the same `Type.field` resolver, or a source resolves a field its own SDL neither defines nor extends, and makes a `Query` or `Mutation` field that no source resolves, and the root value does not carry, fail with `NOT_IMPLEMENTED`; the `unresolvedRootFields: 'default'` option leaves such a field to GraphQL's default resolver). The module also exports the related types, for example `Engine`, `EngineOptions`, `OperationContext`, `InProcessDocument`, `InProcessResultOf`, `OperationMiddleware`, `FieldMiddleware`, `InProcessResult`, `SchemaExtension` and `ComposeSchemaOptions`.
+
+The HTTP adapter, the schema and the resolvers live in the template.
+
+Peer dependencies, all optional and required only when you import this module:
+
+- `graphql` >= 17.0.0
+- `@graphql-tools/schema` >= 11.0.0
+- `@graphql-tools/utils` >= 13.0.0
+
+```typescript
+import { composeSchema, createEngine } from '@salesforce/storefront-next-runtime/graphql';
+```
+
 ### `/data-store` MRT Data Store Access
 
 Utilities and middleware for reading scoped entries from the MRT data access layer. This module intentionally exposes only key-specific helpers (initially site preferences).

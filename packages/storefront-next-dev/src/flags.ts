@@ -27,6 +27,12 @@ export const commonFlags = {
     }),
 };
 
+/** The GraphQL schema contract the `graphql` commands read, relative to the project directory. */
+export const schemaFlag = Flags.string({
+    description: 'Schema file, relative to the project directory',
+    default: 'src/graphql/generated/schema.graphql',
+});
+
 /** Supported MRT bundle format versions for `--bundle-version`. Add new versions here. */
 export const BUNDLE_VERSIONS = ['1', '2'] as const;
 export type BundleVersion = (typeof BUNDLE_VERSIONS)[number];

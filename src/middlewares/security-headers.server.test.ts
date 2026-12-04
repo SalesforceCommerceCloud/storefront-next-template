@@ -21,8 +21,10 @@ import { securityContext } from '@salesforce/storefront-next-runtime/security';
 type Args = Parameters<MiddlewareFunction<Response>>[0];
 type Next = Parameters<MiddlewareFunction<Response>>[1];
 
+const appUrl = vi.hoisted(() => ({ config: undefined as { prefix?: string; excludeRoutes?: string[] } | undefined }));
+
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    getConfig: () => ({ security: { headers: {} } }),
+    getConfig: () => ({ security: { headers: {} }, url: appUrl.config }),
 }));
 
 function makeArgs(): { args: Args; context: RouterContextProvider } {
@@ -81,6 +83,52 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         expect(res.headers.get('x-content-type-options')).toBe('nosniff');
         expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
         expect(res.headers.get('permissions-policy')).not.toBeNull();
+    });
+
+    describe('GraphQL endpoint (GraphiQL)', () => {
+        const origNodeEnv = process.env.NODE_ENV;
+        afterEach(() => {
+            vi.stubEnv('NODE_ENV', origNodeEnv);
+            appUrl.config = undefined;
+        });
+
+        function graphqlArgs(path: string): Args {
+            const { args } = makeArgs();
+            const url = new URL(`http://localhost${path}`);
+            return { ...args, request: new Request(url), url } as Args;
+        }
+
+        const next = (() => Promise.resolve(new Response('ok'))) as unknown as Next;
+
+        it.each([
+            ['/api/graphql', undefined],
+            ['/API/GraphQL', undefined],
+            ['/us/en-US/api/graphql', { prefix: '/:siteId/:localeId' }],
+            ['/api/graphql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphql/**'] }],
+        ])('sends no CSP for %s with url config %j outside production, so GraphiQL can load', async (path, urlConfig) => {
+            vi.stubEnv('NODE_ENV', 'development');
+            appUrl.config = urlConfig;
+            const res = await run(securityHeadersMiddleware, graphqlArgs(path), next);
+            expect(res.headers.get('content-security-policy')).toBeNull();
+        });
+
+        it.each([
+            ['/api/graphql-docs', undefined],
+            ['/elsewhere/api/graphql', undefined],
+            ['/us/en-US/api/graphql', undefined],
+            ['/us/en-US/api/graphql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphql/**'] }],
+        ])('still sends a CSP for %s with url config %j outside production', async (path, urlConfig) => {
+            vi.stubEnv('NODE_ENV', 'development');
+            appUrl.config = urlConfig;
+            const res = await run(securityHeadersMiddleware, graphqlArgs(path), next);
+            expect(res.headers.get('content-security-policy')).not.toBeNull();
+        });
+
+        it('sends the CSP for the GraphQL endpoint in production', async () => {
+            vi.stubEnv('NODE_ENV', 'production');
+            const res = await run(securityHeadersMiddleware, graphqlArgs('/api/graphql'), next);
+            expect(res.headers.get('content-security-policy')).not.toBeNull();
+        });
     });
 
     it('exposes a nonce in context that matches the CSP header nonce', async () => {

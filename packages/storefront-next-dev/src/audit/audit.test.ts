@@ -87,7 +87,8 @@ describe('prepare', () => {
         ).rejects.toThrow(message);
     });
 
-    it('writes prepared.json pointing at the evaluate-rule instructions', async () => {
+    // Slow on Windows runners (timed out at the 5 s default).
+    it('writes prepared.json pointing at the evaluate-rule instructions', { timeout: 30_000 }, async () => {
         const root = await project();
         const preparedPath = await prepare({
             project: root,

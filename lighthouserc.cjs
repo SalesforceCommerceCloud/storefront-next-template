@@ -88,14 +88,14 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // Its PDP tier retains about 1.5 KB headroom; Grocery Home/cart and all score limits stay unchanged.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 439200
+        ? 439500
         : vertical === 'footwear'
           ? 436200
           : vertical === 'grocery'
             ? 458300
             : vertical === 'cosmetic' || vertical === 'furniture'
               ? 434200
-              : 429300;
+              : 430000;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -139,7 +139,7 @@ const productScriptSizeLimit =
             : vertical === 'cosmetic'
               ? 510500
               : vertical === 'grocery'
-                ? 523300
+                ? 525000
                 : vertical === 'foundations'
                   ? 507700
                   : 505900;

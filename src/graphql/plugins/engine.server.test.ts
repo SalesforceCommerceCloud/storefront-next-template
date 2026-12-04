@@ -1,0 +1,300 @@
+/**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/**
+ * The engine plugin: the engine's rules (and no introspection in production) at validation, and at execution the end
+ * of an operation when its signal aborts, with errors of later `@defer` / `@stream` parts masked.
+ */
+import { GraphQLError, NoSchemaIntrospectionCustomRule } from 'graphql';
+import { describe, expect, test, vi } from 'vitest';
+import {
+    asApiClients,
+    createRouterContext,
+    createTestGraphql,
+    ENDPOINT,
+    JSON_HEADERS,
+    post,
+    query,
+    sseParts,
+} from '@/graphql/__fixtures__/harness';
+import type { GraphqlContext } from '@/graphql/context/types';
+import { createOperationDeadline, deadlineExceededError } from '@/graphql/middleware/limits.server';
+import type { GraphqlOperationMiddleware } from '@/graphql/middleware/types';
+import { createEnginePlugin } from './engine.server';
+
+vi.mock('graphql-yoga', async (importOriginal) =>
+    (await import('@/graphql/__fixtures__/yoga-options')).withInjectedYogaOptions(await importOriginal())
+);
+vi.mock('@/graphql/schema/schema.server', async (importOriginal) =>
+    (await import('@/graphql/__fixtures__/schema-extensions')).withInjectedExtensions(await importOriginal())
+);
+
+describe('createEnginePlugin', () => {
+    const introspection = '{ __schema { queryType { name } } }';
+    const engine = { rules: [vi.fn(), vi.fn()] } as never as Parameters<typeof createEnginePlugin>[0];
+
+    test('adds the rules of the engine at validation', () => {
+        const addValidationRule = vi.fn();
+
+        createEnginePlugin(engine, { isProd: false }).onValidate?.({ addValidationRule } as never);
+
+        expect(addValidationRule.mock.calls.map(([rule]) => rule)).toEqual(engine.rules);
+    });
+
+    describe('onExecute', () => {
+        const hidden = (message: string) => new GraphQLError('failed', { originalError: new Error(message) });
+        const executeWith = (execute: () => Promise<unknown>) => {
+            const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
+            void createEnginePlugin({ rules: [], execute } as never, { isProd: false }).onExecute?.({
+                setExecuteFn: (fn: never) => executeFns.push(fn),
+            } as never);
+            return (signal = new AbortController().signal) => executeFns[0]({ contextValue: { signal } });
+        };
+        const collect = async (iterable: unknown) => {
+            const result: unknown[] = [];
+            for await (const part of iterable as AsyncIterable<unknown>) result.push(part);
+            return result;
+        };
+        const stream = (...items: object[]) =>
+            Promise.resolve(
+                (async function* () {
+                    for (const item of items) yield await Promise.resolve(item);
+                })()
+            );
+
+        test('hands a single result through as it is', async () => {
+            const run = executeWith(() => Promise.resolve({ data: { ok: true } }));
+
+            expect(await run()).toEqual({ data: { ok: true } });
+        });
+
+        test('masks the errors of later incremental and completed entries and leaves other parts alone', async () => {
+            const run = executeWith(() =>
+                stream(
+                    { data: { a: 1 }, hasNext: true },
+                    {
+                        incremental: [{ items: [1], errors: [hidden('secret item')] }, { data: { b: 2 } }],
+                        hasNext: true,
+                    },
+                    { completed: [{ id: '0', errors: [hidden('secret completion')] }], hasNext: false }
+                )
+            );
+
+            const delivered = (await collect(await run())) as {
+                incremental?: { errors?: { message: string }[] }[];
+                completed?: { errors?: { message: string }[] }[];
+            }[];
+
+            expect(delivered[0]).toEqual({ data: { a: 1 }, hasNext: true });
+            expect(delivered[1].incremental?.[0].errors?.map((error) => error.message)).toEqual(['Unexpected error.']);
+            expect(delivered[1].incremental?.[1]).toEqual({ data: { b: 2 } });
+            expect(delivered[2].completed?.[0].errors?.map((error) => error.message)).toEqual(['Unexpected error.']);
+            expect(JSON.stringify(delivered)).not.toContain('secret');
+        });
+
+        test('ends with the abort reason, and ignores the failure the work reports afterwards', async () => {
+            const client = new AbortController();
+            const run = executeWith(() => new Promise((_, reject) => setTimeout(() => reject(new Error('late')), 20)));
+
+            const outcome = run(client.signal);
+            client.abort(new Error('client left'));
+
+            await expect(outcome).rejects.toThrow('client left');
+            await new Promise((resolve) => setTimeout(resolve, 40));
+        });
+
+        test('rethrows a failure of a later part that is not a deadline', async () => {
+            const run = executeWith(() =>
+                Promise.resolve(
+                    (async function* () {
+                        yield await Promise.resolve({ data: {}, hasNext: true });
+                        throw new Error('stream broke');
+                    })()
+                )
+            );
+
+            await expect(collect(await run())).rejects.toThrow('stream broke');
+        });
+    });
+
+    test('adds the rejection of introspection in production only', () => {
+        const dev = vi.fn();
+        const prod = vi.fn();
+
+        createEnginePlugin(engine, { isProd: false }).onValidate?.({ addValidationRule: dev } as never);
+        createEnginePlugin(engine, { isProd: true }).onValidate?.({ addValidationRule: prod } as never);
+
+        expect(dev).not.toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
+        expect(prod).toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
+    });
+
+    test('rejects introspection in production', async () => {
+        vi.stubEnv('NODE_ENV', 'production');
+        try {
+            const blocked = await query(createTestGraphql().gql, introspection);
+
+            expect(blocked.errors?.[0]?.message).toContain('introspection');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    test('allows introspection outside production', async () => {
+        expect((await query(createTestGraphql().gql, introspection)).errors).toBeUndefined();
+    });
+});
+
+describe('operation deadline', () => {
+    test('aborts the signal given to the SCAPI clients when the deadline passes', async () => {
+        const signals: AbortSignal[] = [];
+        const stuck: GraphqlOperationMiddleware = () => new Promise(() => {});
+        const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(10), stuck] } }, ((
+            _context: unknown,
+            signal: AbortSignal
+        ) => {
+            signals.push(signal);
+            return asApiClients({});
+        }) as never);
+
+        await query(gql, '{ _ping }');
+
+        await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
+        expect(signals[0]?.reason).toMatchObject({ extensions: { code: 'DEADLINE_EXCEEDED' } });
+    });
+
+    /** A schema extension whose resolvers wait until the request signal aborts. */
+    const hanging = {
+        name: 'hanging',
+        typeDefs: 'extend type Query { quick: String! slowItems: [String!]! slow: String! }',
+        resolvers: {
+            Query: {
+                quick: () => 'fast',
+                slow: (_source: unknown, _args: unknown, { signal }: { signal: AbortSignal }) =>
+                    new Promise<string>((_resolve, reject) => {
+                        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                    }),
+            },
+        },
+    };
+
+    test('reports a later part that hits the deadline as a DEADLINE_EXCEEDED error part', async () => {
+        const { gql } = createTestGraphql({
+            extensions: [hanging],
+            middleware: { operation: [createOperationDeadline(50)] },
+        });
+
+        const response = await post(gql, '{ quick ... @defer { slow } }', { accept: 'text/event-stream' });
+        const parts = sseParts(await response.text());
+
+        expect(parts[0]?.data).toEqual({ quick: 'fast' });
+        expect(JSON.stringify(parts.slice(1))).toContain('DEADLINE_EXCEEDED');
+    });
+
+    test('answers promptly when an operation middleware ignores the deadline', async () => {
+        const stuck: GraphqlOperationMiddleware = () => new Promise(() => {});
+        const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(50), stuck] } });
+
+        const started = Date.now();
+        const response = await post(gql, '{ _ping }');
+        const body = await response.json();
+
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(response.status).toBe(504);
+        expect(JSON.stringify(body.errors)).toContain('DEADLINE_EXCEEDED');
+    });
+
+    test('closes a stream that a slow middleware delivers after the deadline', async () => {
+        const slow: GraphqlOperationMiddleware = async (_event, next) => {
+            const result = await next();
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return result;
+        };
+        const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(50), slow] } });
+
+        const response = await post(gql, '{ alphaItem { id ... @defer { tag } } }', { accept: 'text/event-stream' });
+        const text = await response.text();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        expect(text).toContain('DEADLINE_EXCEEDED');
+    });
+
+    test('tolerates a late stream whose close fails', async () => {
+        const close = vi.fn(() => Promise.reject(new Error('close failed')));
+        const { gql } = createTestGraphql();
+        vi.spyOn(gql.engine, 'execute').mockImplementation(async (args) => {
+            (args.contextValue as GraphqlContext).abort(deadlineExceededError());
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return {
+                next: () => Promise.resolve({ done: true, value: undefined }),
+                return: close,
+                [Symbol.asyncIterator]() {
+                    return this;
+                },
+            } as never;
+        });
+
+        const body = await (await post(gql, '{ _ping }')).json();
+
+        expect(JSON.stringify(body.errors)).toContain('DEADLINE_EXCEEDED');
+        await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    });
+
+    test('masks an operation middleware that fails with an internal error before the deadline', async () => {
+        const failing: GraphqlOperationMiddleware = () => Promise.reject(new Error('secret-middleware'));
+        const { gql } = createTestGraphql({ middleware: { operation: [failing] } });
+
+        const response = await post(gql, '{ _ping }');
+        const text = await response.text();
+
+        expect(text).not.toContain('secret-middleware');
+        expect(text).toContain('Unexpected error.');
+    });
+
+    test('answers once with the deadline when a slow middleware then fails on the aborted signal', async () => {
+        const slow: GraphqlOperationMiddleware = async (_event, next) => {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return next();
+        };
+        const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(50), slow] } });
+
+        const body = await (await post(gql, '{ _ping }')).json();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        expect(JSON.stringify(body.errors)).toContain('DEADLINE_EXCEEDED');
+    });
+
+    test('does not report a client abort as a deadline', async () => {
+        const stuck: GraphqlOperationMiddleware = () => new Promise(() => {});
+        const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(5000), stuck] } });
+        const controller = new AbortController();
+        const pending = gql.fetch(
+            ENDPOINT,
+            {
+                method: 'POST',
+                headers: JSON_HEADERS,
+                body: JSON.stringify({ query: '{ _ping }' }),
+                signal: controller.signal,
+            },
+            { routerContext: createRouterContext() }
+        );
+        setTimeout(() => controller.abort(), 20);
+
+        const outcome = await Promise.resolve(pending)
+            .then((response) => response.text())
+            .catch((error: unknown) => String(error));
+
+        expect(outcome).not.toContain('DEADLINE_EXCEEDED');
+    });
+});

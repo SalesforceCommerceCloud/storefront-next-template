@@ -14,6 +14,8 @@
         "**/lighthouserc.cjs",
         "**/generate-config.cjs",
         "**/cartridges/**/cartridge/scripts/**/*.js",
+        "**/src/graphql/generated/**",
+        "**/src/graphql/__fixtures__/operations/generated/**",
         "**/cartridges/**/cartridge/rest-apis/**/*.js",
         "e2e/**",
         "tsconfig.minimal.json",

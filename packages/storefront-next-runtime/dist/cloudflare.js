@@ -2203,6 +2203,11 @@ function resolvePlatformFetch(fallback) {
 	const platformContext = getCloudflareContext$1();
 	return platformContext ? createCloudflareScapiFetch(platformContext) : fallback;
 }
+const platformBasedFetches = /* @__PURE__ */ new WeakSet();
+/** Whether `candidate` was built by `wrapPlatformFetch` where a Cloudflare context was registered, on the platform transport. */
+function isPlatformBasedFetch(candidate) {
+	return platformBasedFetches.has(candidate);
+}
 
 //#endregion
 //#region src/scapi-client/generated/shopper-availability-v1.operations.ts
@@ -3785,7 +3790,7 @@ const operations$17 = {
 function createCommerceApiClients(config) {
 	const { baseUrl, fetch: customFetch, querySerializer, organizationId: rawOrganizationId, siteId, locale, clientId, clientSecret, redirectUri, onAuthTokenInvalid, clientContextTokenEnabled, authLogger, getRequestAuth, proxyHost,...rest } = config;
 	const registeredContext = getCloudflareContext$1();
-	const effectiveFetch = resolvePlatformFetch(customFetch);
+	const effectiveFetch = customFetch && isPlatformBasedFetch(customFetch) ? customFetch : resolvePlatformFetch(customFetch);
 	const effectiveAuth = registeredContext || void 0;
 	const effectiveClientSecret = registeredContext ? void 0 : clientSecret;
 	const isWorkspace = !!proxyHost;
