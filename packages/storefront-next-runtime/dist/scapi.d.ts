@@ -649,31 +649,31 @@ declare const operations$10: {
     readonly m: "GET";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}";
-    readonly a: readonly [readonly ["ShopperToken"]];
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deletePasskeyUser: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}";
-    readonly a: readonly [readonly ["ShopperToken"]];
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly deletePasskeyCredential: {
     readonly m: "DELETE";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/webauthn/passkey/user/{loginId}/credentials/{credentialId}";
-    readonly a: readonly [readonly ["ShopperToken"]];
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly requestOtp: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/otp/request";
-    readonly a: readonly [readonly ["ShopperToken"]];
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
   readonly verifyOtp: {
     readonly m: "POST";
     readonly b: "/organizations/{organizationId}/oauth2";
     readonly s: "/otp/verify";
-    readonly a: readonly [readonly ["ShopperToken"]];
+    readonly a: readonly [readonly ["ShopperToken"], readonly ["ShopperClientContextToken"]];
   };
 };
 //#endregion

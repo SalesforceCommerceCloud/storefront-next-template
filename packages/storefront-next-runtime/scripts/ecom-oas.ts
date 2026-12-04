@@ -61,9 +61,9 @@ export function readEcomSource(env: NodeJS.ProcessEnv): EcomSource {
 }
 
 /**
- * Only `master` carries the bundles until the next ECOM release branch is cut.
+ * Use the upcoming release's public bundles rather than unreleased contracts on master.
  */
-export const DEFAULT_ECOM_REF = 'master';
+export const DEFAULT_ECOM_REF = 'release.27.1';
 
 /**
  * Where ECOM publishes the bundle for each tracked API, relative to the bundles root.

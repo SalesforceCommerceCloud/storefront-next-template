@@ -33,10 +33,10 @@
  * Run by hand only. There is no CI job because CI runners cannot reach the ECOM git host.
  *
  * Modes:
- *   (default)            Update every out-of-date API from `master`.
+ *   (default)            Update every out-of-date API from `release.27.1`.
  *   --check              Dry run. Reports out-of-date APIs, writes nothing. Exits 1 on drift,
  *                        2 on any error, so drift is distinguishable from a failed run.
- *   --ref <ref>          Pull from a branch, tag or commit instead of `master`.
+ *   --ref <ref>          Pull from a branch, tag or commit instead of `release.27.1`.
  *   --api <key> --ref <ref>
  *                        Replace only the named API(s) with the bundle at <ref>, even if
  *                        the version is not newer, to test an ECOM branch. `--api` is

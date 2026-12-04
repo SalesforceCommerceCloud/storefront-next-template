@@ -1,26 +1,26 @@
 apis:
   shopper-availability-v1:
-    root: ./shopper-availability-oas-1.4.2/shopper-availability-oas-v1-public.yaml
+    root: ./shopper-availability-oas-1.4.3/shopper-availability-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-availability-v1.ts
   shopper-baskets-v1:
-    root: ./shopper-baskets-oas-1.12.2/shopper-baskets-oas-v1-public.yaml
+    root: ./shopper-baskets-oas-1.12.3/shopper-baskets-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-baskets-v1.ts
   shopper-baskets-v2:
-    root: ./shopper-baskets-oas-2.13.6/shopper-baskets-oas-v2-public.yaml
+    root: ./shopper-baskets-oas-2.14.0/shopper-baskets-oas-v2-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-baskets-v2.ts
   shopper-configurations-v1:
-    root: ./shopper-configurations-oas-1.4.2/shopper-configurations-oas-v1-public.yaml
+    root: ./shopper-configurations-oas-1.4.3/shopper-configurations-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-configurations-v1.ts
   shopper-consents-v1:
-    root: ./shopper-consents-oas-1.2.2/shopper-consents-oas-v1-public.yaml
+    root: ./shopper-consents-oas-1.2.3/shopper-consents-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-consents-v1.ts
   shopper-context-v1:
-    root: ./shopper-context-oas-1.1.4/shopper-context-oas-v1-public.yaml
+    root: ./shopper-context-oas-1.1.5/shopper-context-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-context-v1.ts
   shopper-customers-v1:
@@ -28,27 +28,27 @@ apis:
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-customers-v1.ts
   shopper-delivery-estimates-v1:
-    root: ./shopper-delivery-estimates-oas-1.2.2/shopper-delivery-estimates-oas-v1-public.yaml
+    root: ./shopper-delivery-estimates-oas-1.2.3/shopper-delivery-estimates-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-delivery-estimates-v1.ts
   shopper-experience-v1:
-    root: ./shopper-experience-oas-1.8.0/shopper-experience-oas-v1-public.yaml
+    root: ./shopper-experience-oas-1.8.1/shopper-experience-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-experience-v1.ts
   shopper-gift-certificates-v1:
-    root: ./shopper-gift-certificates-oas-1.3.2/shopper-gift-certificates-oas-v1-public.yaml
+    root: ./shopper-gift-certificates-oas-1.3.3/shopper-gift-certificates-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-gift-certificates-v1.ts
   auth-v1:
-    root: ./auth-oas-1.51.0/auth-oas-v1-public.yaml
+    root: ./auth-oas-1.50.2/auth-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/auth-v1.ts
   shopper-orders-v1:
-    root: ./shopper-orders-oas-1.24.0/shopper-orders-oas-v1-public.yaml
+    root: ./shopper-orders-oas-1.25.0/shopper-orders-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-orders-v1.ts
   shopper-payments-v1:
-    root: ./shopper-payments-oas-1.7.2/shopper-payments-oas-v1-public.yaml
+    root: ./shopper-payments-oas-1.7.3/shopper-payments-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-payments-v1.ts
   shopper-products-v1:
@@ -56,18 +56,18 @@ apis:
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-products-v1.ts
   shopper-promotions-v1:
-    root: ./shopper-promotions-oas-1.4.2/shopper-promotions-oas-v1-public.yaml
+    root: ./shopper-promotions-oas-1.4.3/shopper-promotions-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-promotions-v1.ts
   shopper-search-v1:
-    root: ./shopper-search-oas-1.15.2/shopper-search-oas-v1-public.yaml
+    root: ./shopper-search-oas-1.15.3/shopper-search-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-search-v1.ts
   shopper-seo-v1:
-    root: ./shopper-seo-oas-1.5.0/shopper-seo-oas-v1-public.yaml
+    root: ./shopper-seo-oas-1.5.1/shopper-seo-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-seo-v1.ts
   shopper-stores-v1:
-    root: ./shopper-stores-oas-1.4.2/shopper-stores-oas-v1-public.yaml
+    root: ./shopper-stores-oas-1.4.3/shopper-stores-oas-v1-public.yaml
     x-openapi-ts:
       output: ../src/scapi-client/generated/shopper-stores-v1.ts

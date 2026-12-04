@@ -43,9 +43,9 @@ export const operations = {
   finishWebauthnUserRegistration: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/register/finish', a: null },
   startWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/start', a: null },
   finishWebauthnAuthentication: { m: 'POST' as const, b: BASE_PATH, s: '/webauthn/authenticate/finish', a: null },
-  getPasskeyUserByLoginId: { m: 'GET' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"]] },
-  deletePasskeyUser: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"]] },
-  deletePasskeyCredential: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}/credentials/{credentialId}', a: [["ShopperToken"]] },
-  requestOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/request', a: [["ShopperToken"]] },
-  verifyOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/verify', a: [["ShopperToken"]] }
+  getPasskeyUserByLoginId: { m: 'GET' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  deletePasskeyUser: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  deletePasskeyCredential: { m: 'DELETE' as const, b: BASE_PATH, s: '/webauthn/passkey/user/{loginId}/credentials/{credentialId}', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  requestOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/request', a: [["ShopperToken"],["ShopperClientContextToken"]] },
+  verifyOtp: { m: 'POST' as const, b: BASE_PATH, s: '/otp/verify', a: [["ShopperToken"],["ShopperClientContextToken"]] }
 } as const;

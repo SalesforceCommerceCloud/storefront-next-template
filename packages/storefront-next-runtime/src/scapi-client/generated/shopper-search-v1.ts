@@ -628,7 +628,7 @@ export interface components {
              * @example best-matches
              */
             selectedSortingOption?: string;
-            /** @description The sorted array of search sorting options. This array can be empty. */
+            /** @description The sorted array of search sorting options. This array can be empty. When Agentic Commerce Search is on, this array depends on search context. Category browse returns Business Manager sort options. Keyword search returns Agentic Commerce Search sort options. */
             sortingOptions: components["schemas"]["ProductSearchSortingOption"][];
         } & WithRequired<components["schemas"]["PaginatedResultBase"], "offset">;
         ErrorResponse: {
@@ -861,7 +861,13 @@ export interface components {
          *     This header is required for all endpoints secured with ShopperClientContextToken.
          */
         sfdcUsid: string;
-        /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+        /**
+         * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+         *
+         *     When set to `none`, the server skips applying personalization to the response.
+         *
+         *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+         */
         personalized: "none";
         /**
          * @description Shopper context information (for example clientIP, sourceCode, and customQualifiers)
@@ -954,7 +960,13 @@ export interface operations {
                 limit?: number;
                 /** @description Used to retrieve the results based on a particular resource offset. */
                 offset?: number;
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -1029,7 +1041,13 @@ export interface operations {
                 includedCustomProductProperties?: components["parameters"]["includedCustomProductProperties"];
                 /** @description The flag that determines whether or not to show recent and popular suggested phrases from Einstein. */
                 includeEinsteinSuggestedPhrases?: components["parameters"]["includeEinsteinSuggestedPhrases"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {

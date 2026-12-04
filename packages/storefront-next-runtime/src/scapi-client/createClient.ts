@@ -397,8 +397,9 @@ async function executeOperation(args: {
 
     // Call the HTTP method with the path and authorized options. openapi-fetch returns
     // { data, error, response }; a CCT 401 gets one version-guarded recovery attempt.
+    // OTP 401s indicate an invalid code; retrying would consume another verification attempt.
     let result = await invoke(authorizedOptions);
-    if (cctRequest && result.error !== undefined && result.response.status === 401) {
+    if (cctRequest && result.error !== undefined && result.response.status === 401 && !isOtpEndpoint(path)) {
         const manager = options?.clientContextTokenManager;
         if (!manager) {
             throw new Error('Client context token manager is required for client-context guest requests');

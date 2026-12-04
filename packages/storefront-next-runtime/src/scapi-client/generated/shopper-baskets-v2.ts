@@ -1405,12 +1405,6 @@ export interface components {
              */
             createdBy?: string;
             /**
-             * Format: date-time
-             * @description The timestamp when the price adjustment was created. It is read only.
-             * @example 2015-05-19T15:23:18.000Z
-             */
-            creationDate?: string;
-            /**
              * @description A flag indicating whether this price adjustment was created by custom logic. This
              *     flag is set to true unless the price adjustment was created by the promotion
              *     engine.
@@ -1419,12 +1413,6 @@ export interface components {
             custom?: boolean;
             /** @description The text describing the item. */
             itemText?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the price adjustment was last modified. It is read only.
-             * @example 2021-02-25T09:58:08.715Z
-             */
-            lastModified?: string;
             /**
              * @description A flag indicating whether this price adjustment was created by a manual process.
              *     If the price adjustment was created by the promotion engine, this value is always
@@ -1450,6 +1438,18 @@ export interface components {
             promotionId?: string;
             /** @description The reason for the price adjustment. */
             reasonCode?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was created.
+             * @example 2024-01-15T10:30:00Z
+             */
+            readonly creationDate?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was last modified.
+             * @example 2024-01-15T11:00:00Z
+             */
+            readonly lastModified?: string;
         } & {
             [key: string]: unknown;
         };
@@ -1555,7 +1555,8 @@ export interface components {
         PaymentDetails: {
             /**
              * @description The normalized payment method type. Expected values are `bancontact`, `card`, `gift_card`, `eps`, `ideal`, `klarna`,
-             *     `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, and `twint`. A custom value may also be returned. It is read only.
+             *     `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, `twint`, `alipay`, `affirm`, `alma`, `atome`,
+             *     `kakaopay`, `mobilepay`, `naverpay`, and `scalapay`. A custom value may also be returned. It is read only.
              * @example card
              */
             type?: string;
@@ -1605,6 +1606,34 @@ export interface components {
              * @example Alex Shopper
              */
             accountHolderName?: string;
+            /**
+             * @description The id that uniquely identifies the payer's account with the payment provider. It is read only.
+             * @example usr_2088102123456789
+             */
+            payerAccountId?: string;
+            /**
+             * @description The payment category (sub-type) reported for the payment method. The expected values depend on
+             *     the payment method. For AFFIRM they are `SPLIT_PAY` and `INTEREST_BEARING`. For SCALAPAY they
+             *     are `pay-in-3`, `pay-in-4` and `pay-later`. A custom value may also be returned. It is read only.
+             * @example SPLIT_PAY
+             */
+            paymentCategory?: string;
+            /**
+             * @description The phone number of the shopper's MobilePay account, in international format with a leading
+             *     `+` and the country code, such as `+14155551234`. It is read only.
+             * @example +14155551234
+             */
+            payerPhone?: string;
+            /**
+             * @description The email of the shopper's account at the payment provider. It is read only.
+             * @example john.doe@example.com
+             */
+            payerEmail?: string;
+            /**
+             * @description The ISO 3166 alpha-2 country code of the shopper's account at the payment provider. It is read only.
+             * @example US
+             */
+            payerAccountCountry?: string;
         };
         /** @description Document representing a gift card response. */
         GiftCardResponse: {
@@ -2459,12 +2488,6 @@ export interface components {
             channelType?: "storefront" | "callcenter" | "marketplace" | "dss" | "store" | "pinterest" | "twitter" | "facebookads" | "subscriptions" | "onlinereservation" | "customerservicecenter" | "instagramcommerce" | "tiktok" | "snapchat" | "google" | "whatsapp" | "youtube" | "chatgpt" | "gemini";
             /** @description The coupon items. */
             couponItems?: components["schemas"]["CouponItem"][];
-            /**
-             * Format: date-time
-             * @description The timestamp when the basket was created. It is read only.
-             * @example 2015-05-19T15:23:18.000Z
-             */
-            creationDate?: string;
             currency?: components["schemas"]["CurrencyCode"];
             /** @description The customer information, if the customer is logged in. */
             customerInfo?: components["schemas"]["CustomerInfo"];
@@ -2481,12 +2504,6 @@ export interface components {
              * @example 2015-05-19T15:30:18.000Z
              */
             inventoryReservationExpiry?: string;
-            /**
-             * Format: date-time
-             * @description The timestamp when the basket was last modified. It is read only.
-             * @example 2015-05-19T15:25:18.000Z
-             */
-            lastModified?: string;
             /**
              * Format: double
              * @description The total products tax in the purchase currency.
@@ -2568,6 +2585,18 @@ export interface components {
             temporaryBasket?: boolean;
             /** @description A list of approaching discount objects for the basket. The list includes both order-level and shipping-level promotions. This field is only included when the expand query parameter contains 'approaching_discounts'. */
             approachingDiscounts?: components["schemas"]["ApproachingDiscount"][];
+            /**
+             * Format: date-time
+             * @description The date and time the resource was created.
+             * @example 2024-01-15T10:30:00Z
+             */
+            readonly creationDate?: string;
+            /**
+             * Format: date-time
+             * @description The date and time the resource was last modified.
+             * @example 2024-01-15T11:00:00Z
+             */
+            readonly lastModified?: string;
         } & {
             [key: string]: unknown;
         };
@@ -3030,7 +3059,13 @@ export interface components {
          *     This header is required for all endpoints secured with ShopperClientContextToken.
          */
         sfdcUsid: string;
-        /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+        /**
+         * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+         *
+         *     When set to `none`, the server skips applying personalization to the response.
+         *
+         *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+         */
         personalized: "none";
         /**
          * @description Shopper context information (for example clientIP, sourceCode, and customQualifiers)
@@ -3345,7 +3380,13 @@ export interface operations {
                  *     - approaching_discounts: The endpoint returns the approachingDiscounts array on the basket, which contains order and shipping discount entries. If you don't provide this parameter, the approachingDiscounts field isn't included in the response.
                  */
                 expand?: components["parameters"]["expand"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -4825,7 +4866,13 @@ export interface operations {
                 siteId: components["parameters"]["siteId"];
                 /** @description A descriptor for a geographical region by both a language and country code. By combining these two, regional differences in a language can be addressed, such as with the request header parameter `Accept-Language` following [RFC 2616](https://tools.ietf.org/html/rfc2616) & [RFC 1766](https://tools.ietf.org/html/rfc1766). This can also just refer to a language code, also RFC 2616/1766 compliant, as a default if there is no specific match for a country. Finally, can also be used to define default behavior if there is no locale specified. */
                 locale?: components["parameters"]["locale"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -5066,7 +5113,13 @@ export interface operations {
             query: {
                 /** @description The identifier of the site that a request is being made in the context of. Attributes might have site specific values, and some objects may only be assigned to specific sites. */
                 siteId: components["parameters"]["siteId"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -5564,7 +5617,13 @@ export interface operations {
                 siteId: components["parameters"]["siteId"];
                 /** @description A descriptor for a geographical region by both a language and country code. By combining these two, regional differences in a language can be addressed, such as with the request header parameter `Accept-Language` following [RFC 2616](https://tools.ietf.org/html/rfc2616) & [RFC 1766](https://tools.ietf.org/html/rfc1766). This can also just refer to a language code, also RFC 2616/1766 compliant, as a default if there is no specific match for a country. Finally, can also be used to define default behavior if there is no locale specified. */
                 locale?: components["parameters"]["locale"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -5689,7 +5748,13 @@ export interface operations {
             query: {
                 /** @description The identifier of the site that a request is being made in the context of. Attributes might have site specific values, and some objects may only be assigned to specific sites. */
                 siteId: components["parameters"]["siteId"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {

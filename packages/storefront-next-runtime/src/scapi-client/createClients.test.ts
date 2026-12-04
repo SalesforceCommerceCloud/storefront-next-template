@@ -246,19 +246,78 @@ describe('createCommerceApiClients', () => {
             }
         });
 
-        it('does not use CCT or create a legacy session for shopper-token-only SLAS operations', async () => {
-            const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+        it('uses CCT and USID for both SLAS OTP operations when allowed by the spec', async () => {
+            const fetch = vi.fn((request: Request) => {
+                if (new URL(request.url).pathname.endsWith('/oauth2/token')) {
+                    return Promise.resolve(
+                        new Response(
+                            JSON.stringify({ access_token: 'otp-cct', expires_in: 86_400, token_type: 'BEARER' }),
+                            { headers: { 'content-type': 'application/json' } }
+                        )
+                    );
+                }
+                return Promise.resolve(new Response(null, { status: 204 }));
+            });
             const clients = createCommerceApiClients({
                 ...defaultConfig,
                 clientSecret: 'private-secret',
+                clientId: 'otp-cct-test-client',
                 clientContextTokenEnabled: true,
                 getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
                 fetch,
             });
+            await clients.auth.otp.request({ userId: 'user@example.com', email: 'user@example.com', mode: 'email' });
+            await clients.auth.otp.verify({ userId: 'user@example.com', pwdActionToken: '123456' });
+            expect(fetch).toHaveBeenCalledTimes(3);
+            const [tokenRequest, ...otpRequests] = fetch.mock.calls.map(([request]) => request);
+            expect(tokenRequest.headers.get('Authorization')).toBe(
+                `Basic ${btoa('otp-cct-test-client:private-secret')}`
+            );
+            expect(otpRequests.map((request) => new URL(request.url).pathname)).toEqual([
+                `/shopper/auth/v1/organizations/${organizationId}/oauth2/otp/request`,
+                `/shopper/auth/v1/organizations/${organizationId}/oauth2/otp/verify`,
+            ]);
+            for (const request of otpRequests) {
+                expect(request.headers.get('Authorization')).toBe('Bearer otp-cct');
+                expect(request.headers.get('sfdc_usid')).toBe('usid-a');
+            }
+        });
+
+        it('does not retry an invalid OTP or mint a replacement CCT', async () => {
+            const errorBody = { error: 'invalid_grant', error_description: 'Invalid OTP' };
+            const fetch = vi.fn((request: Request) => {
+                const isTokenRequest = new URL(request.url).pathname.endsWith('/oauth2/token');
+                const response = new Response(
+                    JSON.stringify(
+                        isTokenRequest
+                            ? { access_token: 'otp-error-cct', expires_in: 86_400, token_type: 'BEARER' }
+                            : errorBody
+                    ),
+                    { status: isTokenRequest ? 200 : 401, headers: { 'content-type': 'application/json' } }
+                );
+                Object.defineProperty(response, 'url', { value: request.url });
+                return Promise.resolve(response);
+            });
+            const onAuthTokenInvalid = vi.fn();
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                clientId: 'invalid-otp-cct-test-client',
+                clientSecret: 'private-secret',
+                clientContextTokenEnabled: true,
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                onAuthTokenInvalid,
+                fetch,
+            });
+
             await expect(
-                clients.auth.otp.request({ userId: 'user@example.com', email: 'user@example.com', mode: 'email' })
-            ).rejects.toThrow('does not allow client-context authorization');
-            expect(fetch).not.toHaveBeenCalled();
+                clients.auth.otp.verify({ userId: 'user@example.com', pwdActionToken: 'wrong-code' })
+            ).rejects.toMatchObject({ name: 'ApiError', status: 401, rawBody: JSON.stringify(errorBody) });
+
+            expect(fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toEqual([
+                `/shopper/auth/v1/organizations/${organizationId}/oauth2/token`,
+                `/shopper/auth/v1/organizations/${organizationId}/oauth2/otp/verify`,
+            ]);
+            expect(onAuthTokenInvalid).not.toHaveBeenCalled();
         });
 
         it('uses the registered token after a CCT guest signs in during the same request', async () => {

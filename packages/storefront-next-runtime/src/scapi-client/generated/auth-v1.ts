@@ -1420,10 +1420,10 @@ export interface components {
              */
             hint?: string;
             /**
-             * @description User ID for logging in. This is the id that is used to log into SFCC. Required only when hint is provided.
+             * @description The user ID used to log in to B2C Commerce.
              * @example samantha.sampleson@example.com
              */
-            user_id?: string;
+            user_id: string;
         };
         /** @description A request for an access token using a passwordless token. */
         PasswordLessLoginTokenRequest: {
@@ -1457,11 +1457,16 @@ export interface components {
              */
             code_verifier?: string;
             /**
-             * @description The ID used by the shopper for password token request. When provided, login_id must exactly match the ID used during passwordless login.
+             * @description The channel (B2C Commerce site) that the user is associated with.
+             * @example RefArch
+             */
+            channel_id: string;
+            /**
+             * @description The ID used by the shopper for a password token request. The `login_id` must exactly match the ID used during passwordless login.
              *     ex. If passwordless login used `samantha.sampleson@example.com`, but the passwordless login token request provides `sam.sampleson@example.com`, the request fails due to mismatch.
              * @example samantha.sampleson@example.com
              */
-            login_id?: string;
+            login_id: string;
         };
         TokenActionRequest: {
             /**
@@ -2016,6 +2021,12 @@ export interface components {
          * @example f_ecom_zzxy_prd
          */
         "parameters-organizationId": components["schemas"]["OrganizationId"];
+        /**
+         * @description A unique shopper identifier (USID) for tracking client context.
+         *     Used with endpoints secured with ShopperClientContextToken.
+         *     This header is required for all endpoints secured with ShopperClientContextToken.
+         */
+        sfdcUsid: string;
     };
     requestBodies: never;
     headers: never;
@@ -4023,6 +4034,12 @@ export interface operations {
             header: {
                 /** @description Shopper JWT access token */
                 Authorization: string;
+                /**
+                 * @description A unique shopper identifier (USID) for tracking client context.
+                 *     Used with endpoints secured with ShopperClientContextToken.
+                 *     This header is required for all endpoints secured with ShopperClientContextToken.
+                 */
+                sfdc_usid?: components["parameters"]["sfdcUsid"];
             };
             path: {
                 /**
@@ -4156,6 +4173,12 @@ export interface operations {
             header: {
                 /** @description Shopper JWT access token */
                 Authorization: string;
+                /**
+                 * @description A unique shopper identifier (USID) for tracking client context.
+                 *     Used with endpoints secured with ShopperClientContextToken.
+                 *     This header is required for all endpoints secured with ShopperClientContextToken.
+                 */
+                sfdc_usid?: components["parameters"]["sfdcUsid"];
             };
             path: {
                 /**
@@ -4287,6 +4310,12 @@ export interface operations {
             header: {
                 /** @description Shopper JWT access token */
                 Authorization: string;
+                /**
+                 * @description A unique shopper identifier (USID) for tracking client context.
+                 *     Used with endpoints secured with ShopperClientContextToken.
+                 *     This header is required for all endpoints secured with ShopperClientContextToken.
+                 */
+                sfdc_usid?: components["parameters"]["sfdcUsid"];
             };
             path: {
                 /**
@@ -4411,7 +4440,14 @@ export interface operations {
     requestOtp: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description A unique shopper identifier (USID) for tracking client context.
+                 *     Used with endpoints secured with ShopperClientContextToken.
+                 *     This header is required for all endpoints secured with ShopperClientContextToken.
+                 */
+                sfdc_usid?: components["parameters"]["sfdcUsid"];
+            };
             path: {
                 /**
                  * @description An identifier for the Salesforce Commerce Cloud organization the request is being made by. It consists of a prefix 'f_ecom_' followed by a 4-character [realm identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#realm-id) and a 3-character [instance type identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#instance-id).
@@ -4535,7 +4571,14 @@ export interface operations {
     verifyOtp: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description A unique shopper identifier (USID) for tracking client context.
+                 *     Used with endpoints secured with ShopperClientContextToken.
+                 *     This header is required for all endpoints secured with ShopperClientContextToken.
+                 */
+                sfdc_usid?: components["parameters"]["sfdcUsid"];
+            };
             path: {
                 /**
                  * @description An identifier for the Salesforce Commerce Cloud organization the request is being made by. It consists of a prefix 'f_ecom_' followed by a 4-character [realm identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#realm-id) and a 3-character [instance type identifier](https://developer.salesforce.com/docs/commerce/commerce-api/guide/base-url.html#instance-id).

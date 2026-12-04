@@ -230,12 +230,15 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         ...(locale ? { locale } : {}),
     };
 
+    let clientContextTokenManager: ClientContextTokenManager | undefined;
     const shopperLoginClientOptions = {
         ...(onAuthTokenInvalid ? { onAuthTokenInvalid } : {}),
         ...(getRequestAuth ? { getRequestAuth } : {}),
         shopperTokenOperationsOnly: true,
+        get clientContextTokenManager() {
+            return clientContextTokenManager;
+        },
     };
-    let clientContextTokenManager: ClientContextTokenManager | undefined;
     const createClientOptions =
         onAuthTokenInvalid || getRequestAuth
             ? {

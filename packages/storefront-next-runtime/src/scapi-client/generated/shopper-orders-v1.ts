@@ -795,7 +795,8 @@ export interface components {
         PaymentDetails: {
             /**
              * @description The normalized payment method type. Expected values are `bancontact`, `card`, `gift_card`, `eps`, `ideal`, `klarna`,
-             *     `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, and `twint`. A custom value may also be returned. It is read only.
+             *     `sepa_debit`, `paypal`, `venmo`, `afterpay_clearpay`, `amazon_pay`, `twint`, `alipay`, `affirm`, `alma`, `atome`,
+             *     `kakaopay`, `mobilepay`, `naverpay`, and `scalapay`. A custom value may also be returned. It is read only.
              * @example card
              */
             type?: string;
@@ -845,6 +846,34 @@ export interface components {
              * @example Alex Shopper
              */
             accountHolderName?: string;
+            /**
+             * @description The id that uniquely identifies the payer's account with the payment provider. It is read only.
+             * @example usr_2088102123456789
+             */
+            payerAccountId?: string;
+            /**
+             * @description The payment category (sub-type) reported for the payment method. The expected values depend on
+             *     the payment method. For AFFIRM they are `SPLIT_PAY` and `INTEREST_BEARING`. For SCALAPAY they
+             *     are `pay-in-3`, `pay-in-4` and `pay-later`. A custom value may also be returned. It is read only.
+             * @example SPLIT_PAY
+             */
+            paymentCategory?: string;
+            /**
+             * @description The phone number of the shopper's MobilePay account, in international format with a leading
+             *     `+` and the country code, such as `+14155551234`. It is read only.
+             * @example +14155551234
+             */
+            payerPhone?: string;
+            /**
+             * @description The email of the shopper's account at the payment provider. It is read only.
+             * @example john.doe@example.com
+             */
+            payerEmail?: string;
+            /**
+             * @description The ISO 3166 alpha-2 country code of the shopper's account at the payment provider. It is read only.
+             * @example US
+             */
+            payerAccountCountry?: string;
         };
         /** @description Document representing a gift card response. */
         GiftCardResponse: {
@@ -2036,7 +2065,15 @@ export interface components {
             /** @description The items of the return. */
             items: components["schemas"]["OmsReturnItem"][];
         };
-        /** @description A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to. */
+        /**
+         * @description A change that was carried out on the order. `type` tells what kind of change it is. Exactly one of `productItemId` or `shippingItemId` references the item in the order that the change applies to.
+         *
+         *     Examples of common cases (the amounts are illustrative):
+         *     - A `return` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-1`, `-138.0` and `-6.9`.
+         *     - A `cancel` of a product: `productItemId` is set, `quantity`, `amount` and `taxAmount` are negative, for example `-2`, `-40.0` and `-2.0`.
+         *     - A `return_fee`: `shippingItemId` references the fee item, `quantity`, `amount` and `taxAmount` are positive, for example `1`, `5.0` and `0.25`.
+         *     - A `delivery_charge_adjustment`: `shippingItemId` references the adjusted delivery charge, `quantity` is `0`, `amount` and `taxAmount` can be positive or negative, for example `-3.0` and `-0.15`.
+         */
         OmsChange: {
             /**
              * @description Unique identifier for the change.
@@ -2049,10 +2086,11 @@ export interface components {
              *     - `return`: items were returned.
              *     - `return_fee`: a fee was charged for a return.
              *     - `cancel_fee`: a fee was charged for a cancellation.
+             *     - `delivery_charge_adjustment`: an adjustment was applied to the delivery charge.
              * @example return
              * @enum {string}
              */
-            type: "cancel" | "return" | "return_fee" | "cancel_fee";
+            type: "cancel" | "return" | "return_fee" | "cancel_fee" | "delivery_charge_adjustment";
             /**
              * @description The reason code for the change. When the shopper requested the change, this is one of the `cancelReasonCodes` or `returnReasonCodes` returned by `getOmsMetaData` (Shopper Orders API). Otherwise it is the default set by the OMS.
              * @example Defect
@@ -2070,25 +2108,25 @@ export interface components {
              */
             productItemId?: string;
             /**
-             * @description Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, and for a `return_fee` or `cancel_fee`, where it references the fee item.
+             * @description Reference to the shipping item in the order. Set for a `cancel` or `return` of a shipping charge, for a `return_fee` or `cancel_fee`, where it references the fee item, and for a `delivery_charge_adjustment`, where it references the adjusted delivery charge.
              * @example 10uLT000013a1ADYAY
              */
             shippingItemId?: string;
             /**
              * Format: double
-             * @description Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee.
+             * @description Quantity of the change: the canceled or returned quantity, or the quantity that the fee applies to. Negative for a `cancel` or `return`, because the quantity leaves the order. Positive for a fee. Zero for a `delivery_charge_adjustment`.
              * @example -1
              */
             quantity: number;
             /**
              * Format: double
-             * @description Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged.
+             * @description Amount of the change, without tax. Negative for a `cancel` or `return`, where it is the amount refunded after distributed order-level promotions. Positive for a fee, where it is the amount charged. For a `delivery_charge_adjustment`, it is the change of the delivery charge and can be positive or negative.
              * @example -138
              */
             amount?: number;
             /**
              * Format: double
-             * @description Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged.
+             * @description Tax of the change. Negative for a `cancel` or `return`, where it is the tax refunded. Positive for a fee, where it is the tax charged. For a `delivery_charge_adjustment`, it is the tax change of the delivery charge and can be positive or negative.
              * @example -6.9
              */
             taxAmount?: number;
@@ -2965,7 +3003,13 @@ export interface components {
          *     This header is required for all endpoints secured with ShopperClientContextToken.
          */
         sfdcUsid: string;
-        /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+        /**
+         * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+         *
+         *     When set to `none`, the server skips applying personalization to the response.
+         *
+         *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+         */
         personalized: "none";
         /**
          * @description Shopper context information (for example clientIP, sourceCode, and customQualifiers)
@@ -3039,6 +3083,7 @@ export interface operations {
              *     - the customer assigned to the basket does not
              *     match the verified customer represented by the JWT token.
              *     - the basket contains flashes (validation errors that prevent order placement).
+             *     - the order was blocked by a fraud app before payment.
              */
             400: {
                 headers: {
@@ -3064,7 +3109,13 @@ export interface operations {
             query: {
                 /** @description The identifier of the site that a request is being made in the context of. Attributes might have site specific values, and some objects may only be assigned to specific sites. */
                 siteId: components["parameters"]["siteId"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -3120,7 +3171,13 @@ export interface operations {
                  * @example oms,oms_shipments
                  */
                 expand?: components["parameters"]["expandOrders"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -3801,7 +3858,13 @@ export interface operations {
                 siteId: components["parameters"]["siteId"];
                 /** @description A descriptor for a geographical region by both a language and country code. By combining these two, regional differences in a language can be addressed, such as with the request header parameter `Accept-Language` following [RFC 2616](https://tools.ietf.org/html/rfc2616) & [RFC 1766](https://tools.ietf.org/html/rfc1766). This can also just refer to a language code, also RFC 2616/1766 compliant, as a default if there is no specific match for a country. Finally, can also be used to define default behavior if there is no locale specified. */
                 locale?: components["parameters"]["locale"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
@@ -3867,7 +3930,13 @@ export interface operations {
             query: {
                 /** @description The identifier of the site that a request is being made in the context of. Attributes might have site specific values, and some objects may only be assigned to specific sites. */
                 siteId: components["parameters"]["siteId"];
-                /** @description Controls whether personalization is applied to the response. When set to `none`, the server skips applying personalization to the response. */
+                /**
+                 * @description Controls whether personalization is applied to the response. Set to `none` to opt out of personalized response handling so the response is safe to cache at the CDN layer.
+                 *
+                 *     When set to `none`, the server skips applying personalization to the response.
+                 *
+                 *     Setting `personalized=none` is necessary but not sufficient for CDN caching: a response is only cached when the endpoint is also cacheable in the [server-side web-tier cache](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html), subject to its TTLs and invalidation. A call that is uncacheable in the web tier is not cached at the CDN either. See [CDN caching](https://developer.salesforce.com/docs/commerce/commerce-api/guide/cdn-caching.html).
+                 */
                 personalized?: components["parameters"]["personalized"];
             };
             header?: {
