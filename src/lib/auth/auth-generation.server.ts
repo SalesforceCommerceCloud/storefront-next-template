@@ -107,6 +107,13 @@ export function authMutationFailure(
         state.current?.mode === 'trusted-agent'
             ? buildUrlFromContext('/login/agent', context)
             : buildUrlFromContext('/', context);
+    // Logout posts as a full document, so a repeat click or a stale tab would render the JSON body as the page.
+    // Redirecting keeps the stale submit inert while landing the browser on the current session's page.
+    if (matches('/logout') && !url.pathname.endsWith('.data'))
+        return new Response(null, {
+            status: 303,
+            headers: { Location: recovery, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' },
+        });
     return Response.json(
         {
             success: false,

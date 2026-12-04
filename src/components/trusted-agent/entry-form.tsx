@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 // oxlint-disable-next-line no-restricted-imports -- The agent entry route is exempt from auth-context binding; its sealed form nonce is the freshness check.
 import { Form } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +25,8 @@ import { routes } from '@/route-paths';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { resolveShopperAgentConfig } from '@/components/cimulate/cimulate.utils';
 import { buildConversationStorageKeys } from '@/components/cimulate/cimulate-conversation';
+import { TurnstileWidget } from '@/components/security/turnstile-widget';
+import { getBrowserTurnstileSiteKey, getTurnstileMode, isTurnstileEnabled } from '@/lib/turnstile/utils';
 
 export type AgentEntryFormProps = {
     loginId: string;
@@ -34,7 +36,7 @@ export type AgentEntryFormProps = {
     pending: boolean;
     failed: boolean;
     returnUrl: string;
-    error?: 'invalid_login';
+    error?: 'invalid_login' | 'verification_failed';
     canEnd?: boolean;
 };
 
@@ -53,7 +55,41 @@ export default function AgentEntryForm({
     const config = useConfig();
     const popup = useRef<Window | null>(null);
     const [submitting, setSubmitting] = useState(false);
-    const [popupFailed, setPopupFailed] = useState(false);
+    const challengeConfigured =
+        mode === 'start' &&
+        !pending &&
+        Boolean(config.features.trustedAgent?.turnstile.enabled) &&
+        isTurnstileEnabled(config);
+    // The site key comes from the browser host, so it resolves after hydration to keep the server markup identical.
+    const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+    const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+    const [turnstileBypassed, setTurnstileBypassed] = useState(false);
+    const [turnstileExhausted, setTurnstileExhausted] = useState(false);
+    const [popupVerificationFailed, setPopupVerificationFailed] = useState(false);
+    const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0);
+    const turnstileResetRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        setTurnstileSiteKey(challengeConfigured ? getBrowserTurnstileSiteKey(config) : null);
+    }, [challengeConfigured, config]);
+    const challengePending = Boolean(turnstileSiteKey) && !turnstileToken && !turnstileBypassed;
+    let errorMessageKey:
+        | 'verificationFailed'
+        | 'trustedAgent.challengeFailed'
+        | 'trustedAgent.invalidLogin'
+        | 'trustedAgent.failed'
+        | null = null;
+    if (turnstileExhausted) errorMessageKey = 'trustedAgent.challengeFailed';
+    else if (error === 'verification_failed' || popupVerificationFailed) errorMessageKey = 'verificationFailed';
+    else if (error === 'invalid_login') errorMessageKey = 'trustedAgent.invalidLogin';
+    else if (failed) errorMessageKey = 'trustedAgent.failed';
+    // A failed attempt rotates the server-side form context, so this page's nonce is dead.
+    // Reloading yields a fresh nonce and challenge, and `failed` shows the error.
+    const reloadAfterFailure = useCallback(() => {
+        const retry = new URL(action, window.location.origin);
+        retry.searchParams.set('error', 'authorization_failed');
+        retry.searchParams.set('returnUrl', returnUrl);
+        window.location.assign(retry.toString());
+    }, [action, returnUrl]);
     useEffect(() => {
         const onComplete = (event: MessageEvent) => {
             if (
@@ -65,26 +101,35 @@ export default function AgentEntryForm({
                 return;
             popup.current?.close();
             popup.current = null;
-            if (event.data.status === 'success') window.location.assign(returnUrl);
-            else {
-                setPopupFailed(true);
+            // A rejected challenge changes no server state, so this page's nonce still works and the agent can retry in place.
+            if (event.data.status === 'verification_failed') {
+                setPopupVerificationFailed(true);
                 setSubmitting(false);
-            }
+            } else if (event.data.status === 'success') window.location.assign(returnUrl);
+            else reloadAfterFailure();
         };
         window.addEventListener('message', onComplete);
         return () => window.removeEventListener('message', onComplete);
-    }, [nonce, returnUrl]);
+    }, [nonce, returnUrl, reloadAfterFailure]);
     useEffect(() => {
         if (!submitting || !popup.current) return;
         const timer = window.setInterval(() => {
             if (popup.current?.closed) {
                 popup.current = null;
-                setSubmitting(false);
-                setPopupFailed(true);
+                reloadAfterFailure();
             }
         }, 500);
         return () => window.clearInterval(timer);
-    }, [submitting]);
+    }, [submitting, reloadAfterFailure]);
+
+    // The widget stops retrying once exhausted, so Try again (or refocusing the login) mounts a fresh one instead of forcing a reload.
+    const retryChallengeAfterExhaustion = () => {
+        if (!turnstileExhausted) return;
+        setTurnstileExhausted(false);
+        setTurnstileToken(null);
+        setTurnstileBypassed(false);
+        setTurnstileWidgetKey((key) => key + 1);
+    };
 
     const onSubmit = (event: FormEvent<HTMLFormElement>) => {
         if (submitting) {
@@ -113,7 +158,13 @@ export default function AgentEntryForm({
         if (popupInput instanceof HTMLInputElement) popupInput.value = usesPopup ? 'true' : 'false';
         form.target = usesPopup ? `taob-${nonce}` : '_self';
         // Disabling the buttons inside the submit event drops the submitter's `intent` from the form data.
-        window.setTimeout(() => setSubmitting(true), 0);
+        // A token verifies only once, so a retry after a failed popup needs a fresh challenge.
+        window.setTimeout(() => {
+            setPopupVerificationFailed(false);
+            setSubmitting(true);
+            setTurnstileToken(null);
+            turnstileResetRef.current?.();
+        }, 0);
     };
 
     return (
@@ -134,14 +185,15 @@ export default function AgentEntryForm({
                                   : 'trustedAgent.description'
                         )}
                     </p>
-                    {(failed || popupFailed || error) && (
+                    {errorMessageKey && (
                         <p role="alert" className="mb-4 text-destructive">
-                            {t(error ? 'trustedAgent.invalidLogin' : 'trustedAgent.failed')}
+                            {t(errorMessageKey)}
                         </p>
                     )}
                     <Form method="post" action={action} reloadDocument onSubmit={onSubmit} className="space-y-4">
                         <input type="hidden" name="nonce" value={nonce} />
                         <input type="hidden" name="popup" defaultValue="false" />
+                        {turnstileToken && <input type="hidden" name="turnstileToken" value={turnstileToken} />}
                         <div className="space-y-2">
                             <label htmlFor="agent-login-id" className="text-sm font-medium">
                                 {t('trustedAgent.loginLabel')}
@@ -158,6 +210,7 @@ export default function AgentEntryForm({
                                 maxLength={512}
                                 required={!pending}
                                 readOnly={mode === 'renew' || pending}
+                                onFocus={retryChallengeAfterExhaustion}
                             />
                             {mode === 'renew' && (
                                 <p id="agent-login-id-hint" className="text-sm text-muted-foreground">
@@ -165,10 +218,33 @@ export default function AgentEntryForm({
                                 </p>
                             )}
                         </div>
-                        {!pending && (
-                            <Button className="w-full" type="submit" name="intent" value={mode} disabled={submitting}>
+                        {turnstileExhausted && (
+                            <Button className="w-full" type="button" onClick={retryChallengeAfterExhaustion}>
+                                {t('trustedAgent.tryAgain')}
+                            </Button>
+                        )}
+                        {!pending && !turnstileExhausted && (
+                            <Button
+                                className="w-full"
+                                type="submit"
+                                name="intent"
+                                value={mode}
+                                disabled={submitting || challengePending}>
                                 {t(submitting ? 'trustedAgent.authorizing' : 'trustedAgent.continue')}
                             </Button>
+                        )}
+                        {turnstileSiteKey && (
+                            <TurnstileWidget
+                                key={turnstileWidgetKey}
+                                siteKey={turnstileSiteKey}
+                                mode={getTurnstileMode(config)}
+                                onSuccess={setTurnstileToken}
+                                onError={() => setTurnstileToken(null)}
+                                onExpire={() => setTurnstileToken(null)}
+                                onBypass={() => setTurnstileBypassed(true)}
+                                onRetryExhausted={() => setTurnstileExhausted(true)}
+                                resetRef={turnstileResetRef}
+                            />
                         )}
                         {(canEnd || pending || mode === 'renew') && (
                             <Button
@@ -182,11 +258,6 @@ export default function AgentEntryForm({
                             </Button>
                         )}
                     </Form>
-                    {popupFailed && (
-                        <Link to={routes.agentLogin} reloadDocument className="mt-4 block underline">
-                            {t('trustedAgent.continue')}
-                        </Link>
-                    )}
                     {mode === 'renew' && (
                         <Link
                             to={`${routes.agentLogin}?mode=switch`}

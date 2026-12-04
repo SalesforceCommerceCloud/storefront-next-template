@@ -31,6 +31,7 @@ import {
     establishTrustedAgentState,
     persistTrustedAgentState,
     updateTrustedAgentLogin,
+    requireTrustedAgentReauthorization,
 } from '@/lib/auth/trusted-agent/session.server';
 import {
     completeTrustedAgentAuthorization,
@@ -48,17 +49,25 @@ vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: () => ({ auth: ordinaryAuth }),
 }));
 vi.mock('@/lib/origin', () => ({ getAppOrigin: () => 'https://store.example' }));
+const enforceTurnstile = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/turnstile/enforce.server', () => ({ enforceTurnstile }));
 vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({ getTranslation: () => ({ t: (key: string) => key }) }));
 
 const settings = { organizationId: 'f_ecom_test_001', clientId: 'taob-client', siteId: mockSiteObject.id };
 const loginId = 'shopper@example.com';
+let turnstileGateEnabled = true;
 
 function makeContext() {
     const context = new RouterContextProvider();
     const config = structuredClone(mockConfig);
     config.url = { ...config.url, prefix: '' };
     config.commerce.api.organizationId = settings.organizationId;
-    config.features.trustedAgent = { enabled: true, clientId: settings.clientId, callbackUri: '/login/agent/callback' };
+    config.features.trustedAgent = {
+        enabled: true,
+        clientId: settings.clientId,
+        callbackUri: '/login/agent/callback',
+        turnstile: { enabled: turnstileGateEnabled },
+    };
     context.set(appConfigContext, config);
     context.set(performanceTimerContext, undefined);
     context.set(siteContext, {
@@ -128,6 +137,8 @@ beforeEach(() => {
     vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor);
     vi.stubEnv('TAOB_COOKIE_KEYS', JSON.stringify([{ id: 'test', key: Buffer.alloc(32, 1).toString('base64url') }]));
     exchangeCode.mockReset();
+    turnstileGateEnabled = true;
+    enforceTurnstile.mockReset().mockResolvedValue({ allowed: true, cookieValue: null });
     authorizeRegistered
         .mockReset()
         .mockImplementation(({ codeVerifier }: { codeVerifier: string }) =>
@@ -362,6 +373,28 @@ describe('trusted-agent entry and callback contracts', () => {
         expect((await authorize(jar)).headers.get('Location')).toBe('/login/agent?error=authorization_failed');
     });
 
+    it('unlocks the form for a new attempt when the opener reloads after the popup gave up', async () => {
+        const jar = new Map<string, string>();
+        const loaded = await form(jar);
+        if (!loaded.value) throw new Error('Missing entry form');
+        await confirm(jar, loaded.value.nonce, { popup: 'true' });
+        await authorize(jar);
+
+        const crossSite = await form(jar, '/login/agent?error=authorization_failed');
+        expect(crossSite.value).toMatchObject({ pending: true });
+
+        const context = makeContext();
+        const req = request('/login/agent?error=authorization_failed', jar, 'GET', {
+            headers: { 'Sec-Fetch-Site': 'same-origin' },
+        });
+        const reloaded = await run(req, context, async () => toResponse(await loadTrustedAgentEntry(req, context)));
+        applyCookies(jar, reloaded);
+        const retry = (await reloaded.json()) as { nonce: string; pending: boolean; failed: boolean };
+        expect(retry).toMatchObject({ pending: false, failed: true });
+
+        expect((await confirm(jar, retry.nonce)).headers.get('Location')).toBe('/login/agent/authorize');
+    });
+
     it('fails closed when a callback exchange outlives the authorization transaction', async () => {
         const jar = new Map<string, string>();
         const loaded = await form(jar);
@@ -384,6 +417,100 @@ afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+});
+
+describe('trusted-agent entry bot challenge', () => {
+    async function loadedForm(jar: Map<string, string>) {
+        const loaded = await form(jar);
+        if (!loaded.value) throw new Error('Missing entry form');
+        return loaded.value;
+    }
+
+    it('verifies the challenge for the submitted login against the storefront origin', async () => {
+        const jar = new Map<string, string>();
+        const { nonce } = await loadedForm(jar);
+        const response = await confirm(jar, nonce, { turnstileToken: 'widget-token' }, 'null', {
+            'Sec-Fetch-Site': 'same-origin',
+        });
+        expect(response.status).toBe(303);
+        expect(enforceTurnstile).toHaveBeenCalledWith(
+            expect.objectContaining({
+                actionName: 'trusted-agent-entry',
+                turnstileToken: 'widget-token',
+                email: loginId,
+                siteOrigin: 'https://store.example',
+                turnstileCookieName: `cc-tv_${mockSiteObject.id}`,
+            })
+        );
+        expect(response.headers.getSetCookie().some((header) => header.startsWith('cc-tv'))).toBe(false);
+    });
+
+    it('rejects a failed challenge before any authorization state or SLAS call', async () => {
+        enforceTurnstile.mockResolvedValue({ allowed: false, cookieValue: null });
+        const jar = new Map<string, string>();
+        const { nonce } = await loadedForm(jar);
+        const response = await confirm(jar, nonce);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: 'verification_failed' });
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect((await authorize(jar)).headers.get('Location')).toBe('/login/agent');
+        expect(authorizeRegistered).not.toHaveBeenCalled();
+        expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).toBe('none');
+    });
+
+    it('reports a failed challenge from a popup submit through the completion page', async () => {
+        enforceTurnstile.mockResolvedValue({ allowed: false, cookieValue: null });
+        const jar = new Map<string, string>();
+        const { nonce } = await loadedForm(jar);
+        const response = await confirm(jar, nonce, { popup: 'true' });
+        expect(response.headers.get('Location')).toBe('/login/agent/complete');
+        const completionContext = makeContext();
+        const completionRequest = request('/login/agent/complete', jar);
+        const completion = await run(completionRequest, completionContext, async () =>
+            toResponse(await loadTrustedAgentCompletion(completionRequest, completionContext))
+        );
+        expect(await completion.json()).toMatchObject({
+            correlation: nonce,
+            status: 'verification_failed',
+            destination: '/login/agent',
+        });
+        expect(authorizeRegistered).not.toHaveBeenCalled();
+        expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).toBe('none');
+        // The opener retries in place with the same nonce once the agent solves a fresh challenge.
+        enforceTurnstile.mockResolvedValue({ allowed: true, cookieValue: null });
+        expect((await confirm(jar, nonce)).headers.get('Location')).toBe('/login/agent/authorize');
+    });
+
+    it('skips the challenge when the trusted agent toggle is off', async () => {
+        turnstileGateEnabled = false;
+        const jar = new Map<string, string>();
+        const { nonce } = await loadedForm(jar);
+        expect((await confirm(jar, nonce)).status).toBe(303);
+        expect(enforceTurnstile).not.toHaveBeenCalled();
+    });
+
+    it('does not challenge ending agent mode or a format-invalid login', async () => {
+        const jar = new Map<string, string>();
+        const { nonce } = await loadedForm(jar);
+        expect((await confirm(jar, nonce, { loginId: 'Guest' })).status).toBe(400);
+        expect((await confirm(jar, nonce, { intent: 'end' })).status).toBe(303);
+        expect(enforceTurnstile).not.toHaveBeenCalled();
+    });
+
+    it('does not challenge renewing the session login', async () => {
+        const jar = new Map<string, string>();
+        const context = makeContext();
+        await restoreTrustedAgentState(request('/login/agent', jar), context);
+        await establishTrustedAgentState(context, result());
+        requireTrustedAgentReauthorization(context);
+        const persisted = new Response();
+        await persistTrustedAgentState(context, persisted);
+        applyCookies(jar, persisted);
+        const loaded = await loadedForm(jar);
+        expect(loaded.mode).toBe('renew');
+        expect((await confirm(jar, loaded.nonce, { intent: 'renew' })).status).toBe(303);
+        expect(enforceTurnstile).not.toHaveBeenCalled();
+    });
 });
 
 describe('trusted-agent lifecycle ordering', () => {

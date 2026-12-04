@@ -148,6 +148,17 @@ When `features.trustedAgent.enabled` is true, every shopper carries sealed auth-
 | Add a new key at the front of the ring and keep the old one for 90 days plus 5 minutes | None. Cookies are re-sealed with the new key as they refresh. |
 | Remove a key still used by live cookies, change `clientId`, or turn the feature off | Shoppers with no agent session continue as a fresh guest once (signed out, cart not carried over). Their unreadable cookies are cleared. Active agent sessions must relaunch from the entry route. |
 
+### Trusted agent bot protection
+
+Starting agent mode sends the typed shopper login to SLAS, and the response shows whether that login exists. To stop scripts from probing logins this way, the entry form at `/login/agent` shows the same Turnstile challenge as passwordless login before it accepts a new login. Renewing an expired session and ending agent mode skip the challenge because they reuse the session's own login.
+
+| Setting | Effect |
+|---------|--------|
+| `features.trustedAgent.turnstile.enabled` (default `true`) | Challenge a new login. Set `PUBLIC__app__features__trustedAgent__turnstile__enabled=false` to turn it off. |
+| `security.turnstile` | Required. When Turnstile is off, the form submits unchallenged. When it's on, a storefront domain with no site and secret key rejects every new login. See [README-TURNSTILE.md](./README-TURNSTILE.md). |
+
+A failed challenge returns 403 and shows a generic "couldn't verify" message. During a Cloudflare outage the form fails open, the same as other Turnstile-protected forms.
+
 ### Cookie domain
 
 To share cookies across subdomains — or to keep session continuity in a hybrid Storefront Next + SFRA deployment — set a cookie domain via the global `app.cookies.domain` or a per-site `commerce.sites[].cookies.domain` override. It applies to **every** cookie the storefront writes and is opt-in (host-only by default). See **[Cookie Domain Configuration](./README-COOKIE-DOMAIN.md)** for the full guide: the storefront config and its precedence, the matching Business Manager setting, and rollout guidance/limitations.

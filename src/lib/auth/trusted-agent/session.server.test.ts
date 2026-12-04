@@ -47,7 +47,12 @@ function makeContext() {
     const config = structuredClone(mockConfig);
     config.url = { ...config.url, prefix: '' };
     config.commerce.api.organizationId = settings.organizationId;
-    config.features.trustedAgent = { enabled: true, clientId: settings.clientId, callbackUri: '/login/agent/callback' };
+    config.features.trustedAgent = {
+        enabled: true,
+        clientId: settings.clientId,
+        callbackUri: '/login/agent/callback',
+        turnstile: { enabled: false },
+    };
     context.set(appConfigContext, config);
     context.set(siteContext, {
         site: mockSiteObject,
@@ -152,7 +157,12 @@ describe('protected trusted-agent session contracts', () => {
             );
         }
         const { context, config } = makeContext();
-        config.features.trustedAgent = { enabled: true, clientId: 'other', callbackUri: '/login/agent/callback' };
+        config.features.trustedAgent = {
+            enabled: true,
+            clientId: 'other',
+            callbackUri: '/login/agent/callback',
+            turnstile: { enabled: false },
+        };
         expect((await restoreTrustedAgentState(request(cookie), context)).lifecycle.mode).toBe('blocked');
     });
 
@@ -180,6 +190,7 @@ describe('protected trusted-agent session contracts', () => {
             enabled: false,
             clientId: settings.clientId,
             callbackUri: '/login/agent/callback',
+            turnstile: { enabled: false },
         };
         const state = await restoreTrustedAgentState(new Request('https://store.example/login/agent'), context);
         expect(state.lifecycleRoute).toBe(false);

@@ -311,6 +311,9 @@ export default defineConfig<Config>(
                     enabled: false,
                     clientId: '',
                     callbackUri: '/login/agent/callback',
+                    turnstile: {
+                        enabled: true,
+                    },
                 },
                 passkey: {
                     enabled: false,

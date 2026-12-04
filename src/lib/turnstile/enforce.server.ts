@@ -42,6 +42,12 @@ interface EnforceTurnstileOptions {
     actionName: string;
     email?: string;
     /**
+     * Storefront origin used to pick the site key instead of the Origin/Referer headers.
+     * Pages served with `Referrer-Policy: no-referrer` make browsers send `Origin: null`
+     * and no Referer, so callers that already verified same-origin pass their own origin.
+     */
+    siteOrigin?: string;
+    /**
      * Fully-resolved cookie name for the Turnstile "verified recently" attestation,
      * including any site-namespacing that `createCookie` applied on the write side.
      * Callers should compute this via `getCookieNameWithSiteId(COOKIE_TURNSTILE_VERIFIED, context)`
@@ -220,6 +226,7 @@ export async function enforceTurnstile({
     logger,
     actionName,
     email,
+    siteOrigin,
     turnstileCookieName,
 }: EnforceTurnstileOptions): Promise<EnforceTurnstileResult> {
     const mode = resolveVerificationMode(config);
@@ -242,7 +249,7 @@ export async function enforceTurnstile({
     const cookies = parseAllCookies(request.headers.get('cookie'));
     const cookieRawValue = cookies[turnstileCookieName];
 
-    const requestUrl = request.headers.get('origin') || request.headers.get('referer') || '';
+    const requestUrl = siteOrigin || request.headers.get('origin') || request.headers.get('referer') || '';
 
     if (cookieRawValue) {
         const cookieSiteKey = requestUrl ? getTurnstileSiteKey(config, requestUrl) : null;

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { buildUrl } from '@salesforce/storefront-next-runtime/site-context';
@@ -53,6 +53,27 @@ export function AgentBannerView({
 }: AgentBannerProps) {
     const { t } = useTranslation('login');
     const bannerRef = useRef<HTMLElement>(null);
+    // The first submit changes the auth context, so a second one would be rejected as stale.
+    const endSubmitted = useRef(false);
+    const [ending, setEnding] = useState(false);
+    const endOnce = (event: FormEvent<HTMLFormElement>) => {
+        if (endSubmitted.current) {
+            event.preventDefault();
+            return;
+        }
+        endSubmitted.current = true;
+        setEnding(true);
+    };
+    // Back/forward restores the page with the submit still recorded, which would leave the button dead.
+    useEffect(() => {
+        const resetAfterRestore = (event: PageTransitionEvent) => {
+            if (!event.persisted) return;
+            endSubmitted.current = false;
+            setEnding(false);
+        };
+        window.addEventListener('pageshow', resetAfterRestore);
+        return () => window.removeEventListener('pageshow', resetAfterRestore);
+    }, []);
 
     // The sticky header offsets itself by this height so the two never overlap.
     useEffect(() => {
@@ -95,8 +116,8 @@ export function AgentBannerView({
                             {t('trustedAgent.switch')}
                         </Link>
                     )}
-                    <Form method="post" action={endUrl} reloadDocument>
-                        <Button type="submit" variant="outline">
+                    <Form method="post" action={endUrl} reloadDocument onSubmit={endOnce}>
+                        <Button type="submit" variant="outline" disabled={ending}>
                             {t('trustedAgent.end')}
                         </Button>
                     </Form>

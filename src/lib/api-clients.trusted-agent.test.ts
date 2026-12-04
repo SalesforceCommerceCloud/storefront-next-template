@@ -58,7 +58,12 @@ function makeContext() {
     const context = new RouterContextProvider();
     const config = structuredClone(mockConfig);
     config.commerce.api.organizationId = settings.organizationId;
-    config.features.trustedAgent = { enabled: true, clientId: settings.clientId, callbackUri: '/login/agent/callback' };
+    config.features.trustedAgent = {
+        enabled: true,
+        clientId: settings.clientId,
+        callbackUri: '/login/agent/callback',
+        turnstile: { enabled: false },
+    };
     config.url = { ...config.url, prefix: '' };
     context.set(appConfigContext, config);
     context.set(siteContext, {

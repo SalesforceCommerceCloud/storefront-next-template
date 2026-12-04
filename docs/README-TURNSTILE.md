@@ -61,13 +61,16 @@ Three layers, each independently testable:
 
 ### Enforcement points
 
-Three call sites use `enforceTurnstile`:
+Six call sites use `enforceTurnstile`:
 
 | Endpoint | File | Purpose | Sets `cc-tv_${siteId}` cookie? |
 |---|---|---|---|
 | `action.authorize-passwordless-email` | `src/routes/action.authorize-passwordless-email.ts` | Initial email entry at checkout (sends OTP) | Yes - when siteverify returned `success: true` |
 | `action.initiate-checkout-registration` | `src/routes/action.initiate-checkout-registration.ts` | Account creation during checkout | Yes - when siteverify returned `success: true` |
 | Login page (passwordless submit and OTP resend) | `src/routes/_empty.login.tsx` | Standalone /login flow and OTP resend. WI-10 parity: generic alert shown on server rejection, form gated until challenge resolves. | Yes - when siteverify returned `success: true` |
+| `action.order-lookup-request-code` | `src/routes/action.order-lookup-request-code.ts` | Guest order lookup: sends the access code. Gated by `guestOrderLookup.turnstile.enabled`. | No |
+| `action.order-lookup-verify` | `src/routes/action.order-lookup-verify.ts` | Guest order lookup: checks the access code, so a known order and email can't be used to script code guesses. Gated by `guestOrderLookup.turnstile.enabled`. | No |
+| Trusted agent entry (`/login/agent`, new login only) | `src/lib/auth/trusted-agent/flow.server.ts` | Stops scripts from using the agent form to test which shopper logins exist. Gated by `features.trustedAgent.turnstile.enabled` (default `true`). Passes `siteOrigin` because the page is served with `Referrer-Policy: no-referrer`, so the browser posts `Origin: null`. | No - one agent solve must not pre-verify that login for shopper flows |
 
 `action.otp-verify` (verify-passwordless-otp) and `action.otp-request` do **not** call `enforceTurnstile` and do **not** require `cc-tv_${siteId}`. The upstream Turnstile challenge at the email-entry step plus the OTP code itself are the controls for those steps.
 

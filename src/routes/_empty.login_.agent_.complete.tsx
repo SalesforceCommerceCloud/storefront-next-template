@@ -43,7 +43,13 @@ export default function AgentComplete({ loaderData }: Route.ComponentProps) {
         <div className="mx-auto max-w-lg px-4 py-12">
             <h1 className="text-2xl font-semibold">{t('trustedAgent.title')}</h1>
             <p className="my-4">
-                {t(loaderData.status === 'success' ? 'trustedAgent.complete' : 'trustedAgent.failed')}
+                {t(
+                    loaderData.status === 'success'
+                        ? 'trustedAgent.complete'
+                        : loaderData.status === 'verification_failed'
+                          ? 'verificationFailed'
+                          : 'trustedAgent.failed'
+                )}
             </p>
             <a className="underline" href={loaderData.destination}>
                 {t('trustedAgent.continue')}

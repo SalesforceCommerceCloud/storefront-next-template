@@ -301,6 +301,14 @@ export type AppConfig = {
             clientId: string;
             /** Registered callback on the public storefront origin. */
             callbackUri: string;
+            /**
+             * Challenges the agent entry form before the shopper login reaches SLAS, so the form
+             * can't be scripted to test which logins exist. Takes effect only where
+             * `security.turnstile` is configured.
+             */
+            turnstile: {
+                enabled: boolean;
+            };
         };
         passkey: {
             enabled?: boolean;

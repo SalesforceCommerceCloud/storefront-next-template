@@ -39,7 +39,12 @@ const credentials = { accessToken: 'ordinary-access', refreshToken: 'ordinary-re
 function context(enabled = true) {
     const provider = new RouterContextProvider();
     const config = structuredClone(mockConfig);
-    config.features.trustedAgent = { enabled, clientId: 'taob-client', callbackUri: '/login/agent/callback' };
+    config.features.trustedAgent = {
+        enabled,
+        clientId: 'taob-client',
+        callbackUri: '/login/agent/callback',
+        turnstile: { enabled: false },
+    };
     provider.set(appConfigContext, config);
     provider.set(siteContext, {
         site: mockSiteObject,
@@ -125,6 +130,13 @@ describe('browser-persisted auth generation fencing', () => {
                 true
             )?.status
         ).toBe(409);
+        const repeatedEnd = authMutationFailure(
+            new Request(`https://store.example${prefix}/logout?__authContext=${previous}`, { method: 'POST' }),
+            provider,
+            true
+        );
+        expect(repeatedEnd?.status).toBe(303);
+        expect(repeatedEnd?.headers.get('Location')).toBe(`${prefix}/login/agent`);
         expect(
             authMutationFailure(
                 new Request(`https://store.example${prefix}/resource/analytics-proxy`, { method: 'POST' }),

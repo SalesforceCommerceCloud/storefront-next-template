@@ -19,6 +19,10 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { validateTrustedAgentLogin, createCodeVerifier } from '@/scapi';
 import { createTrustedAgentClient } from '@/lib/api-clients.server';
 import { getAppOrigin } from '@/lib/origin';
+import { getLogger } from '@/lib/logger.server';
+import { getCookieNameWithSiteId } from '@/lib/cookie-utils.server';
+import { enforceTurnstile } from '@/lib/turnstile/enforce.server';
+import { COOKIE_TURNSTILE_VERIFIED } from '@/lib/turnstile/constants';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getSafeReturnUrl } from '@/lib/utils';
 import { routes } from '@/route-paths';
@@ -54,7 +58,7 @@ const completionSchema = z.object({
     createdAt: z.number(),
     returnUrl: z.string().max(2048),
     popup: z.boolean(),
-    status: z.enum(['success', 'error']),
+    status: z.enum(['success', 'error', 'verification_failed']),
     contextVersion: z.string().optional(),
 });
 
@@ -128,6 +132,13 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
         response.headers.append('Set-Cookie', await serializeTrustedAgentLaunch(identifiers[0], context));
         return response;
     }
+    const failed = url.searchParams.get('error') === 'authorization_failed';
+    // A popup closed or failed inside Account Manager never reaches the callback, so the transaction would stay
+    // pending and lock the form. The opener's same-origin reload reports that failure; a cross-site link cannot.
+    if (failed && state.lifecycle.mode === 'pending' && request.headers.get('sec-fetch-site') === 'same-origin') {
+        requireTrustedAgentReauthorization(context);
+        state.invalidated = false;
+    }
     const lifecycle = state.lifecycle;
     const renew =
         lifecycle.mode === 'reauth-required' &&
@@ -161,7 +172,7 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
             mode: renew ? ('renew' as const) : ('start' as const),
             pending: lifecycle.mode === 'pending',
             canEnd: lifecycle.mode === 'active' || lifecycle.mode === 'reauth-required',
-            failed: url.searchParams.get('error') === 'authorization_failed',
+            failed,
             returnUrl: form.returnUrl,
         },
         { headers }
@@ -171,8 +182,8 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
 /** Same-origin plus an authenticated, expiring form nonce binds the destructive confirmation to this browser. */
 export async function submitTrustedAgentEntry(request: Request, context: Readonly<RouterContextProvider>) {
     const state = requireEnabled(context);
-    // Every response carries `Referrer-Policy: no-referrer`, so browsers serialize this form's Origin as "null".
-    // Sec-Fetch-Site is browser-set and unforgeable by page script, and is the only same-origin signal left.
+    // Origin only proves same-origin when the browser sends it: pages served with `Referrer-Policy: no-referrer`
+    // post `Origin: null`. Sec-Fetch-Site is browser-set and unforgeable by page script, so it covers that case.
     const sameOrigin =
         request.headers.get('origin') === getAppOrigin(context) ||
         request.headers.get('sec-fetch-site') === 'same-origin';
@@ -220,6 +231,37 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
     } catch {
         return data({ error: 'invalid_login' as const }, { status: 400, headers: trustedAgentPrivateHeaders });
     }
+    // Authorization reveals whether the login exists, so a typed login must clear the bot
+    // challenge first. Renewal reuses the session's own login and can't be used to probe.
+    // The "verified recently" cookie is never written here: one agent solve must not
+    // pre-verify that login for the shopper-facing flows.
+    const config = getConfig(context);
+    if (!renewal && config.features.trustedAgent?.turnstile.enabled) {
+        const { allowed } = await enforceTurnstile({
+            request,
+            config,
+            turnstileToken: body.get('turnstileToken') ?? undefined,
+            logger: getLogger(context),
+            actionName: 'trusted-agent-entry',
+            email: loginId,
+            siteOrigin: getAppOrigin(context),
+            turnstileCookieName: getCookieNameWithSiteId(COOKIE_TURNSTILE_VERIFIED, context),
+        });
+        // A popup submit renders its response in the popup, so it must report through the completion page
+        // or the opener would stay locked. A failed challenge changed no state, so the opener's form stays usable.
+        if (!allowed && body.get('popup') === 'true')
+            return redirectToCompletion(context, {
+                correlation: form.nonce,
+                returnUrl: form.returnUrl,
+                popup: true,
+                status: 'verification_failed',
+            });
+        if (!allowed)
+            return data(
+                { error: 'verification_failed' as const },
+                { status: 403, headers: trustedAgentPrivateHeaders }
+            );
+    }
     prepareTrustedAgentAuthorization(context, Boolean(renewal));
     destroyBasket(context);
     setTrustedAgentTransaction(context, {
@@ -260,7 +302,7 @@ export async function authorizeTrustedAgentTransaction(request: Request, context
     } catch {
         requireTrustedAgentReauthorization(context);
         state.invalidated = false;
-        if (transaction.popup) return redirectToCompletion(context, transaction, 'error');
+        if (transaction.popup) return redirectToCompletion(context, completionOf(transaction, 'error'));
         return redirectDocument(
             getSafeReturnUrl(`${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`),
             {
@@ -271,21 +313,29 @@ export async function authorizeTrustedAgentTransaction(request: Request, context
     }
 }
 
-/** The completion page is what tells a popup's opener the outcome, so every popup-ending path must go through it. */
-async function redirectToCompletion(
-    context: Readonly<RouterContextProvider>,
+type CompletionOutcome = Omit<z.infer<typeof completionSchema>, 'createdAt' | 'returnUrl'> & { returnUrl?: string };
+
+function completionOf(
     transaction: TrustedAgentTransaction,
     status: 'success' | 'error',
     contextVersion?: string
-) {
-    const state = requireEnabled(context);
-    const completion = {
+): CompletionOutcome {
+    return {
         correlation: transaction.nonce,
-        createdAt: Date.now(),
-        returnUrl: transaction.returnUrl ?? buildUrlFromContext(routes.home, context),
+        returnUrl: transaction.returnUrl,
         popup: transaction.popup ?? false,
         status,
         contextVersion,
+    };
+}
+
+/** The completion page is what tells a popup's opener the outcome, so every popup-ending path must go through it. */
+async function redirectToCompletion(context: Readonly<RouterContextProvider>, outcome: CompletionOutcome) {
+    const state = requireEnabled(context);
+    const completion = {
+        ...outcome,
+        createdAt: Date.now(),
+        returnUrl: outcome.returnUrl ?? buildUrlFromContext(routes.home, context),
     };
     const response = redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.agentComplete, context)), {
         status: 303,
@@ -348,7 +398,7 @@ export async function completeTrustedAgentAuthorization(request: Request, contex
         // An expected lifecycle failure has its own clean completion response.
         state.invalidated = false;
     }
-    return redirectToCompletion(context, transaction, status, contextVersion);
+    return redirectToCompletion(context, completionOf(transaction, status, contextVersion));
 }
 
 export async function loadTrustedAgentCompletion(request: Request, context: Readonly<RouterContextProvider>) {
@@ -363,10 +413,10 @@ export async function loadTrustedAgentCompletion(request: Request, context: Read
             (state.lifecycle.mode !== 'active' || state.lifecycle.session.contextVersion !== completion.contextVersion)
         )
             throw new Error();
-        const destination =
-            completion.status === 'success'
-                ? completion.returnUrl
-                : `${buildUrlFromContext(routes.agentLogin, context)}?error=authorization_failed`;
+        const entry = buildUrlFromContext(routes.agentLogin, context);
+        let destination = `${entry}?error=authorization_failed`;
+        if (completion.status === 'success') destination = completion.returnUrl;
+        else if (completion.status === 'verification_failed') destination = entry;
         if (!completion.popup)
             return redirectDocument(getSafeReturnUrl(destination), {
                 status: 303,
