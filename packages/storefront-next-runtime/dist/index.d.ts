@@ -1,4 +1,4 @@
-import { r as ShopperExperience } from "./types.js";
+import { r as ShopperExperience } from "./types3.js";
 
 //#region src/design/registry/types.d.ts
 

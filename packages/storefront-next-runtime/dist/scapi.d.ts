@@ -25,7 +25,64 @@ export * from "openapi-fetch";
  */
 declare function createOpenApiFetchClient<Paths extends object>(options?: ClientOptions): Client<Paths, `${string}/${string}`>;
 //#endregion
-//#region src/logger.d.ts
+//#region src/scapi-client/cloudflare-scapi-fetch.d.ts
+
+/**
+ * Resolve the `fetch` that belongs at the innermost layer of a SCAPI
+ * client's fetch pipeline: `createCloudflareScapiFetch` for the registered Cloudflare
+ * context when one exists, otherwise `fallback` unchanged.
+ *
+ * `createCommerceApiClients` and `createOpenApiFetchClient` each resolve
+ * this exact choice already — this function is the one place that logic
+ * lives. A caller that layers its own fetch wrapper (timeouts, request-scoped
+ * dedupe, counting) builds it with `wrapPlatformFetch`, which resolves the
+ * transport here and marks the result so that `createCommerceApiClients` keeps
+ * it on Cloudflare.
+ *
+ * # Why a layered fetch must be built on the platform transport
+ *
+ * `createOpenApiFetchClient` only auto-wires Cloudflare routing when its caller
+ * passes **no** explicit `fetch` — an explicit `fetch` always wins, so
+ * tests and intentional opt-outs keep working. A wrapper built by closing
+ * over `globalThis.fetch` directly (timeouts, request-scoped dedupe,
+ * health observation, …) is always "explicit" from
+ * `createOpenApiFetchClient`'s point of view, so it would silently defeat
+ * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
+ * calls would reach the real SCAPI host directly instead of the
+ * platform's `fetchScapi`.
+ *
+ * Building the wrapper with `wrapPlatformFetch` (rather than closing over
+ * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
+ * on Cloudflare the wrapper's real network call becomes `fetchScapi` (or a
+ * direct fetch for SLAS). `createCommerceApiClients` replaces a wrapper that
+ * was not built this way by the platform transport on Cloudflare, dropping its
+ * layers.
+ *
+ * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
+ *   own "no override" case, which falls through to `openapi-fetch`'s own default.
+ */
+declare function resolvePlatformFetch(fallback: typeof fetch): typeof fetch;
+declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | undefined;
+/**
+ * Builds a `fetch` for `createCommerceApiClients` (and `createOpenApiFetchClient`) from a layer around the runtime's
+ * own transport: timeouts, request-scoped dedupe, counting and the like. Pass the result as the `fetch` option.
+ *
+ * `layer` receives the transport and returns the fetch that wraps it. Elsewhere the transport is `globalThis.fetch`.
+ * On Cloudflare it is `createCloudflareScapiFetch`, which sends SLAS calls directly to SLAS and everything else
+ * through the platform's `fetchScapi`. Where a Cloudflare context is registered, the result is marked as built on
+ * the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option, and a fetch
+ * built where no context was registered, is replaced there by the platform transport, because it would reach the
+ * SCAPI host directly.
+ *
+ * Call it inside the request, where the Cloudflare context is registered: the transport is chosen when `wrapPlatformFetch`
+ * runs. Off Cloudflare, `globalThis.fetch` itself is read when each call is made. A layer that never calls the
+ * transport answers the request itself; nothing prevents that.
+ *
+ * @param layer - receives the transport and returns the fetch that builds on it
+ */
+declare function wrapPlatformFetch(layer: (transport: typeof fetch) => typeof fetch): typeof fetch;
+//#endregion
+//#region src/scapi-client/abortable.d.ts
 /**
  * Copyright 2026 Salesforce, Inc.
  *
@@ -41,16 +98,18 @@ declare function createOpenApiFetchClient<Paths extends object>(options?: Client
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/** Structured logger supplied by the host application, including request context when available. */
-interface Logger {
-  error(message: string, metadata?: Record<string, unknown>): void;
-  warn(message: string, metadata?: Record<string, unknown>): void;
-  info(message: string, metadata?: Record<string, unknown>): void;
-  debug(message: string, metadata?: Record<string, unknown>): void;
-}
+/**
+ * Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with the
+ * signal's reason (an `AbortError` when it carries none) and `promise` is left to settle on its own; if `promise`
+ * settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
+ *
+ * This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
+ * no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
+ * to abandon its own `await` without tearing down the shared work.
+ */
+declare function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T>;
 //#endregion
 //#region src/scapi-client/proxy-types.d.ts
-
 /**
  * Helper to extract required keys from a type
  * Returns a union of all keys that are required (not optional)
@@ -427,6 +486,30 @@ type OperationMethodsOnly<T> = T extends ProxyClient<any, any> ? Omit<T, 'use' |
  * ```
  */
 type MergeClients<TBase, TCustom extends Record<string, unknown>> = Omit<TBase, keyof TCustom> & TCustom;
+//#endregion
+//#region src/logger.d.ts
+/**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/** Structured logger supplied by the host application, including request context when available. */
+interface Logger {
+  error(message: string, metadata?: Record<string, unknown>): void;
+  warn(message: string, metadata?: Record<string, unknown>): void;
+  info(message: string, metadata?: Record<string, unknown>): void;
+  debug(message: string, metadata?: Record<string, unknown>): void;
+}
 //#endregion
 //#region src/scapi-client/generated/auth-v1.operations.d.ts
 declare const operations$10: {
@@ -1471,87 +1554,6 @@ interface AuthNamespace {
   webAuthn: WebAuthnNamespace;
 }
 //#endregion
-//#region src/scapi-client/cloudflare-scapi-fetch.d.ts
-/**
- * Resolve the `fetch` that belongs at the innermost layer of a SCAPI
- * client's fetch pipeline: `createCloudflareScapiFetch` for the registered Cloudflare
- * context when one exists, otherwise `fallback` unchanged.
- *
- * `createCommerceApiClients` and `createOpenApiFetchClient` each resolve
- * this exact choice already — this function is the one place that logic
- * lives. A caller that layers its own fetch wrapper (timeouts, request-scoped
- * dedupe, counting) builds it with `wrapPlatformFetch`, which resolves the
- * transport here and marks the result so that `createCommerceApiClients` keeps
- * it on Cloudflare.
- *
- * # Why a layered fetch must be built on the platform transport
- *
- * `createOpenApiFetchClient` only auto-wires Cloudflare routing when its caller
- * passes **no** explicit `fetch` — an explicit `fetch` always wins, so
- * tests and intentional opt-outs keep working. A wrapper built by closing
- * over `globalThis.fetch` directly (timeouts, request-scoped dedupe,
- * health observation, …) is always "explicit" from
- * `createOpenApiFetchClient`'s point of view, so it would silently defeat
- * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
- * calls would reach the real SCAPI host directly instead of the
- * platform's `fetchScapi`.
- *
- * Building the wrapper with `wrapPlatformFetch` (rather than closing over
- * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
- * on Cloudflare the wrapper's real network call becomes `fetchScapi`.
- * `createCommerceApiClients` replaces a wrapper that was not built this way by
- * `fetchScapi` on Cloudflare, dropping its layers.
- *
- * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
- *   own "no override" case, which falls through to `openapi-fetch`'s own default.
- */
-declare function resolvePlatformFetch(fallback: typeof fetch): typeof fetch;
-declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | undefined;
-/**
- * Builds a `fetch` for `createCommerceApiClients` (and `createOpenApiFetchClient`) from a layer around the runtime's
- * own transport: timeouts, request-scoped dedupe, counting and the like. Pass the result as the `fetch` option.
- *
- * `layer` receives the transport, which is the platform's `fetchScapi` on Cloudflare and `globalThis.fetch`
- * elsewhere, and returns the fetch that wraps it. Where a Cloudflare context is registered, the result is marked as
- * built on the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option,
- * and a fetch built where no context was registered, is replaced there by the platform's `fetchScapi`, because it
- * would reach the SCAPI host directly.
- *
- * Call it inside the request, where the Cloudflare context is registered: the transport is chosen when `wrapPlatformFetch`
- * runs. Off Cloudflare, `globalThis.fetch` itself is read when each call is made. A layer that never calls the
- * transport answers the request itself; nothing prevents that.
- *
- * @param layer - receives the transport and returns the fetch that builds on it
- */
-declare function wrapPlatformFetch(layer: (transport: typeof fetch) => typeof fetch): typeof fetch;
-//#endregion
-//#region src/scapi-client/abortable.d.ts
-/**
- * Copyright 2026 Salesforce, Inc.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-/**
- * Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with the
- * signal's reason (an `AbortError` when it carries none) and `promise` is left to settle on its own; if `promise`
- * settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
- *
- * This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
- * no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
- * to abandon its own `await` without tearing down the shared work.
- */
-declare function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T>;
-//#endregion
 //#region src/scapi-client/createClient.d.ts
 /** Server-only authentication state resolved for an individual SCAPI request. */
 type RequestAuth = SCAPIRequestAuth;
@@ -1696,138 +1698,6 @@ declare function createProtectedStateCodec(keys: readonly ProtectedStateKey[]): 
   seal(value: unknown, binding: ProtectedStateBinding): Promise<string>;
   open(value: string, binding: ProtectedStateBinding): Promise<unknown>;
 };
-//#endregion
-//#region src/scapi-client/auth/adapter.d.ts
-/**
- * Public auth adapter contract — the shape `createCommerceApiClients`
- * accepts on its `auth` option to replace the SDK's internal SLAS
- * implementation.
- *
- * Customers writing their own auth integration (federated identity,
- * on-prem auth proxy, custom SLAS client, platform delegate)
- * implement this interface; the SDK's `clients.auth.*` namespace
- * forwards every call to the matching method here.
- *
- * The 11 methods cover the full SLAS contract used by the SDK auth
- * helpers — `loginGuestUser`, `refreshToken`, `loginRegisteredUser`,
- * `logout`, the social/passwordless/password sub-flows. Unused methods
- * still need to exist (the SDK's helper namespace exposes them all);
- * implementations that don't support a given flow can throw a clear
- * "not supported" error.
- */
-interface AuthAdapter {
-  /**
-   * @param options.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  loginGuestUser(options: {
-    siteId: string;
-    usid?: string;
-  }): Promise<AuthResponse | null>;
-  /**
-   * @param options.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  refreshToken(refreshToken: string, options: {
-    siteId: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  loginRegisteredUser(params: {
-    username: string;
-    password: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  logout(params: {
-    accessToken: string;
-    refreshToken: string;
-    siteId: string;
-  }): Promise<unknown>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  getSocialAuthorizationUrl(params: {
-    hint: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-  }): Promise<{
-    url: string;
-    codeVerifier: string;
-  }>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  exchangeSocialCode(params: {
-    code: string;
-    codeVerifier: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  authorizePasswordless(params: {
-    userId: string;
-    mode: 'email' | 'sms' | 'callback';
-    callbackUri?: string;
-    siteId: string;
-    usid?: string;
-    locale?: string;
-  }): Promise<unknown>;
-  exchangePasswordlessToken(params: {
-    pwdlessLoginToken: string;
-    /** Same user ID passed to `authorizePasswordless`; SLAS rejects the exchange on mismatch. */
-    loginId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  requestPasswordReset(params: {
-    userId: string;
-    mode: 'email' | 'sms' | 'callback';
-    callbackUri?: string;
-    siteId: string;
-    locale?: string;
-  }): Promise<unknown>;
-  /**
-   * @param params.siteId Resolved site id, sent to the platform as the
-   *   SLAS `channel_id` for this call. The SDK always forwards the
-   *   per-request resolved site — there is no platform-side default.
-   */
-  resetPassword(params: {
-    userId: string;
-    token: string;
-    newPassword: string;
-    siteId: string;
-  }): Promise<unknown>;
-}
 //#endregion
 //#region src/scapi-client/auth/index.d.ts
 /**
@@ -3469,5 +3339,5 @@ type ConfirmedContextChangeRequired<T> = {
   candidate: T | null;
 };
 //#endregion
-export { ApiError, type AuthAdapter, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin, wrapPlatformFetch };
+export { ApiError, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin, wrapPlatformFetch };
 //# sourceMappingURL=scapi.d.ts.map

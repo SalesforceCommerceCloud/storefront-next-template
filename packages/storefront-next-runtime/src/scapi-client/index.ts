@@ -85,7 +85,6 @@ export type {
     SocialGetAuthorizationUrlOptions,
     SocialAuthorizationUrlResult,
     SocialExchangeCodeOptions,
-    AuthAdapter,
 } from './auth';
 export type { OperationMethodsOnly, ProxyClient, OperationMap, OperationInfo, MergeClients } from './proxy-types';
 export { defaultQuerySerializer } from './defaultQuerySerializer';

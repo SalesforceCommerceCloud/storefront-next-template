@@ -1,6 +1,4 @@
-import "./logger2.js";
-import "./types.js";
-import { n as cloudflareContextKey, r as AuthResponse, t as CloudflarePlatformContext } from "./types2.js";
+import { n as CloudflareRequestScope, r as cloudflareContextKey, t as CloudflarePlatformContext } from "./types.js";
 
 //#region src/cloudflare/realm-config-error.d.ts
 
@@ -128,7 +126,6 @@ interface LocalCloudflarePlatformContextInit {
   currency: string;
   correlationId: string;
   appConfig: Record<string, unknown> | null;
-  accessToken: string | null;
 }
 interface LocalCloudflarePlatformContextFromFetchArgs {
   request: Request;
@@ -151,15 +148,14 @@ interface LocalCloudflarePlatformContextFromFetchArgs {
  *
  * Intentionally small:
  * 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
- *    dev).
+ *    dev), forwarding the caller's `Authorization` header.
  * 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
  *
- * Auth is NOT owned here. Template's `auth.server.ts` handles SLAS guest
- * minting / refresh / cookie persistence directly; LocalCloudflarePlatformContext only
- * carries the current request's access token for `fetchScapi` to forward
- * as a bearer header. Production's `EdgeRpcTarget` pre-mints through the
- * platform's SLAS token pool; that optimization is a prod-only path and
- * not mirrored locally.
+ * Auth is NOT owned here, locally or in production: the SDK's standard SLAS
+ * helpers run in the user worker. Locally, the SLAS client secret comes from
+ * `COMMERCE_API_SLAS_SECRET` in the project's `.dev.vars` file, which the local
+ * Cloudflare emulator exposes on the worker `env` the same way the deployed
+ * secret binding is.
  */
 declare class LocalCloudflarePlatformContext implements CloudflarePlatformContext {
   private readonly init;
@@ -167,9 +163,7 @@ declare class LocalCloudflarePlatformContext implements CloudflarePlatformContex
   static fromFetch(args: LocalCloudflarePlatformContextFromFetchArgs): Promise<LocalCloudflarePlatformContext>;
   /**
    * Templates build SCAPI clients via `createApiClients(context)` at the
-   * loader layer, not through this getter. Prod's `EdgeRpcTarget` assembles
-   * clients on the platform side before dispatch; the local path keeps
-   * the existing template shape and does not re-assemble.
+   * loader layer, not through this getter, so local dev does not implement it.
    */
   getClients(): unknown;
   getSiteId(): string;
@@ -180,108 +174,7 @@ declare class LocalCloudflarePlatformContext implements CloudflarePlatformContex
   getOrgId(): string;
   getScapiDomain(): string;
   getScapiShortCode(): string | undefined;
-  /**
-   * Build a per-request SDK auth client the way the template would have
-   * built one before the Cloudflare refactor. In local dev we have
-   * `process.env.COMMERCE_API_SLAS_SECRET` in scope (a plain local Cloudflare
-   * emulator run propagates the host shell's env), so the SDK path works exactly
-   * like MRT: no pool, no credential stub, direct SLAS over HTTPS.
-   *
-   * This helper exists so every `CloudflarePlatformContext` auth RPC in local dev
-   * shares one client and consistent config — mirroring the platform's
-   * credential-stub hand-off on a single line of code here.
-   *
-   * `siteId` is the per-call resolved site (mirrors the platform's
-   * `EdgeRpcTarget`, which uses the caller-supplied `siteId` — not a
-   * fixed instance value — for the SLAS `channel_id`).
-   *
-   * @env COMMERCE_API_SLAS_SECRET - optional. SLAS client secret.
-   *   Required when `app.commerce.api.privateKeyEnabled === true`.
-   *   Read via `process.env` through `nodejs_compat`.
-   */
-  private buildSdkAuthClient;
-  /**
-   * Mint a SLAS guest token. In local dev this delegates to the SDK
-   * (`clients.auth.loginAsGuest`) — same path the MRT runtime uses.
-   * Production routes through the platform's SLAS token pool; local dev
-   * has no pool.
-   */
-  loginGuestUser(options: {
-    siteId: string;
-    usid?: string;
-  }): Promise<AuthResponse | null>;
-  refreshToken(refreshToken: string, options: {
-    siteId: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  loginRegisteredUser(params: {
-    username: string;
-    password: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  getSocialAuthorizationUrl(params: {
-    hint: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-  }): Promise<{
-    url: string;
-    codeVerifier: string;
-  }>;
-  exchangeSocialCode(params: {
-    code: string;
-    codeVerifier: string;
-    redirectUri: string;
-    siteId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  authorizePasswordless(params: {
-    userId: string;
-    mode: 'email' | 'sms' | 'callback';
-    callbackUri?: string;
-    siteId: string;
-    usid?: string;
-    locale?: string;
-    registerCustomer?: boolean;
-    firstName?: string;
-    lastName?: string;
-    email?: string;
-    phoneNumber?: string;
-    customerNo?: string;
-  }): Promise<unknown>;
-  exchangePasswordlessToken(params: {
-    pwdlessLoginToken: string;
-    loginId: string;
-    usid?: string;
-    dnt?: boolean;
-  }): Promise<AuthResponse>;
-  requestPasswordReset(params: {
-    userId: string;
-    mode: 'email' | 'sms' | 'callback';
-    callbackUri?: string;
-    siteId: string;
-    locale?: string;
-    codeChallenge?: string;
-    hint?: string;
-  }): Promise<unknown>;
-  resetPassword(params: {
-    userId: string;
-    token: string;
-    newPassword: string;
-    siteId: string;
-    codeVerifier?: string;
-    hint?: string;
-  }): Promise<unknown>;
-  logout(params: {
-    accessToken: string;
-    refreshToken: string;
-    siteId: string;
-  }): Promise<unknown>;
-  /** Direct HTTPS to SCAPI, forwarding the current request's access token as a bearer header. */
+  /** Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, as the platform does. */
   fetchScapi(path: string, options?: {
     method?: string;
     body?: string;
@@ -296,11 +189,14 @@ declare class LocalCloudflarePlatformContext implements CloudflarePlatformContex
  * `createCloudflareWorker.fetch`; the store is automatically cleared when the
  * promise settles.
  *
+ * `scope` carries server-only per-request values read from the incoming request (the shopper's IP). It lives only
+ * in this request's async context.
+ *
  * On MRT this function is never invoked — `createCloudflareWorker` is the
  * Cloudflare-only entry — so MRT consumers always see `getCloudflareContext()`
  * return `undefined`.
  */
-declare function runWithCloudflareContext<T>(platformContext: CloudflarePlatformContext, fn: () => Promise<T>): Promise<T>;
+declare function runWithCloudflareContext<T>(platformContext: CloudflarePlatformContext, fn: () => Promise<T>, scope?: CloudflareRequestScope): Promise<T>;
 /**
  * Read the Cloudflare context registered for the current request. Returns
  * `undefined` when called outside a Cloudflare request (MRT runtime, top-level
@@ -313,6 +209,8 @@ declare function runWithCloudflareContext<T>(platformContext: CloudflarePlatform
  * Cloudflare runtime.
  */
 declare function getCloudflareContext(): CloudflarePlatformContext | undefined;
+/** Read the request scope registered with {@link runWithCloudflareContext}, or `undefined` outside one. */
+declare function getCloudflareRequestScope(): CloudflareRequestScope | undefined;
 //#endregion
-export { type CloudflarePlatformContext, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type RealmConfigError, type ScapiConfig, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, isRealmConfigError, runWithCloudflareContext };
+export { type CloudflarePlatformContext, type CloudflareRequestScope, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type RealmConfigError, type ScapiConfig, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, getCloudflareRequestScope, isRealmConfigError, runWithCloudflareContext };
 //# sourceMappingURL=cloudflare.d.ts.map

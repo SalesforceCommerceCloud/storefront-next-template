@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { runWithCloudflareContext, getCloudflareContext } from './registry';
+import { runWithCloudflareContext, getCloudflareContext, getCloudflareRequestScope } from './registry';
 import type { CloudflarePlatformContext } from './types';
 
 const fakeCloudflare = { fetchScapi: () => new Response() } as unknown as CloudflarePlatformContext;
@@ -63,5 +63,36 @@ describe('Cloudflare registry', () => {
         ).rejects.toThrow('boom');
         // store still cleared after rejection
         expect(getCloudflareContext()).toBeUndefined();
+    });
+
+    it('exposes the request scope to descendants and clears it afterwards', async () => {
+        await runWithCloudflareContext(
+            fakeCloudflare,
+            async () => {
+                await Promise.resolve();
+                expect(getCloudflareRequestScope()).toEqual({ clientIp: '203.0.113.7' });
+            },
+            { clientIp: '203.0.113.7' }
+        );
+        expect(getCloudflareRequestScope()).toBeUndefined();
+    });
+
+    it('defaults to an empty scope and isolates scopes between concurrent requests', async () => {
+        const seen: Array<string | undefined> = [];
+        await Promise.all([
+            runWithCloudflareContext(fakeCloudflare, async () => {
+                await Promise.resolve();
+                seen.push(getCloudflareRequestScope()?.clientIp);
+            }),
+            runWithCloudflareContext(
+                fakeCloudflare,
+                async () => {
+                    await Promise.resolve();
+                    seen.push(getCloudflareRequestScope()?.clientIp);
+                },
+                { clientIp: '198.51.100.1' }
+            ),
+        ]);
+        expect(seen).toEqual([undefined, '198.51.100.1']);
     });
 });

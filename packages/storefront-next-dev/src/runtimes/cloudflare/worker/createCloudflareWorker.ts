@@ -37,7 +37,7 @@
  *   exists. The handler reads config `vars` to construct a {@link LocalCloudflarePlatformContext} via `fromFetch(...)`.
  * - **Production** (Cloudflare dispatch): the platform dispatches every
  *   page request as `handler.fetch(request, rpcTarget)`. The platform
- *   wrapper sets `env.EDGE` to a live `EdgeRpcTarget` instance.
+ *   wrapper sets `env.EDGE` to the platform worker's RPC target.
  *
  * Either way, template loaders read `context.get(cloudflareContextKey)` —
  * same key, same contract, two dispatchers.
@@ -53,6 +53,7 @@ import {
     cloudflareContextKey,
     runWithCloudflareContext,
     type CloudflarePlatformContext,
+    type CloudflareRequestScope,
     type LocalCloudflarePlatformEnv,
 } from '@salesforce/storefront-next-runtime/cloudflare';
 import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/runtime';
@@ -60,13 +61,25 @@ import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/ru
 /**
  * Production env shape injected by the platform's Cloudflare wrapper.
  *
- * `env.EDGE` is the platform's `EdgeRpcTarget`. It implements the full
- * {@link CloudflarePlatformContext} interface (SCAPI fetch + 11 SLAS auth methods +
- * sync getters + observability).
+ * `env.EDGE` is the platform worker's RPC target. It implements
+ * {@link CloudflarePlatformContext} (SCAPI fetch + sync getters). It does no
+ * shopper authentication: SLAS runs in this worker.
  */
 interface ProdEnv {
     EDGE?: CloudflarePlatformContext;
     [key: string]: unknown;
+}
+
+/**
+ * Read the server-only per-request values the SDK needs from the incoming request.
+ *
+ * The SLAS client secret is not read here: under `nodejs_compat` (compatibility date 2025-04-01 or later) the
+ * Cloudflare runtime fills `process.env` from the worker's bindings, so the template reads
+ * `process.env.COMMERCE_API_SLAS_SECRET` exactly as on MRT.
+ */
+function readRequestScope(request: Request): CloudflareRequestScope {
+    const clientIp = request.headers.get('cf-connecting-ip');
+    return clientIp ? { clientIp } : {};
 }
 
 /**
@@ -174,9 +187,9 @@ export function createCloudflareWorker(
             // (1) populate `cloudflareContextKey` on the React Router context
             // (the explicit, public surface — middlewares and custom hooks
             // can read it directly) AND (2) register it via
-            // `runWithCloudflareContext` so the SDK auto-wires SCAPI fetch + SLAS
-            // auth without templates threading the context through every
-            // call site.
+            // `runWithCloudflareContext` so the SDK auto-wires SCAPI fetch and
+            // reads the SLAS secret without templates threading the context
+            // through every call site.
             let platformContext: CloudflarePlatformContext | undefined;
             if (import.meta.env.DEV) {
                 // Local dev — `LocalCloudflarePlatformContext.fromFetch` reads config
@@ -189,7 +202,7 @@ export function createCloudflareWorker(
                 });
             } else {
                 // Production — the platform-side Cloudflare wrapper
-                // injected `env.EDGE` (the platform's EdgeRpcTarget).
+                // injected `env.EDGE` (the platform worker's RPC target).
                 platformContext = (env as ProdEnv).EDGE;
             }
             if (platformContext) {
@@ -234,7 +247,9 @@ export function createCloudflareWorker(
                 }
             };
 
-            return platformContext ? runWithCloudflareContext(platformContext, runHandler) : runHandler();
+            return platformContext
+                ? runWithCloudflareContext(platformContext, runHandler, readRequestScope(request))
+                : runHandler();
         },
     };
 }

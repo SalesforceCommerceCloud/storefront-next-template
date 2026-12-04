@@ -1228,8 +1228,12 @@ describe('createApiClients', () => {
             // applies — and that one real call reached the platform's `fetchScapi` RPC rather than
             // `globalThis.fetch`, proving the custom-API (and built-in) Cloudflare bypass is fixed.
             const [a, b] = await Promise.all([
-                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y'),
-                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y'),
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                }),
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                }),
             ]);
 
             expect(fetchScapi).toHaveBeenCalledOnce();
@@ -1252,7 +1256,9 @@ describe('createApiClients', () => {
                 });
                 const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
 
-                const pending = dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y');
+                const pending = dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                });
                 await Promise.all([
                     expect(pending).rejects.toMatchObject({
                         name: 'TimeoutError',
@@ -2063,7 +2069,9 @@ describe('createTimeoutFetch', () => {
         );
         const wrapped = createTimeoutFetch(ctx, platformFetch, 1000);
 
-        const promise = wrapped('https://api.example.com/x?token=secret');
+        const promise = wrapped('https://api.example.com/x?token=secret', {
+            headers: { Authorization: 'Bearer shopper-token' },
+        });
         await Promise.all([
             expect(promise).rejects.toMatchObject({ name: 'TimeoutError', message: 'fetch timed out after 1000ms' }),
             vi.advanceTimersByTimeAsync(1000),

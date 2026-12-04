@@ -15,19 +15,61 @@
  */
 
 import type { CloudflarePlatformContext } from '../cloudflare/types';
-import { getCloudflareContext } from './cloudflare-wire';
+import { getCloudflareContext, getCloudflareRequestScope } from './cloudflare-wire';
 import { abortable } from './abortable';
 
+/** Every SLAS endpoint lives under this base path (see `BUILT_IN_CLIENT_DEFAULTS.shopperLogin`). */
+const SLAS_BASE_PATH = '/shopper/auth/';
+
 /**
- * Build a `fetch`-shaped function that routes every SCAPI request
- * through `platformContext.fetchScapi`.
+ * SLAS requests carry the private-client secret (`Authorization: Basic …`) or shopper
+ * credentials, so they go straight from the user worker to SLAS and never cross the
+ * platform boundary.
+ */
+function isSlasRequest(url: URL): boolean {
+    return url.pathname.includes(SLAS_BASE_PATH);
+}
+
+/**
+ * Add the shopper's IP to `sfdc_shopper_context` on client-context (CCT) guest requests.
  *
- * The platform owns the SLAS pool token, observability wiring and
- * direct-vs-proxy transport selection. This
- * adapter unwraps `openapi-fetch`'s `Request` argument into the
- * `(pathAndQuery, init)` shape the platform RpcTarget expects.
+ * A CCT identifies the SLAS client, not the shopper, so SCAPI takes shopper identity from headers.
+ * The runtime sets `sfdc_usid` only on CCT requests (see `createClient.ts`), which makes it the
+ * marker here. A caller-supplied `sfdc_shopper_context` is kept; `clientIp` is added only when the
+ * existing value is a JSON object that doesn't set one.
+ */
+function withShopperContext(headers: Record<string, string>): void {
+    if (!headers.sfdc_usid) return;
+    const clientIp = getCloudflareRequestScope()?.clientIp;
+    if (!clientIp) return;
+
+    const existing = headers.sfdc_shopper_context;
+    if (existing === undefined) {
+        headers.sfdc_shopper_context = JSON.stringify({ clientIp });
+        return;
+    }
+    try {
+        const parsed: unknown = JSON.parse(existing);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('clientIp' in parsed)) {
+            headers.sfdc_shopper_context = JSON.stringify({ ...parsed, clientIp });
+        }
+    } catch {
+        // Not JSON: leave the caller's value untouched.
+    }
+}
+
+/**
+ * Build a `fetch`-shaped function for SCAPI on Cloudflare.
  *
- * Three concerns the wrapper handles that a naive `(req) => fetchScapi(req.url)` would miss:
+ * - **SLAS** (`/shopper/auth/…`) goes directly to SLAS via `globalThis.fetch`. Those requests
+ *   carry the client secret or shopper credentials, which must never reach the platform worker.
+ * - **Everything else** goes through `platformContext.fetchScapi`. The caller owns the
+ *   token: the request must already carry `Authorization` (the shopper's token, or the CCT
+ *   for client-context guests), and the platform forwards it unchanged. A request with no
+ *   `Authorization` is an auth bug, so it is rejected rather than sent unauthenticated.
+ *   CCT guest requests also get `sfdc_shopper_context` with the shopper's `cf-connecting-ip`.
+ *
+ * Three concerns the `fetchScapi` path handles that a naive `(req) => fetchScapi(req.url)` would miss:
  *
  *   1. **URL stripping.** SDK clients build absolute URLs like
  *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
@@ -60,12 +102,32 @@ export function createCloudflareScapiFetch(
         signal?.throwIfAborted();
         const req = input instanceof Request ? input : new Request(input as string, init);
         const url = new URL(req.url);
+
+        if (isSlasRequest(url)) {
+            // Read `globalThis.fetch` per call, not at construction, so stubs installed later are honoured.
+            return globalThis.fetch(input, init);
+        }
+
         const pathAndQuery = url.pathname + url.search;
 
         const headers: Record<string, string> = {};
+        // Lowercase keys so the checks below hold even where `Headers` does not normalize names.
         req.headers.forEach((v, k) => {
-            headers[k] = v;
+            headers[k.toLowerCase()] = v;
         });
+        // Fail closed if `isSlasRequest` ever misses a SLAS request: the platform only receives the shopper's own
+        // bearer token, never client credentials (`Basic`, or `x-slas-client-auth` on credentials login).
+        // Errors name the path only: header values, query strings, and bodies can carry secrets or shopper data.
+        if (!headers.authorization) {
+            throw new Error(`SCAPI request to ${url.pathname} has no Authorization header`);
+        }
+        if (!/^Bearer\s/i.test(headers.authorization)) {
+            throw new Error(`SCAPI request to ${url.pathname} must use a Bearer token`);
+        }
+        if ('x-slas-client-auth' in headers) {
+            throw new Error(`SCAPI request to ${url.pathname} must not carry SLAS client credentials`);
+        }
+        withShopperContext(headers);
 
         const hasBody = req.headers.has('content-type');
         const body = hasBody ? await abortable(req.clone().text(), signal) : undefined;
@@ -107,9 +169,10 @@ export function createCloudflareScapiFetch(
  *
  * Building the wrapper with `wrapPlatformFetch` (rather than closing over
  * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
- * on Cloudflare the wrapper's real network call becomes `fetchScapi`.
- * `createCommerceApiClients` replaces a wrapper that was not built this way by
- * `fetchScapi` on Cloudflare, dropping its layers.
+ * on Cloudflare the wrapper's real network call becomes `fetchScapi` (or a
+ * direct fetch for SLAS). `createCommerceApiClients` replaces a wrapper that
+ * was not built this way by the platform transport on Cloudflare, dropping its
+ * layers.
  *
  * @param fallback - The fetch to use when no Cloudflare context is registered. Omit for `createOpenApiFetchClient`'s
  *   own "no override" case, which falls through to `openapi-fetch`'s own default.
@@ -127,11 +190,12 @@ const platformBasedFetches = new WeakSet<typeof fetch>();
  * Builds a `fetch` for `createCommerceApiClients` (and `createOpenApiFetchClient`) from a layer around the runtime's
  * own transport: timeouts, request-scoped dedupe, counting and the like. Pass the result as the `fetch` option.
  *
- * `layer` receives the transport, which is the platform's `fetchScapi` on Cloudflare and `globalThis.fetch`
- * elsewhere, and returns the fetch that wraps it. Where a Cloudflare context is registered, the result is marked as
- * built on the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option,
- * and a fetch built where no context was registered, is replaced there by the platform's `fetchScapi`, because it
- * would reach the SCAPI host directly.
+ * `layer` receives the transport and returns the fetch that wraps it. Elsewhere the transport is `globalThis.fetch`.
+ * On Cloudflare it is `createCloudflareScapiFetch`, which sends SLAS calls directly to SLAS and everything else
+ * through the platform's `fetchScapi`. Where a Cloudflare context is registered, the result is marked as built on
+ * the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option, and a fetch
+ * built where no context was registered, is replaced there by the platform transport, because it would reach the
+ * SCAPI host directly.
  *
  * Call it inside the request, where the Cloudflare context is registered: the transport is chosen when `wrapPlatformFetch`
  * runs. Off Cloudflare, `globalThis.fetch` itself is read when each call is made. A layer that never calls the

@@ -17,8 +17,6 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { CloudflarePlatformContext } from './types';
-import type { AuthResponse } from '../scapi-client/auth/types';
-import { createCommerceApiClients } from '../scapi-client/createClients';
 import { markLocalCloudflareContext } from '../scapi-client/cloudflare-wire';
 import { fetchScapiRaw, type ScapiConfig } from './scapi-fetch';
 
@@ -45,7 +43,6 @@ export interface LocalCloudflarePlatformContextInit {
     currency: string;
     correlationId: string;
     appConfig: Record<string, unknown> | null;
-    accessToken: string | null;
 }
 
 export interface LocalCloudflarePlatformContextFromFetchArgs {
@@ -70,15 +67,14 @@ export interface LocalCloudflarePlatformContextFromFetchArgs {
  *
  * Intentionally small:
  * 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
- *    dev).
+ *    dev), forwarding the caller's `Authorization` header.
  * 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
  *
- * Auth is NOT owned here. Template's `auth.server.ts` handles SLAS guest
- * minting / refresh / cookie persistence directly; LocalCloudflarePlatformContext only
- * carries the current request's access token for `fetchScapi` to forward
- * as a bearer header. Production's `EdgeRpcTarget` pre-mints through the
- * platform's SLAS token pool; that optimization is a prod-only path and
- * not mirrored locally.
+ * Auth is NOT owned here, locally or in production: the SDK's standard SLAS
+ * helpers run in the user worker. Locally, the SLAS client secret comes from
+ * `COMMERCE_API_SLAS_SECRET` in the project's `.dev.vars` file, which the local
+ * Cloudflare emulator exposes on the worker `env` the same way the deployed
+ * secret binding is.
  */
 export class LocalCloudflarePlatformContext implements CloudflarePlatformContext {
     private readonly init: LocalCloudflarePlatformContextInit;
@@ -88,9 +84,8 @@ export class LocalCloudflarePlatformContext implements CloudflarePlatformContext
         markLocalCloudflareContext(this);
     }
 
-    // `async` keeps the signature symmetric with the platform RpcTarget's
-    // `fromFetch` (which awaits credential pool setup). Local dev has no
-    // async work, but customers shouldn't see a different return type.
+    // `async` keeps the return type stable if local setup ever needs async
+    // work; there is none today.
     // eslint-disable-next-line @typescript-eslint/require-await
     static async fromFetch(args: LocalCloudflarePlatformContextFromFetchArgs): Promise<LocalCloudflarePlatformContext> {
         const { request, env, ctx } = args;
@@ -108,17 +103,14 @@ export class LocalCloudflarePlatformContext implements CloudflarePlatformContext
             currency: args.currency ?? 'USD',
             correlationId: request.headers.get('correlation-id') ?? crypto.randomUUID(),
             appConfig: args.appConfig ?? null,
-            accessToken: null,
         });
     }
 
-    // ── Getters — mirror EdgeRpcTarget's RPC surface ──
+    // ── Getters — mirror the platform context's RPC surface ──
 
     /**
      * Templates build SCAPI clients via `createApiClients(context)` at the
-     * loader layer, not through this getter. Prod's `EdgeRpcTarget` assembles
-     * clients on the platform side before dispatch; the local path keeps
-     * the existing template shape and does not re-assemble.
+     * loader layer, not through this getter, so local dev does not implement it.
      */
     getClients(): unknown {
         throw new Error(
@@ -151,226 +143,9 @@ export class LocalCloudflarePlatformContext implements CloudflarePlatformContext
         return this.init.scapi.shortCode;
     }
 
-    /**
-     * Build a per-request SDK auth client the way the template would have
-     * built one before the Cloudflare refactor. In local dev we have
-     * `process.env.COMMERCE_API_SLAS_SECRET` in scope (a plain local Cloudflare
-     * emulator run propagates the host shell's env), so the SDK path works exactly
-     * like MRT: no pool, no credential stub, direct SLAS over HTTPS.
-     *
-     * This helper exists so every `CloudflarePlatformContext` auth RPC in local dev
-     * shares one client and consistent config — mirroring the platform's
-     * credential-stub hand-off on a single line of code here.
-     *
-     * `siteId` is the per-call resolved site (mirrors the platform's
-     * `EdgeRpcTarget`, which uses the caller-supplied `siteId` — not a
-     * fixed instance value — for the SLAS `channel_id`).
-     *
-     * @env COMMERCE_API_SLAS_SECRET - optional. SLAS client secret.
-     *   Required when `app.commerce.api.privateKeyEnabled === true`.
-     *   Read via `process.env` through `nodejs_compat`.
-     */
-    private buildSdkAuthClient(siteId: string): ReturnType<typeof createCommerceApiClients> | null {
-        const appConfig = this.init.appConfig as {
-            commerce?: {
-                api?: {
-                    clientId?: string;
-                    callback?: string;
-                    privateKeyEnabled?: boolean;
-                };
-            };
-        } | null;
-        const clientId = appConfig?.commerce?.api?.clientId ?? this.init.scapi.slasClientId;
-        if (!clientId) {
-            console.error('LocalCloudflarePlatformContext.buildSdkAuthClient: missing clientId');
-            return null;
-        }
-        const isSlasPrivate = appConfig?.commerce?.api?.privateKeyEnabled === true;
-        const slasSecret = isSlasPrivate
-            ? (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env
-                  ?.COMMERCE_API_SLAS_SECRET
-            : undefined;
-
-        const baseUrl = this.init.scapi.baseUrl;
-        return createCommerceApiClients({
-            baseUrl,
-            organizationId: this.init.scapi.orgId,
-            siteId,
-            locale: this.init.locale,
-            clientId,
-            clientSecret: slasSecret,
-            redirectUri: appConfig?.commerce?.api?.callback ?? '/callback',
-        });
-    }
-
-    /**
-     * Mint a SLAS guest token. In local dev this delegates to the SDK
-     * (`clients.auth.loginAsGuest`) — same path the MRT runtime uses.
-     * Production routes through the platform's SLAS token pool; local dev
-     * has no pool.
-     */
-    async loginGuestUser(options: { siteId: string; usid?: string }): Promise<AuthResponse | null> {
-        const clients = this.buildSdkAuthClient(options.siteId);
-        if (!clients) return null;
-        try {
-            return await clients.auth.loginAsGuest(options.usid ? { usid: options.usid } : {});
-        } catch (error) {
-            console.error('LocalCloudflarePlatformContext.loginGuestUser: SDK call failed', {
-                error: error instanceof Error ? error.message : String(error),
-            });
-            return null;
-        }
-    }
-
-    async refreshToken(refreshToken: string, options: { siteId: string; dnt?: boolean }): Promise<AuthResponse> {
-        const clients = this.buildSdkAuthClient(options.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.refreshToken: missing clientId');
-        }
-        return clients.auth.refreshToken({ refreshToken, ...(options.dnt !== undefined && { dnt: options.dnt }) });
-    }
-
-    async loginRegisteredUser(params: {
-        username: string;
-        password: string;
-        redirectUri: string;
-        siteId: string;
-        usid?: string;
-        dnt?: boolean;
-    }): Promise<AuthResponse> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.loginRegisteredUser: missing clientId');
-        }
-        // The SDK client pulls `redirectUri` from its own config; we pass
-        // username/password/usid/dnt through. The SDK handles the two-step
-        // PKCE dance internally.
-        void params.redirectUri; // SDK uses its configured redirect URI
-        return clients.auth.loginWithCredentials({
-            username: params.username,
-            password: params.password,
-            ...(params.usid && { usid: params.usid }),
-            ...(params.dnt !== undefined && { dnt: params.dnt }),
-        });
-    }
-
-    async getSocialAuthorizationUrl(params: {
-        hint: string;
-        redirectUri: string;
-        siteId: string;
-        usid?: string;
-    }): Promise<{ url: string; codeVerifier: string }> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.getSocialAuthorizationUrl: missing clientId');
-        }
-        return clients.auth.social.getAuthorizationUrl({
-            hint: params.hint,
-            redirectUri: params.redirectUri,
-            ...(params.usid && { usid: params.usid }),
-        });
-    }
-
-    async exchangeSocialCode(params: {
-        code: string;
-        codeVerifier: string;
-        redirectUri: string;
-        siteId: string;
-        usid?: string;
-        dnt?: boolean;
-    }): Promise<AuthResponse> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.exchangeSocialCode: missing clientId');
-        }
-        return clients.auth.social.exchangeCode({
-            code: params.code,
-            codeVerifier: params.codeVerifier,
-            redirectUri: params.redirectUri,
-            ...(params.usid && { usid: params.usid }),
-            ...(params.dnt !== undefined && { dnt: params.dnt }),
-        });
-    }
-
-    async authorizePasswordless(params: {
-        userId: string;
-        mode: 'email' | 'sms' | 'callback';
-        callbackUri?: string;
-        siteId: string;
-        usid?: string;
-        locale?: string;
-        registerCustomer?: boolean;
-        firstName?: string;
-        lastName?: string;
-        email?: string;
-        phoneNumber?: string;
-        customerNo?: string;
-    }): Promise<unknown> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.authorizePasswordless: missing clientId');
-        }
-        return clients.auth.passwordless.authorize(params);
-    }
-
-    async exchangePasswordlessToken(params: {
-        pwdlessLoginToken: string;
-        loginId: string;
-        usid?: string;
-        dnt?: boolean;
-    }): Promise<AuthResponse> {
-        // No siteId — this SLAS call doesn't take `channel_id`, so the
-        // client's configured siteId doesn't matter here. Use the fixed
-        // instance siteId to build the client.
-        const clients = this.buildSdkAuthClient(this.init.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.exchangePasswordlessToken: missing clientId');
-        }
-        return clients.auth.passwordless.exchangeToken(params);
-    }
-
-    async requestPasswordReset(params: {
-        userId: string;
-        mode: 'email' | 'sms' | 'callback';
-        callbackUri?: string;
-        siteId: string;
-        locale?: string;
-        codeChallenge?: string;
-        hint?: string;
-    }): Promise<unknown> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.requestPasswordReset: missing clientId');
-        }
-        return clients.auth.password.requestReset(params);
-    }
-
-    async resetPassword(params: {
-        userId: string;
-        token: string;
-        newPassword: string;
-        siteId: string;
-        codeVerifier?: string;
-        hint?: string;
-    }): Promise<unknown> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.resetPassword: missing clientId');
-        }
-        return clients.auth.password.reset(params);
-    }
-
-    async logout(params: { accessToken: string; refreshToken: string; siteId: string }): Promise<unknown> {
-        const clients = this.buildSdkAuthClient(params.siteId);
-        if (!clients) {
-            throw new Error('LocalCloudflarePlatformContext.logout: missing clientId');
-        }
-        return clients.auth.logout(params);
-    }
-
     // ── SCAPI fetch ──
 
-    /** Direct HTTPS to SCAPI, forwarding the current request's access token as a bearer header. */
+    /** Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, as the platform does. */
     fetchScapi(
         path: string,
         options?: {
@@ -383,7 +158,6 @@ export class LocalCloudflarePlatformContext implements CloudflarePlatformContext
             method: (options?.method ?? 'GET').toUpperCase(),
             headers: options?.headers,
             body: options?.body,
-            accessToken: this.init.accessToken,
         });
     }
 }

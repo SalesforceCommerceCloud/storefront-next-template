@@ -41,10 +41,10 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CloudflarePlatformContext } from './types';
-import { registerCloudflareContextGetter } from '../scapi-client/cloudflare-wire';
+import type { CloudflarePlatformContext, CloudflareRequestScope } from './types';
+import { registerCloudflareContextGetter, registerCloudflareRequestScopeGetter } from '../scapi-client/cloudflare-wire';
 
-const storage = new AsyncLocalStorage<CloudflarePlatformContext>();
+const storage = new AsyncLocalStorage<{ platformContext: CloudflarePlatformContext; scope: CloudflareRequestScope }>();
 
 /**
  * Run `fn` with `platformContext` available to every async descendant via
@@ -52,15 +52,19 @@ const storage = new AsyncLocalStorage<CloudflarePlatformContext>();
  * `createCloudflareWorker.fetch`; the store is automatically cleared when the
  * promise settles.
  *
+ * `scope` carries server-only per-request values read from the incoming request (the shopper's IP). It lives only
+ * in this request's async context.
+ *
  * On MRT this function is never invoked — `createCloudflareWorker` is the
  * Cloudflare-only entry — so MRT consumers always see `getCloudflareContext()`
  * return `undefined`.
  */
 export function runWithCloudflareContext<T>(
     platformContext: CloudflarePlatformContext,
-    fn: () => Promise<T>
+    fn: () => Promise<T>,
+    scope: CloudflareRequestScope = {}
 ): Promise<T> {
-    return storage.run(platformContext, fn);
+    return storage.run({ platformContext, scope }, fn);
 }
 
 /**
@@ -75,7 +79,13 @@ export function runWithCloudflareContext<T>(
  * Cloudflare runtime.
  */
 export function getCloudflareContext(): CloudflarePlatformContext | undefined {
-    return storage.getStore();
+    return storage.getStore()?.platformContext;
+}
+
+/** Read the request scope registered with {@link runWithCloudflareContext}, or `undefined` outside one. */
+export function getCloudflareRequestScope(): CloudflareRequestScope | undefined {
+    return storage.getStore()?.scope;
 }
 
 registerCloudflareContextGetter(getCloudflareContext);
+registerCloudflareRequestScopeGetter(getCloudflareRequestScope);

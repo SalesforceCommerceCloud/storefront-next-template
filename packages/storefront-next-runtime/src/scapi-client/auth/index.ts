@@ -109,7 +109,6 @@ export type {
     SocialAuthorizationUrlResult,
     SocialExchangeCodeOptions,
 } from './types';
-export type { AuthAdapter } from './adapter';
 export type {
     WebAuthnAuthorizeRegistrationOptions,
     WebAuthnRegistrationStartOptions,

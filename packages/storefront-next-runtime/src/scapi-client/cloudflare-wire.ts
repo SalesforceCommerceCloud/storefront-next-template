@@ -18,7 +18,7 @@
  * Indirection slot for Cloudflare-context access from the SCAPI client layer.
  *
  * `createClients.ts` needs to probe for a per-request CloudflarePlatformContext to
- * auto-wire SCAPI fetch + auth on Cloudflare. But the real registry
+ * route SCAPI fetches on Cloudflare. But the real registry
  * (`cloudflare/registry.ts`) has a static `import 'node:async_hooks'` that
  * the Cloudflare runtime requires — pulling that into `createClients.ts` would drag
  * `node:async_hooks` into the MRT client bundle (which can't resolve it).
@@ -31,7 +31,7 @@
  * returns `undefined` — same semantics, no import contamination.
  */
 
-import type { CloudflarePlatformContext } from '../cloudflare/types';
+import type { CloudflarePlatformContext, CloudflareRequestScope } from '../cloudflare/types';
 
 /**
  * The key string `…/edge-wire` is a contract: the Platform Worker repo's `scripts/storefront-shim.mjs` reads the same
@@ -43,6 +43,8 @@ import type { CloudflarePlatformContext } from '../cloudflare/types';
 interface CloudflareWireState {
     getter: (() => CloudflarePlatformContext | undefined) | undefined;
     localContexts: WeakSet<object>;
+    /** Optional so a slot created by an older bundle copy (which lacks it) still reads as "no scope". */
+    scopeGetter?: () => CloudflareRequestScope | undefined;
 }
 
 const STATE_KEY = Symbol.for('@salesforce/storefront-next-runtime/edge-wire');
@@ -58,6 +60,15 @@ export function registerCloudflareContextGetter(fn: () => CloudflarePlatformCont
 
 export function getCloudflareContext(): CloudflarePlatformContext | undefined {
     return state.getter?.();
+}
+
+export function registerCloudflareRequestScopeGetter(fn: () => CloudflareRequestScope | undefined): void {
+    state.scopeGetter = fn;
+}
+
+/** Server-only values the Cloudflare entry read from the worker `env` and request for the current request. */
+export function getCloudflareRequestScope(): CloudflareRequestScope | undefined {
+    return state.scopeGetter?.();
 }
 
 /**

@@ -49,6 +49,9 @@ describe('createOpenApiFetchClient', () => {
         expect(typeof (client as { GET: unknown }).GET).toBe('function');
     });
 
+    // Non-SLAS SCAPI calls on Cloudflare must carry the shopper token (see cloudflare-scapi-fetch).
+    const AUTH = { Authorization: 'Bearer shopper-token' };
+
     it('auto-injects Cloudflare fetch when a context is registered', async () => {
         const fetchScapi = vi.fn(
             async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -57,7 +60,7 @@ describe('createOpenApiFetchClient', () => {
 
         await runWithCloudflareContext(fakeCloudflare, async () => {
             const client = createOpenApiFetchClient<AnyPaths>({ baseUrl: 'https://api.test' });
-            await (client.GET as unknown as AnyClientCall)('/x');
+            await (client.GET as unknown as AnyClientCall)('/x', { headers: AUTH });
         });
 
         expect(fetchScapi).toHaveBeenCalledOnce();
@@ -101,7 +104,7 @@ describe('createOpenApiFetchClient', () => {
             await runWithCloudflareContext(fakeCloudflare, async () => {
                 const wrapped = wrapBase(resolvePlatformFetch(globalThis.fetch));
                 const client = createOpenApiFetchClient<AnyPaths>({ baseUrl: 'https://api.test', fetch: wrapped });
-                await (client.GET as unknown as AnyClientCall)('/x');
+                await (client.GET as unknown as AnyClientCall)('/x', { headers: AUTH });
             });
 
             expect(fetchScapi).toHaveBeenCalledOnce();
@@ -132,7 +135,7 @@ describe('createOpenApiFetchClient', () => {
             await runWithCloudflareContext(fakeCloudflare, async () => {
                 const wrapped = wrapBase(stubFetch);
                 const client = createOpenApiFetchClient<AnyPaths>({ baseUrl: 'https://api.test', fetch: wrapped });
-                await (client.GET as unknown as AnyClientCall)('/x');
+                await (client.GET as unknown as AnyClientCall)('/x', { headers: AUTH });
             });
 
             expect(stubFetch).toHaveBeenCalledOnce();

@@ -515,6 +515,9 @@ export function createHealthObserverFetch(context: ContextLike, baseFetch: typeo
 /**
  * Get the SLAS client secret from environment variable.
  * Only returns the secret on the server - client secrets must never reach client code.
+ *
+ * @env COMMERCE_API_SLAS_SECRET - optional. SLAS private-client secret. Unset means a public SLAS client.
+ *   Example: `'s3cr3t-value'`.
  */
 export const getSlasClientSecret = (): string | undefined => {
     // Only access process.env on the server to avoid "process is not defined" on client

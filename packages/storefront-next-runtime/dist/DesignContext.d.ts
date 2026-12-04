@@ -1,4 +1,4 @@
-import { r as ShopperExperience } from "./types.js";
+import { r as ShopperExperience } from "./types3.js";
 import { S as ClientAcknowledgedEvent, T as ClientInitializedEvent, l as EventPayload, r as ClientApi } from "./index3.js";
 import React from "react";
 

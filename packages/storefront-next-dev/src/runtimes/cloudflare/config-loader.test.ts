@@ -170,6 +170,17 @@ describe('loadWorkerConfig', () => {
             expect((workerConfig.main as string).length).toBeGreaterThan(0);
         });
 
+        // The template reads the SLAS secret from `process.env.COMMERCE_API_SLAS_SECRET`. On Cloudflare, workerd fills
+        // `process.env` from string bindings only with `nodejs_compat` and a compatibility date of 2025-04-01 or later.
+        // Without that a private client silently becomes a public one.
+        it('keeps a compatibility config that populates process.env from worker bindings', async () => {
+            const { workerConfig } = await loadWorkerConfig({ cwd: tmpRoot, mode: 'build' });
+
+            expect(String(workerConfig.compatibility_date) >= '2025-04-01').toBe(true);
+            expect(workerConfig.compatibility_flags).toContain('nodejs_compat');
+            expect(workerConfig.compatibility_flags).not.toContain('nodejs_compat_do_not_populate_process_env');
+        });
+
         it('ignores a fully-set environment — name and vars stay constant/empty regardless', async () => {
             setRequiredEnv();
             process.env.PUBLIC_FOO = 'should-be-ignored';

@@ -11,6 +11,9 @@ function registerCloudflareContextGetter(fn) {
 function getCloudflareContext() {
 	return state.getter?.();
 }
+function registerCloudflareRequestScopeGetter(fn) {
+	state.scopeGetter = fn;
+}
 /**
 * Marks a context as a local-dev stand-in (not a deployed platform context). Tracked in a WeakSet
 * rather than by a property check: the deployed platform context is a remote-call stub, so any
@@ -26,5 +29,5 @@ function isCloudflareRemote() {
 }
 
 //#endregion
-export { registerCloudflareContextGetter as i, isCloudflareRemote as n, markLocalCloudflareContext as r, getCloudflareContext as t };
+export { registerCloudflareRequestScopeGetter as i, markLocalCloudflareContext as n, registerCloudflareContextGetter as r, isCloudflareRemote as t };
 //# sourceMappingURL=cloudflare-wire.js.map

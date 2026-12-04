@@ -4,6 +4,17 @@ import { Runtime, registerRuntime } from "@salesforce/storefront-next-runtime/ru
 
 //#region src/runtimes/cloudflare/worker/createCloudflareWorker.ts
 /**
+* Read the server-only per-request values the SDK needs from the incoming request.
+*
+* The SLAS client secret is not read here: under `nodejs_compat` (compatibility date 2025-04-01 or later) the
+* Cloudflare runtime fills `process.env` from the worker's bindings, so the template reads
+* `process.env.COMMERCE_API_SLAS_SECRET` exactly as on MRT.
+*/
+function readRequestScope(request) {
+	const clientIp = request.headers.get("cf-connecting-ip");
+	return clientIp ? { clientIp } : {};
+}
+/**
 * Create the Cloudflare `ExportedHandler` that renders the Cloudflare
 * template. Customers usually call the zero-arg default re-export from
 * `@salesforce/storefront-next-dev/cloudflare/worker/default-entry`; use this
@@ -65,7 +76,7 @@ function createCloudflareWorker(options = {}) {
 				throw error;
 			}
 		};
-		return platformContext ? runWithCloudflareContext(platformContext, runHandler) : runHandler();
+		return platformContext ? runWithCloudflareContext(platformContext, runHandler, readRequestScope(request)) : runHandler();
 	} };
 }
 

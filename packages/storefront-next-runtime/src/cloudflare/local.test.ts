@@ -16,32 +16,6 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// Mock the SDK auth client factory so we don't need to construct a real
-// SLAS pipeline. Each auth method on `LocalCloudflarePlatformContext` should delegate to
-// the corresponding mocked function on this object.
-const mockAuth = {
-    loginAsGuest: vi.fn(),
-    loginWithCredentials: vi.fn(),
-    refreshToken: vi.fn(),
-    logout: vi.fn(),
-    social: {
-        getAuthorizationUrl: vi.fn(),
-        exchangeCode: vi.fn(),
-    },
-    passwordless: {
-        authorize: vi.fn(),
-        exchangeToken: vi.fn(),
-    },
-    password: {
-        requestReset: vi.fn(),
-        reset: vi.fn(),
-    },
-};
-
-vi.mock('../scapi-client/createClients', () => ({
-    createCommerceApiClients: vi.fn(() => ({ auth: mockAuth })),
-}));
-
 vi.mock('./scapi-fetch', async () => {
     const actual = await vi.importActual<typeof import('./scapi-fetch')>('./scapi-fetch');
     return {
@@ -56,11 +30,9 @@ import {
     type LocalCloudflarePlatformEnv,
     type LocalCloudflarePlatformContextInit,
 } from './local';
-import { createCommerceApiClients } from '../scapi-client/createClients';
 import { isCloudflareRemote, registerCloudflareContextGetter } from '../scapi-client/cloudflare-wire';
 import { fetchScapiRaw, type ScapiConfig } from './scapi-fetch';
 
-const mockedCreateClients = vi.mocked(createCommerceApiClients);
 const mockedFetchScapiRaw = vi.mocked(fetchScapiRaw);
 
 function buildEnv(overrides: Partial<LocalCloudflarePlatformEnv> = {}): LocalCloudflarePlatformEnv {
@@ -91,16 +63,12 @@ function buildInit(overrides: Partial<LocalCloudflarePlatformContextInit> = {}):
         currency: 'USD',
         correlationId: 'cid-fixed',
         appConfig: null,
-        accessToken: null,
         ...overrides,
     };
 }
 
 beforeEach(() => {
     vi.clearAllMocks();
-    mockedCreateClients.mockImplementation(
-        () => ({ auth: mockAuth }) as unknown as ReturnType<typeof createCommerceApiClients>
-    );
     mockedFetchScapiRaw.mockResolvedValue(new Response('mock-scapi', { status: 200 }));
 });
 
@@ -315,7 +283,6 @@ describe('LocalCloudflarePlatformContext sync getters', () => {
                 currency: 'EUR',
                 correlationId: 'cid-1',
                 appConfig: { foo: 'bar' },
-                accessToken: 'tok-seed',
             })
         );
         expect(ctx.getSiteId()).toBe('SiteX');
@@ -335,12 +302,12 @@ describe('LocalCloudflarePlatformContext sync getters', () => {
 });
 
 describe('LocalCloudflarePlatformContext.fetchScapi', () => {
-    it('delegates to fetchScapiRaw with the configured ScapiConfig and seeded access token', async () => {
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ accessToken: 'tok-xyz' }));
+    it('delegates to fetchScapiRaw with the configured ScapiConfig, forwarding the caller Authorization header', async () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit());
         const response = await ctx.fetchScapi('/foo', {
             method: 'POST',
             body: '{"a":1}',
-            headers: { 'x-test': '1' },
+            headers: { 'x-test': '1', authorization: 'Bearer shopper-token' },
         });
         expect(response).toBeInstanceOf(Response);
 
@@ -351,8 +318,7 @@ describe('LocalCloudflarePlatformContext.fetchScapi', () => {
         expect(optsArg).toEqual({
             method: 'POST',
             body: '{"a":1}',
-            headers: { 'x-test': '1' },
-            accessToken: 'tok-xyz',
+            headers: { 'x-test': '1', authorization: 'Bearer shopper-token' },
         });
     });
 
@@ -364,216 +330,23 @@ describe('LocalCloudflarePlatformContext.fetchScapi', () => {
     });
 });
 
-describe('LocalCloudflarePlatformContext SLAS auth methods', () => {
-    it('loginGuestUser delegates to clients.auth.loginAsGuest with usid override, and forwards the per-call siteId to the SDK client', async () => {
-        const expected = { access_token: 'guest-tok' };
-        mockAuth.loginAsGuest.mockResolvedValueOnce(expected);
-
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const result = await ctx.loginGuestUser({ siteId: 'SiteA', usid: 'usid-1' });
-
-        expect(mockAuth.loginAsGuest).toHaveBeenCalledWith({ usid: 'usid-1' });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteA' }));
-        expect(result).toBe(expected);
-    });
-
-    it('loginGuestUser delegates without usid when not supplied', async () => {
-        mockAuth.loginAsGuest.mockResolvedValueOnce({ access_token: 't' });
-        const ctx = new LocalCloudflarePlatformContext(buildInit());
-        await ctx.loginGuestUser({ siteId: 'RefArch' });
-        expect(mockAuth.loginAsGuest).toHaveBeenCalledWith({});
-    });
-
-    it('loginGuestUser returns null and logs an error when SDK build fails (missing clientId)', async () => {
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const env = buildEnv();
-        delete env.COMMERCE_API_CLIENT_ID;
-        // Init has no slasClientId & appConfig has no clientId -> buildSdkAuthClient returns null.
-        const ctx = new LocalCloudflarePlatformContext(
-            buildInit({
-                env,
-                scapi: { ...baseScapi, slasClientId: undefined },
-                appConfig: null,
-            })
-        );
-
-        const result = await ctx.loginGuestUser({ siteId: 'RefArch' });
-        expect(result).toBeNull();
-        expect(errorSpy).toHaveBeenCalled();
-        errorSpy.mockRestore();
-    });
-
-    it('loginGuestUser returns null and logs when the SDK call throws', async () => {
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        mockAuth.loginAsGuest.mockRejectedValueOnce(new Error('SLAS down'));
-        const ctx = new LocalCloudflarePlatformContext(buildInit());
-        const result = await ctx.loginGuestUser({ siteId: 'RefArch' });
-        expect(result).toBeNull();
-        expect(errorSpy).toHaveBeenCalled();
-        errorSpy.mockRestore();
-    });
-
-    it('refreshToken delegates to clients.auth.refreshToken, and forwards the per-call siteId to the SDK client', async () => {
-        const expected = { access_token: 'refreshed' };
-        mockAuth.refreshToken.mockResolvedValueOnce(expected);
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const result = await ctx.refreshToken('rtok', { siteId: 'SiteB', dnt: true });
-        expect(mockAuth.refreshToken).toHaveBeenCalledWith({ refreshToken: 'rtok', dnt: true });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteB' }));
-        expect(result).toBe(expected);
-    });
-
-    it('refreshToken throws when the SDK auth client cannot be built', async () => {
-        const env = buildEnv();
-        delete env.COMMERCE_API_CLIENT_ID;
-        const ctx = new LocalCloudflarePlatformContext(
-            buildInit({ env, scapi: { ...baseScapi, slasClientId: undefined }, appConfig: null })
-        );
-        await expect(ctx.refreshToken('rtok', { siteId: 'RefArch' })).rejects.toThrow(/missing clientId/);
-    });
-
-    it('loginRegisteredUser delegates to clients.auth.loginWithCredentials, and forwards the per-call siteId to the SDK client', async () => {
-        const expected = { access_token: 'reg-tok' };
-        mockAuth.loginWithCredentials.mockResolvedValueOnce(expected);
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const result = await ctx.loginRegisteredUser({
-            username: 'u',
-            password: 'p',
-            redirectUri: '/cb',
-            siteId: 'SiteC',
-            usid: 'usid-2',
-            dnt: false,
-        });
-        expect(mockAuth.loginWithCredentials).toHaveBeenCalledWith({
-            username: 'u',
-            password: 'p',
-            usid: 'usid-2',
-            dnt: false,
-        });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteC' }));
-        expect(result).toBe(expected);
-    });
-
-    it('getSocialAuthorizationUrl delegates to clients.auth.social.getAuthorizationUrl, and forwards the per-call siteId to the SDK client', async () => {
-        const expected = { url: 'https://idp', codeVerifier: 'v' };
-        mockAuth.social.getAuthorizationUrl.mockResolvedValueOnce(expected);
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const result = await ctx.getSocialAuthorizationUrl({
-            hint: 'google',
-            redirectUri: '/cb',
-            siteId: 'SiteD',
-            usid: 'usid-3',
-        });
-        expect(mockAuth.social.getAuthorizationUrl).toHaveBeenCalledWith({
-            hint: 'google',
-            redirectUri: '/cb',
-            usid: 'usid-3',
-        });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteD' }));
-        expect(result).toBe(expected);
-    });
-
-    it('exchangeSocialCode delegates to clients.auth.social.exchangeCode, and forwards the per-call siteId to the SDK client', async () => {
-        const expected = { access_token: 'soc-tok' };
-        mockAuth.social.exchangeCode.mockResolvedValueOnce(expected);
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const result = await ctx.exchangeSocialCode({
-            code: 'c',
-            codeVerifier: 'v',
-            redirectUri: '/cb',
-            siteId: 'SiteE',
-        });
-        expect(mockAuth.social.exchangeCode).toHaveBeenCalledWith({
-            code: 'c',
-            codeVerifier: 'v',
-            redirectUri: '/cb',
-        });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteE' }));
-        expect(result).toBe(expected);
-    });
-
-    it('authorizePasswordless delegates to clients.auth.passwordless.authorize, and forwards the per-call siteId to the SDK client', async () => {
-        mockAuth.passwordless.authorize.mockResolvedValueOnce({ ok: true });
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const params = { userId: 'u', mode: 'email' as const, siteId: 'SiteF' };
-        await ctx.authorizePasswordless(params);
-        expect(mockAuth.passwordless.authorize).toHaveBeenCalledWith(params);
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteF' }));
-    });
-
-    it('exchangePasswordlessToken delegates to clients.auth.passwordless.exchangeToken (no siteId — SLAS call has no channel_id)', async () => {
-        mockAuth.passwordless.exchangeToken.mockResolvedValueOnce({ access_token: 'pw-tok' });
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const params = { pwdlessLoginToken: 'tok', loginId: 'u@x' };
-        await ctx.exchangePasswordlessToken(params);
-        expect(mockAuth.passwordless.exchangeToken).toHaveBeenCalledWith(params);
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'RefArch' }));
-    });
-
-    it('requestPasswordReset delegates to clients.auth.password.requestReset, and forwards the per-call siteId to the SDK client', async () => {
-        mockAuth.password.requestReset.mockResolvedValueOnce({ ok: true });
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const params = { userId: 'u', mode: 'email' as const, siteId: 'SiteG' };
-        await ctx.requestPasswordReset(params);
-        expect(mockAuth.password.requestReset).toHaveBeenCalledWith(params);
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteG' }));
-    });
-
-    it('resetPassword delegates to clients.auth.password.reset, and forwards the per-call siteId to the SDK client', async () => {
-        mockAuth.password.reset.mockResolvedValueOnce({ ok: true });
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const params = { userId: 'u', token: 't', newPassword: 'np', siteId: 'SiteH' };
-        await ctx.resetPassword(params);
-        expect(mockAuth.password.reset).toHaveBeenCalledWith(params);
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteH' }));
-    });
-
-    it('logout delegates to clients.auth.logout, and forwards the per-call siteId to the SDK client', async () => {
-        mockAuth.logout.mockResolvedValueOnce({ ok: true });
-        const ctx = new LocalCloudflarePlatformContext(buildInit({ siteId: 'RefArch' }));
-        const params = { accessToken: 'a', refreshToken: 'r', siteId: 'SiteI' };
-        await ctx.logout(params);
-        expect(mockAuth.logout).toHaveBeenCalledWith(params);
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ siteId: 'SiteI' }));
-    });
-
-    it('reads SLAS secret from process.env when privateKeyEnabled is true', async () => {
-        const previousSecret = process.env.COMMERCE_API_SLAS_SECRET;
-        process.env.COMMERCE_API_SLAS_SECRET = 'super-secret';
-        mockAuth.loginAsGuest.mockResolvedValueOnce({ access_token: 't' });
-
-        const ctx = new LocalCloudflarePlatformContext(
-            buildInit({
-                appConfig: {
-                    commerce: {
-                        api: {
-                            clientId: 'priv-client',
-                            privateKeyEnabled: true,
-                            callback: '/auth/callback',
-                        },
-                    },
-                },
-            })
-        );
-        await ctx.loginGuestUser({ siteId: 'RefArch' });
-
-        expect(mockedCreateClients).toHaveBeenCalledWith(
-            expect.objectContaining({
-                clientId: 'priv-client',
-                clientSecret: 'super-secret',
-                redirectUri: '/auth/callback',
-            })
-        );
-
-        if (previousSecret === undefined) delete process.env.COMMERCE_API_SLAS_SECRET;
-        else process.env.COMMERCE_API_SLAS_SECRET = previousSecret;
-    });
-
-    it('omits clientSecret when privateKeyEnabled is not true', async () => {
-        mockAuth.loginAsGuest.mockResolvedValueOnce({ access_token: 't' });
-        const ctx = new LocalCloudflarePlatformContext(buildInit());
-        await ctx.loginGuestUser({ siteId: 'RefArch' });
-        expect(mockedCreateClients).toHaveBeenCalledWith(expect.objectContaining({ clientSecret: undefined }));
+describe('LocalCloudflarePlatformContext auth surface', () => {
+    it('exposes no SLAS methods: auth runs in the SDK, not behind the platform context', () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit()) as unknown as Record<string, unknown>;
+        for (const method of [
+            'loginGuestUser',
+            'refreshToken',
+            'loginRegisteredUser',
+            'getSocialAuthorizationUrl',
+            'exchangeSocialCode',
+            'authorizePasswordless',
+            'exchangePasswordlessToken',
+            'requestPasswordReset',
+            'resetPassword',
+            'logout',
+        ]) {
+            expect(ctx[method]).toBeUndefined();
+        }
     });
 });
 

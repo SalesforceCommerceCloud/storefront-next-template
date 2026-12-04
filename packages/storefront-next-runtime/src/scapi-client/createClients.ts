@@ -38,7 +38,6 @@ import { createClient, type GlobalRequestParameters, type RequestAuthAccessor } 
 import { defaultQuerySerializer } from './defaultQuerySerializer';
 import type { OperationMap, ProxyClient } from './proxy-types';
 import { createAuthHelpers, type AuthNamespace } from './auth';
-import { createAdapterAuthHelpers, type AuthAdapter } from './auth/adapter';
 import { createBasketHelpers, type BasketHelpersNamespace } from './basket';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
 import { BUILT_IN_CLIENT_DEFAULTS } from './built-in-clients';
@@ -46,7 +45,6 @@ import { getWorkspaceSlasOrgId } from '../workspace';
 import { createClientContextTokenManager } from './auth/client-context';
 import type { ClientContextTokenManager } from './auth/types';
 import type { Logger } from '../logger';
-import { getCloudflareContext } from './cloudflare-wire';
 import { isPlatformBasedFetch, resolvePlatformFetch } from './cloudflare-scapi-fetch';
 
 /**
@@ -189,19 +187,18 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         ...rest
     } = config;
 
-    const registeredContext = getCloudflareContext();
+    // On Cloudflare, `resolvePlatformFetch` routes SCAPI through the platform's `fetchScapi` and SLAS directly to
+    // SLAS, so the client secret below never reaches the platform. Auth itself is the same on every runtime.
     // openapi-fetch's `ClientOptions.fetch` is typed narrower (`(input: Request) => ...`) than the `typeof fetch` that
     // `resolvePlatformFetch` and `isPlatformBasedFetch` expect, but every real caller supplies a full fetch-compatible
     // function (the narrower type only exists because openapi-fetch always calls it with a `Request`), so widening it
     // here is safe.
     const platformBasedFetch = customFetch && isPlatformBasedFetch(customFetch as typeof fetch);
     // On Cloudflare, a `fetch` that is not built on the platform transport (see `wrapPlatformFetch`) would reach the
-    // SCAPI host directly, so the platform's `fetchScapi` is used instead.
+    // SCAPI host directly, so the platform's transport is used instead.
     const effectiveFetch = platformBasedFetch
         ? (customFetch as typeof fetch)
         : resolvePlatformFetch(customFetch as typeof fetch | undefined);
-    const effectiveAuth: AuthAdapter | undefined = registeredContext || undefined;
-    const effectiveClientSecret = registeredContext ? undefined : clientSecret;
 
     // In workspace environments (proxyHost set), SLAS auth endpoints use the org ID
     // without the 'f_ecom_' prefix, but product/search APIs need the full org ID.
@@ -450,7 +447,7 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
     const standardAuth = createAuthHelpers({
         shopperLoginClient: shopperLogin,
         clientId,
-        clientSecret: effectiveClientSecret,
+        clientSecret,
         redirectUri,
         organizationId,
         siteId,
@@ -458,12 +455,10 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         proxyHost,
         logger: authLogger,
     });
-    const auth: AuthNamespace = effectiveAuth
-        ? {
-              ...standardAuth,
-              ...createAdapterAuthHelpers(effectiveAuth, { redirectUri, siteId, webAuthn: standardAuth.webAuthn }),
-          }
-        : standardAuth;
+    const auth: AuthNamespace = standardAuth;
+    if (!clientSecret && authLogger) {
+        shopperLogin.use(createPublicClientMisconfigurationLogger(authLogger));
+    }
     const basket = createBasketHelpers({ shopperBasketsClient: shopperBasketsV2 });
 
     return {
@@ -505,6 +500,35 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
             createClient(client, operations, params, shopperLoginClientOptions),
         use: (middleware: Middleware) => {
             allClients.forEach((client) => client.use(middleware));
+        },
+    };
+}
+
+/** SLAS rejects a private client used without its secret as an invalid OAuth client. */
+const INVALID_CLIENT_PATTERN = /invalid[_ ]client/i;
+
+/**
+ * With no client secret the SDK runs as a public SLAS client. If the SLAS client is actually private, SLAS
+ * rejects every public flow, which looks like a generic auth failure. Log one line naming the likely cause.
+ * The line never contains the secret: there is none.
+ */
+function createPublicClientMisconfigurationLogger(logger: Logger): Middleware {
+    return {
+        async onResponse({ response }) {
+            if (response.status !== 400 && response.status !== 401) return undefined;
+            let body: string;
+            try {
+                body = await response.clone().text();
+            } catch {
+                return undefined;
+            }
+            if (INVALID_CLIENT_PATTERN.test(body)) {
+                logger.error(
+                    '[SLAS] SLAS rejected the client as invalid and no COMMERCE_API_SLAS_SECRET is set, so the storefront is running as a public SLAS client. If the SLAS client is private, set COMMERCE_API_SLAS_SECRET.',
+                    { status: response.status }
+                );
+            }
+            return undefined;
         },
     };
 }

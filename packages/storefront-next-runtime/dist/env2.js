@@ -1,4 +1,4 @@
-import { n as isCloudflareRemote } from "./cloudflare-wire.js";
+import { t as isCloudflareRemote } from "./cloudflare-wire.js";
 
 //#region src/env/index.ts
 /**

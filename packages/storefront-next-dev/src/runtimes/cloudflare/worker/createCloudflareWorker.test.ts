@@ -25,11 +25,15 @@ import { getRuntime, registerRuntime } from '@salesforce/storefront-next-runtime
  * the inner mock factories can refer to spies the suite manipulates per
  * test without TDZ issues.
  */
-const { mockCreateRequestHandler, mockHandlerImpl, mockFromFetch } = vi.hoisted(() => {
+const { mockCreateRequestHandler, mockHandlerImpl, mockFromFetch, mockRunWithCloudflareContext } = vi.hoisted(() => {
     return {
         mockCreateRequestHandler: vi.fn(),
         mockHandlerImpl: vi.fn(async () => new Response('ok-from-handler', { status: 200 })),
         mockFromFetch: vi.fn(),
+        // Pass-through stub for the ALS wrapper. Tests don't exercise the
+        // registry contract — the worker's own job is just to call this with
+        // the resolved context and request scope, and forward the inner promise.
+        mockRunWithCloudflareContext: vi.fn(<T>(_ctx: unknown, fn: () => Promise<T>, _scope?: unknown) => fn()),
     };
 });
 
@@ -58,10 +62,7 @@ vi.mock('@salesforce/storefront-next-runtime/cloudflare', () => ({
     LocalCloudflarePlatformContext: {
         fromFetch: mockFromFetch,
     },
-    // Pass-through stub for the ALS wrapper. Tests don't exercise the
-    // registry contract — the worker's own job is just to call this with
-    // the resolved context and forward the inner promise.
-    runWithCloudflareContext: <T>(_ctx: unknown, fn: () => Promise<T>): Promise<T> => fn(),
+    runWithCloudflareContext: mockRunWithCloudflareContext,
 }));
 
 import { createCloudflareWorker } from './createCloudflareWorker';
@@ -76,13 +77,16 @@ import { createCloudflareWorker } from './createCloudflareWorker';
 // produce those fields, so we widen via `unknown` for the test invocation.
 type CfRequest = Parameters<NonNullable<ReturnType<typeof createCloudflareWorker>['fetch']>>[0];
 
-function makeFetchArgs(envOverrides?: Record<string, unknown>): {
+function makeFetchArgs(
+    envOverrides?: Record<string, unknown>,
+    requestHeaders?: Record<string, string>
+): {
     request: CfRequest;
     env: Record<string, unknown>;
     ctx: ExecutionContext;
 } {
     return {
-        request: new Request('https://example.test/') as unknown as CfRequest,
+        request: new Request('https://example.test/', { headers: requestHeaders }) as unknown as CfRequest,
         env: { ...envOverrides },
         ctx: {
             waitUntil: vi.fn(),
@@ -98,6 +102,7 @@ beforeEach(() => {
     mockHandlerImpl.mockImplementation(async () => new Response('ok-from-handler', { status: 200 }));
     mockFromFetch.mockReset();
     mockFromFetch.mockImplementation(async () => ({}));
+    mockRunWithCloudflareContext.mockClear();
 });
 
 afterEach(() => {
@@ -175,6 +180,48 @@ describe('createCloudflareWorker — DEV path (default under Vitest: import.meta
         await handler.fetch!(request, env, ctx);
         // Vitest sets MODE='test' by default.
         expect(mockCreateRequestHandler.mock.calls[0]?.[1]).toBe(import.meta.env.MODE);
+    });
+});
+
+describe('createCloudflareWorker — request scope', () => {
+    const scopeOf = () => mockRunWithCloudflareContext.mock.calls[0]?.[2];
+
+    it('passes cf-connecting-ip to the request scope and leaves the SLAS secret out of it', async () => {
+        const handler = createCloudflareWorker({ serverBuild: vi.fn(async () => ({})) });
+        const { request, env, ctx } = makeFetchArgs(
+            { COMMERCE_API_SLAS_SECRET: 'private-secret' },
+            { 'cf-connecting-ip': '203.0.113.7' }
+        );
+        await handler.fetch!(request, env, ctx);
+
+        expect(mockRunWithCloudflareContext).toHaveBeenCalledOnce();
+        expect(scopeOf()).toEqual({ clientIp: '203.0.113.7' });
+    });
+
+    it('passes an empty scope when the shopper IP is unknown', async () => {
+        const handler = createCloudflareWorker({ serverBuild: vi.fn(async () => ({})) });
+        const { request, env, ctx } = makeFetchArgs();
+        await handler.fetch!(request, env, ctx);
+        expect(scopeOf()).toEqual({});
+    });
+
+    it('does not expose the secret on the router context or to the platform context', async () => {
+        const platformContext = {};
+        mockFromFetch.mockImplementation(async () => platformContext);
+        let routerContext: unknown;
+        const handler = createCloudflareWorker({
+            serverBuild: vi.fn(async () => ({})),
+            onRequest: ({ context }) => {
+                routerContext = context;
+            },
+        });
+        const { request, env, ctx } = makeFetchArgs({ COMMERCE_API_SLAS_SECRET: 'private-secret' });
+        await handler.fetch!(request, env, ctx);
+
+        expect(JSON.stringify(platformContext)).not.toContain('private-secret');
+        const storedValues = [...(routerContext as { store: Map<unknown, unknown> }).store.values()];
+        expect(storedValues).toEqual([platformContext]);
+        expect(JSON.stringify(storedValues)).not.toContain('private-secret');
     });
 });
 

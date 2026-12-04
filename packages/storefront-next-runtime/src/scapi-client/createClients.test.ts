@@ -15,13 +15,14 @@
  */
 // happy-dom removes DNT from Request headers; use Node to test server-side SCAPI requests.
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { createCommerceApiClients, type Clients } from './createClients';
 import { ApiError } from './ApiError';
 import createFetchClient, { type Middleware } from 'openapi-fetch';
 import { wrapPlatformFetch } from './cloudflare-scapi-fetch';
 import { runWithCloudflareContext } from '../cloudflare/registry';
 import type { CloudflarePlatformContext } from '../cloudflare/types';
+import { resetClientContextTokenCacheForTests } from './auth/client-context-cache';
 
 describe('createCommerceApiClients', () => {
     const baseUrl = 'https://test.commercecloud.salesforce.com';
@@ -1151,99 +1152,414 @@ describe('createCommerceApiClients', () => {
         });
     });
 
-    describe('Cloudflare auth wiring', () => {
-        /**
-         * Minimal `CloudflarePlatformContext` stub — only the auth RPC methods are
-         * exercised here, so the rest of the interface is cast away.
-         */
-        function makeFakeCloudflareContext(): { [K in keyof CloudflarePlatformContext]: Mock } {
+    describe('Cloudflare', () => {
+        const SECRET = 'private-slas-secret';
+        const BASIC = `Basic ${btoa(`${clientId}:${SECRET}`)}`;
+
+        const json = (body: unknown, status = 200) =>
+            new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        const tokenResponse = (accessToken: string) =>
+            json({
+                access_token: accessToken,
+                refresh_token: 'refresh-1',
+                expires_in: 1800,
+                token_type: 'BEARER',
+                usid: 'usid-1',
+                customer_id: 'customer-1',
+                enc_user_id: 'enc-1',
+                id_token: '',
+                idp_access_token: '',
+                refresh_token_expires_in: 7776000,
+            });
+
+        /** Stand-in for SLAS, reached by the user worker over direct HTTPS. */
+        function slasResponse(request: Request): Response {
+            const { pathname } = new URL(request.url);
+            if (pathname.endsWith('/oauth2/authorize') || pathname.endsWith('/oauth2/login')) {
+                return new Response(null, {
+                    status: 303,
+                    headers: { location: `${redirectUri}?code=auth-code&usid=usid-1` },
+                });
+            }
+            if (pathname.endsWith('/oauth2/token') || pathname.endsWith('/oauth2/passwordless/token')) {
+                return tokenResponse('shopper-token');
+            }
+            return json({});
+        }
+
+        type SentRequest = { url: string; method: string; headers: Headers; body: string };
+        async function capture(request: Request): Promise<SentRequest> {
             return {
-                getClients: vi.fn(),
-                fetchScapi: vi.fn(),
-                loginGuestUser: vi.fn().mockResolvedValue({ access_token: 'guest-tok' }),
-                refreshToken: vi.fn().mockResolvedValue({ access_token: 'refreshed-tok' }),
-                loginRegisteredUser: vi.fn().mockResolvedValue({ access_token: 'reg-tok' }),
-                getSocialAuthorizationUrl: vi.fn().mockResolvedValue({ url: 'u', codeVerifier: 'cv' }),
-                exchangeSocialCode: vi.fn().mockResolvedValue({ access_token: 'soc-tok' }),
-                authorizePasswordless: vi.fn().mockResolvedValue({ ok: true }),
-                exchangePasswordlessToken: vi.fn().mockResolvedValue({ access_token: 'pw-tok' }),
-                requestPasswordReset: vi.fn().mockResolvedValue({ ok: true }),
-                resetPassword: vi.fn().mockResolvedValue({ ok: true }),
-                logout: vi.fn().mockResolvedValue({}),
-                getSiteId: vi.fn(),
-                getLocale: vi.fn(),
-                getCurrency: vi.fn(),
-                getCorrelationId: vi.fn(),
-                getAppConfig: vi.fn(),
-                getOrgId: vi.fn(),
-                getScapiDomain: vi.fn(),
-                getScapiShortCode: vi.fn(),
+                url: request.url,
+                method: request.method,
+                headers: request.headers,
+                body: request.body ? await request.clone().text() : '',
             };
         }
 
-        it('forwards the per-request resolved siteId to every Cloudflare auth RPC that needs it', async () => {
-            const fakeCloudflare = makeFakeCloudflareContext();
+        /**
+         * A platform-context stub shaped like a remote-call stub: every property read returns a function.
+         * Reads other than `fetchScapi` are recorded so tests can assert no SLAS RPC is ever used.
+         */
+        function setup() {
+            const fetchScapi = vi.fn((_path: string, _options?: unknown) =>
+                Promise.resolve(json({ id: 'product123' }))
+            );
+            const otherReads: string[] = [];
+            const platformContext = new Proxy({} as CloudflarePlatformContext, {
+                get(_target, prop) {
+                    if (prop === 'fetchScapi') return fetchScapi;
+                    otherReads.push(String(prop));
+                    return vi.fn();
+                },
+            });
+            const slasRequests: SentRequest[] = [];
+            const directFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+                const request = new Request(input as RequestInfo, init);
+                slasRequests.push(await capture(request));
+                return slasResponse(request);
+            });
+            const configuredFetch = vi.fn();
+            return { fetchScapi, otherReads, platformContext, slasRequests, directFetch, configuredFetch };
+        }
 
-            await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
-                const clients = createCommerceApiClients({ ...defaultConfig, siteId: 'CloudflareSite' });
+        const inCloudflare = <T>(
+            platformContext: CloudflarePlatformContext,
+            fn: () => Promise<T>,
+            scope: { clientIp?: string } = {}
+        ) => runWithCloudflareContext(platformContext, fn, scope);
 
-                await clients.auth.loginAsGuest({ usid: 'u-1' });
-                expect(fakeCloudflare.loginGuestUser).toHaveBeenCalledWith({ siteId: 'CloudflareSite', usid: 'u-1' });
+        const formBody = (request: SentRequest) => new URLSearchParams(request.body);
+        const allSentToPlatform = (fetchScapi: Mock) => JSON.stringify(fetchScapi.mock.calls);
 
-                await clients.auth.refreshToken({ refreshToken: 'rt-1' });
-                expect(fakeCloudflare.refreshToken).toHaveBeenCalledWith('rt-1', { siteId: 'CloudflareSite' });
+        beforeEach(() => {
+            resetClientContextTokenCacheForTests();
+        });
 
-                await clients.auth.loginWithCredentials({ username: 'u', password: 'p' });
-                expect(fakeCloudflare.loginRegisteredUser).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
-                );
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
 
-                await clients.auth.logout({ accessToken: 'a', refreshToken: 'r' });
-                expect(fakeCloudflare.logout).toHaveBeenCalledWith({
-                    accessToken: 'a',
-                    refreshToken: 'r',
-                    siteId: 'CloudflareSite',
+        describe('private client: registered-shopper flows match Lambda', () => {
+            it('runs every SLAS flow directly against SLAS, with channel_id, and never through env.EDGE', async () => {
+                const { fetchScapi, otherReads, platformContext, slasRequests, configuredFetch } = setup();
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({
+                        ...defaultConfig,
+                        clientSecret: SECRET,
+                        fetch: configuredFetch,
+                    });
+
+                    await clients.auth.loginWithCredentials({ username: 'shopper@example.com', password: 'pw' });
+                    await clients.auth.refreshToken({ refreshToken: 'refresh-1' });
+                    await clients.auth.social.exchangeCode({ code: 'c', codeVerifier: 'cv', redirectUri });
+                    await clients.auth.passwordless.authorize({ userId: 'shopper@example.com', mode: 'email' });
+                    await clients.auth.passwordless.exchangeToken({
+                        pwdlessLoginToken: 'otp',
+                        loginId: 'shopper@example.com',
+                    });
+                    await clients.auth.password.requestReset({ userId: 'shopper@example.com', mode: 'email' });
+                    await clients.auth.password.reset({ userId: 'shopper@example.com', token: 't', newPassword: 'np' });
+                    await clients.auth.logout({ accessToken: 'shopper-token', refreshToken: 'refresh-1' });
                 });
 
-                await clients.auth.social.getAuthorizationUrl({ hint: 'google' });
-                expect(fakeCloudflare.getSocialAuthorizationUrl).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
+                // Criterion 1: no SLAS method on env.EDGE, and no SLAS traffic through fetchScapi.
+                expect(otherReads).toEqual([]);
+                expect(fetchScapi).not.toHaveBeenCalled();
+                expect(configuredFetch).not.toHaveBeenCalled();
+                expect(slasRequests.every((r) => new URL(r.url).pathname.includes('/shopper/auth/'))).toBe(true);
+
+                const byPath = (suffix: string) => slasRequests.filter((r) => new URL(r.url).pathname.endsWith(suffix));
+
+                // Credentials login: shopper credentials on /login, client secret only in x-slas-client-auth.
+                const [login] = byPath('/oauth2/login');
+                expect(login.headers.get('authorization')).toBe(`Basic ${btoa('shopper@example.com:pw')}`);
+                expect(formBody(login).get('channel_id')).toBe(siteId);
+
+                // Token exchanges (code, refresh, social) are signed with the client secret and carry channel_id.
+                const tokenCalls = byPath('/oauth2/token');
+                expect(tokenCalls.length).toBeGreaterThanOrEqual(3);
+                for (const call of tokenCalls) {
+                    expect(call.headers.get('authorization')).toBe(BASIC);
+                    expect(formBody(call).get('channel_id')).toBe(siteId);
+                }
+                expect(tokenCalls.map((c) => formBody(c).get('grant_type'))).toEqual(
+                    expect.arrayContaining(['authorization_code_pkce', 'refresh_token'])
                 );
 
-                await clients.auth.social.exchangeCode({
-                    code: 'c',
-                    codeVerifier: 'cv',
-                    redirectUri,
+                // Passwordless: authorize is signed and carries channel_id ...
+                const [pwdlessLogin] = byPath('/oauth2/passwordless/login');
+                expect(pwdlessLogin.headers.get('authorization')).toBe(BASIC);
+                expect(formBody(pwdlessLogin).get('channel_id')).toBe(siteId);
+                // ... and the token exchange is the documented channel_id exception: same path as Lambda.
+                const [pwdlessToken] = byPath('/oauth2/passwordless/token');
+                expect(pwdlessToken.headers.get('authorization')).toBe(BASIC);
+
+                // Password reset is signed with the client secret.
+                for (const call of [...byPath('/oauth2/password/reset'), ...byPath('/oauth2/password/action')]) {
+                    expect(call.headers.get('authorization')).toBe(BASIC);
+                }
+                expect(byPath('/oauth2/password/reset')).toHaveLength(1);
+                expect(byPath('/oauth2/password/action')).toHaveLength(1);
+
+                // Logout uses the shopper's bearer token.
+                const [logout] = byPath('/oauth2/logout');
+                expect(logout.headers.get('authorization')).toBe('Bearer shopper-token');
+            });
+
+            it("sends SCAPI calls through fetchScapi with the shopper's own token and never the secret", async () => {
+                const { fetchScapi, platformContext } = setup();
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({
+                        ...defaultConfig,
+                        clientSecret: SECRET,
+                        getRequestAuth: () =>
+                            Promise.resolve({ type: 'registered' as const, accessToken: 'registered-token' }),
+                    });
+                    await clients.shopperProducts.getProduct({ params: { path: { id: 'product123' } } });
                 });
-                expect(fakeCloudflare.exchangeSocialCode).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
-                );
 
-                await clients.auth.passwordless.authorize({ userId: 'u@x', mode: 'email' });
-                expect(fakeCloudflare.authorizePasswordless).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
-                );
+                expect(fetchScapi).toHaveBeenCalledOnce();
+                const [path, options] = fetchScapi.mock.calls[0] as [string, { headers: Record<string, string> }];
+                expect(path).toContain('/products/product123');
+                expect(options.headers.authorization).toBe('Bearer registered-token');
+                // Criterion 6: the platform never sees the secret or Basic client credentials.
+                expect(allSentToPlatform(fetchScapi)).not.toContain(SECRET);
+                expect(allSentToPlatform(fetchScapi)).not.toContain(btoa(`${clientId}:${SECRET}`));
+                expect(allSentToPlatform(fetchScapi)).not.toMatch(/Basic /);
+            });
 
-                await clients.auth.password.requestReset({ userId: 'u@x', mode: 'email' });
-                expect(fakeCloudflare.requestPasswordReset).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
-                );
+            it('rejects a SCAPI call that has no token instead of sending it unauthenticated', async () => {
+                const { fetchScapi, platformContext } = setup();
 
-                await clients.auth.password.reset({ userId: 'u@x', token: 't', newPassword: 'np' });
-                expect(fakeCloudflare.resetPassword).toHaveBeenCalledWith(
-                    expect.objectContaining({ siteId: 'CloudflareSite' })
-                );
-
-                // No siteId — the underlying SLAS call has no channel_id.
-                await clients.auth.passwordless.exchangeToken({ pwdlessLoginToken: 'plt', loginId: 'u@x' });
-                expect(fakeCloudflare.exchangePasswordlessToken).toHaveBeenCalledWith({
-                    pwdlessLoginToken: 'plt',
-                    loginId: 'u@x',
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig, clientSecret: SECRET });
+                    await expect(
+                        clients.shopperProducts.getProduct({ params: { path: { id: 'product123' } } })
+                    ).rejects.toThrow(/has no Authorization header/);
                 });
+
+                expect(fetchScapi).not.toHaveBeenCalled();
+            });
+        });
+
+        describe('private client: CCT guests', () => {
+            it('mints one CCT directly against SLAS, caches it, and sends it with the guest headers', async () => {
+                const { fetchScapi, otherReads, platformContext, slasRequests } = setup();
+
+                await inCloudflare(
+                    platformContext,
+                    async () => {
+                        const clients = createCommerceApiClients({
+                            ...defaultConfig,
+                            clientSecret: SECRET,
+                            clientContextTokenEnabled: true,
+                            getRequestAuth: () =>
+                                Promise.resolve({
+                                    type: 'client-context-token' as const,
+                                    usid: 'guest-usid' as never,
+                                    dnt: '1',
+                                }),
+                        });
+                        await Promise.all([
+                            clients.shopperProducts.getProduct({ params: { path: { id: 'product123' } } }),
+                            clients.shopperProducts.getProduct({ params: { path: { id: 'product456' } } }),
+                        ]);
+                        await clients.shopperProducts.getProduct({ params: { path: { id: 'product789' } } });
+                    },
+                    { clientIp: '203.0.113.7' }
+                );
+
+                // One mint for three calls (concurrent + sequential), sent directly, signed with the secret.
+                expect(slasRequests).toHaveLength(1);
+                const [mint] = slasRequests;
+                expect(new URL(mint.url).pathname).toMatch(/\/shopper\/auth\/v1\/organizations\/.+\/oauth2\/token$/);
+                expect(mint.headers.get('authorization')).toBe(BASIC);
+                expect(formBody(mint).get('grant_type')).toBe('client_credentials');
+                expect(formBody(mint).get('hint')).toBe('client_context');
+                expect(formBody(mint).get('channel_id')).toBe(siteId);
+
+                // Criteria 3 and 4: every SCAPI call carries the CCT and the guest headers.
+                expect(fetchScapi).toHaveBeenCalledTimes(3);
+                for (const [, options] of fetchScapi.mock.calls as Array<
+                    [string, { headers: Record<string, string> }]
+                >) {
+                    expect(options.headers.authorization).toBe('Bearer shopper-token');
+                    expect(options.headers.sfdc_usid).toBe('guest-usid');
+                    expect(options.headers.dnt).toBe('1');
+                    expect(JSON.parse(options.headers.sfdc_shopper_context)).toEqual({ clientIp: '203.0.113.7' });
+                }
+                expect(allSentToPlatform(fetchScapi)).not.toContain(SECRET);
+                expect(allSentToPlatform(fetchScapi)).not.toMatch(/Basic /);
+                expect(otherReads).toEqual([]);
+            });
+        });
+
+        describe('public client (no secret)', () => {
+            it('mints a per-shopper guest token with public PKCE and no CCT, directly against SLAS', async () => {
+                const { fetchScapi, otherReads, platformContext, slasRequests } = setup();
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig });
+                    const tokens = await clients.auth.loginAsGuest();
+                    expect(tokens.access_token).toBe('shopper-token');
+                    expect(tokens.refresh_token).toBe('refresh-1');
+                });
+
+                const paths = slasRequests.map((r) => new URL(r.url).pathname);
+                expect(paths.some((p) => p.endsWith('/oauth2/authorize'))).toBe(true);
+                const tokenCall = slasRequests.find((r) => new URL(r.url).pathname.endsWith('/oauth2/token'));
+                expect(tokenCall).toBeDefined();
+                const tokenForm = formBody(tokenCall as SentRequest);
+                expect(tokenForm.get('grant_type')).toBe('authorization_code_pkce');
+                expect(tokenForm.get('hint')).not.toBe('client_context');
+                expect(slasRequests.some((r) => r.headers.get('authorization')?.startsWith('Basic '))).toBe(false);
+                expect(fetchScapi).not.toHaveBeenCalled();
+                expect(otherReads).toEqual([]);
+            });
+
+            it("sends guest SCAPI calls with the shopper's own token and no CCT guest headers", async () => {
+                const { fetchScapi, platformContext } = setup();
+
+                await inCloudflare(
+                    platformContext,
+                    async () => {
+                        const clients = createCommerceApiClients({
+                            ...defaultConfig,
+                            getRequestAuth: () =>
+                                Promise.resolve({ type: 'legacy-guest' as const, accessToken: 'guest-token' }),
+                        });
+                        await clients.shopperProducts.getProduct({ params: { path: { id: 'product123' } } });
+                    },
+                    { clientIp: '203.0.113.7' }
+                );
+
+                const [, options] = fetchScapi.mock.calls[0] as [string, { headers: Record<string, string> }];
+                expect(options.headers.authorization).toBe('Bearer guest-token');
+                expect(options.headers.sfdc_usid).toBeUndefined();
+                expect(options.headers.sfdc_shopper_context).toBeUndefined();
+            });
+
+            it('uses the public flows for registered login, refresh, and logout', async () => {
+                const { platformContext, slasRequests } = setup();
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig });
+                    await clients.auth.loginWithCredentials({ username: 'shopper@example.com', password: 'pw' });
+                    await clients.auth.refreshToken({ refreshToken: 'refresh-1' });
+                    await clients.auth.logout({ accessToken: 'shopper-token', refreshToken: 'refresh-1' });
+                });
+
+                const tokenCalls = slasRequests.filter((r) => new URL(r.url).pathname.endsWith('/oauth2/token'));
+                expect(tokenCalls.map((c) => formBody(c).get('grant_type'))).toEqual([
+                    'authorization_code_pkce',
+                    'refresh_token',
+                ]);
+                for (const call of tokenCalls) {
+                    expect(call.headers.get('authorization')).toBeNull();
+                    expect(formBody(call).get('client_id')).toBe(clientId);
+                }
+                expect(slasRequests.some((r) => new URL(r.url).pathname.endsWith('/oauth2/logout'))).toBe(true);
+            });
+
+            it('rejects passwordless without a secret and sends password reset unsigned, as on Lambda', async () => {
+                const { fetchScapi, platformContext, slasRequests } = setup();
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig });
+                    await expect(
+                        clients.auth.passwordless.authorize({ userId: 'shopper@example.com', mode: 'email' })
+                    ).rejects.toThrow('Client secret is required for passwordless login');
+                    await clients.auth.password.requestReset({ userId: 'shopper@example.com', mode: 'email' });
+                });
+
+                expect(slasRequests).toHaveLength(1);
+                const [reset] = slasRequests;
+                expect(new URL(reset.url).pathname).toMatch(/\/oauth2\/password\/reset$/);
+                expect(reset.headers.get('authorization')).toBeNull();
+                expect(fetchScapi).not.toHaveBeenCalled();
+            });
+
+            it('logs the likely misconfiguration when SLAS rejects the client as invalid', async () => {
+                const { platformContext, directFetch } = setup();
+                directFetch.mockImplementation(() =>
+                    Promise.resolve(
+                        json({ error: 'invalid_client', error_description: 'Client authentication failed' }, 401)
+                    )
+                );
+                const authLogger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig, authLogger });
+                    await expect(clients.auth.refreshToken({ refreshToken: 'refresh-1' })).rejects.toThrow();
+                });
+
+                expect(authLogger.error).toHaveBeenCalledWith(
+                    expect.stringContaining('no COMMERCE_API_SLAS_SECRET is set'),
+                    { status: 401 }
+                );
+            });
+
+            it('does not log the public-client hint when a secret is configured', async () => {
+                const { platformContext, directFetch } = setup();
+                directFetch.mockImplementation(() => Promise.resolve(json({ error: 'invalid_client' }, 401)));
+                const authLogger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+
+                await inCloudflare(platformContext, async () => {
+                    const clients = createCommerceApiClients({ ...defaultConfig, clientSecret: SECRET, authLogger });
+                    await expect(clients.auth.refreshToken({ refreshToken: 'refresh-1' })).rejects.toThrow();
+                });
+
+                expect(authLogger.error).not.toHaveBeenCalledWith(
+                    expect.stringContaining('COMMERCE_API_SLAS_SECRET'),
+                    expect.anything()
+                );
+                expect(JSON.stringify(authLogger.error.mock.calls)).not.toContain(SECRET);
+            });
+        });
+
+        describe('Lambda regression (no Cloudflare context)', () => {
+            it('sends SLAS and SCAPI calls through the configured fetch, exactly as before', async () => {
+                const { fetchScapi, directFetch } = setup();
+                const configuredFetch = vi.fn((input: Request) =>
+                    Promise.resolve(
+                        new URL(input.url).pathname.includes('/shopper/auth/')
+                            ? slasResponse(input)
+                            : json({ id: 'product123' })
+                    )
+                );
+                const clients = createCommerceApiClients({
+                    ...defaultConfig,
+                    clientSecret: SECRET,
+                    fetch: configuredFetch,
+                    getRequestAuth: () =>
+                        Promise.resolve({ type: 'legacy-guest' as const, accessToken: 'guest-token' }),
+                });
+
+                const guest = await clients.auth.loginAsGuest();
+                await clients.shopperProducts.getProduct({ params: { path: { id: 'product123' } } });
+
+                expect(guest.access_token).toBe('shopper-token');
+                const [guestMint, productCall] = configuredFetch.mock.calls.map(([request]) => request);
+                expect(guestMint.headers.get('authorization')).toBe(BASIC);
+                expect(new URLSearchParams(await guestMint.clone().text()).get('grant_type')).toBe(
+                    'client_credentials'
+                );
+                expect(productCall.headers.get('authorization')).toBe('Bearer guest-token');
+                expect(fetchScapi).not.toHaveBeenCalled();
+                expect(directFetch).not.toHaveBeenCalled();
             });
         });
 
         describe('Cloudflare SCAPI fetch wiring', () => {
+            const makeFakeCloudflareContext = () => ({ fetchScapi: vi.fn() });
+            // Every non-SLAS call on Cloudflare must carry the shopper's token.
+            const authedConfig = {
+                ...defaultConfig,
+                getRequestAuth: () => Promise.resolve({ type: 'legacy-guest' as const, accessToken: 'guest-token' }),
+            };
             const productResponse = () =>
                 new Response(JSON.stringify({ id: 'product123' }), {
                     status: 200,
@@ -1262,7 +1578,7 @@ describe('createCommerceApiClients', () => {
                 fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
-                    await getProduct(createCommerceApiClients(defaultConfig));
+                    await getProduct(createCommerceApiClients(authedConfig));
                 });
 
                 expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
@@ -1280,7 +1596,7 @@ describe('createCommerceApiClients', () => {
                         layerRan();
                         return transport(input, init);
                     });
-                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                    await getProduct(createCommerceApiClients({ ...authedConfig, fetch: wrapped }));
                 });
 
                 expect(layerRan).toHaveBeenCalledOnce();
@@ -1295,7 +1611,7 @@ describe('createCommerceApiClients', () => {
                     const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
 
                     await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
-                        await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                        await getProduct(createCommerceApiClients({ ...authedConfig, fetch: wrapped }));
                     });
 
                     expect(globalFetch).not.toHaveBeenCalled();
@@ -1311,7 +1627,7 @@ describe('createCommerceApiClients', () => {
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
                     const wrapped = wrapPlatformFetch(() => answer);
-                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                    await getProduct(createCommerceApiClients({ ...authedConfig, fetch: wrapped }));
                 });
 
                 expect(answer).toHaveBeenCalledOnce();
@@ -1324,7 +1640,7 @@ describe('createCommerceApiClients', () => {
                 const plain = vi.fn().mockResolvedValue(productResponse());
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
-                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: plain }));
+                    await getProduct(createCommerceApiClients({ ...authedConfig, fetch: plain }));
                 });
 
                 expect(plain).not.toHaveBeenCalled();
@@ -1335,7 +1651,7 @@ describe('createCommerceApiClients', () => {
                 const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(productResponse());
                 try {
                     const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
-                    await getProduct(createCommerceApiClients({ ...defaultConfig, fetch: wrapped }));
+                    await getProduct(createCommerceApiClients({ ...authedConfig, fetch: wrapped }));
 
                     expect(globalFetch).toHaveBeenCalledOnce();
                 } finally {

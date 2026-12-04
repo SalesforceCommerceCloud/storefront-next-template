@@ -15,7 +15,7 @@
  */
 
 /** Public Cloudflare surface — runtime-neutral exports only. */
-export type { CloudflarePlatformContext } from './types';
+export type { CloudflarePlatformContext, CloudflareRequestScope } from './types';
 export { cloudflareContextKey } from './types';
 export { isRealmConfigError } from './realm-config-error';
 export type { RealmConfigError } from './realm-config-error';
@@ -27,4 +27,4 @@ export type {
 } from './local';
 export { fetchScapiRaw } from './scapi-fetch';
 export type { ScapiConfig, DirectScapiOptions } from './scapi-fetch';
-export { runWithCloudflareContext, getCloudflareContext } from './registry';
+export { runWithCloudflareContext, getCloudflareContext, getCloudflareRequestScope } from './registry';

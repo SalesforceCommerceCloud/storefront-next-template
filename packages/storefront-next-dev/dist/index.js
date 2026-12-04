@@ -2364,7 +2364,9 @@ function compiledRoutesPlugin() {
 const COMPATIBILITY_DATE = "2025-04-14";
 /**
 * Pinned compatibility flags. `nodejs_compat` is required by the Cloudflare
-* runtime (SCAPI client + session tooling both pull Node-style shims).
+* runtime (SCAPI client + session tooling both pull Node-style shims). With a
+* compatibility date of 2025-04-01 or later it also fills `process.env` from string
+* bindings, which is how the template reads `COMMERCE_API_SLAS_SECRET`.
 * Not authoritative for deployed bundles, for the same reason as
 * {@link COMPATIBILITY_DATE}.
 */
