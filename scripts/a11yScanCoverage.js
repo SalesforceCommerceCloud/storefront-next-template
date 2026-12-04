@@ -146,6 +146,10 @@ const ALLOWLIST = {
     '_app.collections.$collection':
         'deferred:auto-discovery,vertical-exclusive (luxury) collection detail page, no Scenario yet',
     '_app.buy-it-again': 'deferred:auto-discovery,vertical-exclusive (grocery) auth-gated page, no Scenario yet',
+    '_app.c.recipes': 'redirect-only: forwards /c/recipes to /recipes (scanned as recipes-index)',
+    '_app.recipes._index': 'deferred:auto-discovery,vertical-exclusive (grocery) recipe list page, no Scenario yet',
+    '_app.recipes.$recipeId':
+        'deferred:auto-discovery,vertical-exclusive (grocery) recipe detail page, no Scenario yet',
     '_app.account.overview': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.passkeys': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.store-preferences': 'deferred:auto-discovery,auth-gated, no Scenario yet',

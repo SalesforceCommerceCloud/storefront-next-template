@@ -117,6 +117,8 @@ export const routes = {
     orderLookupResults: '/order-lookup/results/:orderNo',
     search: '/search',
     buyItAgain: '/buy-it-again',
+    recipes: '/recipes',
+    recipeDetail: '/recipes/:recipeId',
     aboutUs: '/about-us',
     storeLocator: '/store-locator',
     // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING

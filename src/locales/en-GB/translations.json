@@ -2221,6 +2221,29 @@
     "shopperAgent": {
         "sessionError": "We couldn't start your assistant session. Please try again."
     },
+    "recipes": {
+        "pageTitle": "Recipes",
+        "pageDescription": "Browse our collection of recipes",
+        "featuredRecipe": "Featured Recipe",
+        "allRecipes": "All Recipes",
+        "filterAll": "All",
+        "filterLabel": "Filter by collection",
+        "emptyState": "No recipes found",
+        "ingredients": "Ingredients",
+        "loadingIngredients": "Loading ingredients…",
+        "recipeCount": "{{count}} recipe",
+        "recipeCount_plural": "{{count}} recipes",
+        "estimatedTime": "{{time}}",
+        "addToCart": "Add {{name}} to cart",
+        "serves": "Serves",
+        "decreaseServings": "Decrease servings",
+        "increaseServings": "Increase servings",
+        "method": "Method",
+        "toAdd": "{{count}} to add",
+        "inYourBasket": "In your basket",
+        "loadMore": "Load more recipes",
+        "loadingMore": "Loading…"
+    },
     "tabBar": {
         "navigation": "Mobile navigation",
         "home": "Home",
