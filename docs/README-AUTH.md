@@ -141,6 +141,8 @@ The signed USID lifetime and legacy guest refresh-token expiry are independent. 
 
 ### Trusted agent cookie keys
 
+For the full setup and flow, see [README-TRUSTED-AGENT.md](./README-TRUSTED-AGENT.md).
+
 When `features.trustedAgent.enabled` is true, every shopper carries sealed auth-generation cookies (`cc-auth-fence-*`, `cc-auth-provenance`) lasting up to 90 days. They are sealed with the server-only `TAOB_COOKIE_KEYS` ring and the configured `trustedAgent.clientId`.
 
 | Change | Effect on returning shoppers |
