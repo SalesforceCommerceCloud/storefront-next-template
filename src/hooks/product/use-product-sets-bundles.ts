@@ -30,6 +30,7 @@ import { usePickup } from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { usePickupInventory } from '@/extensions/bopis/context/pickup-inventory';
 import { useBulkChildProductInventory } from './use-bulk-child-product-inventory';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 
 interface ChildProductOrderability {
     [productId: string]: {
@@ -107,6 +108,8 @@ export function useProductSetsBundles({
 }: UseProductSetsBundlesProps) {
     const { t } = useTranslation();
     const [searchParams] = useSearchParams();
+    // Child inventory comes from a client fetch that is refused while the store context is degraded, so it is unknown.
+    const contextDegraded = useContextDegraded(product);
     const isProductASet = isProductSet(product);
     const isProductABundle = isProductBundle(product);
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
@@ -478,7 +481,7 @@ export function useProductSetsBundles({
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     inventoryAvailability.isCompletelyOutOfStock = isSiteOutOfStock && isStoreOutOfStock;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
-    const { isCompletelyOutOfStock } = inventoryAvailability;
+    const isCompletelyOutOfStock = !contextDegraded && inventoryAvailability.isCompletelyOutOfStock;
 
     // Get the effective stock level and out-of-stock status for the bundle quantity picker
     // These should match the selected delivery method (store vs site)
@@ -519,6 +522,8 @@ export function useProductSetsBundles({
     // For sets: returns undefined since sets don't have a parent quantity picker
     const bundleOutOfStock = useMemo(() => {
         if (!isProductABundle) return undefined;
+        // Unknown inventory is not zero inventory.
+        if (contextDegraded) return false;
 
         // Get the appropriate stock level based on delivery method
         const stockLevel = bundleStockLevel ?? 0;
@@ -526,7 +531,7 @@ export function useProductSetsBundles({
         // Only mark as out of stock if there's NO inventory at all
         // The ProductQuantityPicker will show "Only X left" when stockLevel < quantity
         return stockLevel === 0;
-    }, [isProductABundle, bundleStockLevel]);
+    }, [isProductABundle, bundleStockLevel, contextDegraded]);
 
     return {
         // State

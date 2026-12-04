@@ -16,6 +16,10 @@
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { resourceRoutes, routes } from '@/route-paths';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 
 /**
  * @fileoverview Shared helpers for the `shouldRevalidate` policies in this folder.
@@ -140,5 +144,22 @@ export function isStoreInventoryMutation(
     actionResult: ShouldRevalidateFunctionArgs['actionResult']
 ): boolean {
     return getStoreSelectionRevalidation(actionPath, actionResult) === true;
+}
+/**
+ * True when a navigation must refresh the root loader so global UI (the degraded banner, its retry and the header's
+ * search suggestions) learns whether native Shopper Context reconciliation succeeded for the next page. Root data is
+ * otherwise reused across navigations, so a healthy home page followed by a degraded product page, or the reverse,
+ * would leave `contextReadiness` stale. Costs one root loader run per navigation, and only when native store
+ * selection is enabled (opt-in, off by default); the request's reconciliation call happens either way.
+ */
+export function shouldRefreshContextReadiness(
+    currentUrl: URL,
+    nextUrl: URL,
+    formMethod: ShouldRevalidateFunctionArgs['formMethod']
+): boolean {
+    if (formMethod) return false;
+    const feature = getConfig().features?.shopperContext;
+    if (!feature || !isNativeStoreSelectionEnabled(feature)) return false;
+    return currentUrl.pathname !== nextUrl.pathname;
 }
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR

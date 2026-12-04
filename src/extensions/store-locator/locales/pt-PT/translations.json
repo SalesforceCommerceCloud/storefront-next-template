@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "As informações específicas da loja não estão disponíveis.",
+            "transient": "Pode continuar a ver produtos. Os preços, a disponibilidade e o checkout ficam indisponíveis até podermos confirmar a sua loja. O seu cesto e a loja guardada não foram alterados.",
+            "conflict": "As definições da sua loja precisam de atenção. Pode continuar a ver produtos, mas os preços, a disponibilidade e o checkout estão indisponíveis. Tentar novamente não altera a sua loja nem o seu cesto.",
+            "pendingConfirmation": "Uma mudança de loja aguarda a sua confirmação. Pode continuar a ver produtos, mas os preços, a disponibilidade e o checkout estão indisponíveis. Tentar novamente não confirma a mudança.",
+            "retry": "Tentar novamente",
+            "retryWait": "Tente novamente dentro de {{wait}}"
         }
     }
 }

@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Filialspezifische Informationen sind nicht verfügbar.",
+            "transient": "Sie können weiter Produkte ansehen. Preise, Verfügbarkeit und Kasse sind nicht verfügbar, bis Ihre Filiale bestätigt werden kann. Warenkorb und gespeicherte Filiale bleiben unverändert.",
+            "conflict": "Ihre Filialeinstellungen erfordern Aufmerksamkeit. Sie können weiter Produkte ansehen, Preise, Verfügbarkeit und Kasse sind jedoch nicht verfügbar. Ein erneuter Versuch ändert weder Ihre Filiale noch Ihren Warenkorb.",
+            "pendingConfirmation": "Ein Filialwechsel wartet auf Ihre Bestätigung. Sie können weiter Produkte ansehen, Preise, Verfügbarkeit und Kasse sind jedoch nicht verfügbar. Ein erneuter Versuch bestätigt den Wechsel nicht.",
+            "retry": "Erneut versuchen",
+            "retryWait": "Erneut versuchen in {{wait}}"
         }
     }
 }

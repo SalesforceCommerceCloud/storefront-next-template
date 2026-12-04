@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Winkelspecifieke informatie is niet beschikbaar.",
+            "transient": "Je kunt producten blijven bekijken. Prijzen, beschikbaarheid en afrekenen zijn niet beschikbaar totdat we je winkel kunnen bevestigen. Je winkelwagen en opgeslagen winkel blijven ongewijzigd.",
+            "conflict": "Je winkelinstellingen vragen aandacht. Je kunt producten blijven bekijken, maar prijzen, beschikbaarheid en afrekenen zijn niet beschikbaar. Opnieuw proberen wijzigt je winkel of winkelwagen niet.",
+            "pendingConfirmation": "Een winkelwijziging wacht op je bevestiging. Je kunt producten blijven bekijken, maar prijzen, beschikbaarheid en afrekenen zijn niet beschikbaar. Opnieuw proberen bevestigt de wijziging niet.",
+            "retry": "Opnieuw proberen",
+            "retryWait": "Probeer het opnieuw over {{wait}}"
         }
     }
 }

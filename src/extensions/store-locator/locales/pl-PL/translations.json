@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Informacje o sklepie są niedostępne.",
+            "transient": "Możesz nadal przeglądać produkty. Ceny, dostępność i finalizacja zamówienia są niedostępne, dopóki nie potwierdzimy Twojego sklepu. Koszyk i zapisany sklep pozostają bez zmian.",
+            "conflict": "Ustawienia Twojego sklepu wymagają uwagi. Możesz nadal przeglądać produkty, ale ceny, dostępność i finalizacja zamówienia są niedostępne. Ponowna próba nie zmieni sklepu ani koszyka.",
+            "pendingConfirmation": "Zmiana sklepu czeka na Twoje potwierdzenie. Możesz nadal przeglądać produkty, ale ceny, dostępność i finalizacja zamówienia są niedostępne. Ponowna próba nie potwierdzi zmiany.",
+            "retry": "Spróbuj ponownie",
+            "retryWait": "Spróbuj ponownie za {{wait}}"
         }
     }
 }

@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "暫時無法取得門市相關資訊。",
+            "transient": "您可以繼續瀏覽商品。在確認您的門市之前，價格、庫存與結帳功能無法使用。您的購物車與已儲存的門市不會變更。",
+            "conflict": "您的門市設定需要處理。您可以繼續瀏覽商品，但價格、庫存與結帳功能無法使用。重試不會變更您的門市或購物車。",
+            "pendingConfirmation": "門市變更正在等待您的確認。您可以繼續瀏覽商品，但價格、庫存與結帳功能無法使用。重試不會確認該變更。",
+            "retry": "重試",
+            "retryWait": "請於{{wait}}後重試"
         }
     }
 }

@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "매장별 정보를 사용할 수 없습니다.",
+            "transient": "상품은 계속 둘러보실 수 있습니다. 매장을 확인할 때까지 가격, 재고, 결제는 이용할 수 없습니다. 장바구니와 저장된 매장은 변경되지 않습니다.",
+            "conflict": "매장 설정을 확인해야 합니다. 상품은 계속 둘러보실 수 있지만 가격, 재고, 결제는 이용할 수 없습니다. 다시 시도해도 매장이나 장바구니는 변경되지 않습니다.",
+            "pendingConfirmation": "매장 변경이 확인을 기다리고 있습니다. 상품은 계속 둘러보실 수 있지만 가격, 재고, 결제는 이용할 수 없습니다. 다시 시도해도 변경이 확정되지 않습니다.",
+            "retry": "다시 시도",
+            "retryWait": "{{wait}} 후에 다시 시도하세요"
         }
     }
 }

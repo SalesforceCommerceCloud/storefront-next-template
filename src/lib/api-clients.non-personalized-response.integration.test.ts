@@ -22,6 +22,7 @@ import { loggerContext } from '@/lib/logger.server';
 import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
 import type { Logger } from '@/lib/logger';
 import type { NonPersonalizedResponseClassifier } from '@/lib/scapi/non-personalized-response.server';
+import { setContextDegraded } from '@/lib/auth/context-readiness.server';
 import { createApiClients } from './api-clients.server';
 
 type TestClientEntry = {
@@ -280,5 +281,142 @@ describe('API client non-personalized response integration', () => {
             '/checkout/shopper-baskets/v2/organizations/organization-id/baskets/basket-id'
         );
         expect(new URL(requests[0].url).searchParams.get('personalized')).toBe('none');
+    });
+
+    describe('while native context reconciliation is unavailable', () => {
+        const degradedContext = () => {
+            const context = createContext();
+            setContextDegraded(context, { status: 'degraded', kind: 'transient', code: 'STORE_CONTEXT_UNAVAILABLE' });
+            return context;
+        };
+
+        it('serves classified catalog GETs with personalized=none', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await clients.shopperProducts.getCategory({ params: { path: { id: 'category-id' } } });
+
+            expect(requests).toHaveLength(1);
+            expect(new URL(requests[0].url).searchParams.get('personalized')).toBe('none');
+        });
+
+        it('allows the navigation category read that explicitly sends personalized=none', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await clients.shopperProducts.getCategory({
+                params: { path: { id: 'root' }, query: { levels: 2, personalized: 'none' } },
+            });
+
+            expect(requests).toHaveLength(1);
+        });
+
+        it('refuses the explicit category read through a Shopper Products override', async () => {
+            mocks.customClients.push(shopperProductsOverride());
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperProducts.getCategory({
+                    params: { path: { id: 'root' }, query: { levels: 2, personalized: 'none' } },
+                })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED', status: 503 });
+            expect(requests).toHaveLength(0);
+        });
+
+        it('refuses a caller-supplied personalized=none on other reads because it bypasses classification', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperProducts.getProduct({
+                    params: { path: { id: 'product-id' }, query: { personalized: 'none' } },
+                })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED', status: 503 });
+            expect(requests).toHaveLength(0);
+        });
+
+        it.each([
+            'availability',
+            'shipping_methods',
+            'recommendations',
+            'images,availability',
+        ])('refuses a reviewed product read that expands store-dependent data (%s)', async (expand) => {
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperProducts.getProduct({
+                    params: { path: { id: 'product-id' }, query: { expand: expand.split(',') as never } },
+                })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED', status: 503 });
+            expect(requests).toHaveLength(0);
+        });
+
+        it('refuses search suggestions that a healthy page started before reconciliation failed', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperSearch.getSearchSuggestions({
+                    params: { query: { q: 'shirt', expand: ['images', 'prices', 'custom_product_properties'] } },
+                })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED', status: 503 });
+            expect(requests).toHaveLength(0);
+        });
+
+        it('serves search suggestions while the context is ready', async () => {
+            const clients = createApiClients(createContext());
+
+            await clients.shopperSearch.getSearchSuggestions({
+                params: { query: { q: 'shirt', expand: ['prices'] } },
+            });
+
+            expect(requests).toHaveLength(1);
+        });
+
+        it('serves a product read that expands only safe data', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await clients.shopperProducts.getProduct({
+                params: { path: { id: 'product-id' }, query: { expand: ['images', 'variations'] } },
+            });
+
+            expect(requests).toHaveLength(1);
+        });
+
+        it('still allows store-dependent expansions while the context is ready', async () => {
+            const clients = createApiClients(createContext());
+
+            await clients.shopperProducts.getProduct({
+                params: { path: { id: 'product-id' }, query: { expand: ['availability'] } },
+            });
+
+            expect(requests).toHaveLength(1);
+        });
+
+        it('refuses unclassified reads, baskets and writes before any request is sent', async () => {
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperCustomers.getCustomer({ params: { path: { customerId: 'customer-id' } } })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED' });
+            await expect(
+                clients.shopperBasketsV2.createBasket({ params: { query: {} }, body: { currency: 'USD' } })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED' });
+            expect(requests).toHaveLength(0);
+        });
+
+        it('refuses a catalog read the classifier does not approve', async () => {
+            mocks.classifier.mockReturnValue(false);
+            const clients = createApiClients(degradedContext());
+
+            await expect(
+                clients.shopperProducts.getCategory({ params: { path: { id: 'category-id' } } })
+            ).rejects.toMatchObject({ code: 'CONTEXT_DEGRADED' });
+            expect(requests).toHaveLength(0);
+        });
+
+        it('leaves a ready context unchanged', async () => {
+            const clients = createApiClients(createContext());
+
+            await clients.shopperCustomers.getCustomer({ params: { path: { customerId: 'customer-id' } } });
+
+            expect(requests).toHaveLength(1);
+        });
     });
 });

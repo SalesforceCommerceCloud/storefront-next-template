@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "暂时无法获取门店相关信息。",
+            "transient": "您可以继续浏览商品。在确认您的门店之前，价格、库存和结账功能不可用。您的购物车和已保存的门店不会改变。",
+            "conflict": "您的门店设置需要处理。您可以继续浏览商品，但价格、库存和结账功能不可用。重试不会更改您的门店或购物车。",
+            "pendingConfirmation": "门店更改正在等待您的确认。您可以继续浏览商品，但价格、库存和结账功能不可用。重试不会确认该更改。",
+            "retry": "重试",
+            "retryWait": "请在{{wait}}后重试"
         }
     }
 }

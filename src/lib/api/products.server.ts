@@ -19,6 +19,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getLogger } from '@/lib/logger.server';
 import { applyLocalInventory, getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { isDegradedCatalogRead, safeProductQuery, projectDegradedProduct } from '@/lib/api/degraded-catalog.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 
 type GetProductsQuery = ShopperProducts.operations['getProducts']['parameters']['query'];
@@ -86,13 +87,15 @@ export async function fetchProductsByIds(
         return [];
     }
 
-    const local = getLocalInventoryContext(context);
+    const degraded = isDegradedCatalogRead(context);
+    const local = degraded ? null : getLocalInventoryContext(context);
     if (local)
         options = {
             ...options,
             inventoryIds: [local.inventoryId],
             expand: [...new Set([...(options.expand ?? getDefaultProductExpansions()), 'availability' as const])],
         };
+    if (degraded) options = safeProductQuery(options) as FetchProductsByIdsOptions;
     const logger = getLogger(context);
     const clients = createApiClients(context);
 
@@ -121,6 +124,12 @@ export async function fetchProductsByIds(
         // SCAPI returns results in arbitrary order within each batch; restore the
         // caller's input order so callers that sort by ID position get correct results.
         const productMap = new Map(responses.flatMap(({ data }) => data?.data ?? []).map((p) => [p.id, p]));
+        if (degraded) {
+            return normalizedIds.flatMap((id) => {
+                const product = productMap.get(id);
+                return product ? [projectDegradedProduct(product)] : [];
+            });
+        }
         return applyLocalInventory(
             context,
             normalizedIds.flatMap((id) => {
@@ -159,13 +168,15 @@ export async function fetchProductById(
         return null;
     }
 
-    const local = getLocalInventoryContext(context);
+    const degraded = isDegradedCatalogRead(context);
+    const local = degraded ? null : getLocalInventoryContext(context);
     if (local)
         options = {
             ...options,
             inventoryIds: [local.inventoryId],
             expand: [...new Set([...(options.expand ?? getDefaultProductExpansions()), 'availability' as const])],
         };
+    if (degraded) options = safeProductQuery(options) as FetchProductByIdOptions;
     const logger = getLogger(context);
     const clients = createApiClients(context);
     const trimmedId = id.trim();
@@ -177,6 +188,7 @@ export async function fetchProductById(
                 query: { ...options, currency: options.currency ?? context.get(siteContext)?.currency },
             },
         });
+        if (degraded) return data ? projectDegradedProduct(data) : null;
         return data ? (await applyLocalInventory(context, [data]))[0] : null;
     } catch (error) {
         logger.error('shopperProducts.getProduct failed', { productId: trimmedId });

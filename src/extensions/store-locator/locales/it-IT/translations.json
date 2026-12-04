@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Le informazioni specifiche del negozio non sono disponibili.",
+            "transient": "Puoi continuare a sfogliare i prodotti. Prezzi, disponibilità e checkout non sono disponibili finché non potremo confermare il tuo negozio. Carrello e negozio salvato restano invariati.",
+            "conflict": "Le impostazioni del tuo negozio richiedono attenzione. Puoi continuare a sfogliare i prodotti, ma prezzi, disponibilità e checkout non sono disponibili. Riprovare non modificherà il negozio né il carrello.",
+            "pendingConfirmation": "Un cambio di negozio è in attesa della tua conferma. Puoi continuare a sfogliare i prodotti, ma prezzi, disponibilità e checkout non sono disponibili. Riprovare non confermerà la modifica.",
+            "retry": "Riprova",
+            "retryWait": "Riprova tra {{wait}}"
         }
     }
 }

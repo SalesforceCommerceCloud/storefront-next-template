@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Butiksspecifikke oplysninger er ikke tilgængelige.",
+            "transient": "Du kan fortsætte med at se produkter. Priser, lagerstatus og betaling er ikke tilgængelige, før vi kan bekræfte din butik. Din kurv og gemte butik er uændret.",
+            "conflict": "Dine butiksindstillinger kræver opmærksomhed. Du kan fortsætte med at se produkter, men priser, lagerstatus og betaling er ikke tilgængelige. Et nyt forsøg ændrer ikke din butik eller kurv.",
+            "pendingConfirmation": "Et butiksskift afventer din bekræftelse. Du kan fortsætte med at se produkter, men priser, lagerstatus og betaling er ikke tilgængelige. Et nyt forsøg bekræfter ikke skiftet.",
+            "retry": "Prøv igen",
+            "retryWait": "Prøv igen om {{wait}}"
         }
     }
 }

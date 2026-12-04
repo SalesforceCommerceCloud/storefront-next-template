@@ -21,6 +21,8 @@ import {
     getActionPath,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     getStoreSelectionRevalidation,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    shouldRefreshContextReadiness,
 } from './shared';
 
 /**
@@ -96,6 +98,8 @@ const CHECKOUT_STEP_INTENTS: ReadonlySet<string> = new Set(Object.values(CHECKOU
  */
 export function shouldRevalidate({
     currentUrl,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    nextUrl,
     formMethod,
     formAction,
     actionResult,
@@ -131,5 +135,8 @@ export function shouldRevalidate({
         }
     }
 
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    if (shouldRefreshContextReadiness(currentUrl, nextUrl, formMethod)) return true;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     return defaultShouldRevalidate;
 }

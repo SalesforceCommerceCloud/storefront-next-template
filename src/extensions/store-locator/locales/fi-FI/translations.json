@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Myymäläkohtaiset tiedot eivät ole saatavilla.",
+            "transient": "Voit jatkaa tuotteiden selaamista. Hinnat, saatavuus ja kassa eivät ole käytettävissä, ennen kuin myymälä voidaan vahvistaa. Ostoskorisi ja tallennettu myymälä pysyvät ennallaan.",
+            "conflict": "Myymälän asetukset vaativat huomiota. Voit jatkaa tuotteiden selaamista, mutta hinnat, saatavuus ja kassa eivät ole käytettävissä. Uudelleen yrittäminen ei muuta myymälää tai ostoskoria.",
+            "pendingConfirmation": "Myymälän vaihto odottaa vahvistustasi. Voit jatkaa tuotteiden selaamista, mutta hinnat, saatavuus ja kassa eivät ole käytettävissä. Uudelleen yrittäminen ei vahvista vaihtoa.",
+            "retry": "Yritä uudelleen",
+            "retryWait": "Yritä uudelleen {{wait}} kuluttua"
         }
     }
 }

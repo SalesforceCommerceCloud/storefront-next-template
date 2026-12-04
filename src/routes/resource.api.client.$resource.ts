@@ -19,6 +19,7 @@ import { extractResponseError, getErrorMessage } from '@/lib/utils';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { applyLocalInventory, getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { createApiClients } from '@/lib/api-clients.server';
+import { isDegradedCatalogRead, projectDegradedResourceData } from '@/lib/api/degraded-catalog.server';
 import type { AppClients } from '@/scapi/custom-clients';
 import { ApiError, type ShopperProducts } from '@/scapi';
 import {
@@ -154,6 +155,10 @@ export async function loader<
                 data = { ...list, data: await applyLocalInventory(context, list.data ?? []) } as Awaited<R>;
             }
         }
+
+        // Native context reconciliation is unavailable: the response must meet the same field-level contract as the
+        // page loaders, whichever helper the caller used.
+        if (isDegradedCatalogRead(context)) data = projectDegradedResourceData(clientKey, methodName, data);
 
         return {
             success: true,

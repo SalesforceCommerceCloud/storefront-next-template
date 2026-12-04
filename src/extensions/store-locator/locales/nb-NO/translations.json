@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Butikkspesifikk informasjon er ikke tilgjengelig.",
+            "transient": "Du kan fortsette å se på produkter. Priser, tilgjengelighet og kasse er utilgjengelige til vi kan bekrefte butikken din. Handlekurven og lagret butikk er uendret.",
+            "conflict": "Butikkinnstillingene dine trenger oppmerksomhet. Du kan fortsette å se på produkter, men priser, tilgjengelighet og kasse er utilgjengelige. Nytt forsøk endrer ikke butikken eller handlekurven.",
+            "pendingConfirmation": "Et butikkbytte venter på bekreftelsen din. Du kan fortsette å se på produkter, men priser, tilgjengelighet og kasse er utilgjengelige. Nytt forsøk bekrefter ikke endringen.",
+            "retry": "Prøv igjen",
+            "retryWait": "Prøv igjen om {{wait}}"
         }
     }
 }

@@ -29,6 +29,7 @@ import {
 } from '@/scapi';
 import { commerceContextErrorResponse, onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
+import { classifyContextFailure, isSafeBrowsingRequest, setContextDegraded } from '@/lib/auth/context-readiness.server';
 import { getAuth } from '@/middlewares/auth.server';
 import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { getSLASAccessTokenClaims } from '@/middlewares/auth.utils';
@@ -790,6 +791,24 @@ export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ r
                 error,
                 ...(error instanceof Error && error.cause instanceof Error ? { cause: error.cause } : {}),
             });
+            // Safe-browsing pages keep rendering context-independent content. Auth, basket, the selection cookie
+            // and native qualifiers stay untouched, and no selection is published for this request. Dependent
+            // reads are refused by the degraded SCAPI guard, and mutations still fail their own reconcile.
+            const degraded =
+                isNativeStoreSelectionEnabled(getConfig(context).features.shopperContext) &&
+                isSafeBrowsingRequest(request, context) &&
+                classifyContextFailure(classified.code, {
+                    pendingConfirmation: error instanceof StoreSelectionError && error.change !== undefined,
+                    retryAfter: classified.headers['Retry-After'],
+                    rememberedStoreId: state?.record?.storeId ?? context.get(selectedStoreContext)?.id,
+                });
+            if (degraded) {
+                setContextDegraded(context, degraded);
+                context.set(selectedStoreContext, null);
+                context.set(shoppingContext, null);
+                sessionHeader = state?.sessionHeader ?? null;
+                return finishRequest(await next(), sessionHeader);
+            }
             const documentRequest = request.method === 'GET' || request.method === 'HEAD';
             const failureError =
                 error instanceof StoreSelectionError
@@ -830,10 +849,13 @@ export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ r
     ) {
         return commerceContextErrorResponse(new StoreSelectionError('STORE_SELECTION_REQUIRED', 422));
     }
-    const response = await next();
+    return finishRequest(await next(), sessionHeader);
+};
+
+function finishRequest(response: Response, sessionHeader: string | null): Response {
     if (sessionHeader) response.headers.append('Set-Cookie', sessionHeader);
     return response;
-};
+}
 
 export type StoreChangeResult =
     | { success: true; selectedStoreInfo: SelectedStoreInfo | null; shoppingContext: ShoppingContext | null }

@@ -126,19 +126,22 @@ const homeScriptSizeLimit =
 // Grocery PDP (CI median 500199 B against 500100 B) picks up the same header dropdown code, so its tier rises ~1.6 KB.
 // Combined Grocery/main against CI's RefArchGlobal PDP, seven identical runs: Grocery 514292 B,
 // furniture 515702 B. These two tiers retain about 1.5 KB headroom; score requirements stay unchanged.
+// Safe browsing while store context fails (W-24876113): the PDP client chunk grows by 300-450 B. CI, all seven runs:
+// footwear 524486 B, foundations 506149 B, furniture 522403 B, luxury 509881 B. Only these four tiers rise, each to
+// ~1.5 KB above its measurement; cosmetic, grocery and fashion still pass. Score, document and cart limits are unchanged.
 const productScriptSizeLimit =
     vertical === 'footwear'
-        ? 524100
+        ? 526000
         : vertical === 'luxury'
-          ? 509500
+          ? 511400
           : vertical === 'furniture'
-            ? 522100
+            ? 523900
             : vertical === 'cosmetic'
               ? 510500
               : vertical === 'grocery'
                 ? 523300
                 : vertical === 'foundations'
-                  ? 505700
+                  ? 507700
                   : 505900;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.

@@ -38,6 +38,9 @@ const fetcherMock = {
 };
 
 vi.mock('react-router', async () => ({
+    // Real context so hooks that read router state (useContextDegraded) work without a data router.
+    UNSAFE_DataRouterStateContext: (await vi.importActual<typeof import('react-router')>('react-router'))
+        .UNSAFE_DataRouterStateContext,
     UNSAFE_DataRouterContext: (await import('react')).createContext({}),
     href: (path: string) => path,
     createContext: vi.fn().mockImplementation(() => ({})),

@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Butiksspecifik information är inte tillgänglig.",
+            "transient": "Du kan fortsätta bläddra bland produkter. Priser, lagerstatus och kassa är inte tillgängliga förrän vi kan bekräfta din butik. Din varukorg och sparade butik är oförändrade.",
+            "conflict": "Dina butiksinställningar behöver uppmärksamhet. Du kan fortsätta bläddra bland produkter, men priser, lagerstatus och kassa är inte tillgängliga. Att försöka igen ändrar varken butik eller varukorg.",
+            "pendingConfirmation": "Ett butiksbyte väntar på din bekräftelse. Du kan fortsätta bläddra bland produkter, men priser, lagerstatus och kassa är inte tillgängliga. Att försöka igen bekräftar inte bytet.",
+            "retry": "Försök igen",
+            "retryWait": "Försök igen om {{wait}}"
         }
     }
 }

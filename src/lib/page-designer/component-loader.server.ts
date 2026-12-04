@@ -18,6 +18,7 @@ import { fetchComponent, type PageDesignerComponentParams } from '@/lib/api/comp
 import { ApiError, type ShopperExperience } from '@/scapi';
 import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 import { getLogger } from '@/lib/logger.server';
+import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 import { collectFromRegions } from './collect-component-data.server';
 
 export type Component = ShopperExperience.schemas['Component'];
@@ -56,6 +57,8 @@ export async function fetchComponentWithComponentData(
     args: LoaderFunctionArgs,
     params: ComponentParams
 ): Promise<ComponentWithComponentData | null> {
+    // See fetchPageWithComponentData: embedded components are unavailable while store context is degraded.
+    if (isContextDegraded(args.context)) return null;
     let component: ShopperExperience.schemas['Component'];
     try {
         component = await fetchComponentFromLoader(args, params);

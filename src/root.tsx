@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { type PropsWithChildren, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { type PropsWithChildren, Suspense, lazy, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 // React Router
 import {
@@ -155,6 +155,11 @@ import StoreLocatorProvider, { type SelectedStoreResolution } from '@/extensions
 import { resolveSelectedStore } from '@/extensions/store-locator/lib/resolve-selected-store.server';
 import { STORE_RECOVER_COOKIE } from '@/extensions/store-locator/lib/late-auth-recovery';
 import { getCookieNameWithSiteId, parseAllCookies } from '@/lib/cookie-utils.server';
+import {
+    getContextReadiness,
+    toPublicContextReadiness,
+    type PublicContextReadiness,
+} from '@/lib/auth/context-readiness.server';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 
@@ -162,6 +167,12 @@ import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 // logo implementations (raster, inline-SVG, etc.) can be provided per brand.
 import Logo from '@/components/logo';
 import { SkipLink } from '@/components/skip-link';
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+// Only fetched when a page renders degraded, so the common path ships none of the banner.
+const ContextDegradedBanner = lazy(() => import('@/extensions/store-locator/components/context-degraded-banner'));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
 export const links: Route.LinksFunction = () => {
     return [
         // Preload critical fonts
@@ -265,6 +276,8 @@ export const loader = async ({
     selectedStoreResolution: Promise<SelectedStoreResolution>;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     homeStorePromptDismissed: boolean;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextReadiness: PublicContextReadiness;
     correlationId: string;
     pageDesignerMode: 'EDIT' | 'PREVIEW' | undefined;
     // Pre-computed in the loader (server-only) so seo.ts stays out of the client bundle
@@ -363,6 +376,8 @@ export const loader = async ({
         selectedStoreResolution,
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         homeStorePromptDismissed,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextReadiness: toPublicContextReadiness(getContextReadiness(context)),
         correlationId,
         maintenance,
         clientAuth,
@@ -875,6 +890,7 @@ export default function App({
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
         homeStorePromptDismissed,
         selectedStoreResolution,
+        contextReadiness,
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     },
 }: {
@@ -971,6 +987,13 @@ export default function App({
         <UITargetProviders>
             {typeof window !== 'undefined' && <EngagementConsentObserver />}
             <TrustedAgentBanner />
+            {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
+            {contextReadiness?.status === 'degraded' && (
+                <Suspense fallback={null}>
+                    <ContextDegradedBanner />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
             {(appConfig.features.trustedAgent?.enabled || clientAuth?.authContextVersion) && (
                 <AuthFailureObserver version={clientAuth?.authContextVersion} />
             )}

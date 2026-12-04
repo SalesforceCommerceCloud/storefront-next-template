@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "店舗固有の情報を利用できません。",
+            "transient": "商品の閲覧は続けられます。店舗を確認できるまで、価格、在庫状況、チェックアウトはご利用いただけません。カートと保存済みの店舗は変更されません。",
+            "conflict": "店舗設定の確認が必要です。商品の閲覧は続けられますが、価格、在庫状況、チェックアウトはご利用いただけません。再試行しても店舗やカートは変更されません。",
+            "pendingConfirmation": "店舗の変更が確認待ちです。商品の閲覧は続けられますが、価格、在庫状況、チェックアウトはご利用いただけません。再試行しても変更は確定されません。",
+            "retry": "再試行",
+            "retryWait": "{{wait}}後に再試行してください"
         }
     }
 }

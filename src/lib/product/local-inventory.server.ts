@@ -18,6 +18,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import type { RouterContextProvider } from 'react-router';
 import { fetchInventoryRecords, hasUsableInventoryStock, type InventoryRecord, type ShopperProducts } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
+import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
 import { shoppingContext, validateSelectedStore } from '@/extensions/store-locator/lib/store-selection.server';
@@ -33,6 +34,8 @@ export type LocalInventoryContext = { storeId: string; inventoryId: string; cont
 export function getLocalInventoryContext(_context: Context): LocalInventoryContext | null {
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     if (getConfig(_context).features?.localInventory?.enabled) {
+        // Store context is unverified while degraded: no local-inventory read, so stock stays unknown rather than wrong.
+        if (isContextDegraded(_context)) return null;
         const store = _context.get(selectedStoreContext);
         const committed = _context.get(shoppingContext);
         if (!store) {

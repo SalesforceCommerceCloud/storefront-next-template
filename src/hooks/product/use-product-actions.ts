@@ -52,6 +52,7 @@ import {
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { useStoreEntryAdd } from '@/extensions/store-locator/hooks/use-store-entry-add';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 interface ProductSelectionValues {
     product: ShopperProducts.schemas['Product'];
     variant?: ShopperProducts.schemas['Variant'];
@@ -260,7 +261,9 @@ export function useProductActions({
     // delivery quantity and per-store pickup, fetch its authoritative availability on demand. This
     // only runs when `hydrateVariantInventory` is set (footwear PDP); every other surface either
     // navigates or hydrates the variant itself, so it stays inert (no extra request) there.
+    const contextDegraded = useContextDegraded(product);
     const needsVariantHydration =
+        !contextDegraded &&
         hydrateVariantInventory &&
         currentVariant != null &&
         currentVariant.productId !== product.id &&
@@ -386,7 +389,8 @@ export function useProductActions({
         [product.variants?.length, currentVariant]
     );
 
-    const isOutOfStock = !isInStock && !isAwaitingVariantSelection;
+    // Degraded context means inventory is unknown, which is not the same as out of stock.
+    const isOutOfStock = !contextDegraded && !isInStock && !isAwaitingVariantSelection;
 
     // Check if product is a master or variant product (has variation attributes like size, color)
     const isMasterOrVariantProduct = product?.type?.master === true || product?.type?.variant === true;
@@ -462,6 +466,8 @@ export function useProductActions({
 
     // Can add to cart validation - defaults to false, only true when explicitly allowed
     const canAddToCart = useMemo(() => {
+        // Purchase stays unavailable until store context is verified; the server enforces this independently.
+        if (contextDegraded) return false;
         // A product with no price for the active currency cannot be purchased (an explicit 0 can).
         if (!hasPrice) return false;
 
@@ -572,6 +578,7 @@ export function useProductActions({
         // Default: not allowed
         return false;
     }, [
+        contextDegraded,
         hasPrice,
         quantity,
         maxQuantity,

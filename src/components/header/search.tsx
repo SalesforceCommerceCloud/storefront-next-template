@@ -25,6 +25,7 @@ import { useSearchSuggestions } from '@/hooks/use-search-suggestions';
 import { useTransformSearchSuggestions } from '@/hooks/use-transform-search-suggestions';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 import { cn, getSessionJSONItem, setSessionJSONItem, clearSessionJSONItem } from '@/lib/utils';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
@@ -50,20 +51,28 @@ export default function SearchBar({ variant = 'default' }: { variant?: 'default'
     const suppressReopenRef = useRef(false);
     const searchInputId = `header-search-input-${useId()}`;
 
+    // Suggestions carry prices and personalized phrases. While store context is degraded they are withheld and no
+    // request is made; submitting a search still works.
+    const contextDegraded = useContextDegraded();
+    const degradedRef = useRef(contextDegraded);
     const { data: suggestions, refetch } = useSearchSuggestions({
         q: query,
         expand: ['images', 'prices', 'custom_product_properties', ...getSeoSlugExpansion(config.url?.seoRoutes)],
         includeEinsteinSuggestedPhrases: true,
-        enabled: query.trim().length >= RECENT_SEARCH_MIN_LENGTH,
+        enabled: !contextDegraded && query.trim().length >= RECENT_SEARCH_MIN_LENGTH,
         includedCustomProductProperties: ['c_hideFromSearchResults'],
     });
 
-    const transformedSuggestions = useTransformSearchSuggestions(suggestions, seoUrlContext);
+    const transformedSuggestions = useTransformSearchSuggestions(
+        contextDegraded ? undefined : suggestions,
+        seoUrlContext
+    );
 
     useEffect(() => {
         queryRef.current = query;
         refetchRef.current = refetch;
-    }, [query, refetch]);
+        degradedRef.current = contextDegraded;
+    }, [query, refetch, contextDegraded]);
 
     const saveRecentSearch = useCallback((searchText: string) => {
         let searches = getSessionJSONItem<string[]>(RECENT_SEARCH_KEY) || [];
@@ -77,7 +86,7 @@ export default function SearchBar({ variant = 'default' }: { variant?: 'default'
     const debouncedRefetch = useMemo(() => {
         return debounce(() => {
             const currentQuery = queryRef.current;
-            if (currentQuery.trim().length >= RECENT_SEARCH_MIN_LENGTH) {
+            if (!degradedRef.current && currentQuery.trim().length >= RECENT_SEARCH_MIN_LENGTH) {
                 void refetchRef.current();
             }
         }, config.pages.search.suggestionsDebounce);

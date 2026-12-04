@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RouterContextProvider } from 'react-router';
+import { RouterContextProvider } from 'react-router';
 import { AuthTokenInvalidError, type ShopperProducts } from '@/scapi';
 import { seedPdpDeliveryInventory } from './pdp-delivery-inventory.server';
 
 const getAvailability = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api-clients.server', () => ({ createApiClients: () => ({ shopperAvailability: { getAvailability } }) }));
 vi.mock('@/lib/logger.server', () => ({ getLogger: () => ({ error: vi.fn(), debug: vi.fn(), warn: vi.fn() }) }));
-const context = {} as Readonly<RouterContextProvider>;
+const context = new RouterContextProvider();
 const inventory = { id: 'site', ats: 7, stockLevel: 7, orderable: true };
 type InventoryProduct = ShopperProducts.schemas['Product'] & {
     variants?: Array<ShopperProducts.schemas['Variant'] & { inventory?: ShopperProducts.schemas['Inventory'] }>;

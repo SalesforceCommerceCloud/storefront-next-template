@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "La información específica de la tienda no está disponible.",
+            "transient": "Puedes seguir explorando productos. Los precios, la disponibilidad y el pago no estarán disponibles hasta que podamos confirmar tu tienda. Tu cesta y tu tienda guardada no cambian.",
+            "conflict": "La configuración de tu tienda requiere atención. Puedes seguir explorando productos, pero los precios, la disponibilidad y el pago no están disponibles. Reintentar no cambiará tu tienda ni tu cesta.",
+            "pendingConfirmation": "Un cambio de tienda espera tu confirmación. Puedes seguir explorando productos, pero los precios, la disponibilidad y el pago no están disponibles. Reintentar no confirmará el cambio.",
+            "retry": "Reintentar",
+            "retryWait": "Reintenta en {{wait}}"
         }
     }
 }

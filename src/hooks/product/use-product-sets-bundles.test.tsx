@@ -719,4 +719,25 @@ describe('useProductSetsBundles', () => {
             expect(selected[1].quantity).toBe(3);
         });
     });
+    describe('when store context is degraded', () => {
+        test('treats unknown bundle inventory as unknown rather than out of stock', () => {
+            const product = {
+                ...createMockProduct('bundle', [createStandardProduct('standard-1')]),
+                contextDegraded: true,
+            };
+
+            const { result } = renderHook(() => useProductSetsBundles({ product }), { wrapper });
+
+            expect(result.current.bundleOutOfStock).toBe(false);
+            expect(result.current.isCompletelyOutOfStock).toBe(false);
+        });
+
+        test('still reports a known empty bundle as out of stock when the context is ready', () => {
+            const product = createMockProduct('bundle', [createStandardProduct('standard-1')]);
+
+            const { result } = renderHook(() => useProductSetsBundles({ product }), { wrapper });
+
+            expect(result.current.bundleOutOfStock).toBe(true);
+        });
+    });
 });

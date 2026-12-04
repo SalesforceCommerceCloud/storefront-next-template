@@ -13,11 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, expect, test } from 'vitest';
+import {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    beforeEach,
+    describe,
+    expect,
+    test,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    vi,
+} from 'vitest';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { shouldRevalidate as rootShouldRevalidate } from './root';
 import { resourceRoutes, routes } from '@/route-paths';
 import { CHECKOUT_ACTION_INTENTS } from '@/components/checkout/utils/checkout-context-types';
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+const mocks = vi.hoisted(() => ({ shopperContext: undefined as undefined | Record<string, unknown> }));
+vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/config')>()),
+    getConfig: () => ({ features: { shopperContext: mocks.shopperContext } }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 /** Build a FormData with `intent` set to the given string. Used by checkout-step submission tests. */
 function formDataWithIntent(intent: string): FormData {
@@ -259,4 +275,44 @@ describe('rootShouldRevalidate', () => {
             ).toBe(true);
         });
     });
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    describe('context readiness refresh on navigation', () => {
+        const navigate = (to: string, overrides: Partial<ShouldRevalidateFunctionArgs> = {}) =>
+            buildArgs({
+                currentUrl: new URL('http://localhost/'),
+                nextUrl: new URL(`http://localhost${to}`),
+                defaultShouldRevalidate: false,
+                ...overrides,
+            });
+
+        beforeEach(() => {
+            mocks.shopperContext = { enabled: true, storeSelectionEnabled: true };
+        });
+
+        test('refreshes root on a navigation to another page while native store selection is on', () => {
+            expect(rootShouldRevalidate(navigate('/p/shirt'))).toBe(true);
+        });
+
+        test.each([
+            ['native store selection is off', { enabled: true, storeSelectionEnabled: false }],
+            ['Shopper Context is off', { enabled: false, storeSelectionEnabled: true }],
+            ['the feature is not configured', undefined],
+        ])('leaves root alone when %s', (_label, shopperContext) => {
+            mocks.shopperContext = shopperContext;
+            expect(rootShouldRevalidate(navigate('/p/shirt'))).toBe(false);
+        });
+
+        test('does not refresh root for a same-path search or filter change', () => {
+            expect(rootShouldRevalidate(navigate('/?x=1'))).toBe(false);
+        });
+
+        test('does not override a skipped mutation', () => {
+            expect(
+                rootShouldRevalidate(
+                    navigate('/p/shirt', { formMethod: 'POST', formAction: resourceRoutes.cartItemAdd })
+                )
+            ).toBe(false);
+        });
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 });

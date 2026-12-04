@@ -61,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Les informations propres au magasin sont indisponibles.",
+            "transient": "Vous pouvez continuer à parcourir les produits. Les prix, la disponibilité et le paiement sont indisponibles tant que votre magasin n'est pas confirmé. Votre panier et votre magasin enregistré restent inchangés.",
+            "conflict": "Les paramètres de votre magasin nécessitent votre attention. Vous pouvez continuer à parcourir les produits, mais les prix, la disponibilité et le paiement sont indisponibles. Réessayer ne modifiera ni votre magasin ni votre panier.",
+            "pendingConfirmation": "Un changement de magasin attend votre confirmation. Vous pouvez continuer à parcourir les produits, mais les prix, la disponibilité et le paiement sont indisponibles. Réessayer ne confirmera pas ce changement.",
+            "retry": "Réessayer",
+            "retryWait": "Réessayez dans {{wait}}"
         }
     }
 }

@@ -26,6 +26,7 @@ import {
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError, AuthTokenInvalidError, type NativeShopperContext } from '@/scapi';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getContextReadiness } from '@/lib/auth/context-readiness.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getAuth, updateAuth } from '@/middlewares/auth.server';
 import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
@@ -113,7 +114,7 @@ function context() {
 async function run(
     handler?: (ctx: RouterContextProvider) => void | Response | Promise<void | Response>,
     cookie = '',
-    request = new Request('https://example.com/', { headers: { Cookie: cookie } })
+    request = new Request('https://example.com/cart', { headers: { Cookie: cookie } })
 ) {
     const ctx = context();
     const args = { request, context: ctx, params: {} } as unknown as Parameters<MiddlewareFunction<Response>>[0];
@@ -1150,9 +1151,9 @@ describe('native store selection', () => {
     });
 
     it.each([
-        { path: '/', failure: 'upstream', status: 502 },
-        { path: '/p/product-a', failure: 'malformed', status: 502 },
-        { path: '/c/category-a', failure: 'conflict', status: 409 },
+        { path: '/cart', failure: 'upstream', status: 502 },
+        { path: '/checkout', failure: 'malformed', status: 502 },
+        { path: '/account/orders', failure: 'conflict', status: 409 },
         { path: '/', failure: 'cleanup', status: 502 },
     ])('renders the router error boundary on $failure for GET $path', async ({ path, failure, status }) => {
         if (failure === 'malformed') {
@@ -1228,7 +1229,7 @@ describe('native store selection', () => {
         patch.mockRejectedValueOnce(new Error('native unavailable'));
         const next = vi.fn();
         const ctx = context();
-        const request = new Request('https://example.com/p/product-a', { method: 'HEAD' });
+        const request = new Request('https://example.com/cart', { method: 'HEAD' });
         await expect(
             storeSelectionMiddleware(
                 { request, url: new URL(request.url), pattern: '/p/:productId', context: ctx, params: {} },
@@ -1238,6 +1239,107 @@ describe('native store selection', () => {
             status: 502,
         });
         expect(next).not.toHaveBeenCalled();
+    });
+
+    describe('degraded safe browsing', () => {
+        const page = async (path: string, method = 'GET') =>
+            new Request(`https://example.com${path}`, { method, headers: { Cookie: await remembered() } });
+        const readinessOf = (ctx: RouterContextProvider) => getContextReadiness(ctx);
+
+        it.each([
+            '/GroceryNext/en-US',
+            '/GroceryNext/en-US/p/product-a',
+            '/GroceryNext/en-US/c/category-a',
+            '/GroceryNext/en-US/search',
+            '/GroceryNext/en-US/p/product-a.data',
+        ])('renders %s without a selection when reconciliation is unavailable', async (path) => {
+            patch.mockRejectedValueOnce(upstreamFault(503, new Headers({ 'Retry-After': '30' })));
+            const dependentRead = vi.fn();
+            const { ctx, response } = await run(dependentRead, '', await page(path));
+            expect(response.status).toBe(200);
+            expect(dependentRead).toHaveBeenCalledOnce();
+            expect(readinessOf(ctx)).toMatchObject({
+                status: 'degraded',
+                kind: 'transient',
+                code: 'STORE_CONTEXT_UNAVAILABLE',
+                retryAfter: 30,
+            });
+            expect(ctx.get(selectedStoreContext)).toBeNull();
+            // Degraded browsing never commits, clears or republishes the shopper's remembered selection.
+            expect(
+                response.headers.getSetCookie().some((header) => /^(selectedStoreInfo|storeChoiceRecord)_/.test(header))
+            ).toBe(false);
+            expect(create).not.toHaveBeenCalled();
+        });
+
+        it('reports a rejected configuration as a conflict', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(400));
+            const { ctx } = await run(vi.fn(), '', await page('/GroceryNext/en-US/p/product-a'));
+            expect(readinessOf(ctx)).toMatchObject({
+                status: 'degraded',
+                kind: 'conflict',
+                code: 'STORE_CONTEXT_REJECTED',
+            });
+        });
+
+        it('keeps a nonempty basket and reports a pending confirmation instead of clearing anything', async () => {
+            items = [{ productId: 'sku' }];
+            const next = vi.fn();
+            const { ctx, response } = await run(next, '', await page('/GroceryNext/en-US/c/category-a'));
+            expect(response.status).toBe(200);
+            expect(next).toHaveBeenCalledOnce();
+            expect(readinessOf(ctx)).toMatchObject({ status: 'degraded', kind: 'pending-confirmation' });
+            expect(items).toEqual([{ productId: 'sku' }]);
+            expect(create).not.toHaveBeenCalled();
+        });
+
+        it('does not degrade authentication failures', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(401));
+            const next = vi.fn();
+            const { ctx, response } = await run(next, '', await page('/GroceryNext/en-US/p/product-a'));
+            expect(response.status).toBe(401);
+            expect(next).not.toHaveBeenCalled();
+            expect(readinessOf(ctx)).toEqual({ status: 'ready' });
+        });
+
+        it.each([
+            '/GroceryNext/en-US/cart',
+            '/GroceryNext/en-US/account/orders',
+            '/resource/basket-products',
+        ])('keeps the full error on %s', async (path) => {
+            patch.mockRejectedValueOnce(upstreamFault(503));
+            const next = vi.fn();
+            const { response } = await run(next, '', await page(path));
+            expect(response.status).toBe(503);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        it('degrades an in-page SCAPI client read instead of failing the fetcher', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(503));
+            const next = vi.fn(() => Promise.resolve(new Response('ok')));
+            const { ctx, response } = await run(next, '', await page('/resource/api/client/WyJ4Il0'));
+            expect(response.status).toBe(200);
+            expect(next).toHaveBeenCalledTimes(1);
+            expect(readinessOf(ctx)).toMatchObject({ status: 'degraded', kind: 'transient' });
+        });
+
+        it('keeps mutations blocked on a safe page path', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(503));
+            const next = vi.fn();
+            const { response } = await run(next, '', await page('/GroceryNext/en-US/search', 'POST'));
+            expect(response.status).toBe(503);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        it('leaves flag-off cleanup failures on the full error path', async () => {
+            enabled = false;
+            cleanup = true;
+            patch.mockRejectedValueOnce(upstreamFault(503));
+            const next = vi.fn();
+            const { response } = await run(next, '', await page('/GroceryNext/en-US/p/product-a'));
+            expect(response.status).toBe(503);
+            expect(next).not.toHaveBeenCalled();
+        });
     });
 
     it('keeps reconciliation failures structured for the selection action', async () => {

@@ -19,6 +19,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
+import { isDegradedCatalogRead, projectDegradedSearchResult, safeSearchQuery } from '@/lib/api/degraded-catalog.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { scopeLocalInventorySearch, applyLocalSearchInventory } from '@/lib/product/local-inventory-search.server';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
@@ -86,9 +87,10 @@ export const fetchSearchProducts = async (
      * currently orderable products.
      */
     const localInventoryEnabled = appConfig?.features?.localInventory?.enabled;
-    const scopedParams = scopeLocalInventorySearch(context, params);
+    const degraded = isDegradedCatalogRead(context);
+    const scopedParams = degraded ? safeSearchQuery(params) : scopeLocalInventorySearch(context, params);
     const refineSet = new Set<string>(scopedParams.refine || []);
-    if (!localInventoryEnabled && appConfig?.search.products.refine?.orderableOnly === true) {
+    if (!degraded && !localInventoryEnabled && appConfig?.search.products.refine?.orderableOnly === true) {
         // Make sure we don't accidentally overwrite any existing orderable_only refinements to avoid conflicts
         const orderableOnly = [...refineSet].find((r: string) => r.startsWith('orderable_only='));
         if (!orderableOnly) {
@@ -135,6 +137,8 @@ export const fetchSearchProducts = async (
             });
         }
 
+        // Orderability, prices and facet counts depend on the unverified store; none of them may leak through.
+        if (degraded) return projectDegradedSearchResult(data);
         return applyLocalSearchInventory(context, data, refineSet.has('orderable_only=true'));
     } catch (error) {
         logger.error('shopperSearch.productSearch failed', {

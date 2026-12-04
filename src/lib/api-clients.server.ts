@@ -53,6 +53,8 @@ import {
     createNonPersonalizedResponseMiddleware,
     type ScapiClientProvenance,
 } from '@/lib/scapi/non-personalized-response.server';
+import { contextDegradedError, isContextDegraded } from '@/lib/auth/context-readiness.server';
+import { hasContextDependentExpansion } from '@/lib/api/degraded-catalog.server';
 import { defaultNonPersonalizedResponseClassifier } from '@/lib/scapi/non-personalized-response-policy.server';
 import {
     getTrustedAgentSettings,
@@ -97,6 +99,22 @@ const AUTH_INVALIDATION_REGISTERED = new WeakSet<ContextLike>();
 const UNMASKED_QUERY_KEYS = new Set(['locale', 'siteId']);
 
 const LOGGER_PREFIX = '[ApiClients]';
+
+/** Authentication must keep working while degraded so existing credentials are never dropped. */
+const DEGRADED_EXEMPT_CLIENT = 'shopperLogin';
+
+/**
+ * Clients whose responses are store-dependent by purpose (inventory, promotions). The reviewed classifier accepts
+ * them as non-personalized, but safe browsing must not read them, so they are refused while degraded.
+ */
+const DEGRADED_BLOCKED_CLIENTS: ReadonlySet<string> = new Set(['shopperAvailability', 'shopperPromotions']);
+
+/**
+ * Search suggestions carry prices and personalized phrases, and the classifier approves them whatever they expand.
+ * The header stops requesting them only when the page loaded degraded, so a first failure on the suggestions fetch
+ * itself must be refused here.
+ */
+const SEARCH_SUGGESTIONS_PATH = /\/search-suggestions(\/|$)/;
 
 /**
  * Per-request marker for "we've already warned about an invalid `MRT_REQUEST_TIMEOUT` in this request", so multiple
@@ -989,6 +1007,14 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             if ((entry.mayReturnResponse === true) !== selectsSyntheticResponses) continue;
             const middleware = entry.factory(context, appClients);
             if (!middleware) continue;
+            // A synthetic response ends the chain, so it would skip the final degraded check below. Refuse it up front.
+            if (selectsSyntheticResponses && middleware.onRequest) {
+                const onRequest = middleware.onRequest.bind(middleware);
+                middleware.onRequest = (args) => {
+                    if (isContextDegraded(context)) throw contextDegradedError();
+                    return onRequest(args);
+                };
+            }
 
             if (entry.clients) {
                 for (const clientName of entry.clients) {
@@ -1015,26 +1041,72 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     // Classification must observe the final request after all template-owned global request shaping. Register it last
     // so its detached snapshot includes effective destinations, query values, and response-affecting headers.
     for (const activeClient of activeClients) {
-        activeClient.client.use(
-            createNonPersonalizedResponseMiddleware({
-                client: activeClient.key,
-                provenance: activeClient.provenance,
-                clientBasePath: activeClient.basePath,
-                expectedBaseUrl: activeClient.expectedBaseUrl,
-                classifier: defaultNonPersonalizedResponseClassifier,
-                onError(_error, metadata) {
-                    getLogger(context).error(`${LOGGER_PREFIX} non-personalized response classification failed`, {
-                        ...metadata,
-                    });
-                },
-                onPersonalization(id, mode) {
-                    personalizationModes.set(id, mode);
-                },
-            })
-        );
+        const classification = createNonPersonalizedResponseMiddleware({
+            client: activeClient.key,
+            provenance: activeClient.provenance,
+            clientBasePath: activeClient.basePath,
+            expectedBaseUrl: activeClient.expectedBaseUrl,
+            classifier: defaultNonPersonalizedResponseClassifier,
+            onError(_error, metadata) {
+                getLogger(context).error(`${LOGGER_PREFIX} non-personalized response classification failed`, {
+                    ...metadata,
+                });
+            },
+            onPersonalization(id, mode) {
+                personalizationModes.set(id, mode);
+            },
+        });
+        // Invariant: every request path must pass through one of the two degraded checks, this classification
+        // `onRequest` or the synthetic-response wrapper in `applyRegistryPhase`. A new middleware kind that returns
+        // a response or skips `onRequest` would bypass the guard, so extend a check before adding one.
+        // Fail closed while native context reconciliation is unavailable: after every request-shaping middleware,
+        // only requests the reviewed classifier marked `personalized=none` may proceed. A caller-supplied
+        // `personalized` value does not count, and non-GET or unreviewed operations are never classified.
+        const classify = classification.onRequest?.bind(classification);
+        if (classify) {
+            classification.onRequest = (args) => {
+                const result = classify(args);
+                if (
+                    isContextDegraded(context) &&
+                    activeClient.key !== DEGRADED_EXEMPT_CLIENT &&
+                    (DEGRADED_BLOCKED_CLIENTS.has(activeClient.key) ||
+                        hasContextDependentExpansion(args.request.url) ||
+                        (activeClient.key === 'shopperSearch' && SEARCH_SUGGESTIONS_PATH.test(args.schemaPath)) ||
+                        (personalizationModes.get(args.id) !== 'automatic-none' &&
+                            !isExplicitNonPersonalizedCategoryRead(activeClient, args.request, args.schemaPath)))
+                ) {
+                    personalizationModes.delete(args.id);
+                    throw contextDegradedError();
+                }
+                return result;
+            };
+        }
+        activeClient.client.use(classification);
     }
 
     return appClients;
+}
+
+/**
+ * Navigation reads category trees with an explicit `personalized=none`. Category payloads carry no price,
+ * promotion or inventory data, so that one reviewed shape stays available while context is degraded. It applies only
+ * to the built-in Shopper Products transport (never an override or custom client), and only when the final request,
+ * after all middleware, still targets the category operation on the expected SCAPI host.
+ */
+function isExplicitNonPersonalizedCategoryRead(
+    client: Pick<ActiveClient, 'key' | 'provenance' | 'basePath' | 'expectedBaseUrl'>,
+    request: Request,
+    schemaPath: string
+): boolean {
+    if (client.key !== 'shopperProducts' || client.provenance !== 'built-in') return false;
+    if (request.method !== 'GET' || !/\/categories(\/|$)/.test(schemaPath)) return false;
+    const url = new URL(request.url);
+    return (
+        url.origin === new URL(client.expectedBaseUrl).origin &&
+        url.pathname.startsWith(`${client.basePath}/organizations/`) &&
+        /\/categories(\/|$)/.test(url.pathname) &&
+        url.searchParams.getAll('personalized').join() === 'none'
+    );
 }
 
 /** Bind to the final merchant-configured ShopperLogin client, including overrides and transport middleware. */

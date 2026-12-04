@@ -18,6 +18,7 @@ import { AuthTokenInvalidError, type ShopperProducts } from '@/scapi';
 import { fetchAvailabilityByIds } from '@/lib/api/availability.server';
 import { getInitialVariant } from '@/lib/product/initial-variant';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 
 /** Seed only initial exact-SKU delivery availability, independently of selected-store resolution. */
 export async function seedPdpDeliveryInventory(
@@ -25,7 +26,8 @@ export async function seedPdpDeliveryInventory(
     product: ShopperProducts.schemas['Product'] | null,
     searchParams = new URLSearchParams()
 ): Promise<ShopperProducts.schemas['Product'] | null> {
-    if (!product) return product;
+    // Unknown inventory is not zero stock: leave the product as fetched while store context is degraded.
+    if (!product || isContextDegraded(context)) return product;
     type Product = ShopperProducts.schemas['Product'];
     const targets = [
         { product, params: searchParams, child: false },

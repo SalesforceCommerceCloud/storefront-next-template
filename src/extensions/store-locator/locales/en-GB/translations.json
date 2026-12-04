@@ -90,6 +90,14 @@
                 "change": "Change",
                 "changeAriaLabel": "Change shopping store: {{store}} · {{mode}}"
             }
+        },
+        "degraded": {
+            "title": "Store-specific information is unavailable.",
+            "transient": "Prices, availability and checkout are unavailable until your store is confirmed. Your basket is unchanged.",
+            "conflict": "Your store settings need attention. Prices, availability and checkout are unavailable. Retrying will not change your store or basket.",
+            "pendingConfirmation": "A store change awaits your confirmation. Prices, availability and checkout are unavailable. Retrying will not confirm the change.",
+            "retry": "Try again",
+            "retryWait": "Try again in {{wait}}"
         }
     }
 }

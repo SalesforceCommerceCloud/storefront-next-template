@@ -110,6 +110,25 @@ To add city search:
 
 Enabling the flag alone does not install a provider: the stub returns HTTP 503 `CITY_LOOKUP_NOT_CONFIGURED`. Disabled city requests return HTTP 400 `CITY_SEARCH_DISABLED`. Provider calls and credentials stay server-side; the result list and selection continue through the existing locator and authoritative selection service. Fixture tests demonstrate the contract, not a production algorithm or validation at grocery scale.
 
+## Safe browsing when reconciliation fails
+
+If native Shopper Context reconciliation fails on a page `GET`/`HEAD` for home, search, `/p/*` or `/c/*`, the request renders catalog content instead of an error. `GET`s to the generic SCAPI client route (`/resource/api/client/*`, used by in-page fetchers such as a bundle's child inventory) degrade too, so a failed fetcher cannot replace a rendered page with the error boundary; the SCAPI guard still refuses every read that is not context-independent, and the route projects product and product-search responses (`getProduct`, `getProducts`, `productSearch`) the same way the page loaders do. Everything else (other resource routes, actions, cart, checkout, account) keeps the full error. `STORE_CONTEXT_AUTH_REQUIRED` never degrades. Flag-off behavior is unchanged.
+
+| While degraded | Behavior |
+|---|---|
+| Prices, promotions, `priceRanges`, inventory, orderability, shipping, recommendations, `c_*` attributes | Stripped server-side; products carry `contextDegraded: true`. Unknown is shown as unavailable, never as zero stock or a default price. |
+| Availability and promotions SCAPI clients, uncategorized SCAPI reads | Blocked with `CONTEXT_DEGRADED` (503). Only reads the non-personalized classifier approves (`personalized=none`) are allowed. |
+| Einstein recommendations, search suggestions, Page Designer data components, local inventory | Not requested. A suggestions request already in flight when reconciliation first fails is refused by the SCAPI guard (`CONTEXT_DEGRADED`). |
+| Add to cart, mini-cart pricing, checkout | Server-blocked. Auth, basket, selection cookie and native qualifiers are not changed by the degraded request. |
+
+The root loader exposes `contextReadiness` (`transient`, `conflict` or `pending-confirmation`, plus `retryAfter`); internal error codes and the remembered store id stay server-side. An unknown failure code degrades as `transient`: only context-independent catalog content is shown, and the SCAPI guard stays closed for everything store-dependent, including any request that expands `availability`, `shipping_methods` or `recommendations`. The banner offers **Try again**, a full page reload: the server reconciles again and responses from before the failure are discarded. Retry never confirms a pending store change, honors `Retry-After` (the disabled button shows the wait, for example "Try again in 30 seconds"), and is hidden for `conflict`. There is no automatic retry. Components use `useContextDegraded(product)`.
+
+Limits:
+
+- With native store selection on, root revalidates on every client navigation to another path (`shouldRefreshContextReadiness`), so the banner, retry and header follow readiness (ready → degraded → recovered) without a document reload. This adds one root loader run per navigation; the request's reconciliation call happens either way. The product marker still keeps stock and price UI correct on its own.
+- Repair writes made earlier in the same request can precede the failure; the guarantee is no additional write after degradation.
+- Whether `personalized=none` reads still succeed during a Shopper Context outage must be confirmed on the tenant.
+
 ## Disable and drain
 
 1. Retain the complete qualifier key list and mappings. Set `storeSelectionEnabled: false` and `storeSelection.cleanup: true` (also set `enabled: false` if generic Shopper Context is no longer needed) during a controlled drain.

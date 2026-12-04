@@ -22,6 +22,7 @@ import { encodeResource } from '@/lib/scapi/resource-encoding';
 import { action, loader, type ApiResponse } from './resource.api.client.$resource';
 import { extractResponseError, getErrorMessage } from '@/lib/utils';
 import { ApiError } from '@/scapi';
+import { setContextDegraded } from '@/lib/auth/context-readiness.server';
 
 const apiClientMocks = vi.hoisted(() => ({
     mockShopperCustomersGetCustomer: vi.fn(),
@@ -32,6 +33,7 @@ const apiClientMocks = vi.hoisted(() => ({
     mockBasketGetOrCreateBasket: vi.fn(),
     mockAuthLoginAsGuest: vi.fn(),
     mockLoyaltyGetLoyaltyPoints: vi.fn(),
+    mockShopperProductsGetProducts: vi.fn(),
 }));
 
 // Mock dependencies
@@ -55,6 +57,7 @@ const {
     mockBasketGetOrCreateBasket,
     mockAuthLoginAsGuest,
     mockLoyaltyGetLoyaltyPoints,
+    mockShopperProductsGetProducts,
 } = apiClientMocks;
 const mockExtractResponseError = vi.mocked(extractResponseError);
 const mockGetErrorMessage = vi.mocked(getErrorMessage);
@@ -64,6 +67,7 @@ vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(() => ({
         shopperProducts: {
             getProduct: mockShopperCustomersGetCustomer,
+            getProducts: mockShopperProductsGetProducts,
         },
         shopperCustomers: {
             getCustomer: mockShopperCustomersGetCustomer,
@@ -931,6 +935,61 @@ describe('Commerce SDK resource', () => {
                 errors: ['Unknown error'],
             });
         });
+    });
+});
+
+describe('degraded store context', () => {
+    const encode = (client: string, method: string) =>
+        encodeBase64Url(JSON.stringify([client, method, { params: { query: { expand: ['images'] } } }]));
+    const args = (resource: string, context: RouterContextProvider) =>
+        ({ params: { resource }, context, request: new Request('https://example.com/resource/api/client/x') }) as never;
+    const offer = { id: 'p1', name: 'Shirt', price: 10, c_storeOffer: 'SAVE', inventory: { orderable: true } };
+
+    const degraded = () => {
+        const context = createMockContextProvider();
+        setContextDegraded(context, { status: 'degraded', kind: 'transient', code: 'STORE_CONTEXT_UNAVAILABLE' });
+        return context;
+    };
+
+    it('projects a getProduct response and marks it degraded', async () => {
+        mockShopperCustomersGetCustomer.mockResolvedValue({ data: offer });
+
+        const result = await loader(args(encode('shopperProducts', 'getProduct'), degraded()));
+
+        expect(result).toEqual({ success: true, data: { id: 'p1', name: 'Shirt', contextDegraded: true } });
+    });
+
+    it('projects every product in a getProducts response', async () => {
+        mockShopperProductsGetProducts.mockResolvedValue({ data: { data: [offer, { ...offer, id: 'p2' }], total: 2 } });
+
+        const result = await loader(args(encode('shopperProducts', 'getProducts'), degraded()));
+
+        expect(result).toEqual({
+            success: true,
+            data: {
+                total: 2,
+                data: [
+                    { id: 'p1', name: 'Shirt', contextDegraded: true },
+                    { id: 'p2', name: 'Shirt', contextDegraded: true },
+                ],
+            },
+        });
+    });
+
+    it('does not throw on an unexpected body shape and never passes unprojected product data through', async () => {
+        mockShopperProductsGetProducts.mockResolvedValue({ data: { data: 'oops', total: 1 } });
+
+        const result = await loader(args(encode('shopperProducts', 'getProducts'), degraded()));
+
+        expect(result).toEqual({ success: true, data: { data: [], total: 1 } });
+    });
+
+    it('returns the response unchanged while the context is ready', async () => {
+        mockShopperCustomersGetCustomer.mockResolvedValue({ data: offer });
+
+        const result = await loader(args(encode('shopperProducts', 'getProduct'), createMockContextProvider()));
+
+        expect(result).toEqual({ success: true, data: offer });
     });
 });
 

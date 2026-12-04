@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { lazy, Suspense, type PropsWithChildren } from 'react';
-import { useMatches } from 'react-router';
+import { useMatches, useRouteLoaderData } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { isStoreEntryRoute } from '@/extensions/store-locator/lib/store-entry-policy';
@@ -31,8 +31,11 @@ export default function StoreEntryGate({ children }: PropsWithChildren) {
 
 function RequiredEntryRoute({ children, entry }: PropsWithChildren<{ entry: StoreEntryConfig }>) {
     const matches = useMatches();
+    // Degraded browsing takes precedence: the server rendered safe content, and purchase stays blocked server-side.
+    const degraded =
+        useRouteLoaderData<{ contextReadiness?: { status: string } }>('root')?.contextReadiness?.status === 'degraded';
     const { t } = useTranslation('extStoreLocator');
-    if (!isStoreEntryRoute(matches)) return children;
+    if (degraded || !isStoreEntryRoute(matches)) return children;
     const fallback = (
         <p role="status" className="min-h-80 px-4 py-12">
             {t('storeLocator.entry.loadingSelection')}
