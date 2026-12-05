@@ -44,7 +44,7 @@ Scenario('Place Order button is hidden when editing shipping address', async () 
     const placeOrderVisibleInitially = await checkoutPage.isPlaceOrderButtonVisible();
     expect(placeOrderVisibleInitially, 'Place Order button should be visible in summary view').to.be.true;
 
-    checkoutPage.expandShippingAddressStep();
+    await checkoutPage.expandShippingAddressStep();
     checkoutPage.waitForPlaceOrderButtonHidden();
 
     const placeOrderVisibleDuringEdit = await checkoutPage.isPlaceOrderButtonVisible();
@@ -109,7 +109,7 @@ Scenario('Clicking Edit on a checkout section does not accidentally place the or
     expect(placeOrderBefore, 'Place Order button should be visible before editing').to.be.true;
 
     // Click Edit on Shipping Address — Place Order should disappear
-    checkoutPage.expandShippingAddressStep();
+    await checkoutPage.expandShippingAddressStep();
     checkoutPage.waitForPlaceOrderButtonHidden();
 
     const placeOrderDuringEdit = await checkoutPage.isPlaceOrderButtonVisible();

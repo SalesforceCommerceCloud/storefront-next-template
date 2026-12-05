@@ -45,6 +45,13 @@ vi.mock('@/extensions/store-locator/components/checkout/checkout-store-selection
     default: () => <span data-testid="checkout-store-selection" />,
 }));
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // Mock functions
 const mockUseCartStore = vi.fn();
@@ -331,6 +338,7 @@ vi.mock('react-router', async () => {
         useFetcher: () => ({
             data: null,
             state: 'idle',
+            load: vi.fn(),
             submit: vi.fn(),
             Form: ({ children, ...props }: MockFormProps) => <form {...props}>{children}</form>,
         }),

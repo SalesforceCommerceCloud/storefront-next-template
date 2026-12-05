@@ -16,12 +16,14 @@
 import { ToggleCard, ToggleCardEdit, ToggleCardSummary } from '@/components/toggle-card';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { ReactNode } from 'react';
 import type { CheckoutActionData } from '../types';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { useTranslation } from 'react-i18next';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { formatCurrency } from '@/lib/currency';
-import { useShippingOptions } from './use-shipping-options';
+import { useShippingOptions, type ShippingMethod } from './use-shipping-options';
 import { formatDeliveryWindow } from '@/lib/date-utils';
 
 interface ShippingOptionsProps {
@@ -45,6 +47,9 @@ interface ShippingOptionsProps {
      * review the shipping options and their promotional prices before confirming.
      */
     justEnteredAddress?: boolean;
+    additionalDisabled?: boolean;
+    renderMethodExpansion?: (method: ShippingMethod) => ReactNode | null;
+    slotSummaryLine?: ReactNode;
 }
 
 export default function ShippingOptions({
@@ -58,6 +63,9 @@ export default function ShippingOptions({
     isEditing,
     onEdit,
     justEnteredAddress,
+    additionalDisabled,
+    renderMethodExpansion,
+    slotSummaryLine,
 }: ShippingOptionsProps) {
     const { currency } = useSite();
     const { t, i18n } = useTranslation('checkout');
@@ -108,60 +116,65 @@ export default function ShippingOptions({
                         {availableShippingMethods.map((method) => {
                             const deliveryWindowFormatted = formatDeliveryWindow(method.deliveryWindow, i18n.language);
                             return (
-                                <label
-                                    key={method.id}
-                                    htmlFor={`shipping-${method.id}`}
-                                    className="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground">
-                                    {/* sr-only method name first so screen readers announce: name, window, price */}
-                                    <span className="sr-only">{method.name}</span>
-                                    <div className="flex items-center gap-2">
-                                        <RadioGroupItem
-                                            value={method.id}
-                                            id={`shipping-${method.id}`}
-                                            className="shrink-0"
-                                            // oxlint-disable-next-line jsx-a11y/no-autofocus -- focus first radio on toggle card edit mode (WCAG 2.4.3 focus order); expanding section is the exception the rule warns about
-                                            autoFocus={isEditing && availableShippingMethods.indexOf(method) === 0}
-                                        />
-                                        <span className="flex flex-1 items-center gap-2">
-                                            <span className="flex-1 text-sm font-medium leading-none">
-                                                {deliveryWindowFormatted
-                                                    ? t('shippingOptions.deliveryWindow', {
-                                                          window: deliveryWindowFormatted,
-                                                      })
-                                                    : method.description || method.name}
-                                            </span>
-                                            <span className="flex shrink-0 items-center gap-1.5">
-                                                {method.shippingPromotions?.length &&
-                                                method.price > 0 &&
-                                                getDiscountedPrice(method.price) !== method.price ? (
-                                                    <>
-                                                        <span className="text-sm text-muted-foreground line-through">
-                                                            {formatCurrency(method.price, i18n.language, currency)}
-                                                        </span>
+                                // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+                                <div key={method.id}>
+                                    <label
+                                        htmlFor={`shipping-${method.id}`}
+                                        className="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground">
+                                        {/* sr-only method name first so screen readers announce: name, window, price */}
+                                        <span className="sr-only">{method.name}</span>
+                                        <div className="flex items-center gap-2">
+                                            <RadioGroupItem
+                                                value={method.id}
+                                                id={`shipping-${method.id}`}
+                                                className="shrink-0"
+                                                // oxlint-disable-next-line jsx-a11y/no-autofocus -- focus first radio on toggle card edit mode (WCAG 2.4.3 focus order); expanding section is the exception the rule warns about
+                                                autoFocus={isEditing && availableShippingMethods.indexOf(method) === 0}
+                                            />
+                                            <span className="flex flex-1 items-center gap-2">
+                                                <span className="flex-1 text-sm font-medium leading-none">
+                                                    {deliveryWindowFormatted
+                                                        ? t('shippingOptions.deliveryWindow', {
+                                                              window: deliveryWindowFormatted,
+                                                          })
+                                                        : method.description || method.name}
+                                                </span>
+                                                <span className="flex shrink-0 items-center gap-1.5">
+                                                    {method.shippingPromotions?.length &&
+                                                    method.price > 0 &&
+                                                    getDiscountedPrice(method.price) !== method.price ? (
+                                                        <>
+                                                            <span className="text-sm text-muted-foreground line-through">
+                                                                {formatCurrency(method.price, i18n.language, currency)}
+                                                            </span>
+                                                            <span className="text-sm font-semibold leading-none">
+                                                                {getDiscountedPrice(method.price) === 0
+                                                                    ? t('shippingOptions.free')
+                                                                    : formatCurrency(
+                                                                          getDiscountedPrice(method.price),
+                                                                          i18n.language,
+                                                                          currency
+                                                                      )}
+                                                            </span>
+                                                        </>
+                                                    ) : (
                                                         <span className="text-sm font-semibold leading-none">
-                                                            {getDiscountedPrice(method.price) === 0
+                                                            {method.price === 0
                                                                 ? t('shippingOptions.free')
-                                                                : formatCurrency(
-                                                                      getDiscountedPrice(method.price),
-                                                                      i18n.language,
-                                                                      currency
-                                                                  )}
+                                                                : formatCurrency(method.price, i18n.language, currency)}
                                                         </span>
-                                                    </>
-                                                ) : (
-                                                    <span className="text-sm font-semibold leading-none">
-                                                        {method.price === 0
-                                                            ? t('shippingOptions.free')
-                                                            : formatCurrency(method.price, i18n.language, currency)}
-                                                    </span>
-                                                )}
+                                                    )}
+                                                </span>
                                             </span>
+                                        </div>
+                                        <span className="pl-6 text-sm text-foreground" aria-hidden>
+                                            {method.name}
                                         </span>
-                                    </div>
-                                    <span className="pl-6 text-sm text-foreground" aria-hidden>
-                                        {method.name}
-                                    </span>
-                                </label>
+                                    </label>
+                                    {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
+                                    {renderMethodExpansion?.(method)}
+                                    {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
+                                </div>
                             );
                         })}
                     </RadioGroup>
@@ -171,7 +184,7 @@ export default function ShippingOptions({
                         className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2">
                         <Button
                             type="submit"
-                            disabled={isLoading || availableShippingMethods.length === 0}
+                            disabled={isLoading || availableShippingMethods.length === 0 || !!additionalDisabled}
                             className="w-full">
                             {isLoading ? t('shippingOptions.saving') : t('shippingOptions.continue')}
                         </Button>
@@ -237,6 +250,8 @@ export default function ShippingOptions({
                 ) : (
                     <p className="text-sm text-muted-foreground">{t('shippingOptions.completePreviousSteps')}</p>
                 )}
+                {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
+                {slotSummaryLine}
             </ToggleCardSummary>
         </ToggleCard>
     );

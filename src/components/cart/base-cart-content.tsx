@@ -16,6 +16,7 @@
 import {
     useState,
     useCallback,
+    useEffect,
     useLayoutEffect,
     useMemo,
     lazy,
@@ -51,6 +52,12 @@ import CartPickup from '@/extensions/bopis/components/cart-pickup';
 import { getFirstPickupStore, filterPickupProductItems } from '@/extensions/bopis/lib/basket-utils';
 import { usePickup } from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import CartDeliverySlot from '@/extensions/delivery-slots/components/CartDeliverySlot';
+import { readPreSelectedSlot } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import type { AppConfig } from '@/types/config';
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 import { UITarget } from '@/targets/ui-target';
 
 // utils
@@ -146,6 +153,29 @@ export default function CartContent({
             ? { productId: pickupItems[0].productId, quantity: pickupItems[0].quantity ?? 1 }
             : undefined;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotsConfig = (useConfig() as AppConfig).deliverySlots;
+    const deliverySlotsMode = deliverySlotsConfig?.mode ?? 'address';
+    // Track whether a delivery slot is booked — drives CartTitle vs CartDeliverySlot group swap.
+    // Only relevant in store mode; address mode never swaps.
+    const [slotMode, setSlotMode] = useState(false);
+    useEffect(() => {
+        setSlotMode(!!readPreSelectedSlot());
+        const onBooked = () => {
+            setSlotMode(true);
+        };
+        const onCleared = () => {
+            setSlotMode(false);
+        };
+        window.addEventListener('sfcc:delivery-slot-booked', onBooked);
+        window.addEventListener('sfcc:delivery-slot-cleared', onCleared);
+        return () => {
+            window.removeEventListener('sfcc:delivery-slot-booked', onBooked);
+            window.removeEventListener('sfcc:delivery-slot-cleared', onCleared);
+        };
+    }, []);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     // Validate cart-wide inventory for checkout button state
     const inventoryValidation = useCartInventoryValidation(basket, productsByItemId);
@@ -489,7 +519,14 @@ export default function CartContent({
                             <div
                                 data-slot="cart-delivery-group"
                                 className="md:p-8 p-3 rounded-ui border border-muted-foreground/10 mb-3">
-                                <CartTitle basket={basket} deliveryCount={countCartItems(deliveryItems)} />
+                                {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+                                {/* Store mode: swap CartTitle ↔ CartDeliverySlot based on booked slot state */}
+                                {/* Address mode: always CartTitle — slot selection is at checkout */}
+                                {(deliverySlotsMode !== 'store' || !slotMode) && (
+                                    <CartTitle basket={basket} deliveryCount={countCartItems(deliveryItems)} />
+                                )}
+                                {deliverySlotsMode === 'store' && slotMode && <CartDeliverySlot />}
+                                {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
                                 <ProductItemsList
                                     promotions={promotions}
                                     productItems={deliveryItems}

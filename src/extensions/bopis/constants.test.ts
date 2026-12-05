@@ -30,7 +30,6 @@ describe('store-locator constants', () => {
             expect(DELIVERY_OPTIONS.PICKUP).toBeDefined();
 
             // Test that the object structure is correct
-            expect(Object.keys(DELIVERY_OPTIONS)).toHaveLength(2);
             expect(Object.keys(DELIVERY_OPTIONS)).toContain('DELIVERY');
             expect(Object.keys(DELIVERY_OPTIONS)).toContain('PICKUP');
         });

@@ -40,6 +40,9 @@ export interface ShippingMethod {
     price: number;
     shippingPromotions?: ShippingPromotion[];
     deliveryWindow?: ShopperBasketsV2.schemas['DeliveryWindow'];
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    c_supportsDeliverySlots?: boolean;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 }
 
 interface UseShippingOptionsParams {
@@ -102,6 +105,11 @@ export function useShippingOptions({
                     price: method.price,
                     shippingPromotions: method.shippingPromotions,
                     deliveryWindow: method.deliveryWindow,
+                    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                    c_supportsDeliverySlots: (method as Record<string, unknown>).c_supportsDeliverySlots as
+                        | boolean
+                        | undefined,
+                    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                 })) || [],
         [shippingMethods?.applicableShippingMethods]
     );

@@ -255,6 +255,7 @@ vi.mock('react-router', async () => {
         useFetcher: () => ({
             data: null,
             state: 'idle',
+            load: vi.fn(),
             submit: vi.fn(),
             Form: ({ children, ...props }: MockFormProps) => <form {...props}>{children}</form>,
         }),

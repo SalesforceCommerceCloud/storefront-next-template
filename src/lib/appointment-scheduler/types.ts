@@ -28,6 +28,14 @@ export interface WorkTypeOption {
     workTypeGroupId: string;
     /** WorkType.ExternalId__c — used to match SFCC dataset content (images, titles). */
     externalId?: string;
+    /** WorkType.SN_ShippingMethodId__c — SFCC shipping method ID for delivery pricing. */
+    shippingMethodId?: string;
+    /** WorkType.SN_SlotStartTime__c — daily start time for merchant-defined delivery window, e.g. "10:00". */
+    slotStartTime?: string;
+    /** WorkType.SN_SlotEndTime__c — daily end time for merchant-defined delivery window, e.g. "13:00". */
+    slotEndTime?: string;
+    /** WorkType.SN_MaxDeliveries__c — max concurrent deliveries per slot. */
+    maxDeliveries?: number;
 }
 
 /** Work types result (success or error). */
@@ -62,6 +70,8 @@ export interface ServiceTerritoryOption {
     longitude?: number;
     /** Resolved facade image URL — populated by the B2C enrichment step in the boutiques loader. */
     image?: string;
+    /** Comma-separated postal codes covered for home delivery (SN_CoveragePostalCodes__c). Only on delivery territories. */
+    coveragePostalCodes?: string;
 }
 
 /** Service territories result (success or error). */
@@ -82,7 +92,8 @@ export type AppointmentProviderErrorCode =
     | 'UNAVAILABLE'
     | 'AUTHORIZATION'
     | 'RATE_LIMITED'
-    | 'INVALID_REQUEST';
+    | 'INVALID_REQUEST'
+    | 'SCHEDULER_SLOT_TAKEN';
 
 /** Appointment provider error detail. */
 export interface AppointmentProviderError {

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { FulfillmentOptionId } from '@/types/fulfillment';
+import { FULFILLMENT_OPTION_IDS, type FulfillmentOptionId } from '@/types/fulfillment';
+export { FULFILLMENT_OPTION_IDS, type FulfillmentOptionId };
 
 export type FulfillmentMetadataValue =
     | string

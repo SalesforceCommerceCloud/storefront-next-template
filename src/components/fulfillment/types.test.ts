@@ -20,7 +20,7 @@ import { createFulfillmentSelection, serializeFulfillmentSelection } from '@/com
 
 describe('fulfillment contract', () => {
     it('keeps the existing delivery and pickup payload IDs', () => {
-        expect(FULFILLMENT_OPTION_IDS).toEqual({
+        expect(FULFILLMENT_OPTION_IDS).toMatchObject({
             DELIVERY: 'delivery',
             PICKUP: 'pickup',
         });

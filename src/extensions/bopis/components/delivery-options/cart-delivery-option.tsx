@@ -15,17 +15,28 @@
  */
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
-import { type ReactElement, useCallback, useEffect, useRef } from 'react';
+import { type ReactElement, useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { resourceRoutes } from '@/route-paths';
 import { useItemFetcher } from '@/hooks/use-item-fetcher';
 import PickupOrDeliveryDropdown from './pickup-or-delivery-dropdown';
 import { usePickupAvailability } from '@/extensions/bopis/hooks/use-pickup-availability';
-import { DELIVERY_OPTIONS } from '@/extensions/bopis/constants';
+import { DELIVERY_OPTIONS, type DeliveryOption } from '@/extensions/bopis/constants';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import { useBasket } from '@/providers/basket';
 import { useToast } from '@/components/toast';
 import { useTranslation } from 'react-i18next';
 import type { EnrichedProductItem } from '@/lib/product/product-utils';
+import type { AppConfig } from '@/types/config';
+
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+const StoreSlotPanel = lazy(() => import('@/extensions/delivery-slots/components/StoreSlotPanel'));
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import {
+    readPreSelectedSlot,
+    clearPreSelectedSlot,
+    clearPreConfirmedCache,
+} from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 interface CartDeliveryOptionProps {
     product: EnrichedProductItem;
@@ -45,7 +56,10 @@ interface CartDeliveryOptionProps {
  * @param props
  * @returns JSX element with PickupOrDeliveryDropdown component
  */
-export default function CartDeliveryOption({ product, isDeliveryOutOfStock }: CartDeliveryOptionProps): ReactElement {
+export default function CartDeliveryOption({
+    product,
+    isDeliveryOutOfStock,
+}: CartDeliveryOptionProps): ReactElement | null {
     const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
     const openStoreLocator = useStoreLocator((s) => s.openChooser);
     const nativeStoreContextEnabled = isNativeStoreSelectionEnabled(useConfig().features.shopperContext);
@@ -53,10 +67,30 @@ export default function CartDeliveryOption({ product, isDeliveryOutOfStock }: Ca
     const fetcher = useItemFetcher({ itemId: product.itemId, componentName: 'cart-delivery-option' });
     const { addToast } = useToast();
     const { t: tExtBopis } = useTranslation('extBopis');
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const config = useConfig() as AppConfig;
+    const deliverySlotsEnabled = config.deliverySlots?.enabled ?? false;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotsMode = config.deliverySlots?.mode ?? 'address';
+    const [panelOpen, setPanelOpen] = useState(false);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // Always defined: overrides basket-derived value until basket updates (null = use currentFulfillment).
+    const [localFulfillment, setLocalFulfillment] = useState<string | null>(null);
 
     // Calculate current fulfillment based on shipment
     const currentShipment = basketContext?.shipments?.find((s) => s.shipmentId === product?.shipmentId);
-    const currentFulfillment = currentShipment?.c_fromStoreId ? DELIVERY_OPTIONS.PICKUP : DELIVERY_OPTIONS.DELIVERY;
+    // Base: pickup if shipment has a store, otherwise delivery.
+    let currentFulfillment: string = currentShipment?.c_fromStoreId
+        ? DELIVERY_OPTIONS.PICKUP
+        : DELIVERY_OPTIONS.DELIVERY;
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Override: in store mode, delivery-slot is the third state.
+    currentFulfillment = currentShipment?.c_fromStoreId
+        ? DELIVERY_OPTIONS.PICKUP
+        : deliverySlotsEnabled && deliverySlotsMode === 'store'
+          ? DELIVERY_OPTIONS.DELIVERY_SLOT
+          : DELIVERY_OPTIONS.DELIVERY;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     const currentStoreId =
         typeof currentShipment?.c_fromStoreId === 'string' ? currentShipment.c_fromStoreId : undefined;
     // A basket collects from one store, so a delivery item joins the existing pickup store rather than the
@@ -127,6 +161,19 @@ export default function CartDeliveryOption({ product, isDeliveryOutOfStock }: Ca
     }, [fetcher.data, fetcher.state, addToast, tExtBopis, product]);
 
     const handleSubmitDeliveryOption = (option: string) => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        if (option === DELIVERY_OPTIONS.DELIVERY_SLOT) {
+            setLocalFulfillment(option);
+            setPanelOpen(true);
+            return;
+        }
+        // Switching away from slot mode — reset the local override and discard any pre-selected slot.
+        setLocalFulfillment(null);
+        clearPreSelectedSlot();
+        clearPreConfirmedCache();
+        window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-cleared'));
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
         // A preferred store that cannot supply this item is replaced via the chooser; a store already holding
         // the basket's pickup lines is never swapped here, so that case falls through to the out-of-stock toast.
         const preferredStoreUnavailable = isPickupOutOfStock && pickupStore === selectedStoreInfo;
@@ -162,6 +209,53 @@ export default function CartDeliveryOption({ product, isDeliveryOutOfStock }: Ca
         });
     };
 
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Address mode: slot selection happens at checkout, not the cart.
+    // Hide the per-item dropdown entirely — items show standard delivery.
+    if (deliverySlotsEnabled && deliverySlotsMode === 'address') return null;
+
+    // Store mode: Radix DropdownMenuRadioGroup.onValueChange only fires on CHANGE, so
+    // clicking the already-selected "Store Delivery or Collection" does nothing. Use a
+    // plain button that directly calls setPanelOpen(true) — no dropdown re-click issue.
+    if (deliverySlotsEnabled && deliverySlotsMode === 'store') {
+        return (
+            <>
+                <button
+                    type="button"
+                    className="mb-1 flex w-fit items-center gap-1 bg-muted px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                    onClick={() => setPanelOpen(true)}>
+                    <span>🕐</span>
+                    {tExtBopis('deliveryOptions.pickupOrDelivery.deliverySlot', 'Pick a Time Slot')}
+                </button>
+                {panelOpen && (
+                    <Suspense
+                        fallback={
+                            // Visible panel skeleton so the shopper sees immediate feedback
+                            // while the StoreSlotPanel chunk loads (~500ms first visit).
+                            <div className="fixed inset-y-0 right-0 z-50 w-full border-l bg-background shadow-xl md:w-1/3 md:max-w-1/3" />
+                        }>
+                        <StoreSlotPanel
+                            open={panelOpen}
+                            onClose={() => {
+                                setPanelOpen(false);
+                                if (readPreSelectedSlot()) {
+                                    window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-booked'));
+                                } else {
+                                    setLocalFulfillment(null);
+                                }
+                            }}
+                            postalCode={basketContext?.shipments?.[0]?.shippingAddress?.postalCode ?? undefined}
+                            basketId={basketContext?.basketId ?? undefined}
+                            shippingMethodId={basketContext?.shipments?.[0]?.shippingMethod?.id ?? undefined}
+                            pickupContext={productId ? { productId, quantity: product.quantity ?? 1 } : undefined}
+                        />
+                    </Suspense>
+                )}
+            </>
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
     if (nativeStoreContextEnabled) {
         return (
             <span className="text-xs font-medium">
@@ -175,11 +269,44 @@ export default function CartDeliveryOption({ product, isDeliveryOutOfStock }: Ca
     }
 
     return (
-        <PickupOrDeliveryDropdown
-            value={currentFulfillment}
-            onChange={handleSubmitDeliveryOption}
-            isPickupDisabled={isPickupOutOfStock}
-            isDeliveryDisabled={isDeliveryOutOfStock}
-        />
+        <>
+            <PickupOrDeliveryDropdown
+                value={(localFulfillment ?? currentFulfillment) as DeliveryOption}
+                onChange={handleSubmitDeliveryOption}
+                isPickupDisabled={isPickupOutOfStock}
+                isDeliveryDisabled={isDeliveryOutOfStock}
+                // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+                showDeliverySlot={deliverySlotsEnabled}
+                // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+                isDeliverySlotDisabled={false}
+                // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                // Slots supersede BOPIS — hide pickup in both modes.
+                // In store mode, hide standard delivery too (slot is the only path).
+                showPickup={!deliverySlotsEnabled}
+                showDelivery={!deliverySlotsEnabled || deliverySlotsMode !== 'store'}
+                // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+            />
+            {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+            {panelOpen && (
+                <Suspense fallback={null}>
+                    <StoreSlotPanel
+                        open={panelOpen}
+                        onClose={() => {
+                            setPanelOpen(false);
+                            // If no slot was booked, reset dropdown to basket-derived value.
+                            if (readPreSelectedSlot()) {
+                                window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-booked'));
+                            } else {
+                                setLocalFulfillment(null);
+                            }
+                        }}
+                        basketId={basketContext?.basketId ?? undefined}
+                        shippingMethodId={basketContext?.shipments?.[0]?.shippingMethod?.id ?? undefined}
+                        pickupContext={productId ? { productId, quantity: product.quantity ?? 1 } : undefined}
+                    />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+        </>
     );
 }

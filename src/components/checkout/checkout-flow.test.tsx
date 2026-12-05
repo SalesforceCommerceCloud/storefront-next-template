@@ -262,6 +262,14 @@ const mockUseNavigation = vi.fn();
 const mockUseFetcher = vi.fn();
 const mockUseSearchParams = vi.fn();
 
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
 vi.mock('react-router', async () => {
     const actual = await vi.importActual('react-router');
     const React = await import('react');

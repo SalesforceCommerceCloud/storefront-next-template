@@ -32,7 +32,12 @@ function getPlaywrightConfig() {
         '--disable-gpu',
         '--disable-web-security',
         '--disable-features=VizDisplayCompositor'
-      ]
+      ],
+      // Allow overriding the browser executable path via env var so CI and local
+      // runs can use the already-installed Playwright chromium without re-downloading.
+      ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+        : {})
     }
   };
 

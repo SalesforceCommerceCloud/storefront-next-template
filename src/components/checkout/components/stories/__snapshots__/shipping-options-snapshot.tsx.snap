@@ -87,210 +87,216 @@ exports[`ShippingOptions stories snapshot > EditView story renders and matches s
             style="outline: none;"
             tabindex="0"
           >
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-ground"
-            >
-              <span
-                class="sr-only"
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-ground"
               >
-                Ground
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="true"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="checked"
-                  id="shipping-ground"
-                  role="radio"
-                  tabindex="0"
-                  type="button"
-                  value="ground"
+                <span
+                  class="sr-only"
                 >
-                  <span
-                    class="relative flex items-center justify-center"
-                    data-slot="radio-group-indicator"
+                  Ground
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="true"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
                     data-state="checked"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-                      fill="none"
-                      height="24"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      viewBox="0 0 24 24"
-                      width="24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="10"
-                      />
-                    </svg>
-                  </span>
-                </button>
-                <input
-                  aria-hidden="true"
-                  checked=""
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="ground"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
-                  <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 7–10 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    id="shipping-ground"
+                    role="radio"
+                    tabindex="0"
+                    type="button"
+                    value="ground"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="relative flex items-center justify-center"
+                      data-slot="radio-group-indicator"
+                      data-state="checked"
                     >
-                      £15.99
+                      <svg
+                        aria-hidden="true"
+                        class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+                        fill="none"
+                        height="24"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        viewBox="0 0 24 24"
+                        width="24"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                        />
+                      </svg>
                     </span>
-                  </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                Ground
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-express"
-            >
-              <span
-                class="sr-only"
-              >
-                2-Day Express
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-express"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="express"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="express"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
+                  </button>
+                  <input
+                    aria-hidden="true"
+                    checked=""
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="ground"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 2 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £9.99
+                      Arrives in 7–10 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
                     </span>
                   </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                2-Day Express
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-overnight"
-            >
-              <span
-                class="sr-only"
-              >
-                Overnight
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-overnight"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="overnight"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="overnight"
-                />
+                </div>
                 <span
-                  class="flex flex-1 items-center gap-2"
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
                 >
+                  Ground
+                </span>
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-express"
+              >
+                <span
+                  class="sr-only"
+                >
+                  2-Day Express
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-express"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="express"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="express"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives the next business day
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £15.99
+                      Arrives in 2 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £9.99
+                      </span>
                     </span>
                   </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  2-Day Express
                 </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-overnight"
               >
-                Overnight
-              </span>
-            </label>
+                <span
+                  class="sr-only"
+                >
+                  Overnight
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-overnight"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="overnight"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="overnight"
+                  />
+                  <span
+                    class="flex flex-1 items-center gap-2"
+                  >
+                    <span
+                      class="flex-1 text-sm font-medium leading-none"
+                    >
+                      Arrives the next business day
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Overnight
+                </span>
+              </label>
+            </div>
           </div>
           <div
             class="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2"
@@ -358,151 +364,155 @@ exports[`ShippingOptions stories snapshot > EditViewWithDeliveryWindow story ren
             style="outline: none;"
             tabindex="0"
           >
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-ground"
-            >
-              <span
-                class="sr-only"
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-ground"
               >
-                Ground
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="true"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="checked"
-                  id="shipping-ground"
-                  role="radio"
-                  tabindex="0"
-                  type="button"
-                  value="ground"
+                <span
+                  class="sr-only"
                 >
-                  <span
-                    class="relative flex items-center justify-center"
-                    data-slot="radio-group-indicator"
+                  Ground
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="true"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
                     data-state="checked"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-                      fill="none"
-                      height="24"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      viewBox="0 0 24 24"
-                      width="24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="10"
-                      />
-                    </svg>
-                  </span>
-                </button>
-                <input
-                  aria-hidden="true"
-                  checked=""
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="ground"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
-                  <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives Thu 30 Apr – Thu 7 May
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    id="shipping-ground"
+                    role="radio"
+                    tabindex="0"
+                    type="button"
+                    value="ground"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="relative flex items-center justify-center"
+                      data-slot="radio-group-indicator"
+                      data-state="checked"
                     >
-                      £15.99
+                      <svg
+                        aria-hidden="true"
+                        class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+                        fill="none"
+                        height="24"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        viewBox="0 0 24 24"
+                        width="24"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                        />
+                      </svg>
                     </span>
-                  </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                Ground
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-express"
-            >
-              <span
-                class="sr-only"
-              >
-                2-Day Express
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-express"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="express"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="express"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
+                  </button>
+                  <input
+                    aria-hidden="true"
+                    checked=""
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="ground"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives Thu 30 Apr
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £29.99
+                      Arrives Thu 30 Apr – Thu 7 May
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
                     </span>
                   </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Ground
                 </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-express"
               >
-                2-Day Express
-              </span>
-            </label>
+                <span
+                  class="sr-only"
+                >
+                  2-Day Express
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-express"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="express"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="express"
+                  />
+                  <span
+                    class="flex flex-1 items-center gap-2"
+                  >
+                    <span
+                      class="flex-1 text-sm font-medium leading-none"
+                    >
+                      Arrives Thu 30 Apr
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £29.99
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  2-Day Express
+                </span>
+              </label>
+            </div>
           </div>
           <div
             class="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2"
@@ -570,210 +580,216 @@ exports[`ShippingOptions stories snapshot > EditViewWithDiscountedShipping story
             style="outline: none;"
             tabindex="0"
           >
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-ground"
-            >
-              <span
-                class="sr-only"
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-ground"
               >
-                Ground
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="true"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="checked"
-                  id="shipping-ground"
-                  role="radio"
-                  tabindex="0"
-                  type="button"
-                  value="ground"
+                <span
+                  class="sr-only"
                 >
-                  <span
-                    class="relative flex items-center justify-center"
-                    data-slot="radio-group-indicator"
+                  Ground
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="true"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
                     data-state="checked"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-                      fill="none"
-                      height="24"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      viewBox="0 0 24 24"
-                      width="24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="10"
-                      />
-                    </svg>
-                  </span>
-                </button>
-                <input
-                  aria-hidden="true"
-                  checked=""
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="ground"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
-                  <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 7–10 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    id="shipping-ground"
+                    role="radio"
+                    tabindex="0"
+                    type="button"
+                    value="ground"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="relative flex items-center justify-center"
+                      data-slot="radio-group-indicator"
+                      data-state="checked"
                     >
-                      £15.99
+                      <svg
+                        aria-hidden="true"
+                        class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+                        fill="none"
+                        height="24"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        viewBox="0 0 24 24"
+                        width="24"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                        />
+                      </svg>
                     </span>
-                  </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                Ground
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-express"
-            >
-              <span
-                class="sr-only"
-              >
-                2-Day Express
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-express"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="express"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="express"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
+                  </button>
+                  <input
+                    aria-hidden="true"
+                    checked=""
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="ground"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 2 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £9.99
+                      Arrives in 7–10 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
                     </span>
                   </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                2-Day Express
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-overnight"
-            >
-              <span
-                class="sr-only"
-              >
-                Overnight
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-overnight"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="overnight"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="overnight"
-                />
+                </div>
                 <span
-                  class="flex flex-1 items-center gap-2"
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
                 >
+                  Ground
+                </span>
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-express"
+              >
+                <span
+                  class="sr-only"
+                >
+                  2-Day Express
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-express"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="express"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="express"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives the next business day
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £15.99
+                      Arrives in 2 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £9.99
+                      </span>
                     </span>
                   </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  2-Day Express
                 </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-overnight"
               >
-                Overnight
-              </span>
-            </label>
+                <span
+                  class="sr-only"
+                >
+                  Overnight
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-overnight"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="overnight"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="overnight"
+                  />
+                  <span
+                    class="flex flex-1 items-center gap-2"
+                  >
+                    <span
+                      class="flex-1 text-sm font-medium leading-none"
+                    >
+                      Arrives the next business day
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Overnight
+                </span>
+              </label>
+            </div>
           </div>
           <div
             class="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2"
@@ -841,151 +857,155 @@ exports[`ShippingOptions stories snapshot > EditViewWithFreeShipping story rende
             style="outline: none;"
             tabindex="0"
           >
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-free"
-            >
-              <span
-                class="sr-only"
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-free"
               >
-                Free Standard Shipping
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="true"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="checked"
-                  id="shipping-free"
-                  role="radio"
-                  tabindex="0"
-                  type="button"
-                  value="free"
+                <span
+                  class="sr-only"
                 >
-                  <span
-                    class="relative flex items-center justify-center"
-                    data-slot="radio-group-indicator"
+                  Free Standard Shipping
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="true"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
                     data-state="checked"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-                      fill="none"
-                      height="24"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      viewBox="0 0 24 24"
-                      width="24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="10"
-                      />
-                    </svg>
-                  </span>
-                </button>
-                <input
-                  aria-hidden="true"
-                  checked=""
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="free"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
-                  <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    5-7 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    id="shipping-free"
+                    role="radio"
+                    tabindex="0"
+                    type="button"
+                    value="free"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="relative flex items-center justify-center"
+                      data-slot="radio-group-indicator"
+                      data-state="checked"
                     >
-                      FREE
+                      <svg
+                        aria-hidden="true"
+                        class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+                        fill="none"
+                        height="24"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        viewBox="0 0 24 24"
+                        width="24"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                        />
+                      </svg>
                     </span>
-                  </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                Free Standard Shipping
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-express"
-            >
-              <span
-                class="sr-only"
-              >
-                Express Shipping
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-express"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="express"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="express"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
+                  </button>
+                  <input
+                    aria-hidden="true"
+                    checked=""
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="free"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    2-3 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £19.99
+                      5-7 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        FREE
+                      </span>
                     </span>
                   </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Free Standard Shipping
                 </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-express"
               >
-                Express Shipping
-              </span>
-            </label>
+                <span
+                  class="sr-only"
+                >
+                  Express Shipping
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-express"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="express"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="express"
+                  />
+                  <span
+                    class="flex flex-1 items-center gap-2"
+                  >
+                    <span
+                      class="flex-1 text-sm font-medium leading-none"
+                    >
+                      2-3 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £19.99
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Express Shipping
+                </span>
+              </label>
+            </div>
           </div>
           <div
             class="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2"
@@ -1053,210 +1073,216 @@ exports[`ShippingOptions stories snapshot > SavingState story renders and matche
             style="outline: none;"
             tabindex="0"
           >
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-ground"
-            >
-              <span
-                class="sr-only"
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-ground"
               >
-                Ground
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="true"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="checked"
-                  id="shipping-ground"
-                  role="radio"
-                  tabindex="0"
-                  type="button"
-                  value="ground"
+                <span
+                  class="sr-only"
                 >
-                  <span
-                    class="relative flex items-center justify-center"
-                    data-slot="radio-group-indicator"
+                  Ground
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="true"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
                     data-state="checked"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-                      fill="none"
-                      height="24"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      viewBox="0 0 24 24"
-                      width="24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="10"
-                      />
-                    </svg>
-                  </span>
-                </button>
-                <input
-                  aria-hidden="true"
-                  checked=""
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="ground"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
-                  <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 7–10 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    id="shipping-ground"
+                    role="radio"
+                    tabindex="0"
+                    type="button"
+                    value="ground"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="relative flex items-center justify-center"
+                      data-slot="radio-group-indicator"
+                      data-state="checked"
                     >
-                      £15.99
+                      <svg
+                        aria-hidden="true"
+                        class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+                        fill="none"
+                        height="24"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        viewBox="0 0 24 24"
+                        width="24"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                        />
+                      </svg>
                     </span>
-                  </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                Ground
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-express"
-            >
-              <span
-                class="sr-only"
-              >
-                2-Day Express
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-express"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="express"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="express"
-                />
-                <span
-                  class="flex flex-1 items-center gap-2"
-                >
+                  </button>
+                  <input
+                    aria-hidden="true"
+                    checked=""
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="ground"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives in 2 business days
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £9.99
+                      Arrives in 7–10 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
                     </span>
                   </span>
-                </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
-              >
-                2-Day Express
-              </span>
-            </label>
-            <label
-              class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
-              for="shipping-overnight"
-            >
-              <span
-                class="sr-only"
-              >
-                Overnight
-              </span>
-              <div
-                class="flex items-center gap-2"
-              >
-                <button
-                  aria-checked="false"
-                  class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
-                  data-radix-collection-item=""
-                  data-slot="radio-group-item"
-                  data-state="unchecked"
-                  id="shipping-overnight"
-                  role="radio"
-                  tabindex="-1"
-                  type="button"
-                  value="overnight"
-                />
-                <input
-                  aria-hidden="true"
-                  name="shippingMethodId"
-                  required=""
-                  style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
-                  tabindex="-1"
-                  type="radio"
-                  value="overnight"
-                />
+                </div>
                 <span
-                  class="flex flex-1 items-center gap-2"
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
                 >
+                  Ground
+                </span>
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-express"
+              >
+                <span
+                  class="sr-only"
+                >
+                  2-Day Express
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-express"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="express"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="express"
+                  />
                   <span
-                    class="flex-1 text-sm font-medium leading-none"
-                  >
-                    Arrives the next business day
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center gap-1.5"
+                    class="flex flex-1 items-center gap-2"
                   >
                     <span
-                      class="text-sm font-semibold leading-none"
+                      class="flex-1 text-sm font-medium leading-none"
                     >
-                      £15.99
+                      Arrives in 2 business days
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £9.99
+                      </span>
                     </span>
                   </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  2-Day Express
                 </span>
-              </div>
-              <span
-                aria-hidden="true"
-                class="pl-6 text-sm text-foreground"
+              </label>
+            </div>
+            <div>
+              <label
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                for="shipping-overnight"
               >
-                Overnight
-              </span>
-            </label>
+                <span
+                  class="sr-only"
+                >
+                  Overnight
+                </span>
+                <div
+                  class="flex items-center gap-2"
+                >
+                  <button
+                    aria-checked="false"
+                    class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+                    data-radix-collection-item=""
+                    data-slot="radio-group-item"
+                    data-state="unchecked"
+                    id="shipping-overnight"
+                    role="radio"
+                    tabindex="-1"
+                    type="button"
+                    value="overnight"
+                  />
+                  <input
+                    aria-hidden="true"
+                    name="shippingMethodId"
+                    required=""
+                    style="transform: translateX(-100%); position: absolute; pointer-events: none; opacity: 0; margin: 0px; width: 0px; height: 0px;"
+                    tabindex="-1"
+                    type="radio"
+                    value="overnight"
+                  />
+                  <span
+                    class="flex flex-1 items-center gap-2"
+                  >
+                    <span
+                      class="flex-1 text-sm font-medium leading-none"
+                    >
+                      Arrives the next business day
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1.5"
+                    >
+                      <span
+                        class="text-sm font-semibold leading-none"
+                      >
+                        £15.99
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="pl-6 text-sm text-foreground"
+                >
+                  Overnight
+                </span>
+              </label>
+            </div>
           </div>
           <div
             class="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2"

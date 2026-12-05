@@ -56,7 +56,7 @@ vi.mock('react-router', async (importOriginal) => ({
     ...(await importOriginal<object>()),
     useLocation: () => ({ pathname: state.pathname, search: '', hash: '' }),
     useNavigation: () => ({ state: state.navigation }),
-    useFetcher: () => ({ state: 'idle', data: null }),
+    useFetcher: () => ({ state: 'idle', data: null, load: vi.fn(), submit: vi.fn() }),
     useFormAction: () => '/',
 }));
 vi.mock('@/hooks/use-auth-fetcher', () => ({
@@ -112,6 +112,13 @@ vi.mock('@/components/my-cart', () => ({ default: () => null }));
 vi.mock('@/components/order-summary', () => ({ default: () => null }));
 vi.mock('@/components/order-summary/mobile-heading', () => ({ OrderSummaryMobileAccordion: () => null }));
 vi.mock('@/targets/ui-target', () => ({ UITarget: ({ children }: { children?: ReactNode }) => children }));
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 const beacon = vi.fn<(url: string, payload: Blob) => boolean>();
 const props = { productMapPromise: Promise.resolve({}) };

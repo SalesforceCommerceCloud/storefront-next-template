@@ -22,6 +22,12 @@ import {
     getAvailability,
     getWorkTypes,
     resolveSchedulerCoreConfig,
+    reserveDeliverySlot,
+    confirmDeliverySlot,
+    cancelServiceAppointment,
+    verifyDeliverySlotOwner,
+    getDeliverySlotAvailability,
+    type ResolvedSchedulerConfig,
 } from './scheduler.server';
 import type { SchedulerCoreConfig } from './types';
 
@@ -214,31 +220,6 @@ describe('scheduler.server', () => {
             const saBody = JSON.parse(saCall[1].body as string);
             expect(saBody.b2cCustomerId__c).toBe('cust-abc');
             expect(saBody.Status).toBe('Scheduled');
-            // PII fields default to empty string when not provided
-            expect(saBody.SN_FirstName__c).toBe('');
-            expect(saBody.SN_LastName__c).toBe('');
-            expect(saBody.SN_Locale__c).toBe('');
-        });
-
-        it('writes SN_FirstName__c, SN_LastName__c, SN_Locale__c to the SA body when provided', async () => {
-            const fetchImpl = vi
-                .fn()
-                .mockResolvedValueOnce(tokenOk())
-                .mockResolvedValueOnce(membersOk)
-                .mockResolvedValueOnce(noBusyAdvisors)
-                .mockResolvedValueOnce(mockResponse({ status: 201, json: { id: 'sa-1' } }))
-                .mockResolvedValueOnce(mockResponse({ status: 201, json: { id: 'ar-1' } }));
-
-            await bookAppointment(
-                core,
-                { ...booking, firstName: 'Jane', lastName: 'Smith', locale: 'en_GB' },
-                { fetchImpl }
-            );
-
-            const saBody = JSON.parse(fetchImpl.mock.calls[3][1].body as string);
-            expect(saBody.SN_FirstName__c).toBe('Jane');
-            expect(saBody.SN_LastName__c).toBe('Smith');
-            expect(saBody.SN_Locale__c).toBe('en_GB');
         });
 
         it('still succeeds when resource assignment fails (appointment exists, slot not consumed)', async () => {
@@ -497,6 +478,269 @@ describe('scheduler.server', () => {
                 parentRecordId: 'a1',
                 allowedHost: 'orgfarm.test1.my.pc-rnd.salesforce.com',
             });
+        });
+    });
+
+    describe('reserveDeliverySlot', () => {
+        const input = {
+            schedStartTime: '2026-12-01T10:00:00.000Z',
+            schedEndTime: '2026-12-01T13:00:00.000Z',
+            email: 'shopper@example.com',
+            shopperExternalId: 'cust-abc',
+            territoryId: '0HhSB000004test',
+            workTypeId: 'wt-001',
+        };
+
+        it('creates SA with Status:None and returns serviceAppointmentId', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ json: { id: 'SA-delivery-001', success: true } }))
+            );
+            const result = await reserveDeliverySlot(core, input);
+            expect(result.success).toBe(true);
+            if (result.success) expect(result.data.serviceAppointmentId).toBe('SA-delivery-001');
+
+            const [, createCall] = vi.mocked(fetch).mock.calls;
+            const body = JSON.parse(createCall[1]?.body as string);
+            expect(body.Status).toBe('None');
+            expect(body.ServiceTerritoryId).toBe('0HhSB000004test');
+            expect(body.WorkTypeId).toBe('wt-001');
+            expect(body.b2cCustomerId__c).toBe('cust-abc');
+        });
+
+        it('maps a 400 from Core to INVALID_REQUEST', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ ok: false, status: 400 }))
+            );
+            const result = await reserveDeliverySlot(core, input);
+            expect(result.success).toBe(false);
+            if (!result.success) expect(result.error.code).toBe('INVALID_REQUEST');
+        });
+
+        it('returns SCHEDULER_NOT_CONFIGURED when myDomain is missing', async () => {
+            const result = await reserveDeliverySlot({ ...core, myDomain: '' }, input);
+            expect(result.success).toBe(false);
+            if (!result.success) expect(result.error.code).toBe('SCHEDULER_NOT_CONFIGURED');
+        });
+    });
+
+    describe('confirmDeliverySlot', () => {
+        it('PATCHes Status to Scheduled when SA is in None status (status pre-check + PATCH)', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ json: { records: [{ Status: 'None' }] } }))
+                    .mockResolvedValueOnce(mockResponse({ status: 204, ok: true, json: {} }))
+            );
+            const result = await confirmDeliverySlot(core, 'SA-001');
+            expect(result.success).toBe(true);
+
+            const [, , patchCall] = vi.mocked(fetch).mock.calls;
+            const body = JSON.parse(patchCall[1]?.body as string);
+            expect(body.Status).toBe('Scheduled');
+            expect((patchCall[0] as string).endsWith('/SA-001')).toBe(true);
+        });
+
+        it('returns SCHEDULER_UNAVAILABLE when SA Status is already Scheduled', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ json: { records: [{ Status: 'Scheduled' }] } }))
+            );
+            const result = await confirmDeliverySlot(core, 'SA-002');
+            expect(result).toEqual({ success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } });
+            expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+        });
+
+        it('returns SCHEDULER_UNAVAILABLE when SA Status is Canceled', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ json: { records: [{ Status: 'Canceled' }] } }))
+            );
+            const result = await confirmDeliverySlot(core, 'SA-003');
+            expect(result).toEqual({ success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } });
+            expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+        });
+
+        it('still attempts PATCH when status check fetch fails (non-fatal fallback)', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockRejectedValueOnce(new Error('network error'))
+                    .mockResolvedValueOnce(mockResponse({ status: 204, ok: true, json: {} }))
+            );
+            const result = await confirmDeliverySlot(core, 'SA-004');
+            expect(result.success).toBe(true);
+        });
+    });
+
+    describe('cancelServiceAppointment', () => {
+        it('PATCHes Status to Canceled', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ status: 204, ok: true, json: {} }))
+            );
+            const result = await cancelServiceAppointment(core, 'SA-001');
+            expect(result.success).toBe(true);
+
+            const [, patchCall] = vi.mocked(fetch).mock.calls;
+            const body = JSON.parse(patchCall[1]?.body as string);
+            expect(body.Status).toBe('Canceled');
+        });
+
+        it('returns SCHEDULER_UNAVAILABLE when PATCH fails', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ ok: false, status: 500 }))
+            );
+            const result = await cancelServiceAppointment(core, 'SA-001');
+            expect(result.success).toBe(false);
+        });
+    });
+
+    describe('verifyDeliverySlotOwner', () => {
+        it('returns { owned: true } when b2cCustomerId__c matches shopperCustomerId', async () => {
+            const fetchImpl = vi
+                .fn()
+                .mockResolvedValueOnce(tokenOk())
+                .mockResolvedValueOnce(mockResponse({ json: { records: [{ b2cCustomerId__c: 'cust-abc' }] } }));
+
+            const result = await verifyDeliverySlotOwner(core, 'SA-owner-001', 'cust-abc', { fetchImpl });
+
+            expect(result).toEqual({ owned: true });
+            const queryUrl = fetchImpl.mock.calls[1][0] as string;
+            expect(decodeURIComponent(queryUrl)).toContain('SA-owner-001');
+        });
+
+        it('returns { owned: false } when b2cCustomerId__c does not match shopperCustomerId', async () => {
+            const fetchImpl = vi
+                .fn()
+                .mockResolvedValueOnce(tokenOk())
+                .mockResolvedValueOnce(mockResponse({ json: { records: [{ b2cCustomerId__c: 'other-cust' }] } }));
+
+            const result = await verifyDeliverySlotOwner(core, 'SA-owner-002', 'cust-abc', { fetchImpl });
+
+            expect(result).toEqual({ owned: false });
+        });
+
+        it('returns { owned: false } when SA record is not found (empty records)', async () => {
+            const fetchImpl = vi
+                .fn()
+                .mockResolvedValueOnce(tokenOk())
+                .mockResolvedValueOnce(mockResponse({ json: { records: [] } }));
+
+            const result = await verifyDeliverySlotOwner(core, 'SA-owner-003', 'cust-abc', { fetchImpl });
+
+            expect(result).toEqual({ owned: false });
+        });
+
+        it('returns { owned: false } when Core is not configured (empty myDomain)', async () => {
+            const fetchImpl = vi.fn();
+
+            const result = await verifyDeliverySlotOwner({ ...core, myDomain: '' }, 'SA-owner-004', 'cust-abc', {
+                fetchImpl,
+            });
+
+            expect(result).toEqual({ owned: false });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it('returns { owned: false } on network error (fetch throws)', async () => {
+            const fetchImpl = vi
+                .fn()
+                .mockResolvedValueOnce(tokenOk())
+                .mockRejectedValueOnce(new Error('network failure'));
+
+            const result = await verifyDeliverySlotOwner(core, 'SA-owner-005', 'cust-abc', { fetchImpl });
+
+            expect(result).toEqual({ owned: false });
+        });
+    });
+
+    describe('getDeliverySlotAvailability booking count territory scope', () => {
+        const coreResolved: ResolvedSchedulerConfig = { ...core, enabled: true };
+
+        const workTypeWindowOk = mockResponse({
+            json: {
+                records: [
+                    {
+                        WorkType: {
+                            Id: 'wt-delivery-001',
+                            Name: 'Morning Slot',
+                            SN_SlotStartTime__c: '09:00',
+                            SN_SlotEndTime__c: '12:00',
+                            SN_MaxDeliveries__c: 5,
+                            SN_ShippingMethodId__c: 'SM-123',
+                        },
+                    },
+                ],
+            },
+        });
+
+        it('scopes booking count SOQL to ServiceTerritoryId for a Salesforce record Id', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(workTypeWindowOk)
+                    .mockResolvedValueOnce(timezoneOk('UTC'))
+                    .mockResolvedValueOnce(mockResponse({ json: { records: [] } }))
+            );
+
+            const sfTerritoryId = '0HhSB0000044Z3J0AU';
+            await getDeliverySlotAvailability(coreResolved, {
+                workTypeGroupId: core.workTypeGroupId,
+                territoryId: sfTerritoryId,
+            });
+
+            const bookingCountUrl = vi.mocked(fetch).mock.calls[3][0] as string;
+            const soql = decodeURIComponent(bookingCountUrl.split('?q=')[1] ?? '');
+            expect(soql).toContain(`ServiceTerritoryId = '${sfTerritoryId}'`);
+        });
+
+        it('scopes booking count SOQL to ServiceTerritory.ExternalId__c for an external Id', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(workTypeWindowOk)
+                    .mockResolvedValueOnce(timezoneOk('UTC'))
+                    .mockResolvedValueOnce(mockResponse({ json: { records: [] } }))
+            );
+
+            const externalTerritoryId = 'ln-boutique-london';
+            await getDeliverySlotAvailability(coreResolved, {
+                workTypeGroupId: core.workTypeGroupId,
+                territoryId: externalTerritoryId,
+            });
+
+            const bookingCountUrl = vi.mocked(fetch).mock.calls[3][0] as string;
+            const soql = decodeURIComponent(bookingCountUrl.split('?q=')[1] ?? '');
+            expect(soql).toContain(`ServiceTerritory.ExternalId__c = '${externalTerritoryId}'`);
         });
     });
 });

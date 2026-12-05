@@ -28,7 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Typography } from '@/components/typography';
 import ProductImage from '@/components/product-image/product-image';
 import { formatCurrency } from '@/lib/currency';
-import { formatDeliveryWindow } from '@/lib/date-utils';
+// formatDeliveryWindow intentionally removed — slot display uses inline time-aware formatting with store timezone
 import { fetchOrderWithProducts } from '@/lib/api/order.server';
 import { destroyBasket } from '@/middlewares/basket.server';
 import { useBasketReset } from '@/providers/basket';
@@ -59,6 +59,8 @@ import { getOrderDeliveryShipments, getOrderPickupShipment } from '@/extensions/
 import { getPickupStoreFromMap } from '@/extensions/bopis/lib/store-utils';
 import StoreDetails from '@/extensions/store-locator/components/store-locator/details';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { clearPreSelectedSlot, clearPreConfirmedCache } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
 
 type ProductDataById = Record<string, ShopperProducts.schemas['Product'] | undefined>;
 
@@ -306,7 +308,16 @@ function OrderConfirmationContent({
     ];
 
     // Clear the basket context after an order is confirmed.
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Also clear the delivery slot data (slot ID, window, store name, mode).
+    // The store selection (Zustand + storeChoiceRecord cookie) is intentionally kept
+    // so the shopper's boutique preference persists for future orders.
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     useEffect(() => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        clearPreSelectedSlot();
+        clearPreConfirmedCache();
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         resetBasket();
     }, [resetBasket]);
 
@@ -448,17 +459,50 @@ function OrderConfirmationContent({
                             const shippingAddress = shipment.shippingAddress;
                             const shippingMethodName =
                                 shipment.shippingMethod?.name || t('confirmation.fields.defaultShippingMethod');
-                            const deliveryWindowFormatted = formatDeliveryWindow(
-                                {
-                                    startAt: (shipment as Record<string, unknown>).c_deliveryWindowStartAt as
-                                        | string
-                                        | undefined,
-                                    endAt: (shipment as Record<string, unknown>).c_deliveryWindowEndAt as
-                                        | string
-                                        | undefined,
-                                },
-                                i18n.language
-                            );
+                            // eslint-disable-next-line prefer-const
+                            let deliveryWindowFormatted: string | undefined;
+                            // eslint-disable-next-line prefer-const
+                            let slotStoreName: string | undefined;
+                            // eslint-disable-next-line prefer-const
+                            let slotMode: string | undefined;
+                            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                            const rawWindow = (shipment as Record<string, unknown>).c_deliveryWindow as
+                                | string
+                                | undefined;
+                            const [slotStart, slotEnd] = rawWindow?.split('--') ?? [];
+                            const slotTimezone = (shipment as Record<string, unknown>).c_deliveryTimezone as
+                                | string
+                                | undefined;
+                            deliveryWindowFormatted =
+                                slotStart && slotEnd
+                                    ? (() => {
+                                          const tz = slotTimezone ?? 'UTC';
+                                          const s = new Date(slotStart);
+                                          const e = new Date(slotEnd);
+                                          const dateStr = s.toLocaleDateString('en-GB', {
+                                              weekday: 'short',
+                                              day: 'numeric',
+                                              month: 'short',
+                                              timeZone: tz,
+                                          });
+                                          const startTime = s.toLocaleTimeString('en-GB', {
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                              timeZone: tz,
+                                          });
+                                          const endTime = e.toLocaleTimeString('en-GB', {
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                              timeZone: tz,
+                                          });
+                                          return `${dateStr} · ${startTime}–${endTime}`;
+                                      })()
+                                    : undefined;
+                            slotStoreName = (shipment as Record<string, unknown>).c_deliveryStoreName as
+                                | string
+                                | undefined;
+                            slotMode = (shipment as Record<string, unknown>).c_deliveryMode as string | undefined;
+                            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                             const estimatedDeliveryTime = deliveryWindowFormatted
                                 ? t('confirmation.summaryLabels.deliveryWindow', { window: deliveryWindowFormatted })
                                 : shipment.shippingMethod?.description ||
@@ -472,8 +516,29 @@ function OrderConfirmationContent({
                                                     <dt className="text-base font-semibold tracking-wide text-foreground">
                                                         {t('confirmation.summaryLabels.arriving')}
                                                     </dt>
-                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground">
-                                                        {estimatedDeliveryTime}
+                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground space-y-0.5">
+                                                        {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+                                                        {slotStoreName && (
+                                                            <p className="font-medium text-foreground">
+                                                                {slotStoreName}
+                                                            </p>
+                                                        )}
+                                                        {slotMode && deliveryWindowFormatted && (
+                                                            <p>
+                                                                {slotMode === 'collect'
+                                                                    ? t(
+                                                                          'confirmation.summaryLabels.collectAtStore',
+                                                                          'Collect at store'
+                                                                      )
+                                                                    : t(
+                                                                          'confirmation.summaryLabels.deliverFromStore',
+                                                                          'Deliver from store'
+                                                                      )}{' '}
+                                                                · {deliveryWindowFormatted}
+                                                            </p>
+                                                        )}
+                                                        {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+                                                        {(!slotStoreName || !slotMode) && estimatedDeliveryTime}
                                                     </dd>
                                                 </div>
                                                 <div>
@@ -494,7 +559,9 @@ function OrderConfirmationContent({
                                                     <dt className="text-base font-semibold tracking-wide text-foreground">
                                                         {t('confirmation.summaryLabels.shippingMethod')}
                                                     </dt>
-                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground">
+                                                    <dd
+                                                        data-testid="order-confirmation-shipping-method"
+                                                        className="mt-3 text-sm font-medium text-muted-foreground">
                                                         {shippingMethodName}
                                                     </dd>
                                                 </div>
@@ -612,6 +679,9 @@ function OrderConfirmationContent({
                                             {row.label}
                                         </span>
                                         <span
+                                            {...(row.key === 'shipping'
+                                                ? { 'data-testid': 'order-confirmation-shipping-total' }
+                                                : {})}
                                             className={
                                                 row.bold
                                                     ? 'font-semibold text-foreground'

@@ -432,6 +432,90 @@ export async function createCartViaApi(
     return { tokens, basket };
 }
 
+/**
+ * Create a basket and add a product to it using an already-authenticated registered
+ * shopper's access token. Used by delivery-slot checkout specs where the product
+ * and shipping method are specific to the deployment (e.g. Luxury site) and guest
+ * cart setup would not carry over the right session identity.
+ */
+export async function createRegisteredCart(
+    config: ScapiConfig,
+    registeredAccessToken: string,
+    productId: string,
+    options?: { quantity?: number; currency?: string }
+): Promise<{ basketId: string }> {
+    const baseUrl = getBaseUrl(config);
+
+    // Create basket (or reuse existing if quota exceeded)
+    let basketId: string;
+    const createResp = await fetch(
+        `${baseUrl}/checkout/shopper-baskets/v2/organizations/${config.organizationId}/baskets?siteId=${config.siteId}`,
+        {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${registeredAccessToken}`, 'Content-Type': 'application/json' },
+            body: options?.currency ? JSON.stringify({ currency: options.currency }) : '{}',
+        }
+    );
+    if (!createResp.ok) {
+        const text = await createResp.text();
+        const json = JSON.parse(text);
+        basketId = Array.isArray(json.basketIds) ? json.basketIds[0] : String(json.basketIds ?? '').split(',')[0];
+        if (!basketId) throw new Error(`createRegisteredCart: basket creation failed (${createResp.status}): ${text}`);
+    } else {
+        basketId = (await createResp.json()).basketId;
+    }
+
+    // Clear existing items so the basket is clean (accumulation from prior runs causes stock errors).
+    const basketResp = await fetch(
+        `${baseUrl}/checkout/shopper-baskets/v1/organizations/${config.organizationId}/baskets/${basketId}?siteId=${config.siteId}`,
+        { headers: { Authorization: `Bearer ${registeredAccessToken}` } }
+    );
+    if (basketResp.ok) {
+        const basket = await basketResp.json();
+        const items: Array<{ itemId: string }> = basket.productItems ?? [];
+        await Promise.all(
+            items.map((item) =>
+                fetch(
+                    `${baseUrl}/checkout/shopper-baskets/v1/organizations/${config.organizationId}/baskets/${basketId}/items/${item.itemId}?siteId=${config.siteId}`,
+                    { method: 'DELETE', headers: { Authorization: `Bearer ${registeredAccessToken}` } }
+                )
+            )
+        );
+    }
+
+    await addItemToRegisteredBasket(
+        baseUrl,
+        config,
+        registeredAccessToken,
+        basketId,
+        productId,
+        options?.quantity ?? 1
+    );
+    return { basketId };
+}
+
+async function addItemToRegisteredBasket(
+    baseUrl: string,
+    config: ScapiConfig,
+    accessToken: string,
+    basketId: string,
+    productId: string,
+    quantity: number
+): Promise<void> {
+    const resp = await fetch(
+        `${baseUrl}/checkout/shopper-baskets/v2/organizations/${config.organizationId}/baskets/${basketId}/items?siteId=${config.siteId}`,
+        {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify([{ productId, quantity }]),
+        }
+    );
+    if (!resp.ok) {
+        const text = await resp.text();
+        throw new Error(`addItemToRegisteredBasket: failed (${resp.status}) for ${productId}: ${text}`);
+    }
+}
+
 // =========================================================================
 // Registered Shopper SCAPI Helpers
 // =========================================================================

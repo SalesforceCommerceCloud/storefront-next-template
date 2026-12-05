@@ -84,6 +84,32 @@ export const TEST_VARIANT_PRODUCTS = {
     MENS_JACKET_VARIANT: '883360520599M',
 } as const;
 
+/**
+ * Shipping address in the New York Boutique delivery territory.
+ * Zip 10022 is in `SN_CoveragePostalCodes__c` on the `ln-boutique-newyork`
+ * ServiceTerritory (set by `scheduler-core/scripts/seed-work-types.apex`).
+ * Uses a standard US address so it works with the US checkout form without
+ * requiring a country-code override.
+ */
+export const TEST_DELIVERY_SLOT_ADDRESS = {
+    firstName: 'Test',
+    lastName: 'Shopper',
+    address1: '701 5th Avenue',
+    city: 'New York',
+    stateCode: 'NY',
+    postalCode: '10022',
+    phone: '212-555-0199',
+} as const;
+
+/**
+ * Product that is eligible for home-delivery slots on the Luxury site.
+ * No variant selection required — simple strap product.
+ */
+export const TEST_DELIVERY_SLOT_PRODUCT_ID = 'ln-strap-alligator-black';
+
+/** Shipping method ID that has c_supportsDeliverySlots=true on the Luxury site. */
+export const TEST_DELIVERY_SLOT_SHIPPING_METHOD = 'Home Delivery — Choose a Window';
+
 export const TEST_LOCALE_CURRENCIES = [
     {
         label: 'USD',

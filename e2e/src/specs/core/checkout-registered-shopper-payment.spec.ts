@@ -147,7 +147,7 @@ Scenario('Registered shopper can edit shipping address and continue checkout', a
     const shippingInPreview = await checkoutPage.isShippingAddressInPreviewMode();
     expect(shippingInPreview, 'Shipping address should be in preview mode').to.be.true;
 
-    checkoutPage.expandShippingAddressStep();
+    await checkoutPage.expandShippingAddressStep();
 
     const hasSavedAddresses = await checkoutPage.isSavedAddressesListVisible();
     expect(hasSavedAddresses, 'Saved addresses list should be visible after expanding').to.be.true;

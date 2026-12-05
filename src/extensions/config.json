@@ -63,6 +63,12 @@
             "description": "Renders a SCAPI-backed delivery estimator on the PDP.",
             "folder": "shipping-delivery",
             "dependencies": []
+        },
+        "SFDC_EXT_DELIVERY_SLOTS": {
+            "name": "Delivery Slot Scheduling",
+            "description": "Surfaces Salesforce Scheduler delivery windows as a shipping-step selector in checkout. Shoppers choose a home-delivery window after entering their address; availability is checked against delivery-zone ServiceTerritories with postal code coverage. Requires Salesforce Scheduler (Core org) provisioning — see docs/README-CONFIG.md.",
+            "folder": "delivery-slots",
+            "dependencies": []
         }
     }
 }

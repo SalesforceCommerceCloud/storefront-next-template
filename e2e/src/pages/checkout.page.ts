@@ -391,7 +391,9 @@ class CheckoutPage {
         I.click(this.locators.shippingAddressSubmitButton);
 
         I.waitForElement(this.locators.shippingAddressEditButton);
-        I.waitForElement(this.locators.shippingMethodOption, 30);
+        // Shipping options may auto-advance to review (Edit button) or stay open (radio visible) —
+        // wait for any button in the shipping options card rather than requiring the radio.
+        I.waitForElement(locate('[data-testid="sf-toggle-card-shipping-options"]').find('button'), 30);
     }
 
     /**
@@ -441,6 +443,39 @@ class CheckoutPage {
             // and Playwright cannot click hidden elements
             I.click(this.locators.shippingMethodLabelFirst.first());
         }
+    }
+
+    /**
+     * Select a shipping method by its visible label text.
+     * If the shipping options card is collapsed (review mode), clicks Edit first.
+     */
+    async selectShippingMethodByLabel(labelText: string): Promise<void> {
+        // If the card is in preview (Edit button visible, radios hidden), open it first.
+        const editVisible = await I.grabNumberOfVisibleElements(this.locators.shippingOptionsEditButton);
+        if (editVisible > 0) {
+            I.click(this.locators.shippingOptionsEditButton);
+        }
+        const label = locate('[data-testid="sf-toggle-card-shipping-options"] label')
+            .withText(labelText)
+            .as(`Shipping Method: ${labelText}`);
+        I.waitForElement(label, 15);
+        I.click(label);
+    }
+
+    /** Whether the Contact Info "Continue to Shipping" button is visible (step is open). */
+    async isContinueToShippingVisible(): Promise<boolean> {
+        return (await I.grabNumberOfVisibleElements(this.locators.continueToShippingButton)) > 0;
+    }
+
+    /** Click the Contact Info step's submit button to advance to Shipping Address. */
+    clickContinueToShipping(): void {
+        I.click(this.locators.continueToShippingButton);
+    }
+
+    /** Assert the Payment step card is expanded and visible. */
+    validatePaymentStepVisible(): void {
+        I.waitForElement('[data-testid="sf-toggle-card-payment-content"]', 15);
+        I.seeElement('[data-testid="sf-toggle-card-payment-content"]');
     }
 
     /** Click "Continue to Payment" from shipping options step. */
@@ -544,6 +579,22 @@ class CheckoutPage {
     validateOrderConfirmation(): void {
         I.seeElement(this.locators.confirmationMessage);
         I.seeElement(this.locators.orderNumberText);
+    }
+
+    /** Return the shipping method name shown on the order confirmation page. */
+    async getConfirmedShippingMethodName(): Promise<string> {
+        const el = locate('[data-testid="order-confirmation-shipping-method"]').as('Confirmed Shipping Method');
+        I.waitForElement(el, 5);
+        const text = await I.grabTextFrom(el);
+        return text.trim();
+    }
+
+    /** Grab the shipping total text from the order confirmation summary (e.g. "$15.00" or "Free"). */
+    async getConfirmedShippingTotal(): Promise<string> {
+        const el = locate('[data-testid="order-confirmation-shipping-total"]').as('Confirmed Shipping Total');
+        I.waitForElement(el, 5);
+        const text = await I.grabTextFrom(el);
+        return text.trim();
     }
 
     /**
@@ -947,10 +998,16 @@ class CheckoutPage {
     }
 
     /**
-     * Expand shipping address step into edit mode (click Edit button)
+     * Expand shipping address step into edit mode (click Edit button if in preview).
+     * No-ops if the form is already open (fresh session / no saved address).
      */
-    expandShippingAddressStep(): void {
-        I.click(this.locators.shippingAddressEditButton);
+    async expandShippingAddressStep(): Promise<void> {
+        const editVisible = await I.grabNumberOfVisibleElements(this.locators.shippingAddressEditButton);
+        if (editVisible > 0) {
+            I.click(this.locators.shippingAddressEditButton);
+            // Wait for form to open before fillShippingAddress checks inPreview.
+            I.waitForElement(this.locators.firstNameInput, 10);
+        }
     }
 
     /**

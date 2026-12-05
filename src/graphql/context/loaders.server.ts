@@ -172,7 +172,7 @@ export function createLoaders(scapi: AppClients): GraphqlLoaders {
     );
     return {
         product: {
-            load: async (lookup) => loader.load(normalizeLookup(lookup)),
+            load: async (lookup) => await loader.load(normalizeLookup(lookup)),
             loadMany: async (lookups) => {
                 const products = await loader.loadMany(lookups.map(normalizeLookup));
                 const failure = products.find((entry): entry is Error => entry instanceof Error);

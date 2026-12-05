@@ -21,6 +21,7 @@ import {
     use,
     useRef,
     useState,
+    useSyncExternalStore,
     type FormEvent,
     type ReactElement,
 } from 'react';
@@ -49,6 +50,31 @@ import { scheduleIdleTick } from '@/hooks/use-deferred-render';
 import { UITarget } from '@/targets/ui-target';
 import { PaymentSubmissionRefProvider } from './payment-submission-context';
 import { clearCheckoutCorrelationId, getOrCreateCheckoutCorrelationId } from '@/lib/checkout/correlation';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+const DeliverySlotMethodExpansion = lazy(
+    () => import('@/extensions/delivery-slots/components/DeliverySlotMethodExpansion')
+);
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+const CheckoutSlotAutoSync = lazy(() => import('@/extensions/delivery-slots/components/CheckoutSlotAutoSync'));
+
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { AppConfig } from '@/types/config';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+const CheckoutStoreSlotCard = lazy(() => import('@/extensions/delivery-slots/components/CheckoutStoreSlotCard'));
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+const DeliverySlotShippingSummary = lazy(
+    () => import('@/extensions/delivery-slots/components/DeliverySlotShippingSummary')
+);
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import {
+    readPreSelectedSlot,
+    clearPreSelectedSlot,
+    setPreConfirmedCache,
+    clearPreConfirmedCache,
+} from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 import { Spinner } from '@/components/spinner';
 import { getCheckoutDisplayError, isUnauthorizedError } from './utils/checkout-display-error';
 import { SessionExpiredBanner } from './components/session-expired-banner';
@@ -67,6 +93,8 @@ import { OrderSummaryMobileAccordion } from '@/components/order-summary/mobile-h
 import { isOrderTotalEstimated } from '@/components/order-summary/mobile-heading-utils';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { filterDeliveryShippingMethods } from '@/extensions/bopis/lib/basket-utils';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { isPickupShippingMethod } from '@/extensions/bopis/lib/pickup-shipping-method-utils';
 import ContactInfo from './components/contact-info';
 /** @feature-stub Express checkout buttons - remove this import and its JSX below to strip the stub */
 import ExpressPayments from './components/express-payments';
@@ -412,6 +440,27 @@ export default function CheckoutFormPage({
         : undefined;
     const hasPickupItems = shipmentDistribution.hasPickupItems;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Hide all slot-tier methods (c_supportsDeliverySlots=true) and BOPIS pickup methods from
+    // the radio list whenever delivery slots are enabled. Tier methods (standard, premium, collect)
+    // are hidden entry points selected automatically by the slot WorkType via delivery-slot-confirm.
+    // In store mode this also removes them because CheckoutStoreSlotCard is the unified entry point.
+    if ((config as AppConfig).deliverySlots?.enabled && shippingMethodsState.value) {
+        shippingMethodsState.value = Object.fromEntries(
+            Object.entries(shippingMethodsState.value).map(([shipmentId, result]) => [
+                shipmentId,
+                {
+                    ...result,
+                    applicableShippingMethods: (result.applicableShippingMethods ?? []).filter(
+                        (m) => !(m as Record<string, unknown>).c_supportsDeliverySlots && !isPickupShippingMethod(m)
+                    ),
+                },
+            ])
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
     const shippingMethodsMap = shippingMethodsState.value;
 
     // Keep ref in sync so useCheckoutActions can block advance before rendering the next step.
@@ -517,13 +566,46 @@ export default function CheckoutFormPage({
     const handleShippingAddressSubmit = submitShippingAddress;
     const handleShippingOptionsSubmit = (formData: FormData) => {
         setShippingMethodValidationError(null);
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        window.dispatchEvent(
+            new CustomEvent('sfcc:shipping-method-change', { detail: { methodId: formData.get('shippingMethodId') } })
+        );
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // When a slot is confirmed and the gateway radio is still checked, replace the gateway
+        // method with the slot's tier method so the basket price updates on Continue to Payment.
+        if (deliverySlotConfirmed && checkedMethodId.startsWith('home-delivery-slots')) {
+            const pre = readPreSelectedSlot();
+            if (pre?.methodId) {
+                // Inline checkout booking: cookies present — submit the tier method directly.
+                formData.set('shippingMethodId', pre.methodId);
+            } else {
+                // Cart→checkout pre-booked: cookies cleared by pre-select effect;
+                // basket already has the tier method from that effect's delivery-slot-confirm call.
+                goToStep(STEPS.PAYMENT);
+                return;
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         submitShippingOptions(formData);
     };
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const handleShippingOptionsAutoSubmit = (formData: FormData) => {
+        window.dispatchEvent(
+            new CustomEvent('sfcc:shipping-method-change', { detail: { methodId: formData.get('shippingMethodId') } })
+        );
+        submitShippingOptionsForRecalculation(formData);
+    };
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     const handlePaymentSubmit = submitPayment;
 
-    const handlePlaceOrderSubmit = (e: FormEvent<HTMLFormElement>) => {
+    const handlePlaceOrderSubmit = (e: FormEvent<HTMLFormElement>): void => {
         e.preventDefault();
+        void handlePlaceOrderSubmitAsync(e);
+    };
 
+    // Separated to allow async operations (delivery slot lock) shared across both payment paths.
+    const handlePlaceOrderSubmitAsync = async (_e: FormEvent<HTMLFormElement>) => {
         // Synchronous double-submit guard: the React-state pending flag updates on the
         // next render, so two clicks in the same paint would both pass it. The ref bails
         // the second click before any work starts.
@@ -560,6 +642,28 @@ export default function CheckoutFormPage({
                 return;
             }
         }
+
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Lock the delivery slot hold (None → Scheduled) before EITHER payment path.
+        // Must run here — not inside the onPlaceOrder branch — so the default
+        // submitPlaceOrder() path also confirms the slot.
+        const deliverySlotId = heldDeliverySlotSaIdRef.current;
+        if (deliverySlotId) {
+            const correlationId = getOrCreateCheckoutCorrelationId();
+            const lockResp = await fetch('/resource/delivery-slot-lock', {
+                method: 'POST',
+                headers: { 'x-correlation-id': correlationId, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ serviceAppointmentId: deliverySlotId }),
+            });
+            if (!lockResp.ok) {
+                // Slot expired or taken — go back to shipping step to re-select.
+                goToStep(STEPS.SHIPPING_OPTIONS);
+                return;
+            }
+            // Lock succeeded — slot is now Scheduled; picker should not cancel it on unmount.
+            checkoutOwnedSlotRef.current = true; // lock is done, SA is confirmed on the order
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         // Payment-extension delegation. The storefront owns the surrounding
         // sequence (prepare -> extension's onPlaceOrder -> finalize) so the
@@ -635,6 +739,13 @@ export default function CheckoutFormPage({
                         // Extension surfaced its own error UI before resolving null.
                         placeOrderInFlightRef.current = false;
                         setIsPlaceOrderPending(false);
+                        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                        if (deliverySlotId)
+                            navigator.sendBeacon(
+                                '/resource/delivery-slot-cancel',
+                                JSON.stringify({ serviceAppointmentId: deliverySlotId })
+                            );
+                        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                         return;
                     }
                     if (typeof onPlaceOrderResult !== 'string' || !onPlaceOrderResult.trim()) {
@@ -702,6 +813,13 @@ export default function CheckoutFormPage({
                 } catch (error) {
                     // oxlint-disable-next-line no-console
                     console.error('[Checkout] place-order delegation failed', { correlationId, orderNo, error });
+                    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                    if (!orderNo && deliverySlotId)
+                        navigator.sendBeacon(
+                            '/resource/delivery-slot-cancel',
+                            JSON.stringify({ serviceAppointmentId: deliverySlotId })
+                        );
+                    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                     if (orderNo) {
                         // Network drop / browser timeout on the finalize fetch, but
                         // onPlaceOrder already created the order. Build a site-prefixed
@@ -800,6 +918,162 @@ export default function CheckoutFormPage({
         isEditing: step === STEPS.SHIPPING_OPTIONS || editingStep === STEPS.SHIPPING_OPTIONS,
         onEdit: () => goToStep(STEPS.SHIPPING_OPTIONS),
     };
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Gate: blocked when a home-delivery tier is selected but no slot confirmed.
+    // The expansion dispatches sfcc:delivery-slot-state to drive deliverySlotConfirmed.
+    // Using event + useState avoids triggering Suspense boundaries (no loader revalidation).
+    // heldDeliverySlotSaIdRef captures the held SA ID from the same event so place-order
+    // can lock the slot without reading stale cart data (revalidation is suppressed).
+    const [deliverySlotConfirmed, setDeliverySlotConfirmed] = useState(false);
+    const heldDeliverySlotSaIdRef = useRef<string | undefined>(undefined);
+    // Set to true once heldDeliverySlotSaIdRef is populated so DeliverySlotPicker's
+    // unmount cleanup (sendBeacon) is suppressed when the shipping step collapses.
+    const checkoutOwnedSlotRef = useRef<boolean>(false);
+    useEffect(() => {
+        const h = (e: Event) => {
+            const detail = (e as CustomEvent<{ required: boolean; serviceAppointmentId?: string }>).detail;
+            const required = detail?.required ?? true;
+            setDeliverySlotConfirmed(!required);
+            if (!required && detail?.serviceAppointmentId !== undefined) {
+                // Slot confirmed — capture SA ID and suppress picker's unmount cancel.
+                heldDeliverySlotSaIdRef.current = detail.serviceAppointmentId || undefined;
+                checkoutOwnedSlotRef.current = !!detail.serviceAppointmentId;
+            } else if (required) {
+                // Slot expired or invalidated — clear both so a fresh selection is required.
+                heldDeliverySlotSaIdRef.current = undefined;
+                checkoutOwnedSlotRef.current = false;
+            }
+        };
+        window.addEventListener('sfcc:delivery-slot-state', h);
+        return () => window.removeEventListener('sfcc:delivery-slot-state', h);
+    }, []);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Store mode: pin checkout to SHIPPING_OPTIONS until a slot is confirmed.
+    // Without this, computeStepFromBasket jumps straight to PAYMENT when the basket already
+    // has an address + shipping method, collapsing the slot card above the payment form.
+    useEffect(() => {
+        if (!deliverySlotsEnabled || deliverySlotsMode !== 'store') return;
+        if (deliverySlotConfirmed) return;
+        if (step <= STEPS.SHIPPING_OPTIONS) return;
+        goToStep(STEPS.SHIPPING_OPTIONS);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deliverySlotConfirmed, step]);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Pre-fill: when a slot was booked pre-checkout (DeliverySlotSheet), auto-confirm it once
+    // the basket is available at the SHIPPING_OPTIONS step so Continue is unblocked without
+    // re-selection. Deps include cart?.basketId so the effect retries when the basket resolves
+    // (guarded by preSelectFiredRef so it fires at most once).
+    const preSelectFiredRef = useRef(false);
+    useEffect(() => {
+        if (preSelectFiredRef.current) return;
+        // Wait for the basket to be available — basketId is required by the action.
+        if (!cart?.basketId || !cart?.shipments?.[0]?.shipmentId) return;
+        const preSelected = readPreSelectedSlot();
+        if (!preSelected) return;
+        preSelectFiredRef.current = true;
+        // Persist slot data in module-level cache before clearing cookies so components
+        // that render after the clear (DeliverySlotMethodExpansion) can still read it.
+        setPreConfirmedCache({
+            window: preSelected.window,
+            storeId: preSelected.storeId,
+            storeName: preSelected.storeName,
+            mode: preSelected.mode,
+            timezone: preSelected.timezone,
+        });
+        clearPreSelectedSlot();
+        // Dispatch optimistically so the slot card transitions to summary immediately
+        // rather than waiting for the network round-trip to delivery-slot-confirm.
+        window.dispatchEvent(
+            new CustomEvent('sfcc:delivery-slot-state', {
+                detail: { required: false, serviceAppointmentId: preSelected.slotId },
+            })
+        );
+        void fetch('/action/delivery-slot-confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                basketId: cart.basketId,
+                shipmentId: cart.shipments[0].shipmentId,
+                deliverySlotId: preSelected.slotId,
+                deliveryWindow: preSelected.window,
+                shippingMethodId: preSelected.methodId,
+                ...(preSelected.storeName ? { storeName: preSelected.storeName } : {}),
+                ...(preSelected.mode ? { deliveryMode: preSelected.mode } : {}),
+                ...(preSelected.timezone ? { deliveryTimezone: preSelected.timezone } : {}),
+            }),
+        })
+            .then((r) => {
+                if (r.ok) {
+                    // Address mode: auto-select the gateway radio so DeliverySlotMethodExpansion
+                    // renders and shows the pre-confirmed slot state without user interaction.
+                    const gatewayInput = document.querySelector<HTMLInputElement>(
+                        'input[name="shippingMethodId"][value^="home-delivery-slots"]'
+                    );
+                    if (gatewayInput) {
+                        gatewayInput.checked = true;
+                        document.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                } else {
+                    // Confirm failed — clear the cache and revert so shopper can re-select.
+                    clearPreConfirmedCache();
+                    window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
+                }
+            })
+            .catch(() => {
+                clearPreConfirmedCache();
+                window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
+            });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [cart?.basketId]);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const domShippingMethodId = useSyncExternalStore(
+        (cb) => {
+            document.addEventListener('click', cb);
+            document.addEventListener('change', cb);
+            return () => {
+                document.removeEventListener('click', cb);
+                document.removeEventListener('change', cb);
+            };
+        },
+        () => {
+            const r = document.querySelector<HTMLInputElement>('input[name="shippingMethodId"]:checked');
+            return r?.value ?? '';
+        },
+        () => ''
+    );
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const basketShipmentMethodId = cart?.shipments?.[0]?.shippingMethod?.id ?? '';
+    const checkedMethodId = domShippingMethodId || basketShipmentMethodId;
+    // home-delivery-slots-* is the visible gateway method; standard/premium are the hidden tier methods
+    // kept as a fallback for environments that have not yet imported the gateway method.
+    const isHomeDeliverySelected =
+        checkedMethodId.startsWith('home-delivery-standard') ||
+        checkedMethodId.startsWith('home-delivery-premium') ||
+        checkedMethodId.startsWith('home-delivery-slots');
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // Reset confirmed state via effect (not render body) to avoid React rules violation.
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    useEffect(() => {
+        if (!isHomeDeliverySelected) setDeliverySlotConfirmed(false);
+    }, [isHomeDeliverySelected]);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotsEnabled = (config as AppConfig).deliverySlots?.enabled ?? false;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotsMode = (config as AppConfig).deliverySlots?.mode ?? 'address';
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotBlocksContinue =
+        (isHomeDeliverySelected && !deliverySlotConfirmed) ||
+        (deliverySlotsEnabled && deliverySlotsMode === 'store' && !deliverySlotConfirmed);
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+    // ── Auto-resolve boutique + slot coverage validation (lazy side-effect component) ──────────
+    // Extracted to avoid pulling store-locator.tsx into the checkout chunk at load time.
 
     // Block payment when shipping is required, an address exists, but no valid delivery methods
     // are available. A stale shipping method on the basket can make computedStep overshoot to
@@ -996,20 +1270,75 @@ export default function CheckoutFormPage({
     );
     const defaultShipmentId = cart?.shipments?.[0]?.shipmentId ?? 'me';
     const shippingAddressSubmittedThisSession = shippingAddressFetcher.data?.success === true;
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Address mode: slot summary is shown inline under the gateway radio via DeliverySlotMethodExpansion.
+    // Do NOT render a separate CheckoutStoreSlotCard section above ShippingOptions in address mode —
+    // it creates a duplicate section and shows stale cookie data after a page refresh.
+    const addressModeSlotSummary = null;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     let shippingOptionsComponent = shippingMethodsResolved ? (
-        <ShippingOptions
-            onSubmit={handleShippingOptionsSubmit}
-            onAutoSubmit={submitShippingOptionsForRecalculation}
-            isLoading={isSubmitting('shipping-options')}
-            actionData={shippingOptionsFetcher.data}
-            shippingMethods={shippingMethodsMap?.[defaultShipmentId]}
-            validationError={shippingMethodValidationError}
-            justEnteredAddress={shippingAddressSubmittedThisSession}
-            {...shippingOptionsState}
-        />
+        <>
+            {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
+            {addressModeSlotSummary}
+            <ShippingOptions
+                onSubmit={handleShippingOptionsSubmit}
+                // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+                onAutoSubmit={handleShippingOptionsAutoSubmit}
+                isLoading={isSubmitting('shipping-options')}
+                actionData={shippingOptionsFetcher.data}
+                shippingMethods={shippingMethodsMap?.[defaultShipmentId]}
+                validationError={shippingMethodValidationError}
+                justEnteredAddress={shippingAddressSubmittedThisSession}
+                // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                additionalDisabled={deliverySlotBlocksContinue}
+                slotSummaryLine={
+                    deliverySlotConfirmed ? (
+                        <Suspense fallback={null}>
+                            <DeliverySlotShippingSummary />
+                        </Suspense>
+                    ) : null
+                }
+                renderMethodExpansion={(method) =>
+                    method.id.startsWith('home-delivery-slots') ||
+                    method.id.startsWith('home-delivery-standard') ||
+                    method.id.startsWith('home-delivery-premium') ? (
+                        <Suspense fallback={null}>
+                            <DeliverySlotMethodExpansion methodId={method.id} checkoutOwnedRef={checkoutOwnedSlotRef} />
+                        </Suspense>
+                    ) : null
+                }
+                // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+                {...shippingOptionsState}
+            />
+        </>
     ) : (
         <ShippingOptionsSkeleton />
     );
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Store mode: replace ShippingOptions entirely with CheckoutStoreSlotCard (single slot entry point).
+    // Address mode: ShippingOptions renders as usual — the slot gateway radio + DeliverySlotMethodExpansion
+    // handles inline slot booking. Same BOPIS pattern: goToStep(STEPS.PAYMENT) on Continue.
+    if (
+        (config as AppConfig).deliverySlots?.enabled &&
+        ((config as AppConfig).deliverySlots?.mode ?? 'address') === 'store'
+    ) {
+        // CheckoutStoreSlotCard does not need shippingMethodsMap — it owns the slot
+        // picker independently. Rendering it unconditionally avoids the invisible
+        // ShippingOptionsSkeleton flash when shippingMethodsResolved is false.
+        shippingOptionsComponent = (
+            <Suspense fallback={null}>
+                <CheckoutStoreSlotCard
+                    onContinue={() => {
+                        goToStep(STEPS.PAYMENT as Parameters<typeof goToStep>[0]);
+                    }}
+                    isEditing={shippingOptionsState.isEditing || !deliverySlotConfirmed}
+                    isCompleted={shippingOptionsState.isCompleted}
+                    onEdit={shippingOptionsState.onEdit}
+                />
+            </Suspense>
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
     // this is true if has multiple delivery addresses or user selected multi address mode and isediting addresses
@@ -1073,6 +1402,20 @@ export default function CheckoutFormPage({
 
     return (
         <div data-section="checkout" className="bg-background">
+            {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+            {deliverySlotsEnabled && (
+                <Suspense fallback={null}>
+                    <CheckoutSlotAutoSync
+                        deliverySlotsEnabled={deliverySlotsEnabled}
+                        deliverySlotsMode={deliverySlotsMode}
+                        shippingAddressFetcherState={shippingAddressFetcher.state}
+                        shippingAddressFetcherData={shippingAddressFetcher.data}
+                        cart={cart}
+                        basketShippingMethodId={cart?.shipments?.[0]?.shippingMethod?.id}
+                    />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
             {shippingMethodsMapPromise && (
                 <Suspense fallback={null}>
                     <ShippingMethodsBridge

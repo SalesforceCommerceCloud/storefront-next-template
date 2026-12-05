@@ -17,6 +17,8 @@
 export const FULFILLMENT_OPTION_IDS = {
     DELIVERY: 'delivery',
     PICKUP: 'pickup',
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    DELIVERY_SLOT: 'delivery-slot',
 } as const;
 
 export type FulfillmentOptionId = (typeof FULFILLMENT_OPTION_IDS)[keyof typeof FULFILLMENT_OPTION_IDS];

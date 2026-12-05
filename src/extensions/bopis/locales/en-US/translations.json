@@ -37,7 +37,9 @@
                 "postcode": "postcode",
                 "cap": "CAP",
                 "eircode": "Eircode"
-            }
+            },
+            "deliverySlot": "Pick a Time Slot",
+            "deliverySlotMenu": "Store Delivery or Collection"
         }
     },
     "storeInventoryFilter": {

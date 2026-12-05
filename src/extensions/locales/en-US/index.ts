@@ -25,6 +25,8 @@ import bnplTranslations from '@/extensions/bnpl/locales/en-US/translations.json'
 import bopisTranslations from '@/extensions/bopis/locales/en-US/translations.json';
 // @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES
 import customerPreferencesTranslations from '@/extensions/customer-preferences/locales/en-US/translations.json';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import deliverySlotsTranslations from '@/extensions/delivery-slots/locales/en-US/translations.json';
 // @sfdc-extension-line SFDC_EXT_MULTISHIP
 import multishipTranslations from '@/extensions/multiship/locales/en-US/translations.json';
 // @sfdc-extension-line SFDC_EXT_PRODUCT_CONTENT
@@ -46,6 +48,8 @@ export default {
     extBopis: bopisTranslations,
     // @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES
     extCustomerPreferences: customerPreferencesTranslations,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    extDeliverySlots: deliverySlotsTranslations,
     // @sfdc-extension-line SFDC_EXT_MULTISHIP
     extMultiship: multishipTranslations,
     // @sfdc-extension-line SFDC_EXT_PRODUCT_CONTENT

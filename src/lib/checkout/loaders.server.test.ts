@@ -1170,6 +1170,7 @@ describe('Checkout Loaders', () => {
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
         });
 
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
         it('falls back to fetching applicable methods when none are passed in', async () => {
             const { updateBasketResource } = await import('@/middlewares/basket.server');
             const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
@@ -1198,5 +1199,6 @@ describe('Checkout Loaders', () => {
                 expect.objectContaining({ body: { id: 'standard' } })
             );
         });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     });
 });

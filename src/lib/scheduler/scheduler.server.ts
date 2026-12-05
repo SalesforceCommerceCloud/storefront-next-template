@@ -600,9 +600,6 @@ export async function bookAppointment(
                         SchedEndTime: input.schedEndTime,
                         Email: input.email,
                         b2cCustomerId__c: input.shopperExternalId,
-                        SN_FirstName__c: input.firstName ?? '',
-                        SN_LastName__c: input.lastName ?? '',
-                        SN_Locale__c: input.locale ?? '',
                         ...(input.subject ? { Subject: input.subject } : {}),
                     }),
                     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -692,7 +689,7 @@ interface WorkTypesFailure {
  */
 export async function getWorkTypes(
     core: SchedulerCoreConfig,
-    input: { territoryId?: string } = {},
+    input: { territoryId?: string; workTypeGroupId?: string } = {},
     options: SchedulerOptions = {}
 ): Promise<WorkTypesSuccess | WorkTypesFailure> {
     const { logger } = options;
@@ -753,6 +750,8 @@ export async function getWorkTypes(
             }
         }
 
+        // Explicit workTypeGroupId from input takes priority over territory-resolved group.
+        if (input.workTypeGroupId) workTypeGroupId = input.workTypeGroupId;
         workTypeGroupId ??= core.workTypeGroupId;
 
         if (!workTypeGroupId) {
@@ -761,7 +760,7 @@ export async function getWorkTypes(
 
         // Fetch all WorkTypes via WorkTypeGroupMember relationship — avoids nested-subquery
         // FLS issues with certain fields. Results are scoped to the resolved group.
-        const soql = `SELECT WorkType.Id, WorkType.Name, WorkType.EstimatedDuration, WorkType.ExternalId__c FROM WorkTypeGroupMember WHERE WorkTypeGroupId = '${escapeSoql(workTypeGroupId)}' ORDER BY WorkType.Name ASC`;
+        const soql = `SELECT WorkType.Id, WorkType.Name, WorkType.EstimatedDuration, WorkType.ExternalId__c, WorkType.SN_ShippingMethodId__c FROM WorkTypeGroupMember WHERE WorkTypeGroupId = '${escapeSoql(workTypeGroupId)}' ORDER BY WorkType.Name ASC`;
         const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
             fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
                 headers: { Authorization: `Bearer ${token}` },
@@ -775,7 +774,13 @@ export async function getWorkTypes(
 
         const json = (await resp.json()) as {
             records?: Array<{
-                WorkType?: { Id: string; Name: string; EstimatedDuration?: number; ExternalId__c?: string };
+                WorkType?: {
+                    Id: string;
+                    Name: string;
+                    EstimatedDuration?: number;
+                    ExternalId__c?: string;
+                    SN_ShippingMethodId__c?: string;
+                };
             }>;
         };
         if (!json || !Array.isArray(json.records)) {
@@ -803,6 +808,7 @@ export async function getWorkTypes(
                 durationMinutes: r.WorkType?.EstimatedDuration ?? 30,
                 workTypeGroupId: effectiveGroupId,
                 externalId: r.WorkType?.ExternalId__c ?? undefined,
+                ...(r.WorkType?.SN_ShippingMethodId__c ? { shippingMethodId: r.WorkType.SN_ShippingMethodId__c } : {}),
             }));
         return { success: true, workTypes };
     } catch (error) {
@@ -828,6 +834,9 @@ interface ServiceTerritoryRecord {
     SN_Phone__c?: string;
     SN_Latitude__c?: number;
     SN_Longitude__c?: number;
+    SN_CoveragePostalCodes__c?: string;
+    SN_SupportsAppointments__c?: boolean;
+    SN_SupportsDelivery__c?: boolean;
     OperatingHours?: { TimeZone?: string };
 }
 
@@ -849,7 +858,7 @@ interface ServiceTerritoriesFailure {
  */
 export async function getServiceTerritories(
     core: SchedulerCoreConfig,
-    input: { siteId?: string } = {},
+    input: { siteId?: string; serviceType?: 'appointments' | 'delivery' } = {},
     options: SchedulerOptions = {}
 ): Promise<ServiceTerritoriesSuccess | ServiceTerritoriesFailure> {
     const { logger } = options;
@@ -857,10 +866,16 @@ export async function getServiceTerritories(
         const origin = resolveCoreOrigin(core);
         if (!origin) throw new SchedulerNotConfiguredError('Core My Domain not configured');
 
-        // Filter by SN_SiteId__c when siteId is provided — scopes territories per B2C site.
-        // Without siteId, returns all active territories (zero-provisioning: no ExternalId__c filter).
         const siteFilter = input.siteId ? ` AND SN_SiteId__c = '${escapeSoql(input.siteId)}'` : '';
-        const soql = `SELECT Id, Name, ExternalId__c, SN_SiteId__c, SN_Address1__c, SN_City__c, SN_PostalCode__c, SN_StateCode__c, SN_CountryCode__c, SN_Phone__c, SN_Latitude__c, SN_Longitude__c, OperatingHours.TimeZone FROM ServiceTerritory WHERE IsActive = true${siteFilter} ORDER BY Name ASC`;
+        // Service-type filter uses the SN_SupportsAppointments__c / SN_SupportsDelivery__c fields.
+        // Falls back to no filter (zero-provisioning: fields absent → all territories returned).
+        const serviceFilter =
+            input.serviceType === 'appointments'
+                ? ' AND SN_SupportsAppointments__c = true'
+                : input.serviceType === 'delivery'
+                  ? ' AND SN_SupportsDelivery__c = true'
+                  : '';
+        const soql = `SELECT Id, Name, ExternalId__c, SN_SiteId__c, SN_Address1__c, SN_City__c, SN_PostalCode__c, SN_StateCode__c, SN_CountryCode__c, SN_Phone__c, SN_Latitude__c, SN_Longitude__c, SN_CoveragePostalCodes__c, SN_SupportsAppointments__c, SN_SupportsDelivery__c, OperatingHours.TimeZone FROM ServiceTerritory WHERE IsActive = true${siteFilter}${serviceFilter} ORDER BY Name ASC`;
         const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
             fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
                 headers: { Authorization: `Bearer ${token}` },
@@ -890,6 +905,7 @@ export async function getServiceTerritories(
             ...(r.SN_Phone__c ? { phone: r.SN_Phone__c } : {}),
             ...(r.SN_Latitude__c != null ? { latitude: r.SN_Latitude__c } : {}),
             ...(r.SN_Longitude__c != null ? { longitude: r.SN_Longitude__c } : {}),
+            ...(r.SN_CoveragePostalCodes__c ? { coveragePostalCodes: r.SN_CoveragePostalCodes__c } : {}),
         }));
         return { success: true, territories };
     } catch (error) {
@@ -897,6 +913,607 @@ export async function getServiceTerritories(
             return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
         }
         logger?.error('Scheduler: getServiceTerritories failed', { error });
+        return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
+    }
+}
+
+/**
+ * Check whether a delivery slot still has capacity before booking.
+ *
+ * Queries the count of non-cancelled ServiceAppointments for the given slot window +
+ * territory + workType, then compares with `WorkType.SN_MaxDeliveries__c`.
+ *
+ * Returns `true` when the slot is available (count < max), `false` when full (409).
+ * Returns `true` on query error to fail open (never block booking on a count failure).
+ *
+ * This is the BFF equivalent of the CAP's Platform Cache `checkAndIncrementHold`.
+ * Note: not fully atomic (small race window between check and book) — acceptable for V1 BFF path.
+ */
+export async function checkDeliverySlotCapacity(
+    core: ResolvedSchedulerConfig,
+    input: {
+        schedStartTime: string;
+        schedEndTime: string;
+        territoryId: string;
+        workTypeId: string;
+    },
+    options: SchedulerOptions = {}
+): Promise<boolean> {
+    const { logger } = options;
+    // Guard against SOQL injection: schedStartTime/schedEndTime must be ISO 8601 datetimes.
+    const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+    if (!ISO_DATETIME_RE.test(input.schedStartTime) || !ISO_DATETIME_RE.test(input.schedEndTime)) {
+        logger?.warn('checkDeliverySlotCapacity: invalid datetime format; failing open', {
+            schedStartTime: input.schedStartTime,
+            schedEndTime: input.schedEndTime,
+        });
+        return true; // fail open — invalid input, do not block booking
+    }
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) return true; // fail open
+
+        // Fetch current booking count for this slot.
+        const countSoql = `SELECT COUNT() FROM ServiceAppointment WHERE SchedStartTime = ${input.schedStartTime} AND SchedEndTime = ${input.schedEndTime} AND ServiceTerritoryId = '${escapeSoql(input.territoryId)}' AND WorkTypeId = '${escapeSoql(input.workTypeId)}' AND Status NOT IN ('Canceled', 'None')`;
+        const countResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(countSoql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!countResp.ok) return true;
+        const countJson = (await countResp.json()) as { totalSize?: number };
+        const currentCount = countJson.totalSize ?? 0;
+
+        // Fetch max deliveries from WorkType.SN_MaxDeliveries__c.
+        const maxSoql = `SELECT SN_MaxDeliveries__c FROM WorkType WHERE Id = '${escapeSoql(input.workTypeId)}' LIMIT 1`;
+        const maxResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(maxSoql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!maxResp.ok) return true;
+        const maxJson = (await maxResp.json()) as { records?: Array<{ SN_MaxDeliveries__c?: number }> };
+        const maxDeliveries = maxJson.records?.[0]?.SN_MaxDeliveries__c;
+        if (maxDeliveries === undefined || maxDeliveries === null) return true; // no limit set
+
+        const hasCapacity = currentCount < maxDeliveries;
+        if (!hasCapacity) {
+            logger?.info('DeliverySlot: slot at capacity', {
+                workTypeId: input.workTypeId,
+                schedStartTime: input.schedStartTime,
+                currentCount,
+                maxDeliveries,
+            });
+        }
+        return hasCapacity;
+    } catch (error) {
+        logger?.warn('Scheduler: checkDeliverySlotCapacity failed, failing open', { error });
+        return true;
+    }
+}
+
+/**
+ * Resolve a WorkTypeGroup Salesforce Id from its Name.
+ * Used by the delivery slots BFF so merchants configure group names (not opaque Ids).
+ * Returns null when the group is not found or the query fails (callers should handle gracefully).
+ */
+export async function resolveWorkTypeGroupIdByName(
+    core: ResolvedSchedulerConfig,
+    name: string,
+    options: SchedulerOptions = {}
+): Promise<string | null> {
+    const { logger } = options;
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) return null;
+        const soql = `SELECT Id FROM WorkTypeGroup WHERE Name = '${escapeSoql(name)}' AND IsActive = true LIMIT 1`;
+        const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { records?: Array<{ Id?: string }> };
+        return json.records?.[0]?.Id ?? null;
+    } catch (error) {
+        logger?.warn('Scheduler: resolveWorkTypeGroupIdByName failed', { name, error });
+        return null;
+    }
+}
+
+/**
+ * Resolves a WorkTypeGroup Id given an SFCC shipping method ID.
+ * Finds a WorkType with SN_ShippingMethodId__c matching the given ID and returns its group.
+ * Used by the delivery slot coverage route so no WorkTypeGroup names are needed in source code.
+ */
+export async function resolveWorkTypeGroupIdByShippingMethodId(
+    core: ResolvedSchedulerConfig,
+    shippingMethodId: string,
+    options: SchedulerOptions = {}
+): Promise<string | null> {
+    const { logger } = options;
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) return null;
+        const soql = `SELECT WorkTypeGroupMember.WorkTypeGroupId FROM WorkTypeGroupMember WHERE WorkType.SN_ShippingMethodId__c = '${escapeSoql(shippingMethodId)}' LIMIT 1`;
+        const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { records?: Array<{ WorkTypeGroupId?: string }> };
+        return json.records?.[0]?.WorkTypeGroupId ?? null;
+    } catch (error) {
+        logger?.warn('Scheduler: resolveWorkTypeGroupIdByShippingMethodId failed', { shippingMethodId, error });
+        return null;
+    }
+}
+
+/**
+ * Count active future ServiceAppointments for a shopper (by ExternalId__c).
+ * Used to enforce per-customer booking limits before creating a new appointment.
+ *
+ * Returns `null` on error (callers should fail open — not block the booking on a count failure).
+ */
+export async function countFutureServiceAppointments(
+    core: ResolvedSchedulerConfig,
+    shopperExternalId: string,
+    options: SchedulerOptions = {},
+    deliveryWorkTypeGroupId?: string
+): Promise<number | null> {
+    const { logger } = options;
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) return null;
+
+        // Scope to delivery WorkTypeGroup when provided — prevents boutique appointment SAs
+        // from consuming the delivery booking quota.
+        const workTypeFilter = deliveryWorkTypeGroupId
+            ? ` AND WorkTypeId IN (SELECT WorkTypeId FROM WorkTypeGroupMember WHERE WorkTypeGroupId = '${escapeSoql(deliveryWorkTypeGroupId)}')`
+            : '';
+        const soql = `SELECT COUNT() FROM ServiceAppointment WHERE b2cCustomerId__c = '${escapeSoql(shopperExternalId)}' AND SchedStartTime > TODAY AND Status NOT IN ('Canceled', 'None')${workTypeFilter}`;
+        const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { totalSize?: number };
+        return typeof json?.totalSize === 'number' ? json.totalSize : null;
+    } catch (error) {
+        logger?.warn('Scheduler: countFutureServiceAppointments failed', { error });
+        return null;
+    }
+}
+
+/**
+ * Convert a merchant-configured HH:MM local time to a UTC ISO string for a specific date.
+ * Ensures "10:00 Europe/London" maps to T09:00:00Z in BST and T10:00:00Z in GMT, so slot
+ * times are correct year-round regardless of DST transitions.
+ */
+function localHHMMtoUTC(dateStr: string, hhmm: string, tz: string): string {
+    if (tz === 'UTC') return `${dateStr}T${hhmm}:00.000Z`;
+    try {
+        // Create a provisional Date treating HH:MM as UTC
+        const provisional = new Date(`${dateStr}T${hhmm}:00Z`);
+        // Find what local time the provisional UTC represents in the territory timezone
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+        }).formatToParts(provisional);
+        const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+        const localISO = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}Z`;
+        // Offset = local - provisional; actual UTC = provisional - offset
+        const offsetMs = new Date(localISO).getTime() - provisional.getTime();
+        return new Date(provisional.getTime() - offsetMs).toISOString().replace(/\.\d{3}Z$/, '.000Z');
+    } catch {
+        // Fallback: treat as UTC (safe, only affects display accuracy)
+        return `${dateStr}T${hhmm}:00.000Z`;
+    }
+}
+
+/** Shape of a merchant-defined delivery window returned by `getDeliverySlotAvailability`. */
+export interface DeliverySlotWindow {
+    workTypeId: string;
+    workTypeName: string;
+    startTime: string;
+    endTime: string;
+    availableCapacity: number;
+    maxDeliveries: number;
+    shippingMethodId: string;
+}
+
+/**
+ * Generate merchant-defined delivery slots from WorkType window definitions.
+ *
+ * Unlike `getAvailability` (Connect REST API, used for appointments), this function
+ * reads SN_SlotStartTime__c / SN_SlotEndTime__c / SN_MaxDeliveries__c from WorkType
+ * records and generates date × window combinations for the next N weekdays,
+ * checking capacity against existing ServiceAppointments.
+ *
+ * Appointment scheduling is NOT affected — `getAvailability` is untouched.
+ */
+export async function getDeliverySlotAvailability(
+    core: ResolvedSchedulerConfig,
+    input: {
+        workTypeGroupId: string;
+        territoryId: string;
+        horizonDays?: number;
+    },
+    options: SchedulerOptions = {}
+): Promise<SchedulerResult<AvailabilityData & { deliverySlots?: DeliverySlotWindow[] }>> {
+    const { logger } = options;
+    const horizon = input.horizonDays ?? 14;
+
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) throw new SchedulerNotConfiguredError('Core My Domain not configured');
+
+        // Step 1: Get WorkTypes with merchant-defined slot times
+        const wtSoql = `SELECT WorkType.Id, WorkType.Name, WorkType.SN_SlotStartTime__c, WorkType.SN_SlotEndTime__c, WorkType.SN_MaxDeliveries__c, WorkType.SN_ShippingMethodId__c FROM WorkTypeGroupMember WHERE WorkTypeGroupId = '${escapeSoql(input.workTypeGroupId)}' AND WorkType.SN_SlotStartTime__c != null ORDER BY WorkType.SN_SlotStartTime__c ASC`;
+        const wtResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(wtSoql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!wtResp.ok) {
+            logger?.warn('DeliverySlots: WorkType query failed', { status: wtResp.status });
+            return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
+        }
+        const wtJson = (await wtResp.json()) as {
+            records?: Array<{
+                WorkType?: {
+                    Id?: string;
+                    Name?: string;
+                    SN_SlotStartTime__c?: string;
+                    SN_SlotEndTime__c?: string;
+                    SN_MaxDeliveries__c?: number;
+                    SN_ShippingMethodId__c?: string;
+                };
+            }>;
+        };
+        const windowDefs = (wtJson.records ?? [])
+            .map((r) => ({
+                workTypeId: r.WorkType?.Id ?? '',
+                name: r.WorkType?.Name ?? '',
+                startTime: r.WorkType?.SN_SlotStartTime__c ?? '',
+                endTime: r.WorkType?.SN_SlotEndTime__c ?? '',
+                maxDeliveries: r.WorkType?.SN_MaxDeliveries__c ?? 0,
+                shippingMethodId: r.WorkType?.SN_ShippingMethodId__c ?? '',
+            }))
+            .filter((w) => w.workTypeId && w.startTime && w.endTime && w.maxDeliveries > 0);
+
+        if (windowDefs.length === 0) {
+            return { success: true, data: { slots: [], deliverySlots: [] } };
+        }
+
+        // Step 2: Get territory timezone
+        let timezone = 'UTC';
+        try {
+            const tzFilter = isSfRecordId(input.territoryId)
+                ? `Id = '${escapeSoql(input.territoryId)}'`
+                : `ExternalId__c = '${escapeSoql(input.territoryId)}'`;
+            const tzResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+                fetch(
+                    `${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(`SELECT OperatingHours.TimeZone FROM ServiceTerritory WHERE ${tzFilter} LIMIT 1`)}`,
+                    { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
+                )
+            );
+            if (tzResp.ok) {
+                const tzJson = (await tzResp.json()) as { records?: Array<{ OperatingHours?: { TimeZone?: string } }> };
+                timezone = tzJson.records?.[0]?.OperatingHours?.TimeZone ?? 'UTC';
+            }
+        } catch {
+            /* non-fatal, falls back to UTC */
+        }
+
+        // Step 3: Generate next N weekdays (Mon-Fri)
+        const deliveryDays: string[] = []; // ISO date strings
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const d = new Date(today);
+        d.setDate(d.getDate() + 1); // start from tomorrow
+        while (deliveryDays.length < horizon) {
+            const dow = d.getDay();
+            if (dow >= 1 && dow <= 5) {
+                deliveryDays.push(d.toISOString().slice(0, 10));
+            }
+            d.setDate(d.getDate() + 1);
+        }
+
+        // Step 4: Count existing bookings in one aggregate SOQL query
+        // Scope to this territory so bookings at another store don't consume this store's capacity.
+        const workTypeIds = windowDefs.map((w) => `'${escapeSoql(w.workTypeId)}'`).join(',');
+        const firstDate = deliveryDays[0] ?? today.toISOString().slice(0, 10);
+        const lastDate = deliveryDays[deliveryDays.length - 1] ?? firstDate;
+        const bookingCounts: Record<string, Record<string, number>> = {}; // workTypeId → date → count
+        // Resolve the territory Salesforce Id for the capacity filter.
+        const territoryIdFilter = isSfRecordId(input.territoryId)
+            ? `ServiceTerritoryId = '${escapeSoql(input.territoryId)}'`
+            : `ServiceTerritory.ExternalId__c = '${escapeSoql(input.territoryId)}'`;
+        try {
+            const countSoql = `SELECT WorkTypeId, DAY_ONLY(SchedStartTime) dayOnly, COUNT(Id) cnt FROM ServiceAppointment WHERE WorkTypeId IN (${workTypeIds}) AND ${territoryIdFilter} AND SchedStartTime >= ${firstDate}T00:00:00Z AND SchedStartTime <= ${lastDate}T23:59:59Z AND Status NOT IN ('Canceled', 'None') GROUP BY WorkTypeId, DAY_ONLY(SchedStartTime)`;
+            const cntResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+                fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(countSoql)}`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                })
+            );
+            if (cntResp.ok) {
+                const cntJson = (await cntResp.json()) as {
+                    records?: Array<{ WorkTypeId?: string; dayOnly?: string; cnt?: number }>;
+                };
+                for (const r of cntJson.records ?? []) {
+                    if (!r.WorkTypeId || !r.dayOnly) continue;
+                    if (!bookingCounts[r.WorkTypeId]) bookingCounts[r.WorkTypeId] = {};
+                    bookingCounts[r.WorkTypeId][r.dayOnly] = r.cnt ?? 0;
+                }
+            }
+        } catch {
+            /* fail open — return all slots if count query fails */
+        }
+
+        // Step 5: Build slot list (date × window × capacity check)
+        const deliverySlots: DeliverySlotWindow[] = [];
+        const availableSlots: AvailableSlot[] = [];
+        for (const dateStr of deliveryDays) {
+            for (const win of windowDefs) {
+                const existing = bookingCounts[win.workTypeId]?.[dateStr] ?? 0;
+                if (existing >= win.maxDeliveries) continue;
+                // Convert merchant-local HH:MM to UTC using the territory timezone so that
+                // "10:00" means 10 AM local year-round (DST-aware), not 10 AM UTC.
+                const startISO = localHHMMtoUTC(dateStr, win.startTime, timezone);
+                const endISO = localHHMMtoUTC(dateStr, win.endTime, timezone);
+                availableSlots.push({ startTime: startISO, endTime: endISO });
+                deliverySlots.push({
+                    workTypeId: win.workTypeId,
+                    workTypeName: win.name,
+                    startTime: startISO,
+                    endTime: endISO,
+                    availableCapacity: win.maxDeliveries - existing,
+                    maxDeliveries: win.maxDeliveries,
+                    shippingMethodId: win.shippingMethodId,
+                });
+            }
+        }
+
+        return { success: true, data: { slots: availableSlots, timezone, deliverySlots } };
+    } catch (error) {
+        if (error instanceof SchedulerNotConfiguredError) {
+            return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
+        }
+        logger?.error('Scheduler: getDeliverySlotAvailability failed', { error });
+        return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
+    }
+}
+
+// ─── Delivery slot lifecycle (reserve → confirm → cancel) ────────────────────
+// These are separate from bookAppointment which creates Status:'Scheduled' for
+// boutique appointments. Delivery slots use Status:'None' as the hold state so
+// capacity SOQL (Status NOT IN ('Canceled','None')) excludes abandoned holds.
+
+export interface ReserveDeliverySlotInput {
+    schedStartTime: string;
+    schedEndTime: string;
+    email: string;
+    shopperExternalId: string;
+    territoryId: string;
+    workTypeId: string;
+    subject?: string;
+}
+
+/**
+ * Creates a ServiceAppointment with Status:'None' (delivery hold).
+ * Does NOT change bookAppointment — that stays Status:'Scheduled' for appointments.
+ */
+export async function reserveDeliverySlot(
+    core: SchedulerCoreConfig,
+    input: ReserveDeliverySlotInput,
+    options: SchedulerOptions = {}
+): Promise<SchedulerResult<BookingData>> {
+    const { fetchImpl = fetch, logger, correlationId } = options;
+    const origin = resolveCoreOrigin(core);
+    if (!origin) return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
+
+    const jsonHeaders = (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...correlationHeaders(correlationId),
+    });
+    const hardening = {
+        redirect: 'error' as const,
+        cache: 'no-store' as const,
+        credentials: 'omit' as const,
+        referrerPolicy: 'no-referrer' as const,
+    };
+
+    try {
+        const response = await withAuthRetry(
+            origin,
+            core.clientId,
+            options,
+            (token) =>
+                fetchImpl(`${origin}/services/data/${core.apiVersion}/sobjects/ServiceAppointment`, {
+                    method: 'POST',
+                    headers: jsonHeaders(token),
+                    body: JSON.stringify({
+                        ParentRecordId: core.parentRecordId,
+                        ServiceTerritoryId: input.territoryId,
+                        WorkTypeId: input.workTypeId,
+                        Status: 'None',
+                        SchedStartTime: input.schedStartTime,
+                        SchedEndTime: input.schedEndTime,
+                        EarliestStartTime: input.schedStartTime,
+                        DueDate: input.schedEndTime,
+                        Email: input.email,
+                        b2cCustomerId__c: input.shopperExternalId,
+                        ...(input.subject ? { Subject: input.subject } : {}),
+                    }),
+                    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                    ...hardening,
+                }),
+            { idempotent: false }
+        );
+        if (!response.ok) {
+            await logDownstreamError(logger, 'reserveDeliverySlot', response);
+            return { success: false, error: mapHttpError(response) };
+        }
+        const created = (await response.json()) as { id?: unknown };
+        if (typeof created.id !== 'string' || !created.id) {
+            return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } };
+        }
+        return { success: true, data: { serviceAppointmentId: created.id } };
+    } catch (error) {
+        logger?.error('Scheduler: reserveDeliverySlot failed', { error });
+        return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
+    }
+}
+
+/**
+ * Transitions a delivery slot hold (Status:'None') to confirmed (Status:'Scheduled').
+ * Called at order placement. Re-checks that the SA is still in Status:'None' before
+ * confirming to prevent two concurrent holds from both becoming Scheduled.
+ */
+export async function confirmDeliverySlot(
+    core: SchedulerCoreConfig,
+    serviceAppointmentId: string,
+    options: SchedulerOptions = {}
+): Promise<SchedulerResult<{ serviceAppointmentId: string }>> {
+    const { fetchImpl = fetch, logger, correlationId } = options;
+    const origin = resolveCoreOrigin(core);
+    if (!origin) return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
+    // Capacity re-check: verify the SA is still on hold (Status:'None') before confirming.
+    // Without this, two shoppers can both hold the last window and both confirm.
+    try {
+        const checkResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetchImpl(
+                `${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(`SELECT Status FROM ServiceAppointment WHERE Id = '${escapeSoql(serviceAppointmentId)}' LIMIT 1`)}`,
+                {
+                    headers: { Authorization: `Bearer ${token}`, ...correlationHeaders(correlationId) },
+                    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                }
+            )
+        );
+        if (checkResp.ok) {
+            const checkJson = (await checkResp.json()) as { records?: Array<{ Status?: string }> };
+            const status = checkJson.records?.[0]?.Status;
+            if (status !== 'None') {
+                logger?.warn('Scheduler: confirmDeliverySlot rejected — SA is not in None status', {
+                    serviceAppointmentId,
+                    status,
+                });
+                return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } };
+            }
+        }
+    } catch {
+        /* non-fatal — proceed with the PATCH; Core will reject if truly invalid */
+    }
+    return patchServiceAppointmentStatus(core, serviceAppointmentId, 'Scheduled', 'confirmDeliverySlot', options);
+}
+
+/**
+ * Cancels a ServiceAppointment (delivery hold or confirmed booking).
+ * Called on re-selection, timer expiry, or navigation away.
+ */
+/**
+ * Verify that a ServiceAppointment belongs to the requesting shopper (via b2cCustomerId__c).
+ * Call before any mutating operation (cancel, confirm) to prevent cross-shopper tampering.
+ */
+export async function verifyDeliverySlotOwner(
+    core: SchedulerCoreConfig,
+    serviceAppointmentId: string,
+    shopperCustomerId: string,
+    options: SchedulerOptions = {}
+): Promise<{ owned: boolean }> {
+    const { fetchImpl = fetch, logger, correlationId } = options;
+    const origin = resolveCoreOrigin(core);
+    if (!origin) return { owned: false };
+    try {
+        const soql = `SELECT b2cCustomerId__c FROM ServiceAppointment WHERE Id = '${escapeSoql(serviceAppointmentId)}' LIMIT 1`;
+        const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetchImpl(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
+                headers: { Authorization: `Bearer ${token}`, ...correlationHeaders(correlationId) },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!resp.ok) return { owned: false };
+        const json = (await resp.json()) as { records?: Array<{ b2cCustomerId__c?: string }> };
+        const record = json.records?.[0];
+        return { owned: !!record && record.b2cCustomerId__c === shopperCustomerId };
+    } catch (err) {
+        logger?.warn('Scheduler: ownership check failed', { serviceAppointmentId, error: err });
+        return { owned: false };
+    }
+}
+
+export async function cancelServiceAppointment(
+    core: SchedulerCoreConfig,
+    serviceAppointmentId: string,
+    options: SchedulerOptions = {}
+): Promise<SchedulerResult<{ serviceAppointmentId: string }>> {
+    return patchServiceAppointmentStatus(core, serviceAppointmentId, 'Canceled', 'cancelServiceAppointment', options);
+}
+
+async function patchServiceAppointmentStatus(
+    core: SchedulerCoreConfig,
+    serviceAppointmentId: string,
+    status: string,
+    scope: string,
+    options: SchedulerOptions = {}
+): Promise<SchedulerResult<{ serviceAppointmentId: string }>> {
+    const { fetchImpl = fetch, logger, correlationId } = options;
+    const origin = resolveCoreOrigin(core);
+    if (!origin) return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
+
+    const hardening = {
+        redirect: 'error' as const,
+        cache: 'no-store' as const,
+        credentials: 'omit' as const,
+        referrerPolicy: 'no-referrer' as const,
+    };
+
+    try {
+        const response = await withAuthRetry(
+            origin,
+            core.clientId,
+            options,
+            (token) =>
+                fetchImpl(
+                    `${origin}/services/data/${core.apiVersion}/sobjects/ServiceAppointment/${escapeSoql(serviceAppointmentId)}`,
+                    {
+                        method: 'PATCH',
+                        headers: {
+                            Authorization: `Bearer ${token}`,
+                            'Content-Type': 'application/json',
+                            ...correlationHeaders(correlationId),
+                        },
+                        body: JSON.stringify({ Status: status }),
+                        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+                        ...hardening,
+                    }
+                ),
+            { idempotent: true }
+        );
+        if (!response.ok && response.status !== 204) {
+            await logDownstreamError(logger, scope, response);
+            return { success: false, error: mapHttpError(response) };
+        }
+        return { success: true, data: { serviceAppointmentId } };
+    } catch (error) {
+        logger?.error(`Scheduler: ${scope} failed`, { error });
         return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
     }
 }

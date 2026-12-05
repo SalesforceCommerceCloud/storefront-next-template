@@ -49,4 +49,5 @@ export const pageObjects = {
     orderLookupPage: './src/pages/order-lookup.page.ts',
     passkeyRegistrationPage: './src/pages/passkey-registration.page.ts',
     cimulatePage: './src/pages/cimulate.page.ts',
+    deliverySlotPickerPage: './src/pages/delivery-slot-picker.page.ts',
 };

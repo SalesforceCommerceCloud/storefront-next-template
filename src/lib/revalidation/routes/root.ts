@@ -72,6 +72,11 @@ const ROOT_IRRELEVANT_MUTATIONS: readonly string[] = [
     // from the selected-store cookie that action writes, so it must keep revalidating.
     resourceRoutes.cartPickupStoreUpdate,
     resourceRoutes.addReview,
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Delivery slot reservation and confirmation write only SA records and basket custom attrs — no root fields.
+    '/resource/delivery-slots',
+    '/action/delivery-slot-confirm',
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 ];
 
 // Checkout step intents — same two axes as ROOT_IRRELEVANT_MUTATIONS: each step action touches only the basket, no

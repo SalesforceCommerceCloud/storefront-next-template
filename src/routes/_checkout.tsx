@@ -13,7 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Outlet } from 'react-router';
+import { Outlet, type ShouldRevalidateFunctionArgs } from 'react-router';
+
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+/** Suppress slot reservation POST so the calendar doesn't collapse on each attempt. */
+export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
+    if (args.formMethod === 'POST') {
+        const path = args.formAction ? new URL(args.formAction, args.currentUrl.origin).pathname : '';
+        if (path === '/resource/delivery-slots') {
+            return false;
+        }
+    }
+    return args.defaultShouldRevalidate;
+}
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import StoreEntryGate from '@/extensions/store-locator/components/store-entry-gate';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR

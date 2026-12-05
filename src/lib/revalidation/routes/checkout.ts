@@ -16,7 +16,8 @@
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { CHECKOUT_ACTION_INTENTS } from '@/components/checkout/utils/checkout-context-types';
 import { shouldRevalidateForTags, normalizeTags } from '../tags';
-// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+// Used by both SFDC_EXT_STORE_LOCATOR and SFDC_EXT_DELIVERY_SLOTS blocks — no strip marker so it
+// survives any single-extension strip that leaves the other extension's block intact.
 import { getActionPath, getStoreSelectionRevalidation } from './shared';
 
 /**
@@ -67,6 +68,17 @@ export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
         if (typeof storeDecision === 'boolean') return storeDecision;
     }
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Suppress slot reservation so the calendar doesn't collapse on each attempt.
+    // delivery-slot-confirm uses void fetch() and never enters this pipeline.
+    if (args.formMethod === 'POST') {
+        const path = getActionPath(args.formAction, args.currentUrl.origin);
+        if (path === '/resource/delivery-slots') {
+            return false;
+        }
+    }
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     // A published tag is authoritative; let the intersection decide and never mute it.
     const reportedTags = normalizeTags(

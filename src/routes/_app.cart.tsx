@@ -46,6 +46,10 @@ import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 import { uiConfig } from '@/lib/config.ui';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { applyDefaultShippingMethod } from '@/lib/checkout/loaders.server';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { AppConfig } from '@/types/config';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 
 // Components
@@ -132,7 +136,21 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
 
     const basketDataPromise = (async () => {
         const basketResource = await getBasket(context, { ensureBasket: true });
-        const basket = basketResource.current ?? ({} as ShopperBasketsV2.schemas['Basket']);
+        let basket = basketResource.current ?? ({} as ShopperBasketsV2.schemas['Basket']);
+
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: ensure basket carries the slot gateway shipping method so coverage
+        // resolution works in the cart slot picker (same logic as checkout handleBasketPrefill).
+        {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            const currentMethod = basket.shipments?.[0]?.shippingMethod?.id;
+            const isSlotGateway = (currentMethod ?? '').includes('-slots-');
+            if (isStoreMode && basket.shipments?.[0]?.shippingAddress && !isSlotGateway && basket.basketId) {
+                basket = await applyDefaultShippingMethod(context, basket);
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         const [
             { productsByItemId, bonusProductsById },

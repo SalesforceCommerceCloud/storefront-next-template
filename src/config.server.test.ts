@@ -30,6 +30,32 @@ describe('test site configuration', () => {
     });
 });
 
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+describe('deliverySlots.mode config', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+    });
+
+    it('defaults to address when env var is not set', async () => {
+        const { default: freshConfig } = await import('@/config/server');
+        expect(freshConfig.app.deliverySlots?.mode).toBe('address');
+    });
+
+    it('is store when PUBLIC__app__deliverySlots__mode=store', async () => {
+        vi.stubEnv('PUBLIC__app__deliverySlots__mode', 'store');
+        const { default: freshConfig } = await import('@/config/server');
+        expect(freshConfig.app.deliverySlots?.mode).toBe('store');
+    });
+
+    it('is address when PUBLIC__app__deliverySlots__mode=address', async () => {
+        vi.stubEnv('PUBLIC__app__deliverySlots__mode', 'address');
+        const { default: freshConfig } = await import('@/config/server');
+        expect(freshConfig.app.deliverySlots?.mode).toBe('address');
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
 describe('security-relevant config paths', () => {
     afterEach(() => {
         vi.unstubAllEnvs();

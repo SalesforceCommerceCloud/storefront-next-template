@@ -23,6 +23,8 @@
  */
 
 import type { LoaderFunctionArgs } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { AppConfig } from '@/types/config';
 import type {
     ShopperBasketsV2,
     ShopperProducts,
@@ -432,15 +434,50 @@ export async function applyDefaultShippingMethod(
         const candidateMethods = methods
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             // Don't use pickup methods as the auto-default.
-            .filter((method) => !isPickupShippingMethod(method, { pickupCurrencies }));
-        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+            .filter((method) => !isPickupShippingMethod(method, { pickupCurrencies }))
+            // @sfdc-extension-block-end SFDC_EXT_BOPIS
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            // Don't use slot-tier methods as auto-default — they are set by delivery-slot-confirm.
+            // Using them here triggers the client-side filter (which hides c_supportsDeliverySlots methods
+            // from the UI), leaving applicableShippingMethods=[] and incorrectly pinning back to SHIPPING_ADDRESS.
+            .filter((method) => !(method as Record<string, unknown>).c_supportsDeliverySlots);
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: prefer the slot gateway method (c_isDeliverySlotGateway=true) over
+        // generic free-shipping methods (001, 002, etc.) so coverage resolution works via
+        // WorkType.SN_ShippingMethodId__c without a config override.
+        const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+        if (deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store') {
+            candidateMethods.sort((a, b) => {
+                const aIsGateway = !!(a as Record<string, unknown>).c_isDeliverySlotGateway;
+                const bIsGateway = !!(b as Record<string, unknown>).c_isDeliverySlotGateway;
+                return aIsGateway === bIsGateway ? 0 : aIsGateway ? -1 : 1;
+            });
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         if (candidateMethods.length === 0) {
             return basket;
         }
 
         const currentMethodId = shipment.shippingMethod?.id;
-        const stillValid = currentMethodId && candidateMethods.some((m) => m.id === currentMethodId);
+        let slotModeRequiresGateway = false;
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // In store mode, don't treat generic free-shipping methods (001, 002, etc.) as "still valid"
+        // — they have no Core WorkType anchor and break coverage resolution. Force re-assignment to
+        // the slot gateway method (sorted to candidateMethods[0] above).
+        // A method is "slot-managed" if it is the gateway (c_isDeliverySlotGateway=true) or a
+        // confirmed slot tier (c_supportsDeliverySlots=true) — both are set by the slot flow.
+        const currentApplicableMethod = methods.find((m) => m.id === currentMethodId);
+        const isCurrentSlotManaged =
+            !!(currentApplicableMethod as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+            !!(currentApplicableMethod as Record<string, unknown>)?.c_supportsDeliverySlots;
+        slotModeRequiresGateway =
+            (deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store' && !isCurrentSlotManaged) ??
+            false;
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        const stillValid =
+            !slotModeRequiresGateway && currentMethodId && candidateMethods.some((m) => m.id === currentMethodId);
         if (stillValid) {
             return basket;
         }
@@ -593,6 +630,31 @@ export async function initializeBasketForReturningCustomer(
         if (updatedBasket.shipments?.[0]?.shippingAddress && !updatedBasket.shipments?.[0]?.shippingMethod) {
             updatedBasket = await applyDefaultShippingMethod(context, updatedBasket);
         }
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: re-apply default when current method is a generic free-shipping method
+        // (e.g. 001, 002) with no Core WorkType anchor. Force assignment to the slot gateway
+        // so coverage resolution works via SN_ShippingMethodId__c.
+        // Skip if the basket already carries a slot-managed method (gateway or confirmed tier).
+        {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            const currentMethod = updatedBasket.shipments?.[0]?.shippingMethod?.id;
+            if (isStoreMode && updatedBasket.shipments?.[0]?.shippingAddress && currentMethod) {
+                const basketId3 = updatedBasket.basketId ?? '';
+                const shipmentId3 = updatedBasket.shipments?.[0]?.shipmentId ?? 'me';
+                const applicableMethods3 =
+                    (await getShippingMethodsForShipment(context, basketId3, shipmentId3))?.applicableShippingMethods ??
+                    [];
+                const currentMethodDef3 = applicableMethods3.find((m) => m.id === currentMethod);
+                const isSlotManaged3 =
+                    !!(currentMethodDef3 as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+                    !!(currentMethodDef3 as Record<string, unknown>)?.c_supportsDeliverySlots;
+                if (!isSlotManaged3) {
+                    updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods3);
+                }
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         // Add saved payment instrument if available
         if (!updatedBasket.paymentInstruments?.[0] && customerProfile.paymentInstruments?.length > 0) {
@@ -663,13 +725,42 @@ async function handleBasketPrefill(
 
         const needsPrefill = shouldPrefillBasket(currentBasket, profile);
 
+        let result: ShopperBasketsV2.schemas['Basket'] | null | undefined;
         if (needsPrefill) {
             // Prefill basket with customer's saved data (email, shipping address, billing address)
-            return await initializeBasketForReturningCustomer(context, profile);
+            result = await initializeBasketForReturningCustomer(context, profile);
+        } else {
+            // No prefill needed - basket already has required data
+            result = currentBasket ?? null;
         }
 
-        // No prefill needed - basket already has required data
-        return currentBasket ?? null;
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: ensure basket carries the slot gateway shipping method so coverage
+        // resolution works via WorkType.SN_ShippingMethodId__c. Runs even when no prefill
+        // is needed (basket already has address + generic method like 001).
+        // Skip if the basket already carries a slot-managed method (gateway or confirmed tier).
+        if (result) {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            const currentMethod = result.shipments?.[0]?.shippingMethod?.id;
+            if (isStoreMode && result.shipments?.[0]?.shippingAddress && currentMethod) {
+                const basketId4 = result.basketId ?? '';
+                const shipmentId4 = result.shipments?.[0]?.shipmentId ?? 'me';
+                const applicableMethods4 =
+                    (await getShippingMethodsForShipment(context, basketId4, shipmentId4))?.applicableShippingMethods ??
+                    [];
+                const currentMethodDef4 = applicableMethods4.find((m) => m.id === currentMethod);
+                const isSlotManaged4 =
+                    !!(currentMethodDef4 as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+                    !!(currentMethodDef4 as Record<string, unknown>)?.c_supportsDeliverySlots;
+                if (!isSlotManaged4) {
+                    result = await applyDefaultShippingMethod(context, result, applicableMethods4);
+                }
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+        return result ?? null;
     } catch (error) {
         const logger = getLogger(context);
         logger.error('Checkout: basket prefill failed, returning current basket', { error });

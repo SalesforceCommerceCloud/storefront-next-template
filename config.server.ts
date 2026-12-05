@@ -498,6 +498,23 @@ export default defineConfig<Config>(
                 siteId: process.env.PUBLIC__app__scheduler__siteId || undefined,
             },
             // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            deliverySlots: {
+                enabled: process.env.PUBLIC__app__deliverySlots__enabled === 'true',
+                provider: (process.env.PUBLIC__app__deliverySlots__provider as 'bff' | 'scapi' | undefined) ?? 'bff',
+                standardWorkTypeGroupName:
+                    process.env.PUBLIC__app__deliverySlots__standardWorkTypeGroupName ?? 'Standard Home Delivery',
+                premiumWorkTypeGroupName:
+                    process.env.PUBLIC__app__deliverySlots__premiumWorkTypeGroupName ?? 'Premium Home Delivery',
+                horizonDays: Number(process.env.PUBLIC__app__deliverySlots__horizonDays ?? '14') || 14,
+                holdDurationMinutes: Number(process.env.PUBLIC__app__deliverySlots__holdDurationMinutes ?? '30') || 30,
+                countdownThresholdMinutes:
+                    Number(process.env.PUBLIC__app__deliverySlots__countdownThresholdMinutes ?? '5') || 5,
+                maxBookingsPerCustomer:
+                    Number(process.env.PUBLIC__app__deliverySlots__maxBookingsPerCustomer ?? '2') || 2,
+                mode: (process.env.PUBLIC__app__deliverySlots__mode ?? 'address') as 'address' | 'store',
+            },
+            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
             // Internationalization configuration
             // See CONFIG-OPTIONS.md#i18n for detailed documentation
             // When updating these i18n properties, please also check that the middleware configurations are in sync

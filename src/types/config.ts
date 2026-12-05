@@ -426,6 +426,35 @@ export type AppConfig = {
         siteId?: string;
     };
     // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    /**
+     * Home-delivery slot scheduling via Salesforce Scheduler (Core org).
+     * Surfaces as a shipping-step selector in checkout after the shopper enters a delivery address.
+     * Coverage is checked against `SN_CoveragePostalCodes__c` on the ServiceTerritory.
+     * All values here are non-secret; `SCHEDULER_CLIENT_SECRET` is read from env server-side only.
+     */
+    deliverySlots?: {
+        /** Master switch. When false, delivery slot routes return 404. */
+        enabled: boolean;
+        /** BFF or SCAPI provider. BFF available immediately; SCAPI requires sfnext-delivery-slots domain whitelist. */
+        provider: 'bff' | 'scapi';
+        /** @deprecated WorkTypeGroup resolution is now driven purely by SN_ShippingMethodId__c on WorkType
+         *  (gateway anchor pattern) — no name-based fallback. Remove from config. */
+        standardWorkTypeGroupName?: string;
+        /** @deprecated See standardWorkTypeGroupName. */
+        premiumWorkTypeGroupName?: string;
+        /** Number of days ahead to surface delivery windows (BM site pref sfnextSlotHorizonDays, default 14). */
+        horizonDays: number;
+        /** TTL in minutes for a Platform Cache slot hold (BM site pref sfnextSlotHoldDurationMinutes, default 30). */
+        holdDurationMinutes: number;
+        /** Minutes before hold TTL at which the UI shows a countdown (BM site pref sfnextSlotCountdownThresholdMinutes, default 5). */
+        countdownThresholdMinutes: number;
+        /** Max active future delivery slots per registered customer across all territories (default 2). */
+        maxBookingsPerCustomer: number;
+        /** 'address' = coverage check from shipping address (default); 'store' = shopper selects store first */
+        mode?: 'address' | 'store';
+    };
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     global: {
         branding: {
             name: string;

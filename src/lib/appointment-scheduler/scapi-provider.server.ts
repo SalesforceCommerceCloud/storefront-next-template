@@ -32,6 +32,7 @@ import type {
 
 function classifyStatus(status: number): AppointmentProviderErrorCode {
     if (status === 401 || status === 403) return 'AUTHORIZATION';
+    if (status === 409) return 'SCHEDULER_SLOT_TAKEN';
     if (status === 429) return 'RATE_LIMITED';
     if (status === 400) return 'INVALID_REQUEST';
     return 'UNAVAILABLE';
@@ -196,9 +197,6 @@ export function createScapiAppointmentProvider(
                         subject: input.subject,
                         ...(input.workTypeId ? { workTypeId: input.workTypeId } : {}),
                         ...(input.territoryId ? { territoryId: input.territoryId } : {}),
-                        // firstName, lastName, locale are intentionally NOT forwarded via SCAPI —
-                        // the CAP cartridge (Appointment.js) reads them directly from the DW session
-                        // server-side. This avoids sending PII over the SCAPI wire unnecessarily.
                     },
                 });
 

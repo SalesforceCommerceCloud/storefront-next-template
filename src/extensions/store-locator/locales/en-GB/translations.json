@@ -89,7 +89,8 @@
                 "label": "Shopping store",
                 "change": "Change",
                 "changeAriaLabel": "Change shopping store: {{store}} · {{mode}}"
-            }
+            },
+            "delivery-slot": "Delivery"
         },
         "degraded": {
             "title": "Store-specific information is unavailable.",

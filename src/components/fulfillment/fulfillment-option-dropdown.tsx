@@ -65,6 +65,9 @@ export function FulfillmentOptionDropdown<OptionId extends string>({
                             key={option.id}
                             value={option.id}
                             disabled={!option.availability.available}
+                            onSelect={() => {
+                                if (option.id === value) onChange(option.id as OptionId);
+                            }}
                             className={cn(
                                 // Left padding clears the primitive's absolute radio indicator (left-2 + size-3.5,
                                 // ending ~22px) with a small gap to the label; px-4 previously shrank it and caused
