@@ -82,6 +82,35 @@ Vite handles tree-shaking, minification, and chunk splitting automatically. Foll
 - Avoid large dependencies for small tasks. Before adding a library, check its bundle size (for example, via [bundlephobia](https://bundlephobia.com)). A 50 KB utility library for a function you could write in 10 lines is not a good tradeoff.
 - Compression is handled automatically. Managed Runtime (CloudFront) applies Gzip/Brotli compression to responses at the edge — no application-level configuration is needed.
 
+### Resource Counts and Crawler Rendering
+
+Too many page resources can prevent a crawler from loading the JavaScript and stylesheets needed
+to render content. Missing product text and links in the rendered page can put indexing and SEO
+at risk. See [Google's JavaScript troubleshooting guidance](https://developers.google.com/search/docs/crawling-indexing/javascript/fix-search-javascript).
+
+An independent [Googlebot rendering experiment](https://www.fullstackoptimization.com/a/googlebot-249-file-rendering-limit)
+reported a 249-file limit. Review pages approaching 250 subresource requests and reduce unnecessary
+requests. This experimental result is a risk indicator, not a universal Google indexing cutoff.
+
+Use a production build to measure representative home, category (PLP), and product (PDP) pages.
+Record actual requests and transferred bytes for each page. Separate JavaScript requests from totals
+that include the document, stylesheets, images, fonts, and third-party resources.
+
+Compare fresh browser sessions with the same viewport, catalog data, and cache settings.
+Test profiles before and after analytics consent, including enabled tag managers and widgets.
+For failed requests, record URLs, HTTP statuses or blocking reasons, and console errors before
+changing bundling.
+
+Compare selective chunk consolidation against request counts, transferred bytes, LCP, and TBT.
+Larger chunks can reduce requests while increasing initial downloads. Keep
+[optional overlays](#lazy-loading-for-overlays-modals-drawers-dialogs) gated on interaction and review
+[third-party scripts](#third-party-scripts). Prioritize failures involving required rendering resources
+and set budgets from measured storefront baselines.
+
+After deployment, use [Google Search Console URL Inspection](https://support.google.com/webmasters/answer/9012289)
+to review rendered HTML, screenshots, loaded resources, and JavaScript output. Confirm product text,
+links, and metadata appear in rendered content. A successful live test does not guarantee indexing.
+
 ## React Rendering
 
 Unnecessary re-renders inflate [Interaction to Next Paint](https://web.dev/articles/inp) (INP) and degrade responsiveness. Here are the most impactful optimizations.
