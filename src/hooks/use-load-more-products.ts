@@ -120,8 +120,8 @@ export function useLoadMoreProducts({
     sort,
     currency,
     inventoryStore,
-    initialCount,
-    total,
+    initialCount: rawInitialCount,
+    total: rawTotal,
     batchSize,
     mobileBatchSize,
     maxProducts,
@@ -130,6 +130,11 @@ export function useLoadMoreProducts({
     onLoad,
 }: UseLoadMoreProductsOptions): UseLoadMoreProductsResult {
     const fetcher = useFetcher<typeof categoryProductsLoader>();
+
+    // Every offset and count below derives from these two numbers, so a non-finite value from an
+    // upstream data gap must never reach `loadedCount`/`total` and render as "Showing NaN of NaN".
+    const initialCount = Number.isFinite(rawInitialCount) ? rawInitialCount : 0;
+    const total = Number.isFinite(rawTotal) ? rawTotal : 0;
 
     // Batches appended after the initial (server-rendered) page.
     const [appended, setAppended] = useState<ProductSearchHit[]>([]);
@@ -165,6 +170,13 @@ export function useLoadMoreProducts({
     useEffect(() => {
         const identityChanged = prevIdentityRef.current !== queryIdentity;
         prevIdentityRef.current = queryIdentity;
+        if (identityChanged) {
+            identityGenerationRef.current += 1;
+            // A saved back-navigation depth belongs to the previous query. Its restoration fetch is
+            // now discarded as stale, so clear the target or the listing would stay in the
+            // restoring (skeleton) state indefinitely.
+            restorationTargetRef.current = 0;
+        }
 
         nextOffsetRef.current = offset + initialCount;
         shopperLoadPendingRef.current = false;
@@ -192,6 +204,19 @@ export function useLoadMoreProducts({
         inventoryStore !== undefined && typeof responseStore === 'string' && responseStore !== inventoryStore;
     const result = inventoryStore !== undefined && candidate?.inventoryStore !== inventoryStore ? null : candidate;
     const lastMergedRef = useRef<unknown>(null);
+    // Query tag of the in-flight request: the identity and identity generation it was issued for.
+    // This hook (and its fetcher) is not remounted when the shopper changes category, sort, filters
+    // or search, so a response can settle after the reset effect has already moved on to a new query.
+    // Comparing the tag at merge time stops that stale batch from landing on the new listing. The
+    // generation also separates A -> B -> A round trips, where the identity string alone would match.
+    const identityGenerationRef = useRef(0);
+    const pendingQueryRef = useRef<{ identity: string; generation: number }>({
+        identity: queryIdentity,
+        generation: 0,
+    });
+    const tagRequest = () => {
+        pendingQueryRef.current = { identity: queryIdentity, generation: identityGenerationRef.current };
+    };
     useEffect(() => {
         if (fetcher.state !== 'idle') {
             return;
@@ -202,6 +227,11 @@ export function useLoadMoreProducts({
             return;
         }
         lastMergedRef.current = fetcher.data;
+        // Discard a batch requested for a query that is no longer active (see `pendingQueryRef`).
+        const pendingQuery = pendingQueryRef.current;
+        if (pendingQuery.identity !== queryIdentity || pendingQuery.generation !== identityGenerationRef.current) {
+            return;
+        }
         if (!result) {
             return;
         }
@@ -227,7 +257,7 @@ export function useLoadMoreProducts({
             setFirstNewIndex(prev.length);
             return [...prev, ...fresh];
         });
-    }, [fetcher.data, fetcher.state, result]);
+    }, [fetcher.data, fetcher.state, result, queryIdentity]);
 
     // Back-nav catch-up: read the prior loaded count from sessionStorage (keyed by React Router's
     // history key) synchronously so the skeleton grid renders on the very first frame — before
@@ -254,7 +284,15 @@ export function useLoadMoreProducts({
     const isLoading = fetcher.state === 'loading';
     // A settled fetch whose payload is not our JSON result object (the resource route returned a
     // non-2xx Response, which useFetcher surfaces as the raw body) means the last request failed.
-    const hasError = fetcher.state === 'idle' && fetcher.data !== undefined && result === null && !staleStore;
+    // A failure is scoped to the query that issued it, so an error from the previous category or
+    // filter set never shows on (or blocks loading for) the current listing.
+    const hasError =
+        fetcher.state === 'idle' &&
+        fetcher.data !== undefined &&
+        result === null &&
+        !staleStore &&
+        pendingQueryRef.current.identity === queryIdentity &&
+        pendingQueryRef.current.generation === identityGenerationRef.current;
 
     const loadMore = useCallback(() => {
         if (isLoading || !hasMore) {
@@ -280,8 +318,9 @@ export function useLoadMoreProducts({
             params.append(PRODUCT_SEARCH_QUERY_PARAMS.REFINE, r);
         }
         shopperLoadPendingRef.current = true;
+        tagRequest();
         void fetcher.load(`${resourceRoutes.categoryProducts}?${params.toString()}`);
-    }, [isLoading, hasMore, effectiveBatchSize, maxProducts, sort, currency, inventoryStore, refine]); // oxlint-disable-line react-hooks/exhaustive-deps -- fetcher.load is stable per React Router
+    }, [isLoading, hasMore, effectiveBatchSize, maxProducts, sort, currency, inventoryStore, refine, queryIdentity]); // oxlint-disable-line react-hooks/exhaustive-deps -- fetcher.load is stable per React Router
 
     // Back-nav catch-up: fetch missing products in a single request to restore the prior depth.
     // The gap is capped at 100 to respect the resource route's per-request limit and avoid multiple
@@ -313,6 +352,7 @@ export function useLoadMoreProducts({
         for (const r of refine) {
             params.append(PRODUCT_SEARCH_QUERY_PARAMS.REFINE, r);
         }
+        tagRequest();
         void fetcher.load(`${resourceRoutes.categoryProducts}?${params.toString()}`);
     }, []); // eslint-disable-line react-hooks/exhaustive-deps -- fire once on mount only
 

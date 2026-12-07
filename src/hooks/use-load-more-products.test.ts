@@ -268,6 +268,105 @@ describe('useLoadMoreProducts', () => {
         expect(result.current.total).toBe(40);
     });
 
+    it('never surfaces NaN when initialCount or total is non-finite', () => {
+        const { result } = renderHook(() =>
+            useLoadMoreProducts({ ...baseOptions, initialCount: Number.NaN, total: Number.NaN })
+        );
+        expect(Number.isFinite(result.current.loadedCount)).toBe(true);
+        expect(Number.isFinite(result.current.total)).toBe(true);
+        expect(result.current.hasMore).toBe(false);
+    });
+
+    describe('stale response guard', () => {
+        const mens = { ...baseOptions, identity: 'mens-GBP-en-GB', refine: ['cgid=mens'], total: 40 };
+        const render = () =>
+            renderHook((props: UseLoadMoreProductsOptions) => useLoadMoreProducts(props), {
+                initialProps: baseOptions,
+            });
+
+        it('drops a delayed batch requested for a query the shopper has already left', () => {
+            const { result, rerender } = render();
+            act(() => result.current.loadMore());
+            expect(fetcher.load).toHaveBeenCalledTimes(1);
+
+            // Filter/sort/category changes while the request is in flight.
+            rerender(mens);
+
+            // The out-of-order response for the OLD query now settles.
+            act(() => setFetcher({ data: { hits: [{ productId: 'stale' }], total: 218, offset: 24, limit: 24 } }));
+            rerender(mens);
+
+            expect(result.current.appended).toHaveLength(0);
+            expect(result.current.loadedCount).toBe(24);
+            expect(result.current.total).toBe(40);
+        });
+
+        it('drops a stale batch across rapid A -> B -> A changes', () => {
+            const { result, rerender } = render();
+            act(() => result.current.loadMore());
+
+            rerender(mens);
+            rerender(baseOptions);
+
+            act(() => setFetcher({ data: { hits: [{ productId: 'stale' }], total: 218, offset: 24, limit: 24 } }));
+            rerender(baseOptions);
+
+            expect(result.current.appended).toHaveLength(0);
+            expect(result.current.loadedCount).toBe(24);
+        });
+
+        it('still merges a batch requested for the current query after a change', () => {
+            const { result, rerender } = render();
+            rerender(mens);
+            act(() => result.current.loadMore());
+            const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
+            expect(params.getAll('refine')).toEqual(['cgid=mens']);
+
+            act(() => setFetcher({ data: { hits: [{ productId: 'm25' }], total: 40, offset: 24, limit: 24 } }));
+            rerender(mens);
+
+            expect(result.current.appended.map((hit) => hit.productId)).toEqual(['m25']);
+            expect(result.current.loadedCount).toBe(25);
+        });
+
+        it('stops restoring when the query changes while the restoration fetch is in flight', () => {
+            window.history.replaceState({ key: 'k1' }, '');
+            sessionStorage.setItem('sfnext:loadMore', JSON.stringify({ k1: 60 }));
+            const { result, rerender } = render();
+            // Restoration fetch fired on mount for the saved depth of the original query.
+            expect(fetcher.load).toHaveBeenCalledTimes(1);
+            expect(result.current.isRestoring).toBe(true);
+
+            rerender(mens);
+            act(() =>
+                setFetcher({
+                    data: {
+                        hits: Array.from({ length: 36 }, (_, i) => ({ productId: `s${i}` })),
+                        total: 218,
+                        offset: 24,
+                        limit: 36,
+                    },
+                })
+            );
+            rerender(mens);
+
+            expect(result.current.appended).toHaveLength(0);
+            expect(result.current.isRestoring).toBe(false);
+            expect(result.current.restorationTarget).toBe(0);
+        });
+
+        it('does not surface a failure from the previous query as an error on the new one', () => {
+            const { result, rerender } = render();
+            act(() => result.current.loadMore());
+            act(() => setFetcher({ data: 'Internal Error' }));
+            rerender(baseOptions);
+            expect(result.current.hasError).toBe(true);
+
+            rerender(mens);
+            expect(result.current.hasError).toBe(false);
+        });
+    });
+
     it('flags an error when the fetcher settles with a non-result payload', () => {
         setFetcher({ state: 'idle', data: 'Internal Error' });
         const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
