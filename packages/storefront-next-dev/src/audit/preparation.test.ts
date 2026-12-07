@@ -141,6 +141,7 @@ describe('prepareRuleResults', () => {
             'performance/page-data-size',
             'performance/reduce-javascript-on-load',
             'performance/render-blocking-font-size',
+            'performance/resource-count',
             'performance/tbt-budget',
             'performance/third-party-fonts',
             'performance/ttfb-budget',
@@ -161,7 +162,7 @@ describe('prepareRuleResults', () => {
         const expected = (ruleId: string) =>
             undecided.has(ruleId)
                 ? undefined
-                : ruleId === 'performance/reduce-javascript-on-load'
+                : ['performance/reduce-javascript-on-load', 'performance/resource-count'].includes(ruleId)
                   ? 'not-verified'
                   : 'pass';
         for (const output of outputs)
