@@ -30,7 +30,7 @@ export async function containMutationTransport<T>(serverAction: () => Promise<T>
             ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed'].includes(
                 error.message
             );
-        // React Router 7.18.2's single-fetch decoder emits this exact error.
+        // React Router's single-fetch decoder emits this exact error.
         const decodeFailure =
             error instanceof Error &&
             error.name === 'Error' &&

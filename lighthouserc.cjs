@@ -134,6 +134,8 @@ const homeScriptSizeLimit =
 // ~1.5 KB above its measurement; cosmetic, grocery and fashion still pass. Score, document and cart limits are unchanged.
 // W-25060762 GraphQL BFF config (excludeRoutes in app config) adds ~200 B to PDP pages. CI medians: footwear 526124,
 // foundations 507908, furniture 523932. Each tier raised to ~1.5 KB above measured. Luxury PDP: CI measured 511409, raised to 512900.
+// react-router 7.18.5 grows the shared client chunk by ~0.5 KB. CI, all seven runs: fashion 506376 B, cosmetic 510661 B.
+// Only those two tiers failed; each is raised to ~1.5 KB above its measurement.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 527600
@@ -142,12 +144,12 @@ const productScriptSizeLimit =
           : vertical === 'furniture'
             ? 525400
             : vertical === 'cosmetic'
-              ? 510500
+              ? 512200
               : vertical === 'grocery'
                 ? 527200
                 : vertical === 'foundations'
                   ? 509400
-                  : 505900;
+                  : 507900;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
 const cartScriptSizeLimit =
