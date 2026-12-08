@@ -13,11 +13,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import storefrontNextSdk from '@salesforce/storefront-next-dev';
+import { graphqlOperationsConfig } from './graphql-operations';
+
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * Storefront Next core plugin: extension transforms, target system, and the
- * Page Designer static registry generator.
+ * Storefront Next core plugin: extension transforms, target system, the
+ * Page Designer static registry generator, and the GraphQL operations tooling
+ * (configured in `graphql-operations.ts`).
  *
  * Env vars:
  * - BUNDLES_SIZE_CHECK: when truthy, enables readable chunk names for bundle inspection (any value)
@@ -34,5 +40,6 @@ export function storefrontNext() {
             registryPath: 'src/lib/page-designer/static-registry.ts',
             preloadManifest: true,
         },
+        graphql: graphqlOperationsConfig(projectRoot),
     });
 }

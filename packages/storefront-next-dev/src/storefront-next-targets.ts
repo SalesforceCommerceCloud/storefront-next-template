@@ -35,6 +35,9 @@ import { i18nPlugin } from './plugins/i18n';
 import { baseConfigPlugin } from './plugins/baseConfig';
 import { compiledRoutesPlugin } from './plugins/compiledRoutes';
 import { cloudflarePlugins } from './runtimes/cloudflare/vite';
+import { loadGraphqlOperationsPlugin, type StorefrontNextGraphqlConfig } from './plugins/graphqlOperationsLoader';
+
+export type { StorefrontNextGraphqlConfig };
 
 /**
  * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
@@ -77,7 +80,8 @@ export interface StorefrontNextTargetsConfig {
     runtime?: StorefrontNextRuntime;
 
     /**
-     * Project root passed to the Cloudflare plugin set. Ignored on MRT.
+     * Project root passed to the Cloudflare plugin set (ignored on MRT) and used to find the GraphQL schema module
+     * (see `graphql`).
      * Defaults to `process.cwd()` — usually correct.
      *
      * @default process.cwd()
@@ -161,6 +165,18 @@ export interface StorefrontNextTargetsConfig {
      * @default { configPath: 'config.server.ts', scanPaths: ['src'], failOnMissing: false }
      */
     eventInstrumentationValidator?: EventInstrumentationValidatorConfig | false;
+
+    /**
+     * Wires the GraphQL operations plugin (typed operations, persisted-operations manifest, schema contract) into the
+     * build. The project supplies the paths and options; the SDK loads the plugin on demand and adds none when the
+     * schema module does not exist or the optional `graphql` peers are not installed, so a project without the
+     * GraphQL feature builds unchanged.
+     *
+     * The plugin is created asynchronously, so a config with this option returns `PluginOption[]`.
+     *
+     * @see StorefrontNextGraphqlConfig
+     */
+    graphql?: StorefrontNextGraphqlConfig;
 }
 
 /**
@@ -180,7 +196,8 @@ export interface StorefrontNextTargetsConfig {
  *
  * @param config - Configuration options for the plugin
  * @returns An array of Vite plugins. Typed `Plugin[]` for the MRT target (the default); the Cloudflare
- *   target returns `PluginOption[]` because the Cloudflare plugin set can include async plugin options.
+ *   target, and any config that passes `graphql`, return `PluginOption[]` because those plugin sets can include
+ *   async plugin options.
  *
  * @example
  * // Default (MRT)
@@ -195,7 +212,7 @@ export interface StorefrontNextTargetsConfig {
  * })
  */
 export function storefrontNextTargets(
-    config?: Omit<StorefrontNextTargetsConfig, 'runtime'> & { runtime?: 'mrt' }
+    config?: Omit<StorefrontNextTargetsConfig, 'runtime' | 'graphql'> & { runtime?: 'mrt' }
 ): Plugin[];
 export function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
 export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}): Plugin[] | PluginOption[] {
@@ -214,6 +231,7 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
         root = process.cwd(),
         cloudflare,
         command,
+        graphql,
     } = config;
 
     // Plugin composition. Two paths:
@@ -279,6 +297,11 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
 
     if (readableChunkNames) {
         plugins.push(readableChunkFileNamesPlugin());
+    }
+
+    // Created asynchronously (the GraphQL entry loads on demand); Vite awaits it like any other plugin option.
+    if (graphql) {
+        plugins.push(loadGraphqlOperationsPlugin(graphql.root ?? root, graphql));
     }
 
     return plugins;

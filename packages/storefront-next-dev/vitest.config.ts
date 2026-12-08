@@ -46,6 +46,7 @@ export default defineConfig({
                 // GraphQL tooling: fully covered, matching files are excluded from the global thresholds above.
                 'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
                 'src/plugins/graphqlOperations.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
+                'src/plugins/graphqlOperationsLoader.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
             },
         },
         include: ['src/**/*.test.{ts,tsx}', 'src/**/*.spec.{ts,tsx}'],

@@ -1,6 +1,6 @@
-import "./analyze-calls.js";
-import { n as inlineOperations, r as loadInlineOperations, t as GraphqlInlineOperationSource } from "./codegen-loader2.js";
-import { n as ScalarTypes } from "./generate-in-process.js";
+import "./chunks/analyze-calls.js";
+import { n as inlineOperations, r as loadInlineOperations, t as GraphqlInlineOperationSource } from "./chunks/codegen-loader.js";
+import { n as ScalarTypes } from "./chunks/generate-in-process.js";
 import "graphql";
 import { Types } from "@graphql-codegen/plugin-helpers";
 

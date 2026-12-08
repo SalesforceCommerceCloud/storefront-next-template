@@ -1,14 +1,14 @@
+import { t as logger } from "./chunks/logger.js";
 import { createRequire, findPackageJSON } from "node:module";
 import path, { isAbsolute, relative, resolve } from "node:path";
 import fs from "fs-extra";
-import chalk from "chalk";
 import { createRequire as createRequire$1 } from "module";
-import path$1, { basename, dirname, join, relative as relative$1, resolve as resolve$1 } from "path";
+import path$1, { basename as basename$1, dirname as dirname$1, join as join$1, relative as relative$1, resolve as resolve$1 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
 import { generate } from "@babel/generator";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { glob } from "glob";
 import { Node, Project, ts } from "ts-morph";
@@ -23,94 +23,6 @@ import httpProxy from "http-proxy";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "zlib";
 import { extractPrefixParamValues, stripPathPrefix } from "@salesforce/storefront-next-runtime/site-context";
 
-//#region src/utils/logger.ts
-const LEVEL_PRIORITY = {
-	error: 0,
-	warn: 1,
-	info: 2,
-	debug: 3
-};
-/**
-* Type guard for a {@link LogLevel} name. Uses `Object.hasOwn` (not `in`) so
-* inherited properties like `toString` don't falsely validate an env value.
-*/
-function isLogLevel(value) {
-	return Object.hasOwn(LEVEL_PRIORITY, value);
-}
-/**
-* Managed Runtime injects `MRT_LOG_LEVEL` as a numeric string from its own
-* `LogLevel` enum (`0=TRACE, 1=DEBUG, 2=INFO, 3=WARN, 4=ERROR, 5=FATAL`), not a
-* level name — so it must be mapped, not matched against {@link LEVEL_PRIORITY}'s
-* keys. `TRACE` and `FATAL` clamp to the closest level this logger supports.
-*/
-const MRT_NUMERIC_TO_LEVEL = {
-	"0": "debug",
-	"1": "debug",
-	"2": "info",
-	"3": "warn",
-	"4": "error",
-	"5": "error"
-};
-let overrideLevel;
-/**
-* Returns true when the `DEBUG` env var targets sfnext or is a general enable flag.
-* Avoids accidentally enabling debug mode when DEBUG is set for unrelated libraries
-* (e.g. `DEBUG=express:*`).
-*/
-function debugEnablesSfnext() {
-	const raw = process.env.DEBUG?.trim();
-	if (!raw) return false;
-	const normalized = raw.toLowerCase();
-	if ([
-		"1",
-		"true",
-		"yes",
-		"on"
-	].includes(normalized)) return true;
-	return raw.split(",").some((token) => {
-		const value = token.trim();
-		return value === "*" || value === "sfnext" || value === "sfnext:*";
-	});
-}
-function resolveLevel() {
-	if (overrideLevel) return overrideLevel;
-	const mrtLevel = process.env.MRT_LOG_LEVEL;
-	if (mrtLevel && mrtLevel in MRT_NUMERIC_TO_LEVEL) return MRT_NUMERIC_TO_LEVEL[mrtLevel];
-	const sfccLevel = process.env.SFCC_LOG_LEVEL;
-	if (sfccLevel && isLogLevel(sfccLevel)) return sfccLevel;
-	if (debugEnablesSfnext()) return "debug";
-	if (process.env.NODE_ENV === "production") return "warn";
-	return "info";
-}
-function shouldLog(level) {
-	return LEVEL_PRIORITY[level] <= LEVEL_PRIORITY[resolveLevel()];
-}
-const logger = {
-	error(msg, ...args) {
-		if (!shouldLog("error")) return;
-		console.error(chalk.red("[sfnext:error]"), msg, ...args);
-	},
-	warn(msg, ...args) {
-		if (!shouldLog("warn")) return;
-		console.warn(chalk.yellow("[sfnext:warn]"), msg, ...args);
-	},
-	info(msg, ...args) {
-		if (!shouldLog("info")) return;
-		console.log(chalk.cyan("[sfnext:info]"), msg, ...args);
-	},
-	debug(msg, ...args) {
-		if (!shouldLog("debug")) return;
-		console.log(chalk.gray("[sfnext:debug]"), msg, ...args);
-	},
-	setLevel(level) {
-		overrideLevel = level;
-	},
-	getLevel() {
-		return resolveLevel();
-	}
-};
-
-//#endregion
 //#region src/plugins/fixReactRouterManifestUrls.ts
 function patchAssetsPaths(dir) {
 	const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -402,7 +314,7 @@ const patchReactRouterPlugin = () => {
 
 //#endregion
 //#region src/extensibility/target-utils.ts
-const traverse$1 = _traverse.default || _traverse;
+const traverse$1 = traverseModule.default || traverseModule;
 const TARGET_COMPONENT_TAG = "UITarget";
 const TARGET_PROVIDERS_TAG = "UITargetProviders";
 const TARGET_ID_ATTRIBUTE = "targetId";
@@ -868,21 +780,21 @@ const HERE = fileURLToPath(import.meta.url);
 function formatWithProjectBiome(content, filePath) {
 	const biomeBin = resolveBiomeBin(filePath);
 	if (!biomeBin) {
-		logger.warn(`⚠️  Biome could not be resolved; ${basename(filePath)} will be written unformatted.`);
+		logger.warn(`⚠️  Biome could not be resolved; ${basename$1(filePath)} will be written unformatted.`);
 		return content;
 	}
 	const result = spawnSync(process.execPath, [
 		biomeBin,
 		"format",
-		`--stdin-file-path=${basename(filePath)}`
+		`--stdin-file-path=${basename$1(filePath)}`
 	], {
-		cwd: dirname(filePath),
+		cwd: dirname$1(filePath),
 		input: content,
 		encoding: "utf8"
 	});
 	if (result.status !== 0 || typeof result.stdout !== "string") {
 		const detail = result.stderr?.trim() || `exit code ${result.status}`;
-		logger.warn(`⚠️  Skipping Biome formatting for ${basename(filePath)}: ${detail}`);
+		logger.warn(`⚠️  Skipping Biome formatting for ${basename$1(filePath)}: ${detail}`);
 		return content;
 	}
 	return result.stdout;
@@ -896,7 +808,7 @@ function resolveBiomeBin(filePath) {
 		const req = createRequire$1(fromPath);
 		const biomePkgJson = req.resolve("@biomejs/biome/package.json");
 		const { bin } = req(biomePkgJson);
-		return join(dirname(biomePkgJson), bin.biome);
+		return join$1(dirname$1(biomePkgJson), bin.biome);
 	} catch {}
 	return null;
 }
@@ -1114,7 +1026,7 @@ async function scanComponents(project, projectRoot, componentPath, registryPath)
 	});
 	logger.debug(`🔍 Scanning ${componentFiles.length} files in ${componentPath}...`);
 	const components = [];
-	const registryDir = dirname(resolve$1(projectRoot, registryPath));
+	const registryDir = dirname$1(resolve$1(projectRoot, registryPath));
 	for (const filePath of componentFiles) try {
 		const content = readFileSync(filePath, "utf-8");
 		const sourceFile = project.createSourceFile(filePath, content, { overwrite: true });
@@ -1324,7 +1236,7 @@ const staticRegistryPlugin = (config = {}) => {
 			embeddedManifest = buildPageDesignerPreloadManifest(components, viteManifest, bundle, projectRoot, normalizedPreloadConfig, (message) => this.warn(message));
 			validateEmbeddedPageDesignerPreloadManifest(embeddedManifest);
 			intermediateManifestPath = resolve$1(options.dir ?? resolve$1(projectRoot, "dist"), normalizedPreloadConfig.path);
-			mkdirSync(dirname(intermediateManifestPath), { recursive: true });
+			mkdirSync(dirname$1(intermediateManifestPath), { recursive: true });
 			writeFileSync(intermediateManifestPath, `${JSON.stringify(embeddedManifest, null, 2)}\n`, "utf8");
 		},
 		buildApp: normalizedPreloadConfig ? {
@@ -1441,7 +1353,7 @@ async function scanForInstrumentedEvents(projectRoot, scanPaths) {
 	const sendViewPagePattern = /sendViewPageEvent\s*\(/g;
 	const createEventPattern = /createEvent\s*\(\s*['"]([^'"]+)['"]/g;
 	for (const scanPath of scanPaths) {
-		const files = await glob(join(resolve$1(projectRoot, scanPath), "**/*.{ts,tsx}"), { ignore: [
+		const files = await glob(join$1(resolve$1(projectRoot, scanPath), "**/*.{ts,tsx}"), { ignore: [
 			"**/*.test.ts",
 			"**/*.test.tsx",
 			"**/*.spec.ts",
@@ -1653,9 +1565,9 @@ const PASSTHROUGH_QUERY = "?platform-passthrough";
 * Finds a user-ejected entry file in the app directory.
 * Returns the absolute path if found, undefined otherwise.
 */
-function findUserEntry(appDirectory, basename$1) {
+function findUserEntry(appDirectory, basename$2) {
 	for (const ext of ENTRY_EXTENSIONS) {
-		const filePath = path.resolve(appDirectory, basename$1 + ext);
+		const filePath = path.resolve(appDirectory, basename$2 + ext);
 		if (fs$1.existsSync(filePath)) return filePath;
 	}
 }
@@ -1757,8 +1669,8 @@ function platformEntryPlugin(options = {}) {
 			const watcher = server.watcher;
 			const checkEntryChange = (filePath) => {
 				const relative$2 = path.relative(appDir, filePath);
-				const basename$1 = path.basename(relative$2, path.extname(relative$2));
-				if (path.dirname(relative$2) !== "." || basename$1 !== "entry.server" && basename$1 !== "entry.client") return;
+				const basename$2 = path.basename(relative$2, path.extname(relative$2));
+				if (path.dirname(relative$2) !== "." || basename$2 !== "entry.server" && basename$2 !== "entry.client") return;
 				const ext = path.extname(relative$2);
 				if (!ENTRY_EXTENSIONS.includes(ext)) return;
 				const nowHasServer = findUserEntry(appDir, "entry.server") !== void 0;
@@ -1829,7 +1741,7 @@ const workspacePlugin = () => {
 
 //#endregion
 //#region src/plugins/componentLoaders.ts
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const generate$1 = generate.default || generate;
 /**
 * Names of exports to strip per environment.
@@ -2892,6 +2804,50 @@ function cloudflarePlugins(options) {
 }
 
 //#endregion
+//#region src/plugins/graphqlOperationsLoader.ts
+/**
+* Packages the `./graphql` entry imports when it loads. They are optional peers, so a project that does not use GraphQL
+* need not install them. The other peers load only when the generator needs them and report their own absence.
+*/
+const ENTRY_PEERS = new Set(["graphql", "@graphql-codegen/visitor-plugin-common"]);
+/** Whether the failure is one of the entry's optional peers being absent. */
+function isPeerMissing(error) {
+	if (!(error instanceof Error)) return false;
+	const { code, message } = error;
+	if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") return false;
+	const specifier = /(?:package|module) '([^']+)'/.exec(message)?.[1];
+	return specifier !== void 0 && ENTRY_PEERS.has(specifier);
+}
+/** The schema module that marks the feature as installed: the configured one, else the one the options generate from. */
+function schemaModuleOf({ schemaModule, options }) {
+	if (schemaModule) return schemaModule;
+	const schema = "schema" in options ? options.schema : void 0;
+	if (typeof schema === "object") return schema.module;
+	throw new Error("graphql: name the schema module with `schemaModule`; the options have no `schema.module` to take it from.");
+}
+/**
+* Creates the GraphQL operations plugin, or `null` when the project does not use GraphQL: the schema module does not
+* exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
+* is loaded on demand, so a project without the feature never loads the `graphql` package. Any other load failure,
+* such as a module missing inside the SDK, is rethrown.
+*
+* @param root - Project root that holds `src/`.
+* @param config - The project's wiring of the plugin.
+* @param load - Loader of the `./graphql` entry; overridable for tests.
+* @throws {Error} When `config` names no schema module.
+*/
+async function loadGraphqlOperationsPlugin(root, config, load = () => import("./graphql/index.js")) {
+	if (!existsSync$1(resolve(root, schemaModuleOf(config)))) return null;
+	try {
+		return (await load()).graphqlOperationsPlugin(config.options);
+	} catch (error) {
+		if (!isPeerMissing(error)) throw error;
+		logger.warn("[graphql-operations] graphql or @graphql-codegen/visitor-plugin-common is not installed; skipping GraphQL codegen.");
+		return null;
+	}
+}
+
+//#endregion
 //#region src/storefront-next-targets.ts
 const RUNTIME_TARGETS = ["mrt", "cloudflare"];
 /**
@@ -2915,7 +2871,7 @@ function storefrontNextTargets(config = {}) {
 		configPath: "config.server.ts",
 		scanPaths: ["src"],
 		failOnMissing: false
-	}, root = process.cwd(), cloudflare, command } = config;
+	}, root = process.cwd(), cloudflare, command, graphql } = config;
 	const plugins = runtime === "cloudflare" ? [
 		baseConfigPlugin(),
 		i18nPlugin(),
@@ -2951,6 +2907,7 @@ function storefrontNextTargets(config = {}) {
 	}
 	if (eventInstrumentationValidator !== false) plugins.push(eventInstrumentationValidatorPlugin(eventInstrumentationValidator));
 	if (readableChunkNames) plugins.push(readableChunkFileNamesPlugin());
+	if (graphql) plugins.push(loadGraphqlOperationsPlugin(graphql.root ?? root, graphql));
 	return plugins;
 }
 

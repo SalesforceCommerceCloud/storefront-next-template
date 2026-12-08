@@ -62,7 +62,7 @@ The route itself is `src/routes/api.graphql.ts`; it answers every response with 
 | Concern | Lives in | Configure through |
 |---------|----------|-------------------|
 | `createEngine`, `createInProcessExecutor`, `composeSchema` (`@salesforce/storefront-next-runtime/graphql`) | Runtime package | `createGraphqlServer` options |
-| `graphqlOperationsPlugin`, `generateGraphqlOperations`, `syncSchemaFile` (`@salesforce/storefront-next-dev/graphql`) | Dev package | `vite-plugins/graphql-operations.ts` |
+| `graphqlOperationsPlugin`, `generateGraphqlOperations`, `syncSchemaFile` (`@salesforce/storefront-next-dev/graphql`) | Dev package; `storefrontNext()` registers the plugin | `vite-plugins/graphql-operations.ts` (the `graphql` option of `storefrontNext()`) |
 | Extensions, resolvers, rules, middleware, loaders, error mapping | Your project (`src/graphql`) | Edit the files |
 
 The next build, `sfnext dev` run or `pnpm graphql:generate` refreshes the generated schema and operations.
@@ -1195,7 +1195,7 @@ Delete or revert exactly these (the same list sits at the top of `src/graphql/gr
 | `src/middlewares/auth.server.ts` | The `signal` option of `loginRegisteredUser` |
 | `src/routes/api.graphql.ts` | The route file |
 | `config.server.ts` | `'/api/graphql/**'` in `url.excludeRoutes` (and `'/api/v1/sessions/**'` if you remove the session API) |
-| `vite-plugins/graphql-operations.ts`, `vite.config.ts` | The plugin, its tests (`graphql-operations.test.ts`, `graphql-operations.integration.test.ts`) and its hook |
+| `vite-plugins/graphql-operations.ts`, `vite-plugins/storefront-next.ts` | The plugin options, their tests (`graphql-operations.test.ts`, `graphql-operations.integration.test.ts`) and the `graphql` option (with its assertion in `storefront-next.test.ts`) |
 | `src/middlewares/security-headers.server.ts` | The GraphiQL branch (it calls `isGraphqlRequest`) and its test. Then also delete the `isGraphqlRequest` export in `src/middlewares/graphql-guard.server.ts` |
 | `.oxlintrc.json`, `biome.json` | The GraphQL entries in the ignores |
 | `.gitignore` | The `schema.draft.graphql` and `schema.exceptions.json` entries |

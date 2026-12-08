@@ -85,7 +85,7 @@ describe('graphql generate', () => {
 
     it('fails when the project has no graphql operations plugin', async () => {
         vi.mocked(loadGraphqlOperationsApi).mockResolvedValue(undefined);
-        await expect(createCommand().cmd.run()).rejects.toThrow(/no generating graphqlOperations plugin/i);
+        await expect(createCommand().cmd.run()).rejects.toThrow(/no generating GraphQL operations plugin/i);
     });
 
     it('points a project that generates with GraphQL Code Generator to that tool', async () => {

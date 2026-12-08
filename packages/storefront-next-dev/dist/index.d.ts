@@ -1,3 +1,6 @@
+import "./graphql/chunks/analyze-calls.js";
+import "./graphql/chunks/generate-in-process.js";
+import { t as GraphqlOperationsPluginOptions } from "./graphql/chunks/graphqlOperations.js";
 import { parse } from "@babel/parser";
 import { Project } from "ts-morph";
 import { Plugin, PluginOption, ResolvedConfig } from "vite";
@@ -45,7 +48,6 @@ interface StaticRegistryPluginConfig {
 }
 //#endregion
 //#region src/plugins/eventInstrumentationValidator.d.ts
-
 /**
  * Configuration options for the event instrumentation validator plugin
  */
@@ -67,8 +69,22 @@ interface EventInstrumentationValidatorConfig {
   failOnMissing?: boolean;
 }
 //#endregion
+//#region src/plugins/graphqlOperationsLoader.d.ts
+/** How a project wires the GraphQL operations plugin into `storefrontNextTargets({ graphql })`. */
+interface StorefrontNextGraphqlConfig {
+  /**
+   * Module that exports the executable schema, relative to the project root. Its presence marks the GraphQL feature
+   * as installed: without it there is no plugin. Defaults to `options.schema.module`; options without a schema
+   * (transform-only) must name it.
+   */
+  schemaModule?: string;
+  /** Options of the plugin, as `graphqlOperationsPlugin` takes them. */
+  options: GraphqlOperationsPluginOptions;
+  /** Project root that holds `src/`. Defaults to the `root` of `storefrontNextTargets`. */
+  root?: string;
+}
+//#endregion
 //#region src/storefront-next-targets.d.ts
-
 /**
  * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
  * Cloudflare Workers target. Selected via the `runtime` arg or the `RUNTIME_TARGET` env var
@@ -90,7 +106,8 @@ interface StorefrontNextTargetsConfig {
    */
   runtime?: StorefrontNextRuntime;
   /**
-   * Project root passed to the Cloudflare plugin set. Ignored on MRT.
+   * Project root passed to the Cloudflare plugin set (ignored on MRT) and used to find the GraphQL schema module
+   * (see `graphql`).
    * Defaults to `process.cwd()` — usually correct.
    *
    * @default process.cwd()
@@ -168,6 +185,17 @@ interface StorefrontNextTargetsConfig {
    * @default { configPath: 'config.server.ts', scanPaths: ['src'], failOnMissing: false }
    */
   eventInstrumentationValidator?: EventInstrumentationValidatorConfig | false;
+  /**
+   * Wires the GraphQL operations plugin (typed operations, persisted-operations manifest, schema contract) into the
+   * build. The project supplies the paths and options; the SDK loads the plugin on demand and adds none when the
+   * schema module does not exist or the optional `graphql` peers are not installed, so a project without the
+   * GraphQL feature builds unchanged.
+   *
+   * The plugin is created asynchronously, so a config with this option returns `PluginOption[]`.
+   *
+   * @see StorefrontNextGraphqlConfig
+   */
+  graphql?: StorefrontNextGraphqlConfig;
 }
 /**
  * Storefront Next Vite plugin that powers the React Router app.
@@ -186,7 +214,8 @@ interface StorefrontNextTargetsConfig {
  *
  * @param config - Configuration options for the plugin
  * @returns An array of Vite plugins. Typed `Plugin[]` for the MRT target (the default); the Cloudflare
- *   target returns `PluginOption[]` because the Cloudflare plugin set can include async plugin options.
+ *   target, and any config that passes `graphql`, return `PluginOption[]` because those plugin sets can include
+ *   async plugin options.
  *
  * @example
  * // Default (MRT)
@@ -200,7 +229,7 @@ interface StorefrontNextTargetsConfig {
  *   plugins: [storefrontNextTargets({ runtime: 'cloudflare' })]
  * })
  */
-declare function storefrontNextTargets(config?: Omit<StorefrontNextTargetsConfig, 'runtime'> & {
+declare function storefrontNextTargets(config?: Omit<StorefrontNextTargetsConfig, 'runtime' | 'graphql'> & {
   runtime?: 'mrt';
 }): Plugin[];
 declare function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
@@ -287,7 +316,6 @@ interface UITargetDevModeConfig {
 declare function uiTargetDevModePlugin(_config?: UITargetDevModeConfig): Plugin;
 //#endregion
 //#region src/plugins/hybridProxy.d.ts
-
 interface HybridProxyPluginOptions {
   /** Whether hybrid proxying is enabled */
   enabled: boolean;
@@ -365,7 +393,6 @@ interface HybridProxyPluginOptions {
 declare function hybridProxyPlugin(options: HybridProxyPluginOptions): Plugin;
 //#endregion
 //#region src/plugins/ecdnMatcher.d.ts
-
 /**
  * Main function: Determines if a pathname should route to Storefront Next
  * or be proxied/redirected to SFRA/legacy backend.
@@ -439,5 +466,5 @@ type RuntimeConfig = {
  */
 declare const buildMrtSsrConfig: (runtime?: RuntimeConfig["runtime"], mode?: string) => MrtSsrConfig;
 //#endregion
-export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
+export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextGraphqlConfig, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
 //# sourceMappingURL=index.d.ts.map

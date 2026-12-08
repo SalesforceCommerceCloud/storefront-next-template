@@ -13,10 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import type { Plugin } from 'vite';
-import type { graphqlOperationsPlugin } from '@salesforce/storefront-next-dev/graphql';
+import type { StorefrontNextGraphqlConfig } from '@salesforce/storefront-next-dev';
 import { RESOLVER_TYPE_IMPORTS } from '../src/graphql/schema/resolver-mappers';
 
 /** Module that exports the executable schema; its presence marks the GraphQL feature as installed. */
@@ -28,38 +25,13 @@ const SCHEMA = 'src/graphql/generated/schema.graphql';
 /** The types of the resolver maps: `Resolvers<GraphqlContext>` and the argument types of every field. */
 const RESOLVER_TYPES = 'src/graphql/generated/resolver-types.ts';
 
-/** Import failures that mean the SDK subpath or its `graphql` peer is not installed. */
-const MISSING_MODULE_CODES = new Set(['ERR_MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED', 'MODULE_NOT_FOUND']);
-
-const SDK_ENTRY = '@salesforce/storefront-next-dev/graphql';
-
-/** Optional peers of the SDK entry that it imports when it loads. */
-const ENTRY_PEERS = new Set(['graphql', '@graphql-codegen/visitor-plugin-common']);
-
 /**
- * Whether the failure is the SDK entry or one of its optional peers (`graphql`, `@graphql-codegen/visitor-plugin-common`)
- * being absent. A module missing deeper in the SDK's own imports names a different specifier and is not matched.
- */
-function isEntryMissing(error: unknown): boolean {
-    const { code, message } = error as NodeJS.ErrnoException;
-    if (!MISSING_MODULE_CODES.has(code ?? '')) return false;
-    if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return /storefront-next-dev\/package\.json/.test(message);
-    const specifier = /(?:package|module) '([^']+)'/.exec(message)?.[1];
-    return (
-        (specifier !== undefined && ENTRY_PEERS.has(specifier)) ||
-        specifier === SDK_ENTRY ||
-        specifier?.startsWith(`${SDK_ENTRY}/`) === true
-    );
-}
-
-type GraphqlEntry = { graphqlOperationsPlugin: typeof graphqlOperationsPlugin };
-
-/**
- * Generates typed operations and the persisted-operations manifest from the `.graphql` / `.gql` documents and the
- * inline `gql('…')` calls under `src/` (for example `src/graphql/operations/`), validated against the schema printed from
- * the schema module. Each `gql('…')` call is replaced at build time by the generated `<Name>Document` of the tree
- * its `gql` module belongs to. In `sfnext dev` the output is regenerated and the page reloads when the schema, an
- * operation document or a file with inline operations changes.
+ * Where the GraphQL operations tooling reads and writes in this project. The SDK's `storefrontNext({ graphql })`
+ * runs the tooling: it generates typed operations and the persisted-operations manifest from the `.graphql` / `.gql`
+ * documents and the inline `gql('…')` calls under `src/` (for example `src/graphql/operations/`), validated against
+ * the schema printed from the schema module. Each `gql('…')` call is replaced at build time by the generated
+ * `<Name>Document` of the tree its `gql` module belongs to. In `sfnext dev` the output is regenerated and the page
+ * reloads when the schema, an operation document or a file with inline operations changes.
  *
  * Output (commit it; review changes like any other source). Both trees export the same names; only the import path
  * differs:
@@ -75,32 +47,15 @@ type GraphqlEntry = { graphqlOperationsPlugin: typeof graphqlOperationsPlugin };
  * - `src/graphql/generated/resolver-types.ts`: `Resolvers<GraphqlContext>` and the argument types of every field, for
  *   typing the resolvers of the schema extensions.
  *
- * Resolves to `null` (no plugin) when `src/graphql/schema/schema-module.server.ts` does not exist, or when the SDK's `graphql` entry,
- * the `graphql` package or `@graphql-codegen/visitor-plugin-common` is not installed (a one-line notice is logged), so a project without the GraphQL feature
- * builds unchanged. Any other load failure, such as a module missing inside the SDK, is rethrown.
+ * Without `src/graphql/schema/schema-module.server.ts` the SDK adds no plugin, so a project without the GraphQL
+ * feature builds unchanged.
  *
  * Environment variables:
  * - `VITEST` (optional, set by Vitest): when set, the plugin only transforms inline operations and generates nothing.
  *
  * @param root Project root that holds `src/`.
- * @param load Loader of the SDK entry; overridable for tests.
  */
-export async function graphqlOperations(
-    root: string,
-    load: () => Promise<GraphqlEntry> = () => import('@salesforce/storefront-next-dev/graphql')
-): Promise<Plugin | null> {
-    if (!existsSync(resolve(root, SCHEMA_MODULE))) return null;
-    let entry: GraphqlEntry;
-    try {
-        entry = await load();
-    } catch (error) {
-        if (!isEntryMissing(error)) throw error;
-        // oxlint-disable-next-line no-console -- build-time notice outside the SDK logger
-        console.info(
-            `[graphql-operations] ${SDK_ENTRY}, graphql or @graphql-codegen/visitor-plugin-common is not installed; skipping GraphQL codegen.`
-        );
-        return null;
-    }
+export function graphqlOperationsConfig(root: string): StorefrontNextGraphqlConfig {
     const inProcess = {
         outputDirectory: 'src/graphql/generated/in-process',
         graphqlModule: '@/graphql/generated/in-process/gql',
@@ -110,14 +65,21 @@ export async function graphqlOperations(
     // A test run reads the committed output as it is: generating at start-up would hide a stale file from the tests
     // that check it. `pnpm graphql:check` and the build own generation.
     if (process.env.VITEST) {
-        return entry.graphqlOperationsPlugin({ generate: false, sourceDirectory: 'src', exclude, inProcess, http });
+        return {
+            root,
+            schemaModule: SCHEMA_MODULE,
+            options: { generate: false, sourceDirectory: 'src', exclude, inProcess, http },
+        };
     }
-    return entry.graphqlOperationsPlugin({
-        schema: { module: SCHEMA_MODULE, file: SCHEMA },
-        sourceDirectory: 'src',
-        exclude,
-        inProcess,
-        http: { ...http, manifest: 'src/graphql/generated/persisted-operations.json' },
-        resolverTypes: { file: RESOLVER_TYPES, ...RESOLVER_TYPE_IMPORTS },
-    });
+    return {
+        root,
+        options: {
+            schema: { module: SCHEMA_MODULE, file: SCHEMA },
+            sourceDirectory: 'src',
+            exclude,
+            inProcess,
+            http: { ...http, manifest: 'src/graphql/generated/persisted-operations.json' },
+            resolverTypes: { file: RESOLVER_TYPES, ...RESOLVER_TYPE_IMPORTS },
+        },
+    };
 }

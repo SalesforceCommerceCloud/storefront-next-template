@@ -30,6 +30,13 @@ export default defineConfig([
     {
         entry: {
             index: 'src/index.ts',
+            // The public GraphQL build-time subpath exports (the only entries that load `graphql`): the generator and
+            // Vite plugin, the Codegen preset, and the Codegen loader (its own file so a string `loader` specifier
+            // resolves to it). They build with the main entry, so its on-demand `import()` of the generator resolves
+            // to the `graphql/index` entry instead of a second copy.
+            'graphql/index': 'src/graphql/index.ts',
+            'graphql/codegen': 'src/graphql/codegen.ts',
+            'graphql/codegen-loader': 'src/graphql/codegen-loader.ts',
         },
         platform: 'node',
         target: 'node24',
@@ -39,6 +46,16 @@ export default defineConfig([
         clean: true,
         // Don't bundle dependencies - they should be installed by consumers
         external: [/node_modules/],
+        // Shared chunks go in their own directory (the CLI build writes a differently shaped `dist/logger.js` and the
+        // last writer would win). A chunk that holds GraphQL sources goes under `graphql/`: it imports `graphql`, and
+        // consumers that inline the GraphQL packages in tests select them by a `graphql/` path segment, so every
+        // file that imports `graphql` must stay on such a path to share one `graphql` instance.
+        outputOptions: {
+            chunkFileNames: (chunk) =>
+                chunk.moduleIds.some((id) => /[\\/]src[\\/]graphql[\\/]/.test(id))
+                    ? 'graphql/chunks/[name].js'
+                    : 'chunks/[name].js',
+        },
         hash: false,
     },
     // 1b. Public logger subpath export
@@ -65,23 +82,6 @@ export default defineConfig([
         format: ['esm'],
         dts: true,
         outDir: 'dist/mrt/config',
-        clean: false,
-        external: [/node_modules/],
-        hash: false,
-    },
-    // 1d. Public GraphQL build-time subpath exports (the only entries that load `graphql`): the generator and Vite
-    // plugin, the Codegen preset, and the Codegen loader (its own file so a string `loader` specifier resolves to it)
-    {
-        entry: {
-            index: 'src/graphql/index.ts',
-            codegen: 'src/graphql/codegen.ts',
-            'codegen-loader': 'src/graphql/codegen-loader.ts',
-        },
-        platform: 'node',
-        target: 'node24',
-        format: ['esm'],
-        dts: true,
-        outDir: 'dist/graphql',
         clean: false,
         external: [/node_modules/],
         hash: false,
@@ -309,7 +309,7 @@ export default defineConfig([
     //    import to author their own Cloudflare entry module.
     {
         entry: {
-            'createCloudflareWorker': 'src/runtimes/cloudflare/worker/createCloudflareWorker.ts',
+            createCloudflareWorker: 'src/runtimes/cloudflare/worker/createCloudflareWorker.ts',
             'default-entry': 'src/runtimes/cloudflare/worker/default-entry.ts',
             index: 'src/runtimes/cloudflare/worker/index.ts',
         },

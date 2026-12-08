@@ -1,3 +1,4 @@
+import "@babel/types";
 import "@babel/traverse";
 
 //#region src/graphql/analyze-calls.d.ts

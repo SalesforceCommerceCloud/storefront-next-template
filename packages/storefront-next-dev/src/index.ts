@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 // Default export: Vite plugin (for tree-shaking, consumers won't bundle CLI code)
-export { storefrontNextTargets as default, type StorefrontNextTargetsConfig } from './storefront-next-targets';
+export {
+    storefrontNextTargets as default,
+    type StorefrontNextTargetsConfig,
+    type StorefrontNextGraphqlConfig,
+} from './storefront-next-targets';
 
 // Named export: Transform target placeholder components (UITarget & UITargetProviders)
 export { transformTargetPlaceholderPlugin } from './plugins/transformTargets';

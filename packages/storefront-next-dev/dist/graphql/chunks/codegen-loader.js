@@ -1,6 +1,6 @@
 import { n as discoverSources, t as createExcludeMatcher, u as moduleAddresses } from "./discover-sources.js";
-import { parse } from "graphql";
 import { relative, resolve } from "node:path";
+import { parse } from "graphql";
 
 //#region src/graphql/codegen-loader.ts
 /** The directory in front of the first path segment with a glob character (`*?[]{}`); `.` when there is none. */
@@ -54,4 +54,4 @@ var codegen_loader_default = loadInlineOperations;
 
 //#endregion
 export { inlineOperations as n, loadInlineOperations as r, codegen_loader_default as t };
-//# sourceMappingURL=codegen-loader2.js.map
+//# sourceMappingURL=codegen-loader.js.map

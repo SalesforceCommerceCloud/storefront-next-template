@@ -13,8 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { PluginOption } from 'vite';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { storefrontNextTargets, type StorefrontNextTargetsConfig } from './storefront-next-targets';
 
 /**
@@ -172,6 +175,62 @@ describe('storefrontNextTargets', () => {
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
         const targetNames = pluginNames(targets);
         expect(targetNames).not.toContain('storefrontnext:static-registry');
+    });
+
+    describe('graphql', () => {
+        const SCHEMA_MODULE = 'src/graphql/schema/schema-module.server.ts';
+        const graphql = (root?: string): NonNullable<StorefrontNextTargetsConfig['graphql']> => ({
+            schemaModule: SCHEMA_MODULE,
+            options: {
+                generate: false,
+                sourceDirectory: 'src',
+                inProcess: { outputDirectory: 'src/graphql/generated/in-process', graphqlModule: '@/gql' },
+            },
+            ...(root ? { root } : {}),
+        });
+        const roots: string[] = [];
+        const project = (withSchema: boolean) => {
+            const root = mkdtempSync(join(tmpdir(), 'targets-graphql-'));
+            roots.push(root);
+            if (withSchema) {
+                mkdirSync(join(root, 'src/graphql/schema'), { recursive: true });
+                writeFileSync(join(root, SCHEMA_MODULE), 'export default undefined;');
+            }
+            return root;
+        };
+        afterEach(() => {
+            for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+        });
+        const resolved = async (plugins: PluginOption[]) =>
+            pluginNames((await Promise.all(plugins.map((plugin) => Promise.resolve(plugin)))).flat() as PluginOption[]);
+
+        it('adds the GraphQL operations plugin when the project has the schema module', async () => {
+            const targets = storefrontNextTargets({ graphql: graphql(project(true)) });
+
+            expect(targets).toHaveLength(BASE_PLUGIN_COUNT + 1);
+            expect(await resolved(targets)).toContain('storefront-next:graphql-operations');
+        });
+
+        it('adds no plugin when the project has no schema module', async () => {
+            const targets = storefrontNextTargets({ graphql: graphql(project(false)) });
+
+            expect(await resolved(targets)).not.toContain('storefront-next:graphql-operations');
+        });
+
+        it('looks for the schema module in the project root of the config when graphql names none', async () => {
+            const targets = storefrontNextTargets({ root: project(true), graphql: graphql() });
+
+            expect(await resolved(targets)).toContain('storefront-next:graphql-operations');
+        });
+
+        it('adds the plugin on the Cloudflare runtime too', async () => {
+            const targets = storefrontNextTargets({
+                runtime: 'cloudflare',
+                graphql: graphql(project(true)),
+            });
+
+            expect(await resolved(targets)).toContain('storefront-next:graphql-operations');
+        });
     });
 
     describe('cloudflare runtime', () => {

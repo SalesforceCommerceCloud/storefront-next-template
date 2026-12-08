@@ -81,25 +81,27 @@ A storefront reaches a BFF-only environment over the public network: the documen
 
 ## Cloudflare
 
-A Cloudflare [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) lets the storefront worker call the BFF-only worker without a public URL. A binding offers two interfaces, and one BFF-only worker can serve both:
+On plain Cloudflare, a [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) lets one worker call another without a public URL. On Managed Runtime, the platform decides how the storefront reaches the BFF-only environment ([below](#on-managed-runtime-for-cloudflare)). A binding offers two interfaces, and one worker can serve both:
 
 | Interface | Caller | Callee | Notes |
 |---|---|---|---|
 | HTTP | `env.BFF.fetch(request)` | The worker's `fetch()` handler, the one that serves the public endpoints | Needs no change to the BFF-only worker |
 | RPC | `await env.BFF.method(args)` | A named `WorkerEntrypoint` class with public methods | Cloudflare recommends RPC for most uses. The BFF-only worker does not ship such an entrypoint yet |
 
-A worker can export a `fetch()` handler and any number of named entrypoints, so the public HTTP endpoints for native apps and a binding for the storefront live in one worker, one codebase and one engine.
+A worker can export a `fetch()` handler and any number of named entrypoints, so the HTTP endpoints for native apps and a binding for the storefront can live in one worker, one codebase and one engine.
 
 What Cloudflare documents for service bindings:
 
 - Both workers run on the same thread of the same server by default, so the hop adds no latency, and service bindings add no cost.
-- A worker with no route and `workers_dev` off is reachable only through a binding. With only a storefront as client, keep the BFF-only worker private. With a native app as well, give it a public route and still let the storefront use the binding.
+- Cloudflare placement applies to `fetch()` handlers, not to RPC methods or named entrypoints, so an HTTP binding keeps regional placement and an RPC call does not.
 - A single request has at most 32 Worker invocations, and each service binding call counts toward them and toward the subrequest limit.
 - Both workers must be in the same Cloudflare account. The bound worker has to exist first, so deploy it before the storefront.
 - Locally, `wrangler dev` runs both workers in one session when you pass both configuration files.
-- Cloudflare does not document how a streamed response (`@defer`, `@stream`) behaves across a binding, over either interface. Test your operations before you rely on it.
+- Cloudflare documents that HTTP response bodies stream across a binding and that cancellation passes between workers. It does not document incremental delivery (`@defer`, `@stream`) specifically. Test your operations before you rely on it.
 
-Managed Runtime's Cloudflare platform is planned to provide the BFF binding to the storefront worker; that is not available yet. Until it is, the storefront calls the BFF-only worker over HTTP through its public hostname, as on [MRT](#managed-runtime-mrt). Two Cloudflare-specific rules apply: a `fetch()` to another worker in the same zone needs the `global_fetch_strictly_public` compatibility flag, and the request passes the BFF's edge like any internet request.
+### On Managed Runtime for Cloudflare
+
+On Managed Runtime, your workers run as customer scripts behind a platform worker: a customer script has no route of its own, and the platform maps each environment's hostname to its script. Cloudflare's documentation describes no service binding between two customer scripts, so the binding is a platform feature that is planned and not available yet. Until it is, the storefront calls the BFF-only environment over HTTP through its hostname, as on [MRT](#managed-runtime-mrt), and native apps use the same hostname. Whether an environment can run with no hostname at all is a platform question and is not promised here.
 
 ## Extension keys
 
@@ -132,7 +134,7 @@ Keeping both transports in the storefront deployment is allowed and works. It is
 | Larger public surface | The storefront's hostname serves the endpoints: security review, WAF rules and load tests cover them. |
 | Cookie sessions | Cookie sessions on `/api/graphql` are refused in production by default; apps use bearer tokens. |
 
-It is a reasonable choice for one site with one companion app on MRT, where a second environment means a second hostname and pipeline, and you accept the coupling. On Cloudflare the second deployment adds no network hop and no request fee ([Cloudflare](#cloudflare)), so the only thing left to save is one deployment to operate.
+It is a reasonable choice for one site with one companion app on MRT, where a second environment means a second hostname and pipeline, and you accept the coupling. On Cloudflare, a service binding avoids the network hop and the extra request fee, but only once the platform provides it ([Cloudflare](#cloudflare)); until then the second deployment is reached over its hostname.
 
 ## Status
 
@@ -145,7 +147,7 @@ It is a reasonable choice for one site with one companion app on MRT, where a se
 | BFF-only on `minimal` | Planned. `minimal` serves one route, has no GraphQL guard, and the mirrored minimal project does not include `src/graphql` or the API routes. |
 | Deploying a BFF-only project | MRT: the generated `minimal` project has `push`. Cloudflare: `push:cloudflare` exists in the storefront template; the generated `minimal` project has no equivalent. |
 | A storefront calling a BFF-only deployment | Planned. `createApiClients` rejects any origin other than SCAPI, so a remote BFF client is new code. Until then, a storefront that needs the operations keeps the in-process BFF. |
-| Service binding between storefront and BFF-only worker | Planned: Managed Runtime's Cloudflare platform provides the binding, so the storefront does not configure it. Not available yet. How the binding reaches app code depends on that. Today the Cloudflare worker passes `env` only to its `onRequest`, `onResponse` and `onError` hooks, and the router context receives only the platform context; a hook can put a binding into the context yourself. |
+| Service binding between storefront and BFF-only worker | Planned: Managed Runtime's Cloudflare platform would provide the binding, so the storefront does not configure it. Not available yet, and its mechanism is not confirmed. How the binding reaches app code depends on that. Today the Cloudflare worker passes `env` only to its `onRequest`, `onResponse` and `onError` hooks, and the router context receives only the platform context; a hook can put a binding into the context yourself. |
 | RPC entrypoint on the BFF-only worker | Planned. The HTTP binding works with the existing `fetch()` handler. |
 
 ## Next steps

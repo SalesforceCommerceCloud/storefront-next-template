@@ -45,4 +45,4 @@ declare function inlineOperations(options: {
 }): Types.OperationDocument;
 //#endregion
 export { inlineOperations as n, loadInlineOperations as r, GraphqlInlineOperationSource as t };
-//# sourceMappingURL=codegen-loader2.d.ts.map
+//# sourceMappingURL=codegen-loader.d.ts.map

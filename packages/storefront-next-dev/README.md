@@ -97,26 +97,37 @@ The `@salesforce/storefront-next-dev/graphql` subpath exports the build-time too
 | `syncSchemaFile({ root, module, file, alias? })` | Loads a schema module and writes its printed SDL to `file` unless it is up to date or blocked by an unapproved breaking change. Resolves `{ written, blocked, accepted, dependencies }`; a non-empty `blocked` means the file was not updated |
 | `GraphqlOperationsOptions`, `GraphqlOperationsPluginOptions`, `GraphqlTransformOptions`, `GraphqlOperationsResult`, `GraphqlResolverTypesOptions` | Types |
 
+`storefrontNextPlugin({ graphql: { options } })` adds the plugin to the plugin set; with `graphql` the function returns `PluginOption[]` because the plugin is created asynchronously. `options` are the options of `graphqlOperationsPlugin` below. The plugin is added only when the schema module exists: `graphql.schemaModule`, which defaults to `options.schema.module` (required for transform-only options), relative to `graphql.root` (default: the `root` option, then `process.cwd()`). When `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed, a warning is logged and the plugin is skipped; any other load failure is thrown. The main entry does not load `graphql`: the plugin loads on demand.
+
 ```typescript
-import { graphqlOperationsPlugin } from '@salesforce/storefront-next-dev/graphql';
+import storefrontNextPlugin from '@salesforce/storefront-next-dev';
 
 export default defineConfig({
     plugins: [
-        graphqlOperationsPlugin({
-            schema: { module: 'src/graphql/schema/schema-module.server.ts', file: 'src/graphql/generated/schema.graphql' },
-            inProcess: {
-                outputDirectory: 'src/graphql/generated/in-process',
-                graphqlModule: '@/graphql/generated/in-process/gql',
-            },
-            http: {
-                outputDirectory: 'src/graphql/generated/http',
-                graphqlModule: '@/graphql/generated/http/gql',
-                manifest: 'src/graphql/generated/persisted-operations.json',
+        storefrontNextPlugin({
+            graphql: {
+                options: {
+                    schema: {
+                        module: 'src/graphql/schema/schema-module.server.ts',
+                        file: 'src/graphql/generated/schema.graphql',
+                    },
+                    inProcess: {
+                        outputDirectory: 'src/graphql/generated/in-process',
+                        graphqlModule: '@/graphql/generated/in-process/gql',
+                    },
+                    http: {
+                        outputDirectory: 'src/graphql/generated/http',
+                        graphqlModule: '@/graphql/generated/http/gql',
+                        manifest: 'src/graphql/generated/persisted-operations.json',
+                    },
+                },
             },
         }),
     ],
 });
 ```
+
+To register the plugin yourself, call `graphqlOperationsPlugin(options)` from `@salesforce/storefront-next-dev/graphql` in `plugins`.
 
 Options (all paths are relative to the project root and must stay inside it):
 
@@ -375,7 +386,7 @@ Run `pnpm sfnext create-instructions --help` to see all available options:
 
 #### GraphQL generation and schema contract
 
-`sfnext graphql generate` resolves the Vite config of the project (in `production` mode, so a development-only preflight cannot block it), takes the `graphqlOperations` plugin from it and runs it like `buildStart` does: schema file, operation modules, manifest and resolver types, with the project's aliases and options. It fails for a plugin with `generate: false`, which leaves generation to GraphQL Code Generator.
+`sfnext graphql generate` resolves the Vite config of the project (in `production` mode, so a development-only preflight cannot block it), takes the GraphQL operations plugin (`storefront-next:graphql-operations`) from it and runs it like `buildStart` does: schema file, operation modules, manifest and resolver types, with the project's aliases and options. It fails for a plugin with `generate: false`, which leaves generation to GraphQL Code Generator.
 
 - `--check`: Write and delete nothing; exit 2 and list the files that would change (`changed or missing`, `obsolete`), including `schema.graphql` when the schema module prints differently, a breaking change nobody approved included
 - `-d, --project-directory <dir>`: Project directory

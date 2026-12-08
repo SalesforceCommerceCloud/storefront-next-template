@@ -1,7 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import traverseModule from "@babel/traverse";
+import { readFileSync, readdirSync } from "node:fs";
 
 //#region src/graphql/analyze-calls.ts
 /** Exported names of the generated module that act as the inline placeholder. */
@@ -11,8 +11,8 @@ const moduleAddresses = (declared) => declared === void 0 ? [] : [declared].flat
 /** `from` followed by a quoted module specifier; comments may separate them and strings never span lines. */
 const FROM_SPECIFIER = /\bfrom(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(?:'([^'\n]*)'|"([^"\n]*)")/g;
 const traverse = traverseModule.default || traverseModule;
-const portable = (path) => path.replace(/\\/g, "/");
-const withoutExtension = (path) => path.replace(/\.[cm]?[jt]s$/, "");
+const portable = (path$1) => path$1.replace(/\\/g, "/");
+const withoutExtension = (path$1) => path$1.replace(/\.[cm]?[jt]s$/, "");
 /**
 * The identity of a configured module address under {@link matchesModule}: two addresses with the same key match the
 * same imports. A `./` address is normalized and loses a trailing JS/TS extension; any other address is its own key.
@@ -45,9 +45,9 @@ function mayUsePlaceholders(code, file, declared) {
 	return false;
 }
 /** Steps through parentheses, `as`, `satisfies`, `<T>` assertions and `!` to the inner expression. */
-function unwrap(path) {
-	while (path.isTSAsExpression() || path.isTSTypeAssertion() || path.isTSNonNullExpression() || path.isTSSatisfiesExpression() || path.isParenthesizedExpression()) path = path.get("expression");
-	return path;
+function unwrap(path$1) {
+	while (path$1.isTSAsExpression() || path$1.isTSTypeAssertion() || path$1.isTSNonNullExpression() || path$1.isTSSatisfiesExpression() || path$1.isParenthesizedExpression()) path$1 = path$1.get("expression");
+	return path$1;
 }
 /** The exported name of a named import, whether written as an identifier or a string literal. */
 const importedName = (node) => node.imported.type === "Identifier" ? node.imported.name : node.imported.value;
@@ -75,8 +75,8 @@ function analyzeCalls(code, file, declared) {
 		const { line, column } = node.loc.start;
 		throw new Error(`${file}:${line}:${column + 1}: ${message}`);
 	};
-	traverse(ast, { CallExpression(path) {
-		const callee = unwrap(path.get("callee"));
+	traverse(ast, { CallExpression(path$1) {
+		const callee = unwrap(path$1.get("callee"));
 		if (!callee.isIdentifier()) return;
 		const binding = callee.scope.getBinding(callee.node.name);
 		if (!binding?.path.isImportSpecifier()) return;
@@ -85,14 +85,14 @@ function analyzeCalls(code, file, declared) {
 		const declaration = specifier.parentPath.node;
 		const name = importedName(specifier.node);
 		if (declaration.importKind === "type" || !PLACEHOLDERS.has(name) || !matchesModule(declaration.source.value, file, declared)) return;
-		if (binding.constantViolations.length > 0) fail(path.node, `${name} import is reassigned; its operation cannot be analyzed`);
-		const args = path.get("arguments");
+		if (binding.constantViolations.length > 0) fail(path$1.node, `${name} import is reassigned; its operation cannot be analyzed`);
+		const args = path$1.get("arguments");
 		const argument = args.length === 1 ? unwrap(args[0]).node : void 0;
 		const text = argument?.type === "StringLiteral" ? argument.value : argument?.type === "TemplateLiteral" && argument.expressions.length === 0 ? argument.quasis[0].value.cooked : void 0;
-		if (typeof text !== "string") fail(path.node, `${name}() needs exactly one string literal; template expressions are not supported`);
+		if (typeof text !== "string") fail(path$1.node, `${name}() needs exactly one string literal; template expressions are not supported`);
 		const textLine = argument.loc.start.line;
 		calls.push({
-			node: path.node,
+			node: path$1.node,
 			text,
 			textLine,
 			name,
@@ -136,8 +136,8 @@ const isOperationDocument = (file) => OPERATION_DOCUMENT_EXTENSIONS.some((extens
 const isInlineCandidate = (file) => /\.tsx?$/.test(file) && !file.endsWith(".d.ts");
 /** True when `file` is `directory` itself or lies inside it. */
 function isInside(directory, file) {
-	const path = relative(directory, file);
-	return path === "" || !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
+	const path$1 = relative(directory, file);
+	return path$1 === "" || !isAbsolute(path$1) && path$1 !== ".." && !path$1.startsWith(`..${sep}`);
 }
 /**
 * Builds the predicate for the `exclude` option: a file is excluded when the project-relative POSIX path of the file
@@ -149,8 +149,8 @@ function createExcludeMatcher(projectDirectory, patterns = []) {
 		if (!patterns.length) return false;
 		const parts = relative(root, resolve(file)).split(sep);
 		return parts.some((_part, index) => {
-			const path = parts.slice(0, index + 1).join("/");
-			return patterns.some((pattern) => posix.matchesGlob(path, pattern.replace(/^\.\//, "")));
+			const path$1 = parts.slice(0, index + 1).join("/");
+			return patterns.some((pattern) => posix.matchesGlob(path$1, pattern.replace(/^\.\//, "")));
 		});
 	};
 }
@@ -174,7 +174,7 @@ function createExcludeMatcher(projectDirectory, patterns = []) {
 */
 function discoverSources(projectDirectory, options) {
 	const root = resolve(projectDirectory, options.sourceDirectory);
-	const excluded = (options.excluded ?? []).map((path) => resolve(path));
+	const excluded = (options.excluded ?? []).map((path$1) => resolve(path$1));
 	const modules = moduleAddresses(options.graphqlModule);
 	let entries;
 	try {
@@ -186,7 +186,7 @@ function discoverSources(projectDirectory, options) {
 		if (error.code === "ENOENT") return [];
 		throw error;
 	}
-	return entries.filter((entry) => entry.isFile() && (isOperationDocument(entry.name) || modules.length > 0 && isInlineCandidate(entry.name))).map((entry) => join(entry.parentPath, entry.name)).filter((file) => !relative(root, file).split(sep).includes("node_modules")).filter((file) => !excluded.some((path) => file === path || isInside(path, file))).filter((file) => !options.isExcluded?.(file)).flatMap((file) => {
+	return entries.filter((entry) => entry.isFile() && (isOperationDocument(entry.name) || modules.length > 0 && isInlineCandidate(entry.name))).map((entry) => join(entry.parentPath, entry.name)).filter((file) => !relative(root, file).split(sep).includes("node_modules")).filter((file) => !excluded.some((path$1) => file === path$1 || isInside(path$1, file))).filter((file) => !options.isExcluded?.(file)).flatMap((file) => {
 		const project = relative(resolve(projectDirectory), file).split(sep).join("/");
 		const text = readFileSync(file, "utf8");
 		if (isOperationDocument(file)) return [{

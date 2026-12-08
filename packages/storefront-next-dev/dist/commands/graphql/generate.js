@@ -98,7 +98,7 @@ function isGraphqlOperationsApi(api) {
 //#endregion
 //#region src/commands/graphql/generate.ts
 var Generate = class Generate extends Command {
-	static description = "Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types and the schema file, exactly as the build does. Needs the graphqlOperations plugin in the Vite config of the project.";
+	static description = "Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types and the schema file, exactly as the build does. Needs the GraphQL operations plugin, which `storefrontNext({ graphql })` adds to the Vite config of the project.";
 	static examples = ["<%= config.bin %> <%= command.id %>", "<%= config.bin %> <%= command.id %> --check"];
 	static flags = {
 		...commonFlags,
@@ -110,7 +110,7 @@ var Generate = class Generate extends Command {
 	async run() {
 		const { flags } = await this.parse(Generate);
 		const api = await loadGraphqlOperationsApi(flags["project-directory"]);
-		if (!api) this.error(`No generating graphqlOperations plugin found in the Vite config of ${flags["project-directory"]}. Add it, or run the command in the project that has the GraphQL feature. A plugin with \`generate: false\` leaves generation to GraphQL Code Generator: run graphql-codegen instead.`);
+		if (!api) this.error(`No generating GraphQL operations plugin found in the Vite config of ${flags["project-directory"]}. Pass \`graphql\` to \`storefrontNext()\` and check that its schema module exists and that \`graphql\` and \`@graphql-codegen/visitor-plugin-common\` are installed, or run the command in the project that has the GraphQL feature. A plugin with \`generate: false\` leaves generation to GraphQL Code Generator: run graphql-codegen instead.`);
 		if (flags.check) {
 			const pending = await api.check();
 			const lines = [...pending.written.map((file) => `  changed or missing: ${file}`), ...pending.removed.map((file) => `  obsolete: ${file}`)];

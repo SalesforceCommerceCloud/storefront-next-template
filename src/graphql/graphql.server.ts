@@ -53,7 +53,7 @@
  *   together with the session routes
  * - the `signal` option of `loginRegisteredUser` in `src/middlewares/auth.server.ts`
  * - `src/routes/api.graphql.ts` and `'/api/graphql/**'` in `url.excludeRoutes` in `config.server.ts`
- * - `vite-plugins/graphql-operations.ts`, its two tests and its hook in `vite.config.ts`
+ * - `vite-plugins/graphql-operations.ts`, its two tests and the `graphql` option in `vite-plugins/storefront-next.ts` (with its assertion in `vite-plugins/storefront-next.test.ts`)
  * - the GraphiQL branch (`isGraphqlRequest`) in `src/middlewares/security-headers.server.ts` and its test, and the export in the guard
  * - the GraphQL entries in `.oxlintrc.json` and `biome.json` ignores
  * - the GraphQL inline deps and coverage thresholds in `vitest.config.ts`

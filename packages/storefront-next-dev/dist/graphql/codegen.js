@@ -1,9 +1,10 @@
-import "./discover-sources.js";
-import { i as skippedOperationWarning, n as pruneGeneratedModules, r as generateOperations, t as logger } from "./logger.js";
-import { n as inlineOperations, r as loadInlineOperations } from "./codegen-loader2.js";
-import { buildASTSchema, print } from "graphql";
-import { existsSync } from "node:fs";
+import { t as logger } from "../chunks/logger.js";
+import "./chunks/discover-sources.js";
+import { n as generateOperations, r as skippedOperationWarning, t as pruneGeneratedModules } from "./chunks/prune-modules.js";
+import { n as inlineOperations, r as loadInlineOperations } from "./chunks/codegen-loader.js";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { buildASTSchema, print } from "graphql";
 
 //#region src/graphql/codegen-preset.ts
 /** `file:line` locations come from {@link loadInlineOperations}; any other location is a document file. */
@@ -22,8 +23,8 @@ function toSources(documents, cwd = process.cwd()) {
 	return documents.flatMap(({ location, rawSDL, document }) => {
 		if (!location || rawSDL === void 0) return [];
 		const inline = INLINE_LOCATION.exec(location);
-		const path = inline ? inline[1] : location;
-		const file = (isAbsolute(path) ? relative(cwd, path) : path).split(sep).join("/");
+		const path$1 = inline ? inline[1] : location;
+		const file = (isAbsolute(path$1) ? relative(cwd, path$1) : path$1).split(sep).join("/");
 		const source = inline ? {
 			file,
 			text: rawSDL,

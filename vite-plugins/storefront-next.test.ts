@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { storefrontNextSdk, sdkPlugins, packageMetadata } = vi.hoisted(() => {
@@ -27,6 +28,7 @@ const { storefrontNextSdk, sdkPlugins, packageMetadata } = vi.hoisted(() => {
 vi.mock('@salesforce/storefront-next-dev', () => ({ default: storefrontNextSdk }));
 vi.mock('../package.json', () => ({ default: packageMetadata }));
 
+import { graphqlOperationsConfig } from './graphql-operations';
 import { storefrontNext } from './storefront-next';
 
 afterEach(() => {
@@ -46,6 +48,7 @@ describe('storefrontNext', () => {
                 registryPath: 'src/lib/page-designer/static-registry.ts',
                 preloadManifest: true,
             },
+            graphql: graphqlOperationsConfig(resolve(import.meta.dirname, '..')),
         });
     });
 
@@ -55,7 +58,7 @@ describe('storefrontNext', () => {
     ])('enables readable chunk names for %s', (environmentVariable) => {
         vi.stubEnv(environmentVariable, 'true');
 
-        storefrontNext();
+        void storefrontNext();
 
         expect(storefrontNextSdk).toHaveBeenCalledWith(expect.objectContaining({ readableChunkNames: true }));
     });

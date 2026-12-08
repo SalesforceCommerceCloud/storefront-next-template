@@ -1,10 +1,9 @@
 import { o as compareText, u as moduleAddresses } from "./discover-sources.js";
-import { GraphQLError, Kind, NoUnusedFragmentsRule, Source, getNamedType, isEnumType, isInputObjectType, isListType, isNonNullType, isObjectType, isRequiredInputField, isScalarType, parse, print, printSchema, specifiedRules, typeFromAST, validate, visit } from "graphql";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { GraphQLError, Kind, NoUnusedFragmentsRule, Source, getNamedType, isEnumType, isInputObjectType, isListType, isNonNullType, isObjectType, isRequiredInputField, isScalarType, parse, print, printSchema, specifiedRules, typeFromAST, validate, visit } from "graphql";
 import { convertFactory } from "@graphql-codegen/visitor-plugin-common";
 import { createHash } from "node:crypto";
-import chalk from "chalk";
 
 //#region src/graphql/operation-names.ts
 const convertName = convertFactory({});
@@ -443,8 +442,8 @@ const MAX_SEGMENT_LENGTH = 255;
 * extensions), forbidden/control characters, trailing dots/spaces, or segments longer than 255 characters; otherwise
 * true.
 */
-function isPortableRelativePath(path) {
-	return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".." && segment.length <= MAX_SEGMENT_LENGTH && !/[<>:"\\|?*\u0000-\u001f]/.test(segment) && !/[. ]$/.test(segment) && !/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(segment));
+function isPortableRelativePath(path$1) {
+	return path$1.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".." && segment.length <= MAX_SEGMENT_LENGTH && !/[<>:"\\|?*\u0000-\u001f]/.test(segment) && !/[. ]$/.test(segment) && !/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(segment));
 }
 
 //#endregion
@@ -1072,93 +1071,5 @@ function pruneGeneratedModules(directory, current, options = {}) {
 }
 
 //#endregion
-//#region src/utils/logger.ts
-const LEVEL_PRIORITY = {
-	error: 0,
-	warn: 1,
-	info: 2,
-	debug: 3
-};
-/**
-* Type guard for a {@link LogLevel} name. Uses `Object.hasOwn` (not `in`) so
-* inherited properties like `toString` don't falsely validate an env value.
-*/
-function isLogLevel(value) {
-	return Object.hasOwn(LEVEL_PRIORITY, value);
-}
-/**
-* Managed Runtime injects `MRT_LOG_LEVEL` as a numeric string from its own
-* `LogLevel` enum (`0=TRACE, 1=DEBUG, 2=INFO, 3=WARN, 4=ERROR, 5=FATAL`), not a
-* level name — so it must be mapped, not matched against {@link LEVEL_PRIORITY}'s
-* keys. `TRACE` and `FATAL` clamp to the closest level this logger supports.
-*/
-const MRT_NUMERIC_TO_LEVEL = {
-	"0": "debug",
-	"1": "debug",
-	"2": "info",
-	"3": "warn",
-	"4": "error",
-	"5": "error"
-};
-let overrideLevel;
-/**
-* Returns true when the `DEBUG` env var targets sfnext or is a general enable flag.
-* Avoids accidentally enabling debug mode when DEBUG is set for unrelated libraries
-* (e.g. `DEBUG=express:*`).
-*/
-function debugEnablesSfnext() {
-	const raw = process.env.DEBUG?.trim();
-	if (!raw) return false;
-	const normalized = raw.toLowerCase();
-	if ([
-		"1",
-		"true",
-		"yes",
-		"on"
-	].includes(normalized)) return true;
-	return raw.split(",").some((token) => {
-		const value = token.trim();
-		return value === "*" || value === "sfnext" || value === "sfnext:*";
-	});
-}
-function resolveLevel() {
-	if (overrideLevel) return overrideLevel;
-	const mrtLevel = process.env.MRT_LOG_LEVEL;
-	if (mrtLevel && mrtLevel in MRT_NUMERIC_TO_LEVEL) return MRT_NUMERIC_TO_LEVEL[mrtLevel];
-	const sfccLevel = process.env.SFCC_LOG_LEVEL;
-	if (sfccLevel && isLogLevel(sfccLevel)) return sfccLevel;
-	if (debugEnablesSfnext()) return "debug";
-	if (process.env.NODE_ENV === "production") return "warn";
-	return "info";
-}
-function shouldLog(level) {
-	return LEVEL_PRIORITY[level] <= LEVEL_PRIORITY[resolveLevel()];
-}
-const logger = {
-	error(msg, ...args) {
-		if (!shouldLog("error")) return;
-		console.error(chalk.red("[sfnext:error]"), msg, ...args);
-	},
-	warn(msg, ...args) {
-		if (!shouldLog("warn")) return;
-		console.warn(chalk.yellow("[sfnext:warn]"), msg, ...args);
-	},
-	info(msg, ...args) {
-		if (!shouldLog("info")) return;
-		console.log(chalk.cyan("[sfnext:info]"), msg, ...args);
-	},
-	debug(msg, ...args) {
-		if (!shouldLog("debug")) return;
-		console.log(chalk.gray("[sfnext:debug]"), msg, ...args);
-	},
-	setLevel(level) {
-		overrideLevel = level;
-	},
-	getLevel() {
-		return resolveLevel();
-	}
-};
-
-//#endregion
-export { generatedHeader as a, skippedOperationWarning as i, pruneGeneratedModules as n, DEFAULT_SCALAR_TYPES as o, generateOperations as r, documentExportName as s, logger as t };
-//# sourceMappingURL=logger.js.map
+export { DEFAULT_SCALAR_TYPES as a, generatedHeader as i, generateOperations as n, documentExportName as o, skippedOperationWarning as r, pruneGeneratedModules as t };
+//# sourceMappingURL=prune-modules.js.map

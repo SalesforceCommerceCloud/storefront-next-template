@@ -43,7 +43,9 @@ describe('graphql subpath entry', () => {
 /**
  * The main entry must stay free of `graphql`, so projects without the GraphQL feature never need the package. Walks the
  * static import graph of `src/index.ts`, the CLI commands, the hooks and the entries that ship to the server; only
- * `src/graphql/` and `src/plugins/graphqlOperations.ts` (the `./graphql` subpath) may load it.
+ * `src/graphql/` and `src/plugins/graphqlOperations.ts` (the `./graphql` subpath) may load it. Type-only imports are
+ * erased and a dynamic `import()` loads on demand, so the walk follows neither; this is how
+ * `src/plugins/graphqlOperationsLoader.ts` reaches the subpath from the main entry.
  */
 describe('entry boundary', () => {
     const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,6 +57,14 @@ describe('entry boundary', () => {
     const importsOf = (source: string) =>
         [...source.matchAll(/(?:\bfrom|\bimport\(|\bimport|\brequire\()\s*['"]([^'"]+)['"]/g)].map(
             (m) => m[1] as string
+        );
+
+    /** The imports that load a module when the file runs: not `import type` / `export type … from`, not `import()`. */
+    const valueImportsOf = (source: string) =>
+        importsOf(
+            source
+                .replace(/^\s*(?:import|export)\s+type\s+(?:\{[^}]*\}|\*\s+as\s+\w+|\w+)\s+from\s*['"][^'"]+['"]/gm, '')
+                .replace(/\bimport\(\s*['"][^'"]+['"]\s*\)/g, '')
         );
 
     const resolveRelative = (from: string, specifier: string): string | undefined => {
@@ -82,9 +92,9 @@ describe('entry boundary', () => {
         while (queue.length > 0) {
             const file = queue.pop() as string;
             if (seen.has(file)) continue;
-            const specifiers = importsOf(readFileSync(file, 'utf8'));
-            seen.set(file, specifiers);
-            for (const specifier of specifiers.filter((s) => s.startsWith('.'))) {
+            const source = readFileSync(file, 'utf8');
+            seen.set(file, importsOf(source));
+            for (const specifier of valueImportsOf(source).filter((s) => s.startsWith('.'))) {
                 const target = resolveRelative(file, specifier);
                 if (target) queue.push(target);
             }

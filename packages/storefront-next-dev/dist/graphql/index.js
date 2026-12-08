@@ -1,10 +1,11 @@
-import { a as isOperationDocument, c as analyzeCalls, i as isInside, l as mayUsePlaceholders, n as discoverSources, r as isInlineCandidate, s as addressKey, t as createExcludeMatcher, u as moduleAddresses } from "./discover-sources.js";
-import { a as generatedHeader, i as skippedOperationWarning, n as pruneGeneratedModules, o as DEFAULT_SCALAR_TYPES, r as generateOperations, s as documentExportName, t as logger } from "./logger.js";
+import { t as logger } from "../chunks/logger.js";
+import { a as isOperationDocument, c as analyzeCalls, i as isInside, l as mayUsePlaceholders, n as discoverSources, r as isInlineCandidate, s as addressKey, t as createExcludeMatcher, u as moduleAddresses } from "./chunks/discover-sources.js";
+import { a as DEFAULT_SCALAR_TYPES, i as generatedHeader, n as generateOperations, o as documentExportName, r as skippedOperationWarning, t as pruneGeneratedModules } from "./chunks/prune-modules.js";
 import { createRequire } from "node:module";
-import { Kind, buildSchema, parse, printSchema } from "graphql";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { Kind, buildSchema, parse, printSchema } from "graphql";
 import { assertNoSubscriptions } from "@salesforce/storefront-next-runtime/graphql/assert";
 
 //#region src/graphql/generate-resolver-types.ts
@@ -342,9 +343,9 @@ async function syncSchemaFile(options) {
 //#endregion
 //#region src/graphql/generate.ts
 const DEFAULT_SOURCE_DIRECTORY = "src";
-function resolveInside(root, path, label) {
-	const absolute = resolve(root, path);
-	if (!isInside(root, absolute) || absolute === root) throw new Error(`${label} must be inside the project: ${path}`);
+function resolveInside(root, path$1, label) {
+	const absolute = resolve(root, path$1);
+	if (!isInside(root, absolute) || absolute === root) throw new Error(`${label} must be inside the project: ${path$1}`);
 	return absolute;
 }
 /** Header years and line endings (a Windows checkout may convert them) must not make an otherwise identical file count as changed. */
@@ -566,8 +567,8 @@ function transformInlineTargets(code, id, options) {
 			while (local !== exported && used.has(local)) local = `_${local}`;
 			used.add(local);
 			locals.set(`${index}:${exported}`, local);
-			const path = relative(dirname(id), join(target.outputDirectory, name)).split(sep).join("/");
-			imports.add(`import { ${exported}${local === exported ? "" : ` as ${local}`} } from ${JSON.stringify(path.startsWith("./") || path.startsWith("../") ? path : `./${path}`)};`);
+			const path$1 = relative(dirname(id), join(target.outputDirectory, name)).split(sep).join("/");
+			imports.add(`import { ${exported}${local === exported ? "" : ` as ${local}`} } from ${JSON.stringify(path$1.startsWith("./") || path$1.startsWith("../") ? path$1 : `./${path$1}`)};`);
 		}
 		edits.push({
 			start,
@@ -738,9 +739,9 @@ function graphqlOperationsPlugin(pluginOptions) {
 		};
 		/** @returns Whether the page was told to reload. */
 		const finish = (result) => {
-			const changed = [...result.written, ...result.removed].map((path) => resolve(root, path).split(sep).join("/"));
+			const changed = [...result.written, ...result.removed].map((path$1) => resolve(root, path$1).split(sep).join("/"));
 			if (!changed.length) return false;
-			for (const environment of Object.values(server.environments)) for (const path of changed) for (const module of environment.moduleGraph.getModulesByFile(path) ?? []) environment.moduleGraph.invalidateModule(module);
+			for (const environment of Object.values(server.environments)) for (const path$1 of changed) for (const module of environment.moduleGraph.getModulesByFile(path$1) ?? []) environment.moduleGraph.invalidateModule(module);
 			server.ws.send({ type: "full-reload" });
 			return true;
 		};

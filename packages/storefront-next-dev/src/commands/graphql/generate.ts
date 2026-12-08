@@ -19,7 +19,7 @@ import { loadGraphqlOperationsApi } from '../../graphql/load-api.js';
 
 export default class Generate extends Command {
     static description =
-        'Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types and the schema file, exactly as the build does. Needs the graphqlOperations plugin in the Vite config of the project.';
+        'Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types and the schema file, exactly as the build does. Needs the GraphQL operations plugin, which `storefrontNext({ graphql })` adds to the Vite config of the project.';
 
     static examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --check'];
 
@@ -36,7 +36,7 @@ export default class Generate extends Command {
         const api = await loadGraphqlOperationsApi(flags['project-directory']);
         if (!api) {
             this.error(
-                `No generating graphqlOperations plugin found in the Vite config of ${flags['project-directory']}. Add it, or run the command in the project that has the GraphQL feature. A plugin with \`generate: false\` leaves generation to GraphQL Code Generator: run graphql-codegen instead.`
+                `No generating GraphQL operations plugin found in the Vite config of ${flags['project-directory']}. Pass \`graphql\` to \`storefrontNext()\` and check that its schema module exists and that \`graphql\` and \`@graphql-codegen/visitor-plugin-common\` are installed, or run the command in the project that has the GraphQL feature. A plugin with \`generate: false\` leaves generation to GraphQL Code Generator: run graphql-codegen instead.`
             );
         }
         if (flags.check) {
