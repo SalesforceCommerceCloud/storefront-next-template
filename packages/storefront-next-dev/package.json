@@ -2,6 +2,11 @@
   "name": "@salesforce/storefront-next-dev",
   "version": "1.6.0-dev",
   "description": "Dev and build tools for SFCC Storefront Next",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerce-emu/storefront-next.git",
+    "directory": "packages/storefront-next-dev"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

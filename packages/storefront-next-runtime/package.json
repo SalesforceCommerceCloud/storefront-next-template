@@ -2,6 +2,11 @@
   "name": "@salesforce/storefront-next-runtime",
   "version": "1.6.0-dev",
   "description": "Runtime agnostic libraries for SFCC Storefront Next",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerce-emu/storefront-next.git",
+    "directory": "packages/storefront-next-runtime"
+  },
   "type": "module",
   "exports": {
     "./scapi/inventory": {
