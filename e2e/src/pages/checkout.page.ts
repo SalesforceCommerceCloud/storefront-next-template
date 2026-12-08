@@ -162,7 +162,7 @@ class CheckoutPage {
         submitButton: locate('button[type="submit"]').as('Submit Button'),
         shippingAddressEditButton: locate('[data-testid="sf-toggle-card-shipping-address"]')
             .find('button')
-            .withText('Edit')
+            .withTextEquals('Edit')
             .as('Shipping Address Edit Button'),
         shippingOptionsEditButton: locate('[data-testid="sf-toggle-card-shipping-options"]')
             .find('button')
