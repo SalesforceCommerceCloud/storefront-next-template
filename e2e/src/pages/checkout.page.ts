@@ -1005,8 +1005,16 @@ class CheckoutPage {
         const editVisible = await I.grabNumberOfVisibleElements(this.locators.shippingAddressEditButton);
         if (editVisible > 0) {
             I.click(this.locators.shippingAddressEditButton);
-            // Wait for form to open before fillShippingAddress checks inPreview.
-            I.waitForElement(this.locators.firstNameInput, 10);
+            // Wait for the toggle card to expand. Two states are possible after clicking Edit:
+            // - Shopper with no saved address: inline form with firstName input appears
+            // - Registered shopper with saved addresses: radio group appears (not the inline form)
+            I.waitForElement(
+                locate(
+                    '[data-testid="sf-toggle-card-shipping-address"] input[name="firstName"], ' +
+                        '[data-testid="sf-toggle-card-shipping-address"] [role="radiogroup"]'
+                ).as('Shipping Address Expanded'),
+                10
+            );
         }
     }
 
@@ -1019,7 +1027,7 @@ class CheckoutPage {
         this.validatePageLoaded();
         const shippingInPreview = await this.isShippingAddressInPreviewMode();
         if (shippingInPreview) {
-            this.expandShippingAddressStep();
+            await this.expandShippingAddressStep();
         }
     }
 
