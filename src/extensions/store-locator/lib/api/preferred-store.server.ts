@@ -17,7 +17,6 @@
 import type { RouterContextProvider } from 'react-router';
 import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import type { ShopperCustomers } from '@/scapi';
 
 /** Distinguish malformed profile data from transport failures (which may also be TypeErrors). */
 export class InvalidPreferredStoreIdError extends TypeError {
@@ -53,7 +52,7 @@ export async function getPreferredStoreId(context: Readonly<RouterContextProvide
     const { data: customer } = await clients.shopperCustomers.getCustomer({
         params: { path: { customerId }, query: { expand: ['none'] } },
     });
-    const storeId = (customer as typeof customer & { preferredStoreId?: unknown }).preferredStoreId;
+    const storeId = customer.preferredStoreId;
     if (storeId === undefined || storeId === null || storeId === '') {
         return null;
     }
@@ -82,12 +81,8 @@ export async function updatePreferredStoreId(
     }
 
     const clients = createApiClients(context);
-    // The generated Customer schema does not yet declare the native field.
-    const body: ShopperCustomers.schemas['Customer'] & { preferredStoreId: string | null } = {
-        preferredStoreId: storeId,
-    };
     await clients.shopperCustomers.updateCustomer({
         params: { path: { customerId } },
-        body,
+        body: { preferredStoreId: storeId },
     });
 }
