@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { test } from 'vitest';
+import { test, vi, type MockInstance } from 'vitest';
 import { deepMerge } from '@/test-utils/deep-merge';
 import type { Config } from '@/types/config';
 import {
@@ -22,6 +22,7 @@ import {
     isDisTransformed,
     isDynamicImageSource,
     replaceImageFormat,
+    resetUnresolvedRealmWarnings,
     resolveDynamicImageAttributes,
     toDisBaseUrl,
     toDisImageUrl,
@@ -2404,5 +2405,76 @@ describe('isDisTransformed edge cases', () => {
             },
         });
         expect(isDisTransformed(url, config)).toBe(true);
+    });
+});
+
+describe('unresolved DIS realm warning', () => {
+    const staticPath = '/on/demandware.static/-/Sites-catalog/default/image.jpg';
+
+    let mockWarn: MockInstance;
+    beforeEach(() => {
+        resetUnresolvedRealmWarnings();
+        mockWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        mockWarn.mockRestore();
+    });
+
+    test('warns once with the host and remediation when no realm resolves for a vanity host', () => {
+        const src = `https://unresolved-a.example.com${staticPath}`;
+        expect(toDisImageUrl({ src, config: mockConfig })).toBeUndefined();
+        expect(toDisBaseUrl({ src: `${src}?sw=10`, config: mockConfig })).toContain('unresolved-a.example.com');
+        expect(mockWarn).toHaveBeenCalledTimes(1);
+        const logged = JSON.stringify(mockWarn.mock.calls[0]);
+        // Host is a structured field; the message text is constant.
+        expect(JSON.parse(mockWarn.mock.calls[0][1] as string)).toEqual({ host: 'unresolved-a.example.com' });
+        expect(logged).toContain('realmHostMappings');
+        expect(logged).not.toContain('sw=10');
+    });
+
+    test('stays quiet when the realm resolves from realmHostMappings', () => {
+        const config = deepMerge(mockConfig, {
+            images: { realmHostMappings: [{ hostSuffix: 'resolved-b.example.com', realm: 'prod_001' }] },
+        });
+        expect(toDisImageUrl({ src: `https://resolved-b.example.com${staticPath}`, config })).toBeDefined();
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when the realm resolves from a built-in SFCC host', () => {
+        toDisImageUrl({ src: `https://demo-001.dx.commercecloud.salesforce.com${staticPath}`, config: mockConfig });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when DIS is disabled', () => {
+        const config = deepMerge(mockConfig, { images: { enableDis: false } });
+        toDisImageUrl({ src: `https://disabled-c.example.com${staticPath}`, config });
+        toImageUrl({ src: `https://disabled-c.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet for third-party images that are not Commerce Cloud static assets', () => {
+        toDisImageUrl({ src: 'https://cdn-d.example.com/photos/hero.jpg', config: mockConfig });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet via toDisBaseUrl when DIS is disabled', () => {
+        const config = deepMerge(mockConfig, { images: { enableDis: false } });
+        toDisBaseUrl({ src: `https://disabled-e.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when no DIS host is configured', () => {
+        const config = deepMerge(mockConfig, { images: { host: '' } });
+        toDisImageUrl({ src: `https://nohost-f.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('caps distinct warned hosts and logs a single suppression notice', () => {
+        for (let i = 0; i < 55; i++) {
+            toDisImageUrl({ src: `https://cap-${i}.example.com${staticPath}`, config: mockConfig });
+        }
+        // 50 host warnings + 1 suppression notice
+        expect(mockWarn).toHaveBeenCalledTimes(51);
+        expect(mockWarn.mock.calls[50][0]).toContain('suppressed');
     });
 });

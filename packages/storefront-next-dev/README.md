@@ -317,13 +317,14 @@ pnpm sfnext deploy-cartridge -c app_storefrontnext_refarch
 
 #### Push bundle
 
-Run `pnpm sfnext push --help` to see all available options:
+`push` uploads the existing build directory; it does not build. Run your build first. It warns when source files are newer than the build. Run `pnpm sfnext push --help` to see all available options:
 
 - `-b, --build-directory <dir>`: Build directory to push (default: auto-detected)
 - `-m, --message <message>`: Bundle message (default: git branch:commit)
 - `-p, --project <slug>` (alias `-s, --storefront`): Project slug on Managed Runtime (env: `MRT_PROJECT`)
 - `-e, --environment <env>` (alias `-t, --target`): Environment to deploy to (env: `MRT_ENVIRONMENT`; `MRT_TARGET` also accepted)
 - `-w, --wait`: Wait for deployment to complete
+- `--strict`: Fail instead of warning when any project file is newer than the build directory (compared by file modification time). Skipped: dot-files and dot-directories (`.env*` files still count), `node_modules`, `__tests__`, `__mocks__` and `__snapshots__` folders, tests, stories, `*.tsbuildinfo` and logs; at the project root also `docs`, `e2e`, test output, Markdown, Vitest and Lighthouse configs and `LICENSE`
 - `--mrt-backend <legacy|scapi|auto>`: MRT API to use (env: `MRT_BACKEND`, default `legacy`). See [MRT backends](#mrt-backends).
 - `--api-key <api-key>`: MRT API key (legacy backend; env: `MRT_API_KEY`)
 - `-u, --cloud-origin <origin>` (alias `-o`): MRT API origin (legacy backend; default: https://cloud.mobify.com)

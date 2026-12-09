@@ -27,6 +27,7 @@ import {
     GENERATE_AND_DEPLOY_CARTRIDGE_ON_MRT_PUSH,
 } from '../config';
 import { getDefaultBuildDir, getDefaultMessage } from '../utils';
+import { detectStaleBuild } from '../stale-build';
 import { BUNDLE_VERSIONS, withLegacyMrtShortFlags, type BundleVersion } from '../flags';
 import { generateMetadata } from '../cartridge-services/generate-cartridge';
 import {
@@ -89,7 +90,10 @@ interface PushOutcome {
 }
 
 /**
- * MRT Push command - builds and pushes bundle to Managed Runtime.
+ * MRT Push command - bundles an existing build directory and pushes it to Managed Runtime.
+ *
+ * This command does NOT build the project. Run `pnpm build` first; if any project file is newer than
+ * the build output, it warns (or fails with `--strict`) so a stale build is not shipped by accident.
  *
  * Inherits MRT flags from MrtCommand:
  * - --api-key: MRT API key (env: MRT_API_KEY, fallback: SFCC_MRT_API_KEY)
@@ -105,7 +109,8 @@ interface PushOutcome {
  * SFCC_CLIENT_ID, SFCC_CLIENT_SECRET (client credentials), SFCC_SHORTCODE, SFCC_TENANT_ID.
  */
 export default class Push extends MrtCommand<typeof Push> {
-    static description = 'Build and push bundle to Managed Runtime';
+    static description =
+        'Push an existing build to Managed Runtime (does not build; run your build first). Warns when source is newer than the build.';
 
     static examples = [
         '<%= config.bin %> <%= command.id %>',
@@ -121,6 +126,11 @@ export default class Push extends MrtCommand<typeof Push> {
         'build-directory': Flags.string({
             char: 'b',
             description: 'Build directory to push (default: auto-detected)',
+        }),
+        strict: Flags.boolean({
+            description:
+                'Fail instead of warning when any project file is newer than the build output (by modification time)',
+            default: false,
         }),
         message: Flags.string({
             char: 'm',
@@ -182,6 +192,19 @@ export default class Push extends MrtCommand<typeof Push> {
         const buildDirectory = flags['build-directory'] ?? getDefaultBuildDir(projectDirectory);
         if (!fs.existsSync(buildDirectory)) {
             this.error(`Build directory "${buildDirectory}" does not exist!`);
+        }
+
+        // push uploads the existing build output as-is, so flag a build older than the source.
+        const stale = detectStaleBuild(projectDirectory, buildDirectory);
+        if (stale) {
+            const detail =
+                `Build output may be stale: ${JSON.stringify(stale.sourceFile)} was modified at ${stale.sourceModified.toISOString()}, ` +
+                `after the build directory was last written (${stale.buildModified.toISOString()}). ` +
+                'sfnext push does not build; run your build before pushing.';
+            if (flags.strict) {
+                this.error(detail);
+            }
+            this.warn(detail);
         }
 
         // Optionally generate and deploy cartridge metadata before MRT push

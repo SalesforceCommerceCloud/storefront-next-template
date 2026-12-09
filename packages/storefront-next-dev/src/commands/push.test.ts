@@ -18,6 +18,7 @@ import Push from './push';
 import fs from 'fs-extra';
 import path from 'path';
 import { buildMrtConfig } from '../config';
+import { detectStaleBuild } from '../stale-build';
 
 // Hoisted mocks must be declared before vi.mock calls due to hoisting
 const {
@@ -136,6 +137,8 @@ vi.mock('@salesforce/b2c-tooling-sdk/cli', () => {
     }
     return { MrtCommand };
 });
+
+vi.mock('../stale-build', () => ({ detectStaleBuild: vi.fn(() => undefined) }));
 
 vi.mock('../utils', () => ({
     getDefaultBuildDir: vi.fn(() => '/test/project/build'),
@@ -283,6 +286,75 @@ describe('push command', () => {
 
         const warning = 'x86 support ends January 31, 2027. Switch to ARM in environment settings to avoid disruptions';
         expect(warnSpy).not.toHaveBeenCalledWith(warning);
+    });
+
+    describe('stale build detection', () => {
+        const stale = {
+            sourceFile: 'src/routes/page.tsx',
+            sourceModified: new Date('2026-12-04T10:00:00Z'),
+            buildModified: new Date('2026-12-04T09:00:00Z'),
+        };
+
+        const makeCmd = (strict: boolean) => {
+            const cmd = new Push([], {} as never);
+            vi.spyOn(cmd as any, 'parse').mockResolvedValue({
+                flags: {
+                    'project-directory': '/test/project',
+                    'build-directory': '/test/build',
+                    project: 'my-project',
+                    environment: 'staging',
+                    wait: false,
+                    strict,
+                },
+                args: {},
+                argv: [],
+                raw: [],
+                metadata: {},
+            });
+            vi.spyOn(cmd as any, 'log').mockImplementation(() => {});
+            const warnSpy = vi.spyOn(cmd as any, 'warn').mockImplementation(() => {});
+            vi.spyOn(cmd as any, 'error').mockImplementation((msg: any) => {
+                throw new Error(msg);
+            });
+            return { cmd: cmd as unknown as { run: () => Promise<void> }, warnSpy };
+        };
+
+        it('warns and still pushes by default when source is newer than the build', async () => {
+            vi.mocked(detectStaleBuild).mockReturnValueOnce(stale);
+            const { cmd, warnSpy } = makeCmd(false);
+
+            await cmd.run();
+
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('src/routes/page.tsx'));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('does not build'));
+            expect(mockUploadBundle).toHaveBeenCalled();
+        });
+
+        it('fails with --strict and uploads nothing', async () => {
+            vi.mocked(detectStaleBuild).mockReturnValueOnce(stale);
+            const { cmd } = makeCmd(true);
+
+            await expect(cmd.run()).rejects.toThrow('Build output may be stale');
+            expect(mockCreateBundle).not.toHaveBeenCalled();
+            expect(mockUploadBundle).not.toHaveBeenCalled();
+        });
+
+        it('stays silent and pushes when the build is current, even with --strict', async () => {
+            const { cmd, warnSpy } = makeCmd(true);
+
+            await cmd.run();
+
+            expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('stale'));
+            expect(mockUploadBundle).toHaveBeenCalled();
+        });
+
+        it('defines a --strict flag that defaults to false', () => {
+            expect(Push.flags.strict).toMatchObject({ default: false });
+        });
+
+        it('describes push as not building', () => {
+            expect(Push.description).toContain('does not build');
+        });
     });
 
     it('should error if project directory does not exist', async () => {

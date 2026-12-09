@@ -11,11 +11,126 @@ import { t as generateMetadata } from "../generate-cartridge.js";
 import { Flags } from "@oclif/core";
 import path from "path";
 import fs from "fs-extra";
+import fs$1 from "node:fs";
+import path$1 from "node:path";
 import { MrtCommand } from "@salesforce/b2c-tooling-sdk/cli";
 import { createScriptsBackend, uploadCartridges } from "@salesforce/b2c-tooling-sdk/operations/code";
 import { createBundleV2, createDeployment, createDeploymentScapi, mrtScapiUnavailableMessage, runMrtWithFallback, uploadBundle, uploadBundleScapi, uploadBundleV2, waitForDeploymentScapi, waitForEnv } from "@salesforce/b2c-tooling-sdk/operations/mrt";
 import { DEFAULT_MRT_ORIGIN, createMrtClient } from "@salesforce/b2c-tooling-sdk/clients";
 
+//#region src/stale-build.ts
+/** Directories never scanned at any depth: dependencies and test fixtures/snapshots. */
+const IGNORED_DIRECTORIES = new Set([
+	"node_modules",
+	"__tests__",
+	"__mocks__",
+	"__snapshots__"
+]);
+/**
+* Directories skipped only at the project root. Deeper, a folder with one of these names can be real
+* application code (e.g. `src/routes/docs/`, `src/features/coverage/`).
+*/
+const IGNORED_ROOT_DIRECTORIES = new Set([
+	"docs",
+	"e2e",
+	"coverage",
+	"storybook-static",
+	"test-results",
+	"playwright-report"
+]);
+/** Files that never affect the bundle at any depth: tests, stories, snapshots, tool by-products. */
+const NON_BUNDLED_FILE = /\.(test|spec|stories)\.[cm]?[jt]sx?$|\.snap$|\.tsbuildinfo$|\.log$|^vite\.config\..+\.timestamp-/;
+/**
+* Files skipped only at the project root: Markdown, test-runner configs and licenses. Under `src/`
+* Markdown can be bundled (`?raw` or MDX imports), so it still counts there.
+*/
+const NON_BUNDLED_ROOT_FILE = /\.(md|mdx|mdc)$|^vitest\..+|^lighthouserc\..+|^LICENSE(\.[A-Za-z]+)?$/;
+/** Dot-files that are build inputs (`.env`, `.env.production`, ...); other dot-entries are skipped. */
+const DOTFILE_INPUT = /^\.env(\..+)?$/;
+/** Whether a directory entry is scanned as a possible build input. */
+function isScanned(child, atRoot) {
+	if (child.isSymbolicLink()) return false;
+	if (child.name.startsWith(".")) return child.isFile() && DOTFILE_INPUT.test(child.name);
+	if (child.isDirectory()) return !IGNORED_DIRECTORIES.has(child.name) && !(atRoot && IGNORED_ROOT_DIRECTORIES.has(child.name));
+	if (!child.isFile()) return false;
+	return !NON_BUNDLED_FILE.test(child.name) && !(atRoot && NON_BUNDLED_ROOT_FILE.test(child.name));
+}
+function mtimeOf(file) {
+	try {
+		return {
+			file,
+			mtimeMs: fs$1.lstatSync(file).mtimeMs
+		};
+	} catch {
+		return;
+	}
+}
+/**
+* Newest file under directory `dir` by mtime; `undefined` when nothing is readable.
+* `atRoot` marks the project root, where the root-only skip lists apply. Unreadable or vanished
+* entries are ignored rather than failing the push.
+*/
+function newestFile(dir, atRoot = false, filter = true) {
+	let children;
+	try {
+		children = fs$1.readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	let newest;
+	for (const child of children) {
+		if (filter ? !isScanned(child, atRoot) : child.isSymbolicLink()) continue;
+		const childPath = path$1.join(dir, child.name);
+		const candidate = child.isDirectory() ? newestFile(childPath, false, filter) : mtimeOf(childPath);
+		if (candidate && (!newest || candidate.mtimeMs > newest.mtimeMs)) newest = candidate;
+	}
+	return newest;
+}
+/** Resolve symlinks in a root path so a symlinked project or build directory is still scanned. */
+function realRoot(dir) {
+	try {
+		return fs$1.realpathSync(dir);
+	} catch {
+		return path$1.resolve(dir);
+	}
+}
+/**
+* Detect a build directory that is older than the project source it was built from.
+*
+* Scans the whole project directory, so any file the build can read counts (`src/`, `public/`,
+* root configs, `.env*`, local Vite plugins, folders a project adds). Skipped: dot-files and
+* dot-directories (except `.env*`), `node_modules`, `__tests__`/`__mocks__`/`__snapshots__` folders, files that never reach the bundle (tests, stories,
+* snapshots, `*.tsbuildinfo`, logs), and at the project root only `docs`, `e2e`, test and report
+* output folders, Markdown, and Vitest/Lighthouse configs. The build directory is not special-cased:
+* its files can never be newer than itself. Editing another non-input file after building can still
+* report a stale build; it is a warning unless `--strict`.
+*
+* `sfnext push` uploads whatever is already in the build directory and never builds, so a stale
+* build silently ships old code.
+*
+* Deleted files and files reached through symlinks are not detected; running a tool that rewrites
+* project files after the build (e.g. typecheck or codegen) also reads as stale. Symlinks inside the
+* tree are not followed (the project and build roots themselves are resolved).
+* mtimes change on `git checkout` and are not preserved by some CI artifact/cache restores, so a
+* stale or fresh result is a heuristic, not proof.
+*
+* @returns The newest offending source file, or `undefined` when the build is current (or when
+*   either side cannot be read, so the check never blocks a push on its own failure).
+*/
+function detectStaleBuild(projectDirectory, buildDirectory) {
+	const build = newestFile(realRoot(buildDirectory), false, false);
+	if (!build) return void 0;
+	const root = realRoot(projectDirectory);
+	const newestSource = newestFile(root, true);
+	if (!newestSource || newestSource.mtimeMs <= build.mtimeMs) return void 0;
+	return {
+		sourceFile: path$1.relative(root, newestSource.file),
+		sourceModified: new Date(newestSource.mtimeMs),
+		buildModified: new Date(build.mtimeMs)
+	};
+}
+
+//#endregion
 //#region src/commands/push.ts
 /** Options for the SDK's v2 bundler, shared by the legacy `--bundle-version 2` and SCAPI push paths. */
 function toV2BundleOptions(options) {
@@ -32,7 +147,10 @@ function toV2BundleOptions(options) {
 	};
 }
 /**
-* MRT Push command - builds and pushes bundle to Managed Runtime.
+* MRT Push command - bundles an existing build directory and pushes it to Managed Runtime.
+*
+* This command does NOT build the project. Run `pnpm build` first; if any project file is newer than
+* the build output, it warns (or fails with `--strict`) so a stale build is not shipped by accident.
 *
 * Inherits MRT flags from MrtCommand:
 * - --api-key: MRT API key (env: MRT_API_KEY, fallback: SFCC_MRT_API_KEY)
@@ -48,7 +166,7 @@ function toV2BundleOptions(options) {
 * SFCC_CLIENT_ID, SFCC_CLIENT_SECRET (client credentials), SFCC_SHORTCODE, SFCC_TENANT_ID.
 */
 var Push = class Push extends MrtCommand {
-	static description = "Build and push bundle to Managed Runtime";
+	static description = "Push an existing build to Managed Runtime (does not build; run your build first). Warns when source is newer than the build.";
 	static examples = [
 		"<%= config.bin %> <%= command.id %>",
 		"<%= config.bin %> <%= command.id %> --project-directory ./my-project",
@@ -62,6 +180,10 @@ var Push = class Push extends MrtCommand {
 		"build-directory": Flags.string({
 			char: "b",
 			description: "Build directory to push (default: auto-detected)"
+		}),
+		strict: Flags.boolean({
+			description: "Fail instead of warning when any project file is newer than the build output (by modification time)",
+			default: false
 		}),
 		message: Flags.string({
 			char: "m",
@@ -93,6 +215,12 @@ var Push = class Push extends MrtCommand {
 		if (!projectSlug || projectSlug.trim() === "") this.error("Project slug is required. Provide --project, set MRT_PROJECT env var, or configure mrtProject in dw.json");
 		const buildDirectory = flags["build-directory"] ?? getDefaultBuildDir(projectDirectory);
 		if (!fs.existsSync(buildDirectory)) this.error(`Build directory "${buildDirectory}" does not exist!`);
+		const stale = detectStaleBuild(projectDirectory, buildDirectory);
+		if (stale) {
+			const detail = `Build output may be stale: ${JSON.stringify(stale.sourceFile)} was modified at ${stale.sourceModified.toISOString()}, after the build directory was last written (${stale.buildModified.toISOString()}). sfnext push does not build; run your build before pushing.`;
+			if (flags.strict) this.error(detail);
+			this.warn(detail);
+		}
 		if (GENERATE_AND_DEPLOY_CARTRIDGE_ON_MRT_PUSH) await this.generateAndDeployCartridge(projectDirectory);
 		if (target) process.env.DEPLOY_TARGET = target;
 		const { preference, scapiConnection, legacyAuth } = this.getMrtBackendContext();

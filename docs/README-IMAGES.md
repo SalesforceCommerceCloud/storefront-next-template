@@ -87,6 +87,8 @@ images: {
 
 **When URLs don't match any mapping:** Non-DIS URLs (no `/dw/image/v2/{REALM}/` path, no `sfrm` param) are served as-is without DIS transformation. This prevents broken images from 404ing on non-SFCC domains.
 
+**Unresolved realm warning:** When DIS is enabled and a Commerce Cloud static image (`/on/demandware.static/...`) is on a host with no realm, one warning per host per process (server and browser console, up to 50 hosts) names it and points here. The images ship at full resolution until you add a `realmHostMappings` entry. Third-party images and `enableDis: false` stay quiet.
+
 **Environment variable overrides** (useful per-environment):
 
 ```bash
