@@ -29,6 +29,11 @@ const AUTO_DISMISS_MS = 3000;
  * Reads from the module-scoped `added-to-cart-store` — no props required.
  * Always renders an ARIA live region so screen readers reliably receive the first announcement.
  * Auto-dismisses after 3 seconds.
+ *
+ * Position is controlled by two CSS custom properties set on `document.documentElement`:
+ * - `--tab-bar-height` (set by `TabBar`) — lifts the toast above the mobile tab bar.
+ * - `--dock-bar-height` (set by any sticky bottom action bar, e.g. the grocery PDP purchase controls) — lifts the toast above that bar too.
+ * Both default to `0px` when unset, so the toast stays `1rem` from the bottom on surfaces without these elements.
  */
 export function AddedToCartToast(): ReactElement {
     const { t } = useTranslation('product');
@@ -46,7 +51,7 @@ export function AddedToCartToast(): ReactElement {
             aria-live="polite"
             aria-atomic="true"
             className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[calc(100vw-2rem)] max-w-sm"
-            style={{ bottom: 'calc(var(--tab-bar-height, 0px) + 1rem)' }}>
+            style={{ bottom: 'calc(var(--tab-bar-height, 0px) + var(--dock-bar-height, 0px) + 1rem)' }}>
             {notification && (
                 <div
                     key={notification.seq}
