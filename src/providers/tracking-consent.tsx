@@ -27,10 +27,12 @@ import {
 import { useRouteError } from 'react-router';
 import { getConsentAwareEventMediator, type ConsentCategory } from '@salesforce/storefront-next-runtime/events';
 import { useAuthFetcher } from '@/hooks/use-auth-fetcher';
-import { useAuth } from '@/providers/auth';
+import { useAnalyticsIdentity, useAuth } from '@/providers/auth';
 import { getAllAdapters, buildConsentPreferences } from '@/lib/adapters';
 import { resourceRoutes } from '@/route-paths';
 import { TrackingConsent } from '@/types/tracking-consent';
+import { readWishlistSessionHint } from '@/lib/wishlist/session-hint';
+import { resolveIdentityWithTimeout } from '@/lib/identity-resolution';
 
 type ConsentConfig = {
     enabled?: boolean;
@@ -54,8 +56,13 @@ type Intent = {
     id: string;
     choice: TrackingConsent;
     identity: string;
+    sessionMarker?: string | null;
     done: boolean;
     submissionError?: unknown;
+    confirmationPending?: boolean;
+    confirmationAttempted?: boolean;
+    needsIdentity?: boolean;
+    preparingIdentity?: boolean;
     resolve: () => void;
     reject: (error: Error) => void;
 };
@@ -100,8 +107,18 @@ const ConsentContext = createContext<ConsentContextValue | undefined>(undefined)
  * unknown outcomes reject. Unknown ordering permanently blocks re-grant for this document. A reload
  * starts from persisted server consent; it does not preserve an unsaved local denial.
  */
-export function TrackingConsentProvider({ children, config }: PropsWithChildren<{ config?: ConsentConfig }>) {
+export function TrackingConsentProvider({
+    children,
+    config,
+    clientContextTokenEnabled,
+    siteId,
+}: PropsWithChildren<{ config?: ConsentConfig; clientContextTokenEnabled?: boolean; siteId?: string }>) {
     const auth = useAuth();
+    const resolveIdentity = useAnalyticsIdentity();
+    const resolveRef = useRef(resolveIdentity);
+    useLayoutEffect(() => {
+        resolveRef.current = resolveIdentity;
+    });
     const fetcher = useAuthFetcher<ConsentReceipt>();
     const routeError = useRouteError();
     const [revision, update] = useReducer((value: number) => value + 1, 0);
@@ -178,42 +195,124 @@ export function TrackingConsentProvider({ children, config }: PropsWithChildren<
             state.choice = choice;
             const id = crypto.randomUUID();
             state.latest = id;
+            if (choice === TrackingConsent.Declined) {
+                for (const pending of state.queue.filter((intent) => intent.needsIdentity)) {
+                    state.queue = state.queue.filter((intent) => intent !== pending);
+                    pending.reject(new Error('Consent choice was superseded'));
+                }
+            }
             const blocked = state.unknown && choice === TrackingConsent.Accepted;
             state.status = blocked ? 'unknown' : 'pending';
+            const marker =
+                siteId && typeof document !== 'undefined'
+                    ? readWishlistSessionHint(document.cookie, siteId)
+                    : undefined;
             // Stage the intent before invoking customer adapter callbacks, which can submit a newer choice.
             const promise = blocked
                 ? Promise.reject<void>(new Error('An earlier consent save has an unknown outcome'))
                 : new Promise<void>((resolve, reject) => {
-                      state.queue.push({ id, choice, identity: live.identity, done: false, resolve, reject });
+                      state.queue.push({
+                          id,
+                          choice,
+                          identity: live.identity,
+                          sessionMarker: marker,
+                          done: false,
+                          needsIdentity: Boolean(
+                              (choice === TrackingConsent.Accepted || !marker) &&
+                                  clientContextTokenEnabled &&
+                                  resolveIdentity &&
+                                  !auth?.usid
+                          ),
+                          resolve,
+                          reject,
+                      });
                   });
             // Publish before React commits and before any server submission or adapter initialization.
             getConsentAwareEventMediator(getAllAdapters)?.notifyConsentChange([]);
             update();
             return promise;
         },
-        [identity]
+        [identity, clientContextTokenEnabled, resolveIdentity, auth?.usid, siteId]
     );
 
     useEffect(() => {
         const state = model.current;
         let changed = false;
+        const sameShopper = (intent: Intent) => {
+            if (!clientContextTokenEnabled || !siteId || typeof document === 'undefined')
+                return intent.identity === identity;
+            const marker = readWishlistSessionHint(document.cookie, siteId);
+            if (intent.sessionMarker !== marker) return false;
+            const [oldVersion, oldMode, oldUsid, oldCustomerId] = JSON.parse(intent.identity) as (string | null)[];
+            const [newVersion, newMode, newUsid, newCustomerId] = JSON.parse(identity) as (string | null)[];
+            return Boolean(
+                (marker || (oldUsid && newUsid)) &&
+                    oldVersion === newVersion &&
+                    oldMode === newMode &&
+                    (!oldUsid || !newUsid || oldUsid === newUsid) &&
+                    (marker
+                        ? !oldCustomerId || !newCustomerId || oldCustomerId === newCustomerId
+                        : oldCustomerId === newCustomerId)
+            );
+        };
         const job = state.active;
         if (job?.done && fetcher.state === 'idle') {
             const receipt = fetcher.data;
             const matched = receipt?.consentIntent === job.id && typeof receipt.success === 'boolean';
+            const superseded = state.latest !== job.id;
+            const newerDecline = superseded && state.queue.some((intent) => intent.choice === TrackingConsent.Declined);
+            // A consent cookie change invalidates the CCT analytics snapshot. Wait for the
+            // current identity before deciding whether a successful save was confirmed.
+            if (
+                matched &&
+                receipt.success === true &&
+                !newerDecline &&
+                clientContextTokenEnabled &&
+                !assisted &&
+                !routeError &&
+                (identity !== job.identity || auth?.trackingConsent !== job.choice) &&
+                resolveIdentity &&
+                !job.confirmationAttempted
+            ) {
+                job.confirmationAttempted = true;
+                job.confirmationPending = true;
+                const finishConfirmation = () => {
+                    job.confirmationPending = false;
+                    if (connected.current) update();
+                };
+                void resolveIdentityWithTimeout(resolveIdentity)
+                    .then((resolved) =>
+                        !resolved && resolveRef.current && resolveRef.current !== resolveIdentity
+                            ? resolveIdentityWithTimeout(resolveRef.current)
+                            : resolved
+                    )
+                    .then(finishConfirmation, finishConfirmation);
+                return;
+            }
+            if (job.confirmationPending && !newerDecline) return;
             const writeConfirmed =
                 matched &&
                 receipt.success === true &&
                 receipt.trackingConsent === job.choice &&
-                identity === job.identity &&
+                sameShopper(job) &&
                 !assisted &&
                 !routeError;
             const confirmed = writeConfirmed && auth?.trackingConsent === job.choice;
-            const superseded = state.latest !== job.id;
             // A completed older write can be followed safely by the queued intent even if its loader
             // snapshot is stale. Only the latest intent may re-grant, and it still needs session agreement.
             // Missing receipts and interrupted writes remain ordering barriers, including when superseded.
-            if (!(matched && receipt.success === false) && !(superseded ? writeConfirmed : confirmed)) {
+            const orderedDecline =
+                newerDecline &&
+                matched &&
+                receipt.success === true &&
+                receipt.trackingConsent === job.choice &&
+                sameShopper(job) &&
+                !assisted &&
+                !routeError;
+            if (
+                !(matched && receipt.success === false) &&
+                !(superseded ? writeConfirmed || orderedDecline : confirmed)
+            ) {
                 state.unknown = true;
             }
             if (superseded) {
@@ -236,7 +335,42 @@ export function TrackingConsentProvider({ children, config }: PropsWithChildren<
         }
         const next = !state.active ? state.queue.shift() : undefined;
         if (next) {
-            if (next.identity !== identity || assisted || (state.unknown && next.choice === TrackingConsent.Accepted)) {
+            if (next.needsIdentity && resolveIdentity) {
+                state.queue.unshift(next);
+                if (!next.preparingIdentity) {
+                    next.preparingIdentity = true;
+                    void resolveIdentityWithTimeout(resolveIdentity)
+                        .catch(() => undefined)
+                        .then((resolved) => {
+                            const [version, mode] = JSON.parse(next.identity) as [string | null, string | null];
+                            const [currentVersion, currentMode] = JSON.parse(current.current.identity) as [
+                                string | null,
+                                string | null,
+                            ];
+                            const markerUnchanged =
+                                !siteId ||
+                                (typeof document !== 'undefined' &&
+                                    next.sessionMarker === readWishlistSessionHint(document.cookie, siteId));
+                            if (
+                                resolved?.usid &&
+                                markerUnchanged &&
+                                version === currentVersion &&
+                                mode === currentMode &&
+                                connected.current
+                            ) {
+                                next.identity = JSON.stringify([version, mode, resolved.usid, resolved.customerId]);
+                                next.needsIdentity = false;
+                            } else {
+                                state.queue = state.queue.filter((item) => item !== next);
+                                next.reject(new Error('Consent identity could not be confirmed'));
+                                if (state.latest === next.id) state.status = 'error';
+                            }
+                            if (connected.current) update();
+                        });
+                }
+                return;
+            }
+            if (!sameShopper(next) || assisted || (state.unknown && next.choice === TrackingConsent.Accepted)) {
                 next.reject(new Error('Consent choice cannot be saved in the current session'));
                 if (state.latest === next.id) state.status = state.unknown ? 'unknown' : 'error';
                 changed = true;
@@ -264,7 +398,7 @@ export function TrackingConsentProvider({ children, config }: PropsWithChildren<
             }
         }
         if (changed) update();
-    }, [revision, fetcher, auth, identity, assisted, routeError]);
+    }, [revision, fetcher, auth, identity, assisted, routeError, resolveIdentity, clientContextTokenEnabled, siteId]);
 
     // Restore connection before descendant passive effects retry tracking during Strict Mode replay.
     useLayoutEffect(() => {

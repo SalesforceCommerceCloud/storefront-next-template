@@ -30,7 +30,7 @@ import {
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getConsentAwareEventMediator, resetEventMediator } from '@salesforce/storefront-next-runtime/events';
-import { AuthContext } from '@/providers/auth';
+import AuthProvider, { AuthContext, useAuth } from '@/providers/auth';
 import { TrackingConsentLifetime, TrackingConsentProvider } from '@/providers/tracking-consent';
 import { useTrackingConsent } from '@/hooks/use-tracking-consent';
 import { useAnalytics } from '@/hooks/use-analytics';
@@ -279,6 +279,202 @@ async function mount(
 }
 
 describe('shared TrackingConsentProvider', () => {
+    it.each([
+        'current',
+        'unavailable',
+        'different shopper',
+        'superseded by decline',
+        'decline during identity resolution',
+        'decline without session marker',
+        'customer change without session marker',
+    ] as const)('confirms CCT consent through the current identity (%s)', async (identityResult) => {
+        if (identityResult !== 'customer change without session marker') {
+            document.cookie = '__sfdc_wishlist_session_test=stable; path=/';
+        }
+        let session: PublicSessionData = { userType: 'guest' };
+        let latest!: ReturnType<typeof useTrackingConsent>;
+        const identityGate = deferred<Response>();
+        const logoutIdentityGate = deferred<Response>();
+        let holdLogoutIdentity = false;
+        let reads = 0;
+        let writes = 0;
+        let usid = 'shopper-a';
+        const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+            reads++;
+            if (reads === 2) return identityGate.promise;
+            if (holdLogoutIdentity) {
+                holdLogoutIdentity = false;
+                return logoutIdentityGate.promise;
+            }
+            return Response.json({
+                siteId: 'test',
+                userType: session.userType,
+                usid,
+                customerId: session.customerId,
+                trackingConsent: session.trackingConsent,
+            });
+        });
+        function Probe() {
+            latest = useTrackingConsent();
+            const auth = useAuth();
+            return (
+                <output>
+                    {latest.persistenceStatus}:{auth?.usid}
+                </output>
+            );
+        }
+        function Owner() {
+            const auth = useRouteLoaderData<PublicSessionData>('root');
+            return (
+                <AuthProvider value={auth} siteId="test" clientContextTokenEnabled>
+                    <TrackingConsentProvider config={consentConfig} clientContextTokenEnabled siteId="test">
+                        <Probe />
+                        <Outlet />
+                    </TrackingConsentProvider>
+                </AuthProvider>
+            );
+        }
+        const router = createMemoryRouter([
+            {
+                id: 'root',
+                path: '/',
+                loader: () => session,
+                Component: Owner,
+                children: [{ index: true, element: <p>Home</p> }],
+            },
+            {
+                path: resourceRoutes.updateTrackingConsent,
+                action: async ({ request }) => {
+                    writes++;
+                    const form = await request.formData();
+                    const choice = form.get('trackingConsent') as TrackingConsent;
+                    document.cookie = `dw_dnt=${choice}; path=/`;
+                    session = { ...session, trackingConsent: choice };
+                    return { success: true, trackingConsent: choice, consentIntent: form.get('consentIntent') };
+                },
+            },
+        ]);
+        routers.push(router);
+        try {
+            await act(async () => {
+                render(
+                    <TrackingConsentLifetime>
+                        <RouterProvider router={router} />
+                    </TrackingConsentLifetime>
+                );
+                await Promise.resolve();
+            });
+            await waitFor(() => expect(screen.getByText('idle:shopper-a')).toBeInTheDocument());
+            let outcome = 'pending';
+            act(() => {
+                void latest.setTrackingConsent(accepted).then(
+                    () => {
+                        outcome = 'saved';
+                    },
+                    () => {
+                        outcome = 'rejected';
+                    }
+                );
+            });
+            await waitFor(() => expect(reads).toBeGreaterThan(1));
+            expect(outcome).toBe('pending');
+            if (identityResult === 'superseded by decline') {
+                act(() => {
+                    void latest.setTrackingConsent(declined).catch(() => undefined);
+                });
+                await waitFor(() => expect(writes).toBe(2));
+                expect(latest.createConsentGuard()()).toBe(false);
+                return;
+            }
+            await act(async () => {
+                identityGate.resolve(
+                    identityResult !== 'unavailable'
+                        ? Response.json({
+                              siteId: 'test',
+                              userType: 'guest',
+                              usid: identityResult === 'different shopper' ? 'shopper-other' : 'shopper-a',
+                              ...(identityResult === 'customer change without session marker' && {
+                                  customerId: 'other-customer',
+                              }),
+                              trackingConsent: accepted,
+                          })
+                        : new Response(null, { status: 503 })
+                );
+                await identityGate.promise;
+            });
+            if (
+                identityResult === 'unavailable' ||
+                identityResult === 'different shopper' ||
+                identityResult === 'customer change without session marker'
+            ) {
+                await waitFor(() => expect(outcome).toBe('rejected'));
+                expect(latest.persistenceStatus).toBe('unknown');
+                expect(latest.createConsentGuard()()).toBe(false);
+                expect(writes).toBe(1);
+                return;
+            }
+            await waitFor(() => expect(outcome).toBe('saved'));
+            usid = 'registered-shopper';
+            session = {
+                userType: 'registered',
+                authMode: 'shopper',
+                customerId: 'registered-customer',
+                usid,
+                trackingConsent: accepted,
+            };
+            await act(async () => {
+                await router.revalidate();
+            });
+            await waitFor(() => expect(screen.getByText('saved:registered-shopper')).toBeInTheDocument());
+            document.cookie = 'dw_dnt=; Max-Age=0; path=/';
+            if (identityResult === 'decline without session marker') {
+                document.cookie = '__sfdc_wishlist_session_test=; Max-Age=0; path=/';
+            }
+            usid = 'shopper-b';
+            session = { userType: 'guest' };
+            holdLogoutIdentity = true;
+            await act(async () => {
+                await router.revalidate();
+            });
+            await waitFor(() => expect(holdLogoutIdentity).toBe(false));
+            let afterLogout = 'pending';
+            act(() => {
+                void latest
+                    .setTrackingConsent(
+                        identityResult === 'decline during identity resolution' ||
+                            identityResult === 'decline without session marker'
+                            ? declined
+                            : accepted
+                    )
+                    .then(
+                        () => {
+                            afterLogout = 'saved';
+                        },
+                        () => {
+                            afterLogout = 'rejected';
+                        }
+                    );
+            });
+            if (identityResult === 'decline during identity resolution') {
+                await waitFor(() => expect(writes).toBe(2));
+            } else {
+                expect(writes).toBe(1);
+            }
+            await act(async () => {
+                logoutIdentityGate.resolve(Response.json({ siteId: 'test', userType: 'guest', usid: 'shopper-b' }));
+                await logoutIdentityGate.promise;
+            });
+            await waitFor(() => expect(writes).toBe(2));
+            await waitFor(() => expect(afterLogout).toBe('saved'));
+            expect(writes).toBe(2);
+        } finally {
+            document.cookie = '__sfdc_wishlist_session_test=; Max-Age=0; path=/';
+            fetchMock.mockRestore();
+            identityGate.resolve(
+                Response.json({ siteId: 'test', userType: 'guest', usid: 'shopper-a', trackingConsent: accepted })
+            );
+        }
+    });
     it.each([false, true])('publishes denial synchronously during a delayed save with CCT=%s', async (cctEnabled) => {
         config.auth.clientContextTokenEnabled = cctEnabled;
         const h = await mount();

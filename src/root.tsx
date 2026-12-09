@@ -486,7 +486,10 @@ export function Layout({ children }: PropsWithChildren) {
                               })
                             : undefined
                     }>
-                    <TrackingConsentProvider config={appConfig?.engagement.analytics.trackingConsent}>
+                    <TrackingConsentProvider
+                        config={appConfig?.engagement.analytics.trackingConsent}
+                        clientContextTokenEnabled={appConfig?.auth.clientContextTokenEnabled}
+                        siteId={data?.site?.id}>
                         {children}
                     </TrackingConsentProvider>
                 </AuthProvider>
