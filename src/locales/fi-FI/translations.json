@@ -100,6 +100,7 @@
         "title": "Muokkaa ostoskorin tuotetta",
         "quickAddTitle": "Pikalisäys",
         "loadError": "Tuotetietojen lataaminen epäonnistui. Yritä uudelleen.",
+        "degradedLoadError": "Tuotetiedot eivät ole tällä hetkellä saatavilla.",
         "retry": "Yritä uudelleen",
         "loadingProduct": "Ladataan..."
     },

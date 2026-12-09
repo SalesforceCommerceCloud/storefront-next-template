@@ -100,6 +100,7 @@
         "title": "Edytuj artykuł w koszyku",
         "quickAddTitle": "Szybko dodaj",
         "loadError": "Nie udało się załadować szczegółów produktu. Spróbuj ponownie.",
+        "degradedLoadError": "Szczegóły produktu są obecnie niedostępne.",
         "retry": "Ponów próbę",
         "loadingProduct": "Ładowanie..."
     },

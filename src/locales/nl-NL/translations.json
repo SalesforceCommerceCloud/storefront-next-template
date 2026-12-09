@@ -98,6 +98,7 @@
         "title": "Artikel in winkelwagen bewerken",
         "quickAddTitle": "Snel toevoegen",
         "loadError": "Laden van productgegevens is mislukt. Probeer het opnieuw.",
+        "degradedLoadError": "Productgegevens zijn momenteel niet beschikbaar.",
         "retry": "Opnieuw proberen",
         "loadingProduct": "Laden..."
     },

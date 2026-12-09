@@ -84,6 +84,8 @@ const mockUseScapiFetcher = vi.fn(
         success: true,
     })
 );
+const degradedState = vi.hoisted(() => ({ value: false }));
+vi.mock('@/hooks/use-context-degraded', () => ({ useContextDegraded: () => degradedState.value }));
 vi.mock('@/hooks/use-scapi-fetcher', () => ({
     useScapiFetcher: (...args: unknown[]) => mockUseScapiFetcher(...args),
 }));
@@ -407,6 +409,26 @@ describe('CartItemModal — add mode', () => {
 
         expect(screen.getByText(t('editItem:loadError'))).toBeInTheDocument();
         expect(screen.getByRole('button', { name: t('editItem:retry') })).toBeInTheDocument();
+    });
+
+    test('says details are unavailable and keeps Retry available while store context is degraded', () => {
+        mockUseScapiFetcher.mockReturnValue({
+            load: mockLoad,
+            data: undefined,
+            errors: ['CONTEXT_DEGRADED'],
+            state: 'idle' as const,
+            success: false,
+        });
+        degradedState.value = true;
+        try {
+            renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: 'any-id' });
+            expect(screen.getByText(t('editItem:degradedLoadError'))).toBeInTheDocument();
+            expect(screen.queryByText(t('editItem:loadError'))).not.toBeInTheDocument();
+            // A transient outage can recover, and Retry re-runs the reconcile, so the button stays.
+            expect(screen.getByRole('button', { name: t('editItem:retry') })).toBeInTheDocument();
+        } finally {
+            degradedState.value = false;
+        }
     });
 
     test('calls onBuyNow when provided to the modal', async () => {

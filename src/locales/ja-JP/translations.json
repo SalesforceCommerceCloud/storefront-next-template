@@ -100,6 +100,7 @@
         "title": "買い物カゴの商品を編集",
         "quickAddTitle": "クイック追加",
         "loadError": "商品詳細を読み込めませんでした。もう一度お試しください。",
+        "degradedLoadError": "現在、商品詳細を表示できません。",
         "retry": "再試行",
         "loadingProduct": "読み込み中..."
     },

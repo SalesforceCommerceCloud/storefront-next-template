@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { createContext, type RouterContextProvider } from 'react-router';
+import { createContext, matchPath, type RouterContextProvider } from 'react-router';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { resourceRoutes } from '@/route-paths';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 
@@ -58,7 +60,8 @@ export const contextReadinessContext = createContext<ContextReadiness>(Object.fr
 
 /**
  * Page routes that can render context-independent content when reconciliation fails. Everything else
- * (resource routes, actions, cart, checkout, account) keeps the full error.
+ * (resource routes, actions, cart, checkout, account) keeps the full error, except the actions listed in
+ * `isContextIndependentAction`.
  *
  * Matching uses the concrete site/locale prefix of the resolved request (`buildUrlFromContext`), not the route
  * pattern: with a `/:siteId/:localeId` prefix a pattern match would read `/account/orders` as a home page.
@@ -104,6 +107,25 @@ export function isSafeBrowsingRequest(request: Request, context: Readonly<Router
             (segment) => pathname.startsWith(`${base}${segment}`) && pathname.length > base.length + segment.length
         )
     );
+}
+
+/** True for a POST to `route`, with or without the configured site/locale URL prefix and the `.data` suffix. */
+export function isActionRoute(request: Request, context: Readonly<RouterContextProvider>, route: string): boolean {
+    if (request.method !== 'POST') return false;
+    const pathname = new URL(request.url).pathname.replace(/\.data$/, '');
+    const prefix = getConfig(context).url?.prefix;
+    return [route, ...(prefix ? [`${prefix.replace(/\/+$/, '')}${route}`] : [])].some(
+        (pattern) => matchPath(pattern, pathname) !== null
+    );
+}
+
+/**
+ * The only actions that may proceed when reconciliation fails, besides safe-browsing page reads. They never read or
+ * write store-dependent data. Consent is global to the shopper: refusing it would turn a store outage into a
+ * full-page error from the banner. Every other action keeps the full error.
+ */
+export function isContextIndependentAction(request: Request, context: Readonly<RouterContextProvider>): boolean {
+    return isActionRoute(request, context, resourceRoutes.updateTrackingConsent);
 }
 
 /**

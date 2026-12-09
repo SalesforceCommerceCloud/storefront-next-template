@@ -99,6 +99,7 @@
         "title": "Redigera artikel i kundvagnen",
         "quickAddTitle": "Snabbtillägg",
         "loadError": "Det gick inte att ladda produktinformation. Försök igen.",
+        "degradedLoadError": "Produktinformation är inte tillgänglig just nu.",
         "retry": "Försök igen",
         "loadingProduct": "Laddar ..."
     },

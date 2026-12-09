@@ -101,6 +101,7 @@
         "title": "编辑购物车商品",
         "quickAddTitle": "快速添加",
         "loadError": "无法加载产品详情。请重试。",
+        "degradedLoadError": "产品详情暂时无法使用。",
         "retry": "重试",
         "loadingProduct": "正在加载..."
     },

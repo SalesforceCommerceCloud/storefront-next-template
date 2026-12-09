@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { StoreSelectionEffects } from '@/extensions/store-locator/lib/selection-effects';
-import { createContext, matchPath, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
+import { createContext, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
 import { createHash, randomUUID } from 'node:crypto';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
@@ -29,7 +29,13 @@ import {
 } from '@/scapi';
 import { commerceContextErrorResponse, onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
-import { classifyContextFailure, isSafeBrowsingRequest, setContextDegraded } from '@/lib/auth/context-readiness.server';
+import {
+    classifyContextFailure,
+    isActionRoute,
+    isContextIndependentAction,
+    isSafeBrowsingRequest,
+    setContextDegraded,
+} from '@/lib/auth/context-readiness.server';
 import { getAuth } from '@/middlewares/auth.server';
 import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { getSLASAccessTokenClaims } from '@/middlewares/auth.utils';
@@ -724,15 +730,6 @@ function isSelectionAction(request: Request, context: Context): boolean {
     return isActionRoute(request, context, resourceRoutes.setSelectedStore);
 }
 
-function isActionRoute(request: Request, context: Context, route: string): boolean {
-    if (request.method !== 'POST') return false;
-    const pathname = new URL(request.url).pathname.replace(/\.data$/, '');
-    const prefix = getConfig(context).url?.prefix;
-    return [route, ...(prefix ? [`${prefix.replace(/\/+$/, '')}${route}`] : [])].some(
-        (pattern) => matchPath(pattern, pathname) !== null
-    );
-}
-
 export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
     if ((request.method === 'GET' || request.method === 'HEAD') && isPageDesignerMode(new URL(request.url))) {
         context.set(selectedStoreContext, null);
@@ -791,12 +788,13 @@ export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ r
                 error,
                 ...(error instanceof Error && error.cause instanceof Error ? { cause: error.cause } : {}),
             });
-            // Safe-browsing pages keep rendering context-independent content. Auth, basket, the selection cookie
-            // and native qualifiers stay untouched, and no selection is published for this request. Dependent
-            // reads are refused by the degraded SCAPI guard, and mutations still fail their own reconcile.
+            // Safe-browsing pages keep rendering context-independent content, and the consent action keeps working.
+            // Auth, basket, the selection cookie and native qualifiers stay untouched, and no selection is published
+            // for this request. Dependent reads are refused by the degraded SCAPI guard, and every other mutation
+            // still fails its own reconcile.
             const degraded =
                 isNativeStoreSelectionEnabled(getConfig(context).features.shopperContext) &&
-                isSafeBrowsingRequest(request, context) &&
+                (isSafeBrowsingRequest(request, context) || isContextIndependentAction(request, context)) &&
                 classifyContextFailure(classified.code, {
                     pendingConfirmation: error instanceof StoreSelectionError && error.change !== undefined,
                     retryAfter: classified.headers['Retry-After'],

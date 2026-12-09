@@ -100,6 +100,7 @@
         "title": "Editar artículo del carrito",
         "quickAddTitle": "Adición rápida",
         "loadError": "No se pudieron cargar los detalles del producto. Intenta de nuevo.",
+        "degradedLoadError": "Los detalles del producto no están disponibles en este momento.",
         "retry": "Intentar de nuevo",
         "loadingProduct": "Cargando..."
     },

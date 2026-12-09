@@ -100,6 +100,7 @@
         "title": "Artikel im Warenkorb bearbeiten",
         "quickAddTitle": "Direkt hinzufügen",
         "loadError": "Produktdetails konnten nicht geladen werden. Bitte versuchen Sie es erneut.",
+        "degradedLoadError": "Produktdetails sind derzeit nicht verfügbar.",
         "retry": "Erneut versuchen",
         "loadingProduct": "Ladevorgang ..."
     },

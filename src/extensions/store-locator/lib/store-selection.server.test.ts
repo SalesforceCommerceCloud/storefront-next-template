@@ -1331,6 +1331,24 @@ describe('native store selection', () => {
             expect(next).not.toHaveBeenCalled();
         });
 
+        it('lets the tracking-consent action proceed while degraded', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(400));
+            const next = vi.fn(() => Promise.resolve(Response.json({ success: true })));
+            const { ctx, response } = await run(next, '', await page('/action/update-tracking-consent', 'POST'));
+            expect(response.status).toBe(200);
+            expect(next).toHaveBeenCalledOnce();
+            expect(readinessOf(ctx)).toMatchObject({ status: 'degraded', kind: 'conflict' });
+            expect(ctx.get(selectedStoreContext)).toBeNull();
+        });
+
+        it('still refuses consent when the failure is an authentication problem', async () => {
+            patch.mockRejectedValueOnce(upstreamFault(401));
+            const next = vi.fn();
+            const { response } = await run(next, '', await page('/action/update-tracking-consent', 'POST'));
+            expect(response.status).toBe(401);
+            expect(next).not.toHaveBeenCalled();
+        });
+
         it('leaves flag-off cleanup failures on the full error path', async () => {
             enabled = false;
             cleanup = true;

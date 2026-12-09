@@ -102,6 +102,7 @@
         "title": "Modifica articolo in carrello",
         "quickAddTitle": "Aggiunta rapida",
         "loadError": "Impossibile caricare i dettagli di prodotto. Riprova.",
+        "degradedLoadError": "I dettagli di prodotto non sono al momento disponibili.",
         "retry": "Nuovo tentativo",
         "loadingProduct": "Caricamento in corso..."
     },

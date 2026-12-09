@@ -101,6 +101,7 @@
         "title": "Modifier l’article du panier",
         "quickAddTitle": "Ajout rapide",
         "loadError": "Impossible de charger les détails du produit. Veuillez réessayer.",
+        "degradedLoadError": "Les détails du produit sont momentanément indisponibles.",
         "retry": "Réessayer",
         "loadingProduct": "Chargement en cours..."
     },

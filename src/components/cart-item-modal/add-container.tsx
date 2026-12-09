@@ -17,6 +17,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import type { ShopperProducts } from '@/scapi';
 import { useTranslation } from 'react-i18next';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 import { useProductImages } from '@/hooks/product/use-product-images';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
 import { createProductUrl } from '@/route-paths';
@@ -46,6 +47,7 @@ export function CartItemModalAddContainer({
     open = false,
 }: CartItemModalAddContainerProps): ReactElement {
     const { t } = useTranslation('editItem');
+    const contextDegraded = useContextDegraded();
     const config = useConfig();
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     const selectedStoreInventoryId = useStoreLocator((state) => state.selectedStoreInfo?.inventoryId);
@@ -296,7 +298,7 @@ export function CartItemModalAddContainer({
             onRetry={handleRetry}
             retryLabel={t('retry')}
             loadingLabel={t('loadingProduct')}
-            loadErrorLabel={t('loadError')}
+            loadErrorLabel={contextDegraded ? t('degradedLoadError') : t('loadError')}
             mode="add"
             currentProduct={currentProduct}
             initialQuantity={initialQuantity}

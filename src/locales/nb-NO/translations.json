@@ -101,6 +101,7 @@
         "title": "Rediger varen i kurven",
         "quickAddTitle": "Hurtigtillegging",
         "loadError": "Kunne ikke laste inn detaljer om produktet. Prøv igjen.",
+        "degradedLoadError": "Produktdetaljer er ikke tilgjengelige akkurat nå.",
         "retry": "Prøv igjen",
         "loadingProduct": "Laster inn ..."
     },

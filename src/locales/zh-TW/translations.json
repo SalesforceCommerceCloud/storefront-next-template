@@ -101,6 +101,7 @@
         "title": "編輯購物車項目",
         "quickAddTitle": "快速新增",
         "loadError": "無法載入產品詳細資料。請再試一次。",
+        "degradedLoadError": "目前無法使用產品詳細資料。",
         "retry": "重試",
         "loadingProduct": "正在載入…"
     },

@@ -121,6 +121,7 @@
         "title": "Edit Cart Item",
         "quickAddTitle": "Quick Add",
         "loadError": "Failed to load product details. Please try again.",
+        "degradedLoadError": "Product details are unavailable right now.",
         "retry": "Retry",
         "loadingProduct": "Loading..."
     },
