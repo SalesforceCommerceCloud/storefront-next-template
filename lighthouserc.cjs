@@ -169,6 +169,13 @@ const lighthousePaths = (process.env.LIGHTHOUSE_PATHS ?? '/,/cart')
     .map((value) => value.trim())
     .filter(Boolean);
 
+// Advisory engineering budgets; calibrate against each storefront's routes and integrations.
+// Total includes the document and all resource types. Keep byte budgets alongside counts.
+const resourceCountWarnings = {
+    'resource-summary:script:count': ['warn', { maxNumericValue: 200, aggregationMethod: 'median' }],
+    'resource-summary:total:count': ['warn', { maxNumericValue: 200, aggregationMethod: 'median' }],
+};
+
 module.exports = {
     ci: {
         collect: {
@@ -227,6 +234,7 @@ module.exports = {
                         'is-on-https': 'off',
                         'redirects-http': 'off',
                         'render-blocking-resources': ['warn', { maxNumericValue: 0 }],
+                        ...resourceCountWarnings,
                         'categories:performance': ['error', { minScore: vertical === 'luxury' ? 0.6 : 0.65, aggregationMethod: 'median' }],
                         'categories:accessibility': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
                         'categories:seo': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
@@ -247,6 +255,7 @@ module.exports = {
                         'is-on-https': 'off',
                         'redirects-http': 'off',
                         'render-blocking-resources': ['warn', { maxNumericValue: 0 }],
+                        ...resourceCountWarnings,
                         'categories:performance': ['error', { minScore: 0.67, aggregationMethod: 'median' }],
                         'categories:accessibility': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
                         'categories:seo': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
@@ -267,6 +276,7 @@ module.exports = {
                         'is-on-https': 'off',
                         'redirects-http': 'off',
                         'render-blocking-resources': ['warn', { maxNumericValue: 0 }],
+                        ...resourceCountWarnings,
                         'categories:performance': ['error', { minScore: 0.6, aggregationMethod: 'median' }],
                         'categories:accessibility': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
                         'categories:seo': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
@@ -295,6 +305,7 @@ module.exports = {
                         'is-on-https': 'off',
                         'redirects-http': 'off',
                         'render-blocking-resources': ['warn', { maxNumericValue: 0 }],
+                        ...resourceCountWarnings,
                         'categories:performance': ['error', { minScore: 0.64, aggregationMethod: 'median' }],
                         'categories:accessibility': ['error', { minScore: 0.91, aggregationMethod: 'median' }],
                         // The cart is intentionally `noindex,nofollow` (shopper-specific, transactional). Lighthouse
