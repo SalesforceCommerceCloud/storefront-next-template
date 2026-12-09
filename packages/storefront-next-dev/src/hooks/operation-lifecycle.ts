@@ -21,6 +21,7 @@ import type {
 } from '@salesforce/b2c-tooling-sdk/cli';
 import { resolveAuthStrategy } from '@salesforce/b2c-tooling-sdk';
 import { createSlasClient } from '@salesforce/b2c-tooling-sdk/clients';
+import { findMissingFeatureScopes, formatMissingScopeWarning, loadAppConfig } from './slas-scope-requirements';
 
 // Intentional coupling: this SDK package references a cartridge name and SLAS scope
 // that are defined in the template. This is acceptable because app_storefrontnext_base
@@ -41,6 +42,10 @@ const SFNEXT_NOTIFY_SCOPE = 'c_sfnext_notify';
  * The check requires the operation context to supply `metadata.clientId` (the
  * SLAS client ID to verify) along with the environment variables below. If any
  * prerequisite is absent the check is skipped silently — it never blocks a deploy.
+ *
+ * After the `c_sfnext_notify` check it also warns, per enabled feature, when a scope that
+ * feature needs (see `FEATURE_SCOPE_REQUIREMENTS`) is missing from the client. Features are read
+ * from `config.server.ts` in the current working directory; if it cannot be read the check is skipped.
  *
  * @env SFCC_SHORTCODE - SCAPI short code for the SLAS Admin API base URL (required for scope check)
  * @env SFCC_TENANT_ID - Tenant ID for the SLAS Admin API request (required for scope check)
@@ -131,6 +136,20 @@ const hook: B2COperationLifecycleHook = function (_options) {
                         } else {
                             this.debug(
                                 `Email scope check: ${SFNEXT_NOTIFY_SCOPE} correctly absent from shopper client "${clientId}".`
+                            );
+                        }
+
+                        // Warn about enabled features whose required scope is not registered. Warn only.
+                        try {
+                            const app = await loadAppConfig(process.cwd());
+                            if (app) {
+                                for (const missing of findMissingFeatureScopes(app, scopes)) {
+                                    this.warn(formatMissingScopeWarning(missing, clientId));
+                                }
+                            }
+                        } catch (err) {
+                            this.debug(
+                                `Feature scope check skipped: ${err instanceof Error ? err.message : String(err)}`
                             );
                         }
                     } catch (err) {

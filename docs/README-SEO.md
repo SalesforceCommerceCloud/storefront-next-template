@@ -410,3 +410,7 @@ The storefront streams HTML to shoppers, sending the shell as soon as it's ready
 ### Crawlable Load-More Pagination
 
 Category pages (PLPs) use a JavaScript "load more" flow for shoppers, but the full result set stays crawlable through a `?page=N` query parameter. Each paginated request server-renders one result window and emits `<link rel="prev">` and `<link rel="next">` tags so a crawler can traverse the set. The canonical URL of every page in the set stays the base category URL (see [Canonical URLs](#canonical-urls)), so the paginated variants don't compete for ranking.
+
+## SLAS Scope for the SEO Fallback
+
+The URL-mapping fallback on unmatched routes calls Shopper SEO, so the shopper SLAS client needs the `sfcc.shopper-seo` scope. Without it those calls fail with a scope error. The `code:deploy` lifecycle hook warns when the scope is missing (see the `storefront-next-dev` README, "SLAS scope check on deploy").

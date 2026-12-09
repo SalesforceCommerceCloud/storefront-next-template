@@ -510,6 +510,22 @@ You can still run `pnpm sfnext generate-cartridge` and `pnpm sfnext deploy-cartr
 
 > **Note:** This feature is designed for development workflows where you want to keep Page Designer metadata in sync with your deployments. For production CI/CD pipelines, consider running `sfnext generate-cartridge` and `sfnext deploy-cartridge` as separate, explicit steps for better control and error handling.
 
+### SLAS scope check on deploy
+
+After a successful `code:deploy` that includes `app_storefrontnext_base`, the lifecycle hook reads the shopper SLAS client and warns when a feature the storefront uses needs a scope the client lacks. It only warns and never blocks a deploy. It is skipped silently when `SFCC_SHORTCODE`, `SFCC_TENANT_ID`, the client ID or the OAuth credentials are missing, or when `config.server.ts` (read from the current directory, static defaults only) cannot be loaded.
+
+| Feature | Enabled when | Required scope |
+|---|---|---|
+| Shopper SEO URL-mapping fallback | Always. The template calls Shopper SEO for every unmatched route, whatever `app.seoFallback.sites` holds | `sfcc.shopper-seo` |
+| Passwordless login | `app.features.passwordlessLogin.enabled` is `true` | `sfcc.pwdless_login` |
+| Passkey login | `app.features.passkey.enabled` is `true` | `sfcc.pwdless_login` |
+
+The map lives in `src/hooks/slas-scope-requirements.ts`. The existing `c_sfnext_notify` check is unchanged.
+
+`isEnabled` reads the static defaults in `config.server.ts`. A feature turned on only by a runtime `PUBLIC__app__*` override is not checked.
+
+To cover another feature, add an entry to `FEATURE_SCOPE_REQUIREMENTS` with `feature`, `scope` and `isEnabled(app)`, plus a row to the table above. No other code changes are needed.
+
 ## Credentials
 
 Set up credentials in one of these ways:

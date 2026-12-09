@@ -15,8 +15,14 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockGet } = vi.hoisted(() => ({
+const { mockGet, mockLoadAppConfig } = vi.hoisted(() => ({
     mockGet: vi.fn(),
+    mockLoadAppConfig: vi.fn(),
+}));
+
+vi.mock('./slas-scope-requirements', async (importActual) => ({
+    ...(await importActual<typeof import('./slas-scope-requirements')>()),
+    loadAppConfig: mockLoadAppConfig,
 }));
 
 vi.mock('@salesforce/b2c-tooling-sdk', () => ({
@@ -49,6 +55,7 @@ const callAfterOperation = async (ctx: object, result: object) => {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    mockLoadAppConfig.mockResolvedValue(undefined);
     process.env.SFCC_SHORTCODE = 'kv7kzm78';
     process.env.SFCC_TENANT_ID = 'f_ecom_zzrf_001';
 });
@@ -163,6 +170,92 @@ describe('operation-lifecycle hook', () => {
         it('does not warn when scopes field is undefined', async () => {
             mockGet.mockResolvedValue({ data: { scopes: undefined } });
             const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('feature scope check', () => {
+        const seoOn = { seoFallback: { sites: { RefArchGlobal: {} } } };
+
+        it('warns with feature, scope and remediation when an enabled feature lacks its scope', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: ['other_scope'] } });
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).toHaveBeenCalledTimes(1);
+            const text = self.warn.mock.calls[0][0] as string;
+            expect(text).toContain('sfcc.shopper-seo');
+            expect(text).toContain('Shopper SEO URL-mapping fallback');
+            expect(text).toContain('test-client');
+            expect(text).toMatch(/Add sfcc\.shopper-seo/);
+        });
+
+        it('stays quiet when the enabled feature has its scope', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: ['sfcc.shopper-seo'] } });
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+
+        it('still warns when seoFallback.sites is empty, since Shopper SEO is always called', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: [] } });
+            mockLoadAppConfig.mockResolvedValue({ seoFallback: { sites: {} } });
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).toHaveBeenCalledTimes(1);
+            expect(self.warn.mock.calls[0][0]).toContain('sfcc.shopper-seo');
+        });
+
+        it('stays quiet when the project config.server.ts is not found', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: [] } });
+            mockLoadAppConfig.mockResolvedValue(undefined);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+
+        it('stays quiet and does not throw when config.server.ts cannot be loaded', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: [] } });
+            mockLoadAppConfig.mockRejectedValue(new Error('bad config'));
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).not.toHaveBeenCalled();
+            expect(self.debug).toHaveBeenCalledWith(expect.stringContaining('bad config'));
+        });
+
+        it('still warns about c_sfnext_notify alongside a missing feature scope', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: [SFNEXT_NOTIFY_SCOPE] } });
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).toHaveBeenCalledTimes(2);
+        });
+
+        it('reads pipe-delimited string scopes', async () => {
+            mockGet.mockResolvedValue({ data: { scopes: 'sfcc.shopper-seo|other_scope' } });
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+
+        it('never loads the config when the SLAS GET fails', async () => {
+            mockGet.mockRejectedValue(new Error('boom'));
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(mockLoadAppConfig).not.toHaveBeenCalled();
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+
+        it('never loads the config when the client ID is missing', async () => {
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(
+                makeContext({ metadata: { cartridges: [SFNEXT_BASE_CARTRIDGE] } }),
+                makeResult()
+            );
+            expect(mockLoadAppConfig).not.toHaveBeenCalled();
+            expect(self.warn).not.toHaveBeenCalled();
+        });
+
+        it('skips without credentials, never loading the config', async () => {
+            delete process.env.SFCC_SHORTCODE;
+            mockLoadAppConfig.mockResolvedValue(seoOn);
+            const self = await callAfterOperation(makeContext(), makeResult());
+            expect(mockLoadAppConfig).not.toHaveBeenCalled();
             expect(self.warn).not.toHaveBeenCalled();
         });
     });
