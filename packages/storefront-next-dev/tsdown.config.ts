@@ -215,6 +215,10 @@ export default defineConfig([
             'commands/scapi/available': 'src/commands/scapi/available.ts',
             'commands/scapi/list': 'src/commands/scapi/list.ts',
             'commands/scapi/remove': 'src/commands/scapi/remove.ts',
+            // Vercel commands
+            'commands/vercel/init': 'src/commands/vercel/init.ts',
+            'commands/vercel/build': 'src/commands/vercel/build.ts',
+            'commands/vercel/push': 'src/commands/vercel/push.ts',
             // Locales commands
             'commands/locales/aggregate-extensions': 'src/commands/locales/aggregate-extensions.ts',
             // Cloudflare commands (customer-facing)

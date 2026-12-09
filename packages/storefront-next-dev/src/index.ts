@@ -37,3 +37,5 @@ export { shouldRouteToNext } from './plugins/ecdnMatcher';
 
 // Named export: default MRT bundle config (ssrOnly/ssrShared/ssrParameters) merged with `config.server.ts` overrides
 export { buildMrtSsrConfig } from './config';
+// Named export: build runtime detection (`runtime` option, `RUNTIME_TARGET`, `VERCEL`, which must agree; MRT otherwise)
+export { getRuntime, detectRuntime } from './runtime';

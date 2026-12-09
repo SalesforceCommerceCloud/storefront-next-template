@@ -72,11 +72,13 @@ function createMockResolvedConfig({
 function setupPlugin({
     mode = 'production',
     config = createMockResolvedConfig(),
+    options,
 }: {
     mode?: string;
     config?: ReturnType<typeof createMockResolvedConfig>;
+    options?: Parameters<typeof platformEntryPlugin>[0];
 } = {}) {
-    const plugin = platformEntryPlugin();
+    const plugin = platformEntryPlugin(options);
     callHook(plugin.config, {}, { mode });
     callHook(plugin.configResolved, config);
     return plugin;
@@ -158,6 +160,36 @@ describe('platformEntryPlugin', () => {
             const plugin = setupPlugin();
             const result = callHook(plugin.load, `${RR_DEFAULT_SERVER_ENTRY}?platform-passthrough`);
             expect(result).toBeNull();
+        });
+    });
+
+    describe('load — runtime registration', () => {
+        const RUNTIME_IMPORT = "import { registerRuntime } from '@salesforce/storefront-next-runtime/runtime';";
+
+        it('registers the Vercel runtime before the app entry is composed', () => {
+            const plugin = setupPlugin({ options: { runtime: 'vercel' } });
+            const result = callHook(plugin.load, RR_DEFAULT_SERVER_ENTRY) as string;
+
+            expect(result).toContain(RUNTIME_IMPORT);
+            expect(result).toContain('registerRuntime("vercel");');
+            expect(result.indexOf(RUNTIME_IMPORT)).toBeLessThan(result.indexOf('import * as _app'));
+            expect(result.indexOf('registerRuntime(')).toBeLessThan(result.indexOf('composeServerEntry(_app)'));
+        });
+
+        it('does not register a runtime in the client entry', () => {
+            const plugin = setupPlugin({ options: { runtime: 'vercel' } });
+            const result = callHook(plugin.load, RR_DEFAULT_CLIENT_ENTRY) as string;
+
+            expect(result).not.toContain('storefront-next-runtime/runtime');
+        });
+
+        it.each([['mrt' as const], [undefined]])('leaves the server entry unchanged for runtime %s', (runtime) => {
+            const baseline = callHook(setupPlugin().load, RR_DEFAULT_SERVER_ENTRY) as string;
+            const result = callHook(setupPlugin({ options: { runtime } }).load, RR_DEFAULT_SERVER_ENTRY) as string;
+
+            expect(result).toBe(baseline);
+            expect(result).not.toContain('storefront-next-runtime/runtime');
+            expect(result).not.toContain('registerRuntime');
         });
     });
 

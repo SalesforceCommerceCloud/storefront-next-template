@@ -85,3 +85,5 @@ dw.json
 /tsconfig.fashion.json
 .env.fashion
 .env.cosmetic
+.vercel
+.env*

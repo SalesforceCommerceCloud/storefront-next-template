@@ -128,6 +128,9 @@
       },
       "audit": {
         "description": "Audit a storefront before launch"
+      },
+      "vercel": {
+        "description": "Prepare, build and deploy the storefront on Vercel"
       }
     }
   },
@@ -172,6 +175,7 @@
     "@graphql-inspector/core": ">=8.0.0",
     "@react-router/dev": ">=7.18.5",
     "@salesforce/storefront-next-runtime": "workspace:^",
+    "@vercel/react-router": ">=1.3.0",
     "graphql": ">=17.0.0",
     "isbot": ">=5.0.0",
     "react": ">=19.0.0",
@@ -202,6 +206,9 @@
       "optional": true
     },
     "@graphql-inspector/core": {
+      "optional": true
+    },
+    "@vercel/react-router": {
       "optional": true
     },
     "graphql": {

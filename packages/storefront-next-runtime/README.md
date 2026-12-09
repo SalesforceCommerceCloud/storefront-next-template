@@ -193,7 +193,7 @@ Entry values use the SCAPI preference-list envelope, one record per preference. 
 
 **Shopper Configurations Fallback:**
 
-When the MRT data store is unavailable (the MRT environment variables are missing), `getSitePreferencesLazy` and `getCustomGlobalPreferencesLazy` read custom preferences from the Shopper Configurations `getConfigurations` response through a loader your app registers. The read happens in the middlewares' `fallbackValue`, so it's skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`. Service errors, a failed call, or missing preferences return `{}` with the usual fallback warning.
+When the MRT data store is unavailable (the MRT environment variables are missing, or the runtime has no Data Store access, such as Vercel), `getSitePreferencesLazy` and `getCustomGlobalPreferencesLazy` read custom preferences from the Shopper Configurations `getConfigurations` response through a loader your app registers. The read happens in the middlewares' `fallbackValue`, so it's skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw` (except on Vercel, where the Data Store is never called). Service errors, a failed call, or missing preferences return `{}` with the usual fallback warning.
 
 Your own `fallbackValue` callbacks receive the failure reason (`'unavailable'` or `'service-error'`) and may be async. Return `new AlternateSourceValue(value)` to use a value from another source without the fallback warning.
 

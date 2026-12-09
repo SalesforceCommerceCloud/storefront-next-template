@@ -14,7 +14,14 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import fs from 'fs-extra';
+import os from 'node:os';
+import path from 'node:path';
 import { storefrontNextPreset } from './react-router.config';
+import { initVercel } from '../runtimes/vercel/init';
+import { loadVercelPreset } from '../runtimes/vercel/vite';
+
+vi.mock('../runtimes/vercel/vite', () => ({ loadVercelPreset: vi.fn() }));
 
 // Helper to create a mock resolved config with all required properties
 const createMockResolvedConfig = (overrides: Record<string, any> = {}) => {
@@ -50,6 +57,9 @@ describe('react-router.config', () => {
         const originalSfwFunctionalDomain = process.env.SFW_FUNCTIONAL_DOMAIN;
 
         beforeEach(() => {
+            // Ambient runtime selection must not leak in (e.g. tests run on a Vercel build)
+            vi.stubEnv('VERCEL', '');
+            vi.stubEnv('RUNTIME_TARGET', '');
             // Clear workspace env vars so tests get deterministic config
             delete process.env.SFW_FALCON_INSTANCE;
             delete process.env.SFW_FUNCTIONAL_DOMAIN;
@@ -57,6 +67,7 @@ describe('react-router.config', () => {
 
         afterEach(() => {
             vi.restoreAllMocks();
+            vi.unstubAllEnvs();
             // Restore original values
             if (originalSfwFalconInstance !== undefined) {
                 process.env.SFW_FALCON_INSTANCE = originalSfwFalconInstance;
@@ -68,6 +79,64 @@ describe('react-router.config', () => {
             } else {
                 delete process.env.SFW_FUNCTIONAL_DOMAIN;
             }
+        });
+
+        describe('Vercel runtime', () => {
+            afterEach(() => {
+                vi.unstubAllEnvs();
+            });
+
+            it('throws until `sfnext vercel init` has been run', () => {
+                vi.stubEnv('VERCEL', '1');
+                const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-preset-'));
+                vi.spyOn(process, 'cwd').mockReturnValue(dir);
+
+                expect(() => storefrontNextPreset()).toThrow(/sfnext vercel init/);
+                fs.removeSync(dir);
+            });
+
+            it("merges the Vercel preset's config into the preset", () => {
+                vi.stubEnv('VERCEL', '1');
+                const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-preset-'));
+                initVercel({ projectDirectory: dir });
+                vi.spyOn(process, 'cwd').mockReturnValue(dir);
+                const serverBundles = () => 'bundle';
+                vi.mocked(loadVercelPreset).mockReturnValue({
+                    name: 'vercel',
+                    reactRouterConfig: () => ({ serverBundles }),
+                });
+
+                const config = storefrontNextPreset().reactRouterConfig?.({ reactRouterUserConfig: {} });
+
+                expect(config).toMatchObject({ serverBundles, ssr: true, serverModuleFormat: 'cjs' });
+                fs.removeSync(dir);
+            });
+
+            it("merges the Vercel preset's config when it resolves asynchronously", async () => {
+                vi.stubEnv('VERCEL', '1');
+                const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-preset-'));
+                try {
+                    initVercel({ projectDirectory: dir });
+                    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+                    const serverBundles = () => 'bundle';
+                    vi.mocked(loadVercelPreset).mockReturnValue({
+                        name: 'vercel',
+                        reactRouterConfig: () => Promise.resolve({ serverBundles }),
+                    });
+
+                    const config = await storefrontNextPreset().reactRouterConfig?.({ reactRouterUserConfig: {} });
+
+                    expect(config).toMatchObject({ serverBundles, ssr: true, serverModuleFormat: 'cjs' });
+                } finally {
+                    fs.removeSync(dir);
+                }
+            });
+
+            it('does not load the Vercel preset on Managed Runtime', () => {
+                vi.mocked(loadVercelPreset).mockClear();
+                storefrontNextPreset();
+                expect(loadVercelPreset).not.toHaveBeenCalled();
+            });
         });
 
         it('should return a preset with correct name', () => {

@@ -12,7 +12,7 @@ import { DataStore, DataStore as DataStore$1, DataStoreNotFoundError, DataStoreN
 //#region src/runtime/capabilities.ts
 /**
 * Whether the MRT Data Store (an AWS-backed service) is reachable from the current runtime.
-* `false` on the Cloudflare runtime, which has no AWS access.
+* `false` on the Cloudflare and Vercel runtimes, which have no access to it.
 */
 function supportsDataStore() {
 	return getRuntime().capabilities.dataStore;
@@ -389,7 +389,7 @@ function createDataStoreMiddleware(options) {
 	const { entryKey, context: contextKey, onUnavailable = "throw", fallbackValue } = options;
 	const transform = options.transform ?? ((value) => value);
 	const dataStoreMiddleware$1 = async ({ context }, next) => {
-		if (!supportsDataStore()) return next();
+		if (!supportsDataStore() && typeof fallbackValue === "undefined") return next();
 		const result = await loadDataStoreEntry({
 			entryKey: typeof entryKey === "function" ? entryKey(context) : entryKey,
 			context,
@@ -424,7 +424,7 @@ function createLazyDataStoreMiddleware(options) {
 	const { entryKey, context: contextKey, onUnavailable = "throw", fallbackValue } = options;
 	const transform = options.transform ?? ((value) => value);
 	const lazyMiddleware = async ({ context }, next) => {
-		if (!supportsDataStore()) {
+		if (!supportsDataStore() && typeof fallbackValue === "undefined") {
 			const noopLoader = () => Promise.resolve(null);
 			context.set(contextKey, noopLoader);
 			return next();
@@ -478,6 +478,7 @@ async function readLazyDataStoreEntry(context, contextKey) {
 * (not-found, unavailable, service error) is never stored and transient failures don't persist for the TTL.
 */
 async function loadDataStoreEntry(args) {
+	if (!supportsDataStore()) return resolveUnsupportedRuntimeFallback(args);
 	const tracer = getDataStoreTracer(args.context);
 	if (!tracer) return resolveDataStoreEntry(args);
 	return traceDataStoreLoad(tracer, (span) => resolveDataStoreEntry(args, span));
@@ -556,6 +557,33 @@ async function resolveDataStoreEntry(args, span) {
 			logger
 		});
 		throw error;
+	}
+}
+/**
+* Resolves an entry on a runtime without Data Store access. The absence is expected rather than a failure, so
+* `fallbackValue` applies with reason `'unavailable'` regardless of `onUnavailable`, and nothing is logged above
+* `debug`. A fallback function can still read an alternate source (for example, Shopper Configurations).
+*/
+async function resolveUnsupportedRuntimeFallback(args) {
+	const { entryKey, context, fallbackValue } = args;
+	if (typeof fallbackValue === "undefined") return { state: "missing" };
+	const logger = getDataStoreLogger(context);
+	try {
+		const resolved = typeof fallbackValue === "function" ? await fallbackValue(context, "unavailable") : fallbackValue;
+		if (resolved instanceof AlternateSourceValue) return {
+			state: "value",
+			value: resolved.value
+		};
+		return {
+			state: "fallback",
+			value: resolved
+		};
+	} catch (error) {
+		logger.debug(`Data store fallback for '${entryKey}' failed on this runtime; treating entry as missing.`, {
+			entryKey,
+			error
+		});
+		return { state: "missing" };
 	}
 }
 async function resolveDataStoreFallback(args) {
@@ -793,7 +821,8 @@ const customSitePreferencesMiddleware = createDataStoreMiddleware({
 * When the data store is unavailable (for example, off Managed Runtime), reads the site preferences from
 * Shopper Configurations instead, if the app registers a loader with `createShopperConfigurationsLoaderMiddleware`.
 * Otherwise, or if that call fails or returns no `data` array, the fallback above applies. Like the fallback, this is
-* skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`.
+* skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`, except on runtimes without Data Store access (for example,
+* Vercel), which always use it.
 */
 const customSitePreferencesMiddlewareLazy = createLazyDataStoreMiddleware({
 	entryKey: SITE_PREFERENCES_ENTRY_KEY,
@@ -873,7 +902,8 @@ const customGlobalPreferencesMiddleware = createDataStoreMiddleware({
 * When the data store is unavailable (for example, off Managed Runtime), reads the global preferences from
 * Shopper Configurations instead, if the app registers a loader with `createShopperConfigurationsLoaderMiddleware`.
 * Otherwise, or if that call fails or returns no `data` array, the fallback above applies. Like the fallback, this is
-* skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`.
+* skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`, except on runtimes without Data Store access (for example,
+* Vercel), which always use it.
 */
 const customGlobalPreferencesMiddlewareLazy = createLazyDataStoreMiddleware({
 	entryKey: DEFAULT_CUSTOM_GLOBAL_PREFERENCES_KEY,

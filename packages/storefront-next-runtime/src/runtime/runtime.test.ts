@@ -40,6 +40,17 @@ describe('runtime registry', () => {
         });
     });
 
+    it('registerRuntime switches to Vercel', () => {
+        registerRuntime(Runtime.VERCEL);
+        expect(getRuntime()).toEqual({
+            id: 'vercel',
+            capabilities: {
+                dataStore: false,
+                renderer: 'node',
+            },
+        });
+    });
+
     it('registerRuntime(undefined) restores the MRT default', () => {
         registerRuntime(Runtime.CLOUDFLARE);
         registerRuntime(undefined);
@@ -47,7 +58,7 @@ describe('runtime registry', () => {
     });
 
     it('rejects unknown runtime ids, including inherited object keys', () => {
-        expect(() => registerRuntime('vercel' as Runtime)).toThrow(/Unknown runtime "vercel"/);
+        expect(() => registerRuntime('edge' as Runtime)).toThrow(/Unknown runtime "edge"/);
         expect(() => registerRuntime('toString' as Runtime)).toThrow(/Unknown runtime/);
         expect(getRuntime().id).toBe('mrt');
     });

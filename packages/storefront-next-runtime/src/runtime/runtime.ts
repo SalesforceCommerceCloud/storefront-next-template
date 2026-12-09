@@ -22,7 +22,8 @@
  * for one specific runtime (which would be wrong for a third runtime).
  *
  * MRT is the default. A non-default runtime registers its id once at process/isolate
- * start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`).
+ * start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`; the generated Vercel
+ * server entry as `Runtime.VERCEL`).
  *
  * This module must stay free of `node:*` imports so it is safe in MRT and browser bundles.
  */
@@ -31,6 +32,7 @@
 export const Runtime = {
     MRT: 'mrt',
     CLOUDFLARE: 'cloudflare',
+    VERCEL: 'vercel',
 } as const;
 
 export type Runtime = (typeof Runtime)[keyof typeof Runtime];
@@ -70,6 +72,17 @@ const DESCRIPTORS: Readonly<Record<Runtime, Readonly<RuntimeDescriptor>>> = Obje
         capabilities: {
             dataStore: false,
             renderer: 'web',
+        },
+    }),
+    /**
+     * Vercel Functions (Node). The Data Store is an AWS-backed MRT service and is unreachable from
+     * Vercel Functions, so consumers skip it and fall back to SCAPI or `config.server.ts`.
+     */
+    [Runtime.VERCEL]: define({
+        id: Runtime.VERCEL,
+        capabilities: {
+            dataStore: false,
+            renderer: 'node',
         },
     }),
 });

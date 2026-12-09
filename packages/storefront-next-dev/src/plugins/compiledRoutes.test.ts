@@ -32,7 +32,11 @@ afterEach(async () => {
     if (root) rmSync(root, { recursive: true, force: true });
 });
 
-async function start(environmentApi = false, serverBundles = false, initiallyDocument = false) {
+async function start(
+    environmentApi = false,
+    serverBundles: false | 'single' | 'split' = false,
+    initiallyDocument = false
+) {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), 'compiled-routes-')));
     symlinkSync(join(dirname(fileURLToPath(import.meta.url)), '../../node_modules'), join(root, 'node_modules'), 'dir');
     mkdirSync(join(root, 'app'));
@@ -41,7 +45,8 @@ async function start(environmentApi = false, serverBundles = false, initiallyDoc
     writeFileSync(
         join(root, 'react-router.config.ts'),
         `export default { future: { v8_viteEnvironmentApi: ${environmentApi} },
-            ${serverBundles ? 'serverBundles: () => "one",' : ''} };`
+            ${serverBundles === 'single' ? 'serverBundles: () => "one",' : ''}
+            ${serverBundles === 'split' ? 'serverBundles: ({ branch }) => branch[branch.length - 1].id === "resource" ? "api" : "web",' : ''} };`
     );
     writeFileSync(join(root, 'app/root.tsx'), 'export default function Root() { return null; }');
     writeFileSync(
@@ -152,16 +157,20 @@ describe('compiled routes SDK virtual module', () => {
         expect((await response.json()).routes.resource.isDocument).toBe(false);
     }, 45000);
 
-    it.each([
-        false,
-        true,
-    ])('allows serverBundles until compiled-routes resolution (Environment API: %s)', async (environmentApi) => {
-        const vite = await start(environmentApi, true);
+    it.each([false, true])('accepts a single server bundle (Environment API: %s)', async (environmentApi) => {
+        const vite = await start(environmentApi, 'single');
+        expect(
+            await vite.environments.ssr.pluginContainer.resolveId('virtual:storefront-next/compiled-routes')
+        ).toBeTruthy();
+    }, 30000);
+
+    it.each([false, true])('rejects serverBundles that split routes (Environment API: %s)', async (environmentApi) => {
+        const vite = await start(environmentApi, 'split');
         // Plugin users who never import the adapter can start and load server modules.
         expect((await vite.ssrLoadModule(join(vite.config.root, 'app/resource.ts'))).loader()).toBe('resource');
         await expect(
             vite.environments.ssr.pluginContainer.resolveId('virtual:storefront-next/compiled-routes')
-        ).rejects.toThrow('serverBundles');
+        ).rejects.toThrow('multiple bundles');
     }, 30000);
 
     it('rejects client imports and incompatible manifest shapes', async () => {

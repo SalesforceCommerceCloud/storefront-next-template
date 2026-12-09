@@ -79,6 +79,7 @@
         "@salesforce/cc-datacloud-typescript": "1.2.0",
         "@salesforce/storefront-next-dev": "workspace:*",
         "@salesforce/storefront-next-runtime": "workspace:*",
+        "@vercel/react-router": "1.3.7",
         "@vis.gl/react-google-maps": "1.7.1",
         "class-variance-authority": "0.7.1",
         "clsx": "2.1.1",

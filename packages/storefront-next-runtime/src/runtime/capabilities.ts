@@ -25,7 +25,7 @@ import { getRuntime } from './runtime';
 
 /**
  * Whether the MRT Data Store (an AWS-backed service) is reachable from the current runtime.
- * `false` on the Cloudflare runtime, which has no AWS access.
+ * `false` on the Cloudflare and Vercel runtimes, which have no access to it.
  */
 export function supportsDataStore(): boolean {
     return getRuntime().capabilities.dataStore;

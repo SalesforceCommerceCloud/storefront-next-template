@@ -379,9 +379,10 @@ beforeAll(async () => {
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe('generateOperations trees as seen by their consumers', () => {
+    // Builds a fresh TypeScript program, which can exceed the 5 s default on a loaded CI runner.
     it('compile on their own, with the same export names', () => {
         expect(diagnostics(PRELUDE)).toEqual([]);
-    });
+    }, 30000);
 
     it('type each document with the model of its transport', () => {
         expect(

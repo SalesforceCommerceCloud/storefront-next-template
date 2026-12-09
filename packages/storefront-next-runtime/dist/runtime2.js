@@ -22,14 +22,16 @@
 * for one specific runtime (which would be wrong for a third runtime).
 *
 * MRT is the default. A non-default runtime registers its id once at process/isolate
-* start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`).
+* start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`; the generated Vercel
+* server entry as `Runtime.VERCEL`).
 *
 * This module must stay free of `node:*` imports so it is safe in MRT and browser bundles.
 */
 /** The runtimes a storefront can execute on. `MRT` is Salesforce Managed Runtime (the default). */
 const Runtime = {
 	MRT: "mrt",
-	CLOUDFLARE: "cloudflare"
+	CLOUDFLARE: "cloudflare",
+	VERCEL: "vercel"
 };
 /** Deep-freezes a descriptor so capabilities cannot be mutated after start-up. */
 function define(descriptor) {
@@ -49,6 +51,13 @@ const DESCRIPTORS = Object.freeze({
 		capabilities: {
 			dataStore: false,
 			renderer: "web"
+		}
+	}),
+	[Runtime.VERCEL]: define({
+		id: Runtime.VERCEL,
+		capabilities: {
+			dataStore: false,
+			renderer: "node"
 		}
 	})
 });

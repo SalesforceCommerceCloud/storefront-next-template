@@ -15,6 +15,9 @@
  */
 import type { Preset } from '@react-router/dev/config';
 import { getBasePath } from '../utils/paths';
+import { Runtime } from '@salesforce/storefront-next-runtime/runtime';
+import { getRuntime } from '../runtime';
+import { loadVercelPreset } from '../runtimes/vercel/vite';
 
 /**
  * Storefront Next preset for React Router configuration.
@@ -31,6 +34,9 @@ import { getBasePath } from '../utils/paths';
  *   `allowedActionOrigins` for CSRF protection on form actions.
  * - `SFW_FUNCTIONAL_DOMAIN` — (Optional) The functional domain name (e.g., `cvw-dataplane-test`).
  *   Required alongside `SFW_FALCON_INSTANCE` to construct workspace origin patterns.
+ * - `RUNTIME_TARGET` / `VERCEL` — (Optional) Select the Vercel runtime (see `getRuntime`). The preset then also
+ *   applies `vercelPreset()` from `@vercel/react-router`, and throws unless `sfnext vercel init` has been run.
+ *   Example: `VERCEL=1`
  */
 export function storefrontNextPreset(): Preset {
     const sfwFalconInstance = process.env.SFW_FALCON_INSTANCE;
@@ -57,6 +63,9 @@ export function storefrontNextPreset(): Preset {
     // In dev: reads from .env at build time
     // In production: baked into the build, but can be overridden at runtime via patchReactRouterBuild
     const basePath = getBasePath();
+
+    // Throws when building for Vercel without `sfnext vercel init` having been run.
+    const vercelPreset = getRuntime() === Runtime.VERCEL ? loadVercelPreset() : undefined;
 
     const presetConfig = {
         appDirectory: './src',
@@ -86,7 +95,14 @@ export function storefrontNextPreset(): Preset {
 
     return {
         name: 'storefront-next-preset',
-        reactRouterConfig: () => presetConfig,
+        // The Vercel preset contributes `serverBundles` and `buildEnd`; React Router presets cannot nest,
+        // so its config is merged in here.
+        reactRouterConfig: (args) => {
+            const vercelConfig = vercelPreset?.reactRouterConfig?.(args);
+            return vercelConfig instanceof Promise
+                ? vercelConfig.then((config) => ({ ...presetConfig, ...config }))
+                : { ...presetConfig, ...vercelConfig };
+        },
         reactRouterConfigResolved: ({ reactRouterConfig }) => {
             // Validate that critical config values have not been overridden
             // Note: We don't validate appDirectory and buildDirectory because they get resolved

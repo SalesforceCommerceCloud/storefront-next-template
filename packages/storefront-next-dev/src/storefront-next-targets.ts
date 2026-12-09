@@ -36,33 +36,20 @@ import { baseConfigPlugin } from './plugins/baseConfig';
 import { compiledRoutesPlugin } from './plugins/compiledRoutes';
 import { cloudflarePlugins } from './runtimes/cloudflare/vite';
 import { loadGraphqlOperationsPlugin, type StorefrontNextGraphqlConfig } from './plugins/graphqlOperationsLoader';
+import { Runtime } from '@salesforce/storefront-next-runtime/runtime';
+import { getRuntime } from './runtime';
+import { vercelPlugin } from './runtimes/vercel/vite';
 
 export type { StorefrontNextGraphqlConfig };
 
 /**
- * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
- * Cloudflare Workers target. Selected via the `runtime` arg or the `RUNTIME_TARGET` env var
- * (the CLI's `sfnext cloudflare dev` / `sfnext cloudflare push` set it to `cloudflare` automatically).
+ * Storefront runtime targets: `mrt` is the Managed Runtime (default), `cloudflare` is Cloudflare
+ * Workers and `vercel` is Vercel Functions. Selected via the `runtime` option, the `RUNTIME_TARGET`
+ * env var (set by `sfnext cloudflare dev|push` and `sfnext vercel build|push`) or the `VERCEL` env
+ * var (set by the Vercel platform on its builds). Those that are set must agree, otherwise the build
+ * throws. See `detectRuntime`.
  */
-export type StorefrontNextRuntime = 'mrt' | 'cloudflare';
-
-const RUNTIME_TARGETS: readonly StorefrontNextRuntime[] = ['mrt', 'cloudflare'];
-
-/**
- * Resolve the runtime target. Explicit arg wins; otherwise read `RUNTIME_TARGET`; when neither is
- * set, default to `'mrt'`. A set-but-unknown value throws rather than silently building for MRT.
- *
- * @env RUNTIME_TARGET - optional. `mrt` (default when unset) or `cloudflare`. Example: `cloudflare`.
- */
-function resolveRuntime(arg?: StorefrontNextRuntime): StorefrontNextRuntime {
-    const raw: string | undefined = arg ?? process.env.RUNTIME_TARGET;
-    if (raw === undefined || raw === '') return 'mrt';
-    if ((RUNTIME_TARGETS as readonly string[]).includes(raw)) return raw as StorefrontNextRuntime;
-    throw new Error(
-        `Unknown runtime target "${raw}" (from ${arg ? '`runtime` option' : 'RUNTIME_TARGET'}). ` +
-            `Expected one of: ${RUNTIME_TARGETS.join(', ')}.`
-    );
-}
+export type StorefrontNextRuntime = Runtime;
 
 /**
  * Configuration options for the Storefront Next Vite plugin.
@@ -71,11 +58,15 @@ export interface StorefrontNextTargetsConfig {
     /**
      * Runtime target. `'mrt'` (default) composes the Managed Runtime plugin set; `'cloudflare'`
      * swaps in the Cloudflare Workers plugin set (Cloudflare Vite plugin, worker-friendly
-     * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR). When unset, falls back to the
-     * optional `RUNTIME_TARGET` env var (`mrt` | `cloudflare`, set by `sfnext cloudflare dev` /
-     * `sfnext cloudflare push`); when that is also unset, defaults to `'mrt'`. Any other value throws.
+     * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR); `'vercel'` swaps the Managed
+     * Runtime bundle plugins for the Vercel plugin (requires `sfnext vercel init`). The optional
+     * `RUNTIME_TARGET` env var (`mrt` | `cloudflare` | `vercel`, set by `sfnext cloudflare dev|push`
+     * and `sfnext vercel build|push`) and `VERCEL` env var (set by the Vercel platform on its builds)
+     * select the runtime too. Every one of the three that is set must name the same runtime,
+     * otherwise this throws; so leave this unset when the same project builds for more than one
+     * runtime. When none is set, defaults to `'mrt'`. An unknown value throws.
      *
-     * @default 'mrt' (or value of RUNTIME_TARGET env var)
+     * @default 'mrt' (or the runtime selected by RUNTIME_TARGET / VERCEL)
      */
     runtime?: StorefrontNextRuntime;
 
@@ -212,11 +203,12 @@ export interface StorefrontNextTargetsConfig {
  * })
  */
 export function storefrontNextTargets(
-    config?: Omit<StorefrontNextTargetsConfig, 'runtime' | 'graphql'> & { runtime?: 'mrt' }
+    config?: Omit<StorefrontNextTargetsConfig, 'runtime' | 'graphql'> & { runtime?: 'mrt' | 'vercel' }
 ): Plugin[];
 export function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
 export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}): Plugin[] | PluginOption[] {
-    const runtime = resolveRuntime(config.runtime);
+    // Throws on an unknown runtime, or when building for Vercel without `sfnext vercel init` having been run.
+    const runtime = getRuntime(config.root ?? process.cwd(), process.env, config.runtime);
     const {
         readableChunkNames = false,
         staticRegistry = {
@@ -235,7 +227,8 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
     } = config;
 
     // Plugin composition. Two paths:
-    //   - MRT preserves the canonical order (baseConfig, i18n,
+    //   - MRT (and Vercel, which swaps the Managed Runtime bundle plugins for
+    //     `vercelPlugin()`) preserves the canonical order (baseConfig, i18n,
     //     managed-runtime, RR manifest fixes, platform entry, then the
     //     shared transform / action-hooks / watch / middleware / ssr
     //     fixups). Several entries depend on each other's order
@@ -265,10 +258,13 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
                   baseConfigPlugin(),
                   ...(process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : []),
                   i18nPlugin(),
-                  managedRuntimeBundlePlugin(),
-                  fixReactRouterManifestUrlsPlugin(),
+                  // Vercel replaces the Managed Runtime bundle plugins (MRT entry files, asset-URL
+                  // runtime rewriting) with `vercelPlugin()`; everything else is shared.
+                  ...(runtime === Runtime.VERCEL
+                      ? [vercelPlugin()]
+                      : [managedRuntimeBundlePlugin(), fixReactRouterManifestUrlsPlugin()]),
                   patchReactRouterPlugin(),
-                  platformEntryPlugin(),
+                  platformEntryPlugin({ runtime }),
                   transformTargetPlaceholderPlugin(),
                   actionHooksPlugin(),
                   watchConfigFilesPlugin(),

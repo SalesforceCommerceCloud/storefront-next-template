@@ -17,6 +17,9 @@ import { Preset } from "@react-router/dev/config";
  *   `allowedActionOrigins` for CSRF protection on form actions.
  * - `SFW_FUNCTIONAL_DOMAIN` — (Optional) The functional domain name (e.g., `cvw-dataplane-test`).
  *   Required alongside `SFW_FALCON_INSTANCE` to construct workspace origin patterns.
+ * - `RUNTIME_TARGET` / `VERCEL` — (Optional) Select the Vercel runtime (see `getRuntime`). The preset then also
+ *   applies `vercelPreset()` from `@vercel/react-router`, and throws unless `sfnext vercel init` has been run.
+ *   Example: `VERCEL=1`
  */
 declare function storefrontNextPreset(): Preset;
 //#endregion

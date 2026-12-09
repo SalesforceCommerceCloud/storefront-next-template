@@ -101,6 +101,9 @@ export type DataStoreMiddlewareOptions<T> = {
      * because the app is not hosted on Managed Runtime. Wrap a value from an alternate source in
      * {@link AlternateSourceValue} to use it as the entry's value without the fallback warning. A function that
      * throws resolves to the missing state.
+     *
+     * On runtimes without Data Store access (see `supportsDataStore`), the Data Store is not called and the fallback
+     * resolves with reason `'unavailable'` regardless of `onUnavailable`, without the fallback warning.
      */
     fallbackValue?: DataStoreFallbackValue<T>;
 };
@@ -168,10 +171,11 @@ export function createDataStoreMiddleware<T>(options: DataStoreMiddlewareOptions
     const transform = options.transform ?? ((value: Record<string, unknown>) => value as T);
 
     const dataStoreMiddleware: MiddlewareFunction<Response> = async ({ context }, next) => {
-        // The MRT data store is an MRT-only AWS-backed service. On the Cloudflare
-        // runtime there's no AWS access — fall through and let downstream
-        // SCAPI calls handle whatever the data-store entry would have shaped.
-        if (!supportsDataStore()) {
+        // The MRT data store is an MRT-only AWS-backed service. On runtimes without AWS access
+        // (Cloudflare, Vercel) and no `fallbackValue`, fall through and let downstream SCAPI calls
+        // handle whatever the data-store entry would have shaped. With a `fallbackValue`,
+        // `loadDataStoreEntry` skips the Data Store and resolves the fallback instead.
+        if (!supportsDataStore() && typeof fallbackValue === 'undefined') {
             return next();
         }
         const resolvedEntryKey = typeof entryKey === 'function' ? entryKey(context) : entryKey;
@@ -221,8 +225,9 @@ export function createLazyDataStoreMiddleware<T>(options: DataStoreMiddlewareOpt
         // that resolves to null rather than skipping registration, so readLazyDataStoreEntry hands
         // callers the missing state (they fall back to static config) without attempting an
         // unreachable DataStore fetch, and without tripping the "no loader wired" warning that
-        // flags a genuine misconfiguration.
-        if (!supportsDataStore()) {
+        // flags a genuine misconfiguration. With a `fallbackValue`, register the regular loader:
+        // `loadDataStoreEntry` skips the Data Store and resolves the fallback instead.
+        if (!supportsDataStore() && typeof fallbackValue === 'undefined') {
             const noopLoader: LazyDataStoreLoader<T> = () => Promise.resolve(null);
             context.set(contextKey as unknown as DataStoreContextKey<LazyDataStoreLoader<T>>, noopLoader);
             return next();
@@ -301,6 +306,11 @@ async function loadDataStoreEntry<T>(args: {
     onUnavailable: 'throw' | 'fallback';
     fallbackValue: DataStoreFallbackValue<T> | undefined;
 }): Promise<LoadResult<T>> {
+    // Runtimes without Data Store access (for example, Vercel) skip the call entirely and go straight to the fallback.
+    if (!supportsDataStore()) {
+        return resolveUnsupportedRuntimeFallback(args);
+    }
+
     const tracer = getDataStoreTracer(args.context);
 
     // No tracer injected (local scripts, tests, hosts without OTel wired): run untraced with
@@ -420,6 +430,39 @@ async function resolveDataStoreEntry<T>(
             });
         }
         throw error;
+    }
+}
+
+/**
+ * Resolves an entry on a runtime without Data Store access. The absence is expected rather than a failure, so
+ * `fallbackValue` applies with reason `'unavailable'` regardless of `onUnavailable`, and nothing is logged above
+ * `debug`. A fallback function can still read an alternate source (for example, Shopper Configurations).
+ */
+async function resolveUnsupportedRuntimeFallback<T>(args: {
+    entryKey: string;
+    context: Readonly<RouterContextProvider>;
+    fallbackValue: DataStoreFallbackValue<T> | undefined;
+}): Promise<LoadResult<T>> {
+    const { entryKey, context, fallbackValue } = args;
+    if (typeof fallbackValue === 'undefined') {
+        return { state: 'missing' };
+    }
+    const logger = getDataStoreLogger(context);
+    try {
+        const resolved =
+            typeof fallbackValue === 'function'
+                ? await (fallbackValue as DataStoreFallbackFunction<T>)(context, 'unavailable')
+                : fallbackValue;
+        if (resolved instanceof AlternateSourceValue) {
+            return { state: 'value', value: resolved.value };
+        }
+        return { state: 'fallback', value: resolved };
+    } catch (error) {
+        logger.debug(`Data store fallback for '${entryKey}' failed on this runtime; treating entry as missing.`, {
+            entryKey,
+            error,
+        });
+        return { state: 'missing' };
     }
 }
 

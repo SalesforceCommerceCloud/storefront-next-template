@@ -42,4 +42,11 @@ describe('platform capabilities', () => {
             expect(supportsDataStore()).toBe(false);
         });
     });
+
+    describe('Vercel runtime registered', () => {
+        it('does not support the MRT data store', () => {
+            registerRuntime(Runtime.VERCEL);
+            expect(supportsDataStore()).toBe(false);
+        });
+    });
 });

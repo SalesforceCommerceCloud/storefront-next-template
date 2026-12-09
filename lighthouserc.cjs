@@ -89,6 +89,9 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // W-25060762 delivery-slots routes land on the shared root chunk, adding ~600-930 B to home across
 // all verticals. CI medians: luxury 439975, footwear 436992, cosmetic/furniture ~434700, fashion 430230,
 // foundations 429528. Each tier raised to ~1.5 KB above its measured median.
+// Cosmetic/furniture home raised 436400 -> 438100: CI measured 436624 B (seven identical runs) after main's
+// consent (#3234) and DIS-realm warning (#3249) changes grew the shared chunks. The Vercel runtime PR adds
+// no client bytes (byte-identical client build against its base). ~1.5 KB headroom; other tiers unchanged.
 const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 441500
@@ -97,7 +100,7 @@ const homeScriptSizeLimit =
           : vertical === 'grocery'
             ? 458300
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 436400
+              ? 438100
               : 431800;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:

@@ -103,7 +103,8 @@ export const customGlobalPreferencesMiddleware = createDataStoreMiddleware<Custo
  * When the data store is unavailable (for example, off Managed Runtime), reads the global preferences from
  * Shopper Configurations instead, if the app registers a loader with `createShopperConfigurationsLoaderMiddleware`.
  * Otherwise, or if that call fails or returns no `data` array, the fallback above applies. Like the fallback, this is
- * skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`.
+ * skipped when `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw`, except on runtimes without Data Store access (for example,
+ * Vercel), which always use it.
  */
 export const customGlobalPreferencesMiddlewareLazy = createLazyDataStoreMiddleware<CustomGlobalPreferences>({
     entryKey: DEFAULT_CUSTOM_GLOBAL_PREFERENCES_KEY,

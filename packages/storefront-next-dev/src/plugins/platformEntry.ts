@@ -17,6 +17,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
+import { Runtime } from '@salesforce/storefront-next-runtime/runtime';
 import { toPosixPath } from '../utils/paths';
 
 /**
@@ -56,14 +57,23 @@ function findUserEntry(appDirectory: string, basename: string): string | undefin
  * The generated module imports the app's entry (user-ejected or SDK default),
  * passes it through composeServerEntry(), and re-exports all ServerEntryModule
  * fields. This ensures platform features are always applied.
+ *
+ * For a runtime other than `mrt`, the module also registers that runtime's descriptor at module
+ * evaluation. ES imports are hoisted, so the app entry's module graph is evaluated first: capability
+ * checks must run at request time, never at import time.
  */
-function generateServerEntryCode(appEntryImportPath: string): string {
+function generateServerEntryCode(appEntryImportPath: string, runtime?: Runtime): string {
     const importPath = JSON.stringify(toPosixPath(appEntryImportPath));
+    const registersRuntime = runtime !== undefined && runtime !== Runtime.MRT;
+    const runtimeImport = registersRuntime
+        ? "import { registerRuntime } from '@salesforce/storefront-next-runtime/runtime';\n"
+        : '';
+    const runtimeRegistration = registersRuntime ? `registerRuntime(${JSON.stringify(runtime)});\n\n` : '';
     return `
-import * as _app from ${importPath};
+${runtimeImport}import * as _app from ${importPath};
 import { composeServerEntry } from '@salesforce/storefront-next-dev/entry/server';
 
-const _composed = composeServerEntry(_app);
+${runtimeRegistration}const _composed = composeServerEntry(_app);
 
 // Forward all named exports from the app entry so that any future
 // React Router exports are passed through without requiring a plugin update.
@@ -122,6 +132,13 @@ export interface PlatformEntryPluginOptions {
      * `react-dom/server` lands on the alias the edge config installs).
      */
     defaultServerEntry?: string;
+
+    /**
+     * Runtime the generated server entry registers at start-up (see `registerRuntime`). Omitted or
+     * `mrt` registers nothing (MRT is the default runtime). The Cloudflare worker factory registers
+     * its own runtime, so the Cloudflare plugin set leaves this unset.
+     */
+    runtime?: Runtime;
 }
 
 /**
@@ -201,7 +218,7 @@ export function platformEntryPlugin(options: PlatformEntryPluginOptions = {}): P
                 const baseEntry = userServerEntryPath ?? options.defaultServerEntry ?? serverEntryFilePath;
                 const appEntryPath = baseEntry + PASSTHROUGH_QUERY;
 
-                return generateServerEntryCode(appEntryPath);
+                return generateServerEntryCode(appEntryPath, options.runtime);
             }
 
             if (path.normalize(idWithoutQuery) === path.normalize(clientEntryFilePath)) {

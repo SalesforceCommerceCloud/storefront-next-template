@@ -348,4 +348,5 @@ The docs below are where architectural detail lives — consult them for tasks i
 
 **Development:**
 - [docs/README-HYBRID-PROXY.md](./docs/README-HYBRID-PROXY.md) — Hybrid proxy for local development
+- [docs/README-VERCEL.md](./docs/README-VERCEL.md) — Deploying to Vercel: `sfnext vercel init|build|push`, project settings, limitations
 - [src/extensions/README.md](./src/extensions/README.md) — Extensions system (including `@sfdc-extension-*` markers)

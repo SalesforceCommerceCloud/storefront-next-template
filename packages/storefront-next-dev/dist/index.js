@@ -14,6 +14,7 @@ import { glob } from "glob";
 import { Node, Project, ts } from "ts-morph";
 import { spawnSync } from "child_process";
 import fs$1, { existsSync as existsSync$1, readFileSync as readFileSync$1 } from "node:fs";
+import { Runtime } from "@salesforce/storefront-next-runtime/runtime";
 import { deadCodeElimination, findReferencedIdentifiers } from "babel-dead-code-elimination";
 import { fileURLToPath as fileURLToPath$1, pathToFileURL as pathToFileURL$1 } from "node:url";
 import { normalizePath } from "vite";
@@ -1577,14 +1578,19 @@ function findUserEntry(appDirectory, basename$2) {
 * The generated module imports the app's entry (user-ejected or SDK default),
 * passes it through composeServerEntry(), and re-exports all ServerEntryModule
 * fields. This ensures platform features are always applied.
+*
+* For a runtime other than `mrt`, the module also registers that runtime's descriptor at module
+* evaluation. ES imports are hoisted, so the app entry's module graph is evaluated first: capability
+* checks must run at request time, never at import time.
 */
-function generateServerEntryCode(appEntryImportPath) {
+function generateServerEntryCode(appEntryImportPath, runtime) {
 	const importPath = JSON.stringify(toPosixPath(appEntryImportPath));
+	const registersRuntime = runtime !== void 0 && runtime !== Runtime.MRT;
 	return `
-import * as _app from ${importPath};
+${registersRuntime ? "import { registerRuntime } from '@salesforce/storefront-next-runtime/runtime';\n" : ""}import * as _app from ${importPath};
 import { composeServerEntry } from '@salesforce/storefront-next-dev/entry/server';
 
-const _composed = composeServerEntry(_app);
+${registersRuntime ? `registerRuntime(${JSON.stringify(runtime)});\n\n` : ""}const _composed = composeServerEntry(_app);
 
 // Forward all named exports from the app entry so that any future
 // React Router exports are passed through without requiring a plugin update.
@@ -1659,7 +1665,7 @@ function platformEntryPlugin(options = {}) {
 			if (isTestMode$1 || !serverEntryFilePath || !clientEntryFilePath || !appDirectory) return null;
 			if (id.includes(PASSTHROUGH_QUERY)) return null;
 			const idWithoutQuery = id.split("?")[0];
-			if (path.normalize(idWithoutQuery) === path.normalize(serverEntryFilePath)) return generateServerEntryCode((userServerEntryPath ?? options.defaultServerEntry ?? serverEntryFilePath) + PASSTHROUGH_QUERY);
+			if (path.normalize(idWithoutQuery) === path.normalize(serverEntryFilePath)) return generateServerEntryCode((userServerEntryPath ?? options.defaultServerEntry ?? serverEntryFilePath) + PASSTHROUGH_QUERY, options.runtime);
 			if (path.normalize(idWithoutQuery) === path.normalize(clientEntryFilePath)) return generateClientEntryCode(userClientEntryPath ? userClientEntryPath + PASSTHROUGH_QUERY : clientEntryFilePath + PASSTHROUGH_QUERY);
 			return null;
 		},
@@ -2221,9 +2227,23 @@ for (const route of Object.values(routes)) {
 }
 export default Object.freeze({ routes: Object.freeze(routes) });
 `;
+/**
+* React Router builds one server manifest per server bundle, and the adapter reads exactly one, so it is
+* only valid when every route lands in the same bundle. This is the case for a single-bundle setup such as
+* the Vercel preset's, and not for a genuine per-route split.
+*/
+async function assertSingleServerBundle(serverBundles, routes) {
+	const branchOf = (route) => {
+		const branch = [];
+		for (let current = route; current; current = current.parentId ? routes[current.parentId] : void 0) branch.unshift(current);
+		return branch;
+	};
+	if (new Set(await Promise.all(Object.values(routes).map(async (route) => serverBundles({ branch: branchOf(route) })))).size > 1) throw new Error("Storefront Next compiled routes do not support React Router serverBundles that split routes into multiple bundles");
+}
 /** Expose server-only, semantic compiled metadata across React Router dev and build. */
 function compiledRoutesPlugin() {
 	let serverBundles;
+	let routeEntries = {};
 	let routeFiles = /* @__PURE__ */ new Set();
 	return {
 		name: "storefront-next:compiled-routes",
@@ -2231,11 +2251,12 @@ function compiledRoutesPlugin() {
 			const context = config.__reactRouterPluginContext;
 			serverBundles = context?.reactRouterConfig.serverBundles;
 			const { appDirectory, routes } = context?.reactRouterConfig ?? {};
+			routeEntries = routes ?? {};
 			routeFiles = new Set(appDirectory && routes ? Object.values(routes).map((route) => normalizePath(resolve(appDirectory, route.file))) : []);
 		},
-		resolveId(id, _importer, options) {
+		async resolveId(id, _importer, options) {
 			if (id !== publicId) return;
-			if (serverBundles) throw new Error("Storefront Next compiled routes do not support React Router serverBundles");
+			if (typeof serverBundles === "function") await assertSingleServerBundle(serverBundles, routeEntries);
 			const scan = options?.scan;
 			if (!(options?.ssr || scan || this.environment?.config.consumer === "server")) throw new Error(`${publicId} is server-only`);
 			return resolvedId;
@@ -2848,22 +2869,146 @@ async function loadGraphqlOperationsPlugin(root, config, load = () => import("./
 }
 
 //#endregion
-//#region src/storefront-next-targets.ts
-const RUNTIME_TARGETS = ["mrt", "cloudflare"];
-/**
-* Resolve the runtime target. Explicit arg wins; otherwise read `RUNTIME_TARGET`; when neither is
-* set, default to `'mrt'`. A set-but-unknown value throws rather than silently building for MRT.
-*
-* @env RUNTIME_TARGET - optional. `mrt` (default when unset) or `cloudflare`. Example: `cloudflare`.
-*/
-function resolveRuntime(arg) {
-	const raw = arg ?? process.env.RUNTIME_TARGET;
-	if (raw === void 0 || raw === "") return "mrt";
-	if (RUNTIME_TARGETS.includes(raw)) return raw;
-	throw new Error(`Unknown runtime target "${raw}" (from ${arg ? "`runtime` option" : "RUNTIME_TARGET"}). Expected one of: ${RUNTIME_TARGETS.join(", ")}.`);
+//#region src/runtimes/vercel/init.ts
+/** Vercel project config file created by `sfnext vercel init`. */
+const VERCEL_CONFIG_FILE = "vercel.json";
+/** Rewrite source mapping the MRT-style asset URL onto Vercel's static output. */
+const BUNDLE_REWRITE_SOURCE = "/mobify/bundle/:id/client/:path*";
+/** Why `vercel.json` is not usable, or `undefined` when `sfnext vercel init` has been run. */
+function getVercelInitProblem(projectDirectory) {
+	const file = path.resolve(projectDirectory, VERCEL_CONFIG_FILE);
+	if (!fs.existsSync(file)) return `${VERCEL_CONFIG_FILE} not found in ${projectDirectory}`;
+	let config;
+	try {
+		config = fs.readJsonSync(file);
+	} catch {
+		return `${VERCEL_CONFIG_FILE} is not valid JSON`;
+	}
+	if (config.framework !== "react-router") return `${VERCEL_CONFIG_FILE} does not set "framework": "react-router"`;
+	if (!Array.isArray(config.rewrites) || !config.rewrites.some((r) => r?.source === BUNDLE_REWRITE_SOURCE)) return `${VERCEL_CONFIG_FILE} is missing the ${BUNDLE_REWRITE_SOURCE} rewrite`;
 }
+/**
+* Verify that `sfnext vercel init` has been run.
+*
+* @throws With instructions to run `sfnext vercel init` when `vercel.json` is missing or unusable
+*/
+function assertVercelInitialized(projectDirectory) {
+	const problem = getVercelInitProblem(projectDirectory);
+	if (problem) throw new Error(`[storefront-next] Building for Vercel, but the project is not initialized: ${problem}. Run \`sfnext vercel init\` and commit the result.`);
+}
+
+//#endregion
+//#region src/runtime.ts
+const RUNTIME_IDS = Object.values(Runtime);
+/**
+* Determine the runtime target the current process builds for.
+*
+* Three inputs can select a runtime: the explicit `runtime` argument, `RUNTIME_TARGET` and `VERCEL`.
+* Any of them may be set, but every one that is set must name the same runtime; otherwise this
+* throws instead of silently letting one win (for example, a `runtime: 'mrt'` left in
+* `vite.config.ts` on a Vercel build). When none is set, the runtime is `Runtime.MRT`.
+*
+* Environment variables:
+* - `RUNTIME_TARGET` - (Optional) Explicit runtime id: `mrt`, `cloudflare` or `vercel`. Any other
+*   non-blank value throws. Set automatically by `sfnext cloudflare dev|push` and
+*   `sfnext vercel build|push`. Example: `RUNTIME_TARGET=vercel`
+* - `VERCEL` - (Optional) Set to `1` by the Vercel platform on its builds; set it yourself for
+*   local Vercel builds. Any non-empty value other than `0`/`false` selects Vercel. Example: `VERCEL=1`
+*
+* @param env - Environment to read (defaults to `process.env`)
+* @param runtime - Explicit runtime (the `runtime` option of `storefrontNextTargets`)
+* @returns The selected runtime id; `Runtime.MRT` when nothing selects another one.
+* @throws When the explicit runtime or `RUNTIME_TARGET` is an unknown value, or when the inputs
+*   that are set name different runtimes
+*/
+function detectRuntime(env = process.env, runtime) {
+	const selections = [];
+	const explicitSources = [["`runtime` option", runtime], ["RUNTIME_TARGET", env.RUNTIME_TARGET]];
+	for (const [source$1, raw] of explicitSources) {
+		const id = raw?.trim().toLowerCase();
+		if (!id) continue;
+		if (!RUNTIME_IDS.includes(id)) throw new Error(`Unknown runtime target "${raw}" (from ${source$1}). Expected one of: ${RUNTIME_IDS.join(", ")}.`);
+		selections.push({
+			source: `${source$1} = "${raw}"`,
+			runtime: id
+		});
+	}
+	const vercel = env.VERCEL?.trim().toLowerCase();
+	if (vercel && vercel !== "0" && vercel !== "false") selections.push({
+		source: `VERCEL = "${env.VERCEL}"`,
+		runtime: Runtime.VERCEL
+	});
+	if (new Set(selections.map((selection) => selection.runtime)).size > 1) {
+		const described = selections.map((selection) => `${selection.source} (${selection.runtime})`).join(", ");
+		throw new Error(`Conflicting runtime targets: ${described}. Set only one of the \`runtime\` option, RUNTIME_TARGET and VERCEL, or make them name the same runtime.`);
+	}
+	return selections[0]?.runtime ?? Runtime.MRT;
+}
+/**
+* Resolve the runtime target for the current process and verify it is ready to build.
+*
+* For `Runtime.VERCEL` this checks that `sfnext vercel init` has been run in `projectDirectory`
+* (a valid `vercel.json` is present) and throws otherwise. Other runtimes need no setup here.
+*
+* See {@link detectRuntime} for the inputs that select the runtime and how conflicts are handled.
+*
+* @param projectDirectory - Project root holding `vercel.json` (defaults to `process.cwd()`)
+* @param env - Environment to read (defaults to `process.env`)
+* @param runtime - Explicit runtime (the `runtime` option of `storefrontNextTargets`)
+* @throws When the runtime is unknown or the inputs conflict, or it is `VERCEL` and
+*   `sfnext vercel init` has not been run
+*/
+function getRuntime(projectDirectory = process.cwd(), env = process.env, runtime) {
+	const selected = detectRuntime(env, runtime);
+	if (selected === Runtime.VERCEL) assertVercelInitialized(projectDirectory);
+	return selected;
+}
+
+//#endregion
+//#region src/runtimes/vercel/vite.ts
+/**
+* Vite plugin for building the Vercel runtime target. Replaces the Managed Runtime bundle plugins.
+*
+* - Sets Vite's `base` to `/mobify/bundle/<BUNDLE_ID>/client/` for builds. The client's `window._BUNDLE_PATH`
+*   (injected by the patched `Scripts`) uses the same prefix; without a matching `base` the HTML references
+*   `/assets/x.js` while chunks import the prefixed URL, so each module loads twice (two React copies).
+*   `vercel.json` rewrites the prefix back onto the static output.
+* - Bundles all server dependencies in the SSR build environments. The Vercel preset's `serverBundles` builds the
+*   server in `ssrBundle_*` environments, which miss the `ssr` environment's `noExternal`; the CJS server build
+*   would then `require()` ESM-only SDK subpaths (ERR_PACKAGE_PATH_NOT_EXPORTED).
+* - Writes `{"type":"commonjs"}` as `package.json` next to the CommonJS server entry (`index.js`). The project's
+*   `package.json` has `"type": "module"`, so without it Node loads the entry as ESM and the function crashes with
+*   "exports is not defined in ES module scope".
+*
+* Environment variables:
+* - `BUNDLE_ID` — (Optional) Bundle identifier used in the asset path; must be identical at build and runtime.
+*   Defaults to `local`, which is also the runtime default. Example: `BUNDLE_ID=vercel`
+*/
+function vercelPlugin() {
+	return {
+		name: "storefront-next:vercel",
+		apply: "build",
+		config() {
+			return { base: `/mobify/bundle/${process.env.BUNDLE_ID || "local"}/client/` };
+		},
+		configEnvironment(name) {
+			if (name === "ssr" || name.startsWith("ssrBundle_")) return {
+				resolve: { noExternal: true },
+				build: { rollupOptions: { output: { interop: "auto" } } }
+			};
+		},
+		writeBundle(options) {
+			const environment = this.environment?.name;
+			if (options.format !== "cjs" || !options.dir) return;
+			if (environment === "ssr" || environment?.startsWith("ssrBundle_")) fs$1.writeFileSync(path.join(options.dir, "package.json"), "{\"type\":\"commonjs\"}\n");
+		}
+	};
+}
+
+//#endregion
+//#region src/storefront-next-targets.ts
 function storefrontNextTargets(config = {}) {
-	const runtime = resolveRuntime(config.runtime);
+	const runtime = getRuntime(config.root ?? process.cwd(), process.env, config.runtime);
 	const { readableChunkNames = false, staticRegistry = {
 		componentPath: "",
 		registryPath: ""
@@ -2890,10 +3035,9 @@ function storefrontNextTargets(config = {}) {
 		baseConfigPlugin(),
 		...process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : [],
 		i18nPlugin(),
-		managedRuntimeBundlePlugin(),
-		fixReactRouterManifestUrlsPlugin(),
+		...runtime === Runtime.VERCEL ? [vercelPlugin()] : [managedRuntimeBundlePlugin(), fixReactRouterManifestUrlsPlugin()],
 		patchReactRouterPlugin(),
-		platformEntryPlugin(),
+		platformEntryPlugin({ runtime }),
 		transformTargetPlaceholderPlugin(),
 		actionHooksPlugin(),
 		watchConfigFilesPlugin(),
@@ -3501,5 +3645,5 @@ const buildMrtSsrConfig = (runtime, mode = "production") => {
 };
 
 //#endregion
-export { buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
+export { buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
 //# sourceMappingURL=index.js.map

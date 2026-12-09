@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MiddlewareFunction, RouterContextProvider } from 'react-router';
 import { DataStore, DataStoreServiceError } from '@salesforce/mrt-utilities/middleware';
 import { siteContext } from '../../site-context';
+import { Runtime, registerRuntime } from '../../runtime/runtime';
 import { customSitePreferencesMiddlewareLazy, getSitePreferencesLazy } from './custom-site-preferences';
 import { customGlobalPreferencesMiddlewareLazy, getCustomGlobalPreferencesLazy } from './custom-global-preferences';
 import {
@@ -193,6 +194,49 @@ describe('Shopper Configurations fallback for custom preferences', () => {
 
         expect(site).toEqual({});
         expect(load).not.toHaveBeenCalled();
+    });
+
+    describe('on a runtime without Data Store access (Vercel)', () => {
+        beforeEach(() => {
+            registerRuntime(Runtime.VERCEL);
+        });
+
+        afterEach(() => {
+            registerRuntime(undefined);
+        });
+
+        it('reads both preference sets from Shopper Configurations without calling the data store', async () => {
+            // MRT env vars present: the runtime, not the env, decides that the data store is skipped.
+            setDataStoreAvailable(true);
+            const send = vi.fn();
+            DataStore._testDocumentClient = { send } as unknown as typeof DataStore._testDocumentClient;
+            const load = vi.fn<ShopperConfigurationsLoader>().mockResolvedValue(RESPONSE);
+
+            const { site, global } = await readBoth(load);
+
+            expect(site).toEqual({ minimumDeliveryValue: 25, feefoEnableReviews: true });
+            expect(global).toEqual({ brandName: 'Acme' });
+            expect(load).toHaveBeenCalledOnce();
+            expect(send).not.toHaveBeenCalled();
+            expect(console.warn).not.toHaveBeenCalled();
+        });
+
+        it('falls back to {} without a warning when no loader is registered', async () => {
+            const { site, global } = await readBoth(null);
+
+            expect(site).toEqual({});
+            expect(global).toEqual({});
+            expect(console.warn).not.toHaveBeenCalled();
+        });
+
+        it('falls back to {} when the loader fails', async () => {
+            const load = vi.fn<ShopperConfigurationsLoader>().mockRejectedValue(new Error('SCAPI down'));
+
+            const { site, global } = await readBoth(load);
+
+            expect(site).toEqual({});
+            expect(global).toEqual({});
+        });
     });
 });
 

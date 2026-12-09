@@ -3,6 +3,7 @@ import "./graphql/chunks/generate-in-process.js";
 import { t as GraphqlOperationsPluginOptions } from "./graphql/chunks/graphqlOperations.js";
 import { parse } from "@babel/parser";
 import { Project } from "ts-morph";
+import { Runtime } from "@salesforce/storefront-next-runtime/runtime";
 import { Plugin, PluginOption, ResolvedConfig } from "vite";
 
 //#region src/plugins/pageDesignerPreloadManifest.d.ts
@@ -86,11 +87,13 @@ interface StorefrontNextGraphqlConfig {
 //#endregion
 //#region src/storefront-next-targets.d.ts
 /**
- * Storefront runtime targets. `mrt` is the Managed Runtime (default). `cloudflare` is the
- * Cloudflare Workers target. Selected via the `runtime` arg or the `RUNTIME_TARGET` env var
- * (the CLI's `sfnext cloudflare dev` / `sfnext cloudflare push` set it to `cloudflare` automatically).
+ * Storefront runtime targets: `mrt` is the Managed Runtime (default), `cloudflare` is Cloudflare
+ * Workers and `vercel` is Vercel Functions. Selected via the `runtime` option, the `RUNTIME_TARGET`
+ * env var (set by `sfnext cloudflare dev|push` and `sfnext vercel build|push`) or the `VERCEL` env
+ * var (set by the Vercel platform on its builds). Those that are set must agree, otherwise the build
+ * throws. See `detectRuntime`.
  */
-type StorefrontNextRuntime = 'mrt' | 'cloudflare';
+type StorefrontNextRuntime = Runtime;
 /**
  * Configuration options for the Storefront Next Vite plugin.
  */
@@ -98,11 +101,15 @@ interface StorefrontNextTargetsConfig {
   /**
    * Runtime target. `'mrt'` (default) composes the Managed Runtime plugin set; `'cloudflare'`
    * swaps in the Cloudflare Workers plugin set (Cloudflare Vite plugin, worker-friendly
-   * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR). When unset, falls back to the
-   * optional `RUNTIME_TARGET` env var (`mrt` | `cloudflare`, set by `sfnext cloudflare dev` /
-   * `sfnext cloudflare push`); when that is also unset, defaults to `'mrt'`. Any other value throws.
+   * `define` / `resolve` / `ssr`, manual-chunks scrub for SSR); `'vercel'` swaps the Managed
+   * Runtime bundle plugins for the Vercel plugin (requires `sfnext vercel init`). The optional
+   * `RUNTIME_TARGET` env var (`mrt` | `cloudflare` | `vercel`, set by `sfnext cloudflare dev|push`
+   * and `sfnext vercel build|push`) and `VERCEL` env var (set by the Vercel platform on its builds)
+   * select the runtime too. Every one of the three that is set must name the same runtime,
+   * otherwise this throws; so leave this unset when the same project builds for more than one
+   * runtime. When none is set, defaults to `'mrt'`. An unknown value throws.
    *
-   * @default 'mrt' (or value of RUNTIME_TARGET env var)
+   * @default 'mrt' (or the runtime selected by RUNTIME_TARGET / VERCEL)
    */
   runtime?: StorefrontNextRuntime;
   /**
@@ -230,7 +237,7 @@ interface StorefrontNextTargetsConfig {
  * })
  */
 declare function storefrontNextTargets(config?: Omit<StorefrontNextTargetsConfig, 'runtime' | 'graphql'> & {
-  runtime?: 'mrt';
+  runtime?: 'mrt' | 'vercel';
 }): Plugin[];
 declare function storefrontNextTargets(config: StorefrontNextTargetsConfig): PluginOption[];
 //#endregion
@@ -466,5 +473,44 @@ type RuntimeConfig = {
  */
 declare const buildMrtSsrConfig: (runtime?: RuntimeConfig["runtime"], mode?: string) => MrtSsrConfig;
 //#endregion
-export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextGraphqlConfig, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
+//#region src/runtime.d.ts
+/**
+ * Determine the runtime target the current process builds for.
+ *
+ * Three inputs can select a runtime: the explicit `runtime` argument, `RUNTIME_TARGET` and `VERCEL`.
+ * Any of them may be set, but every one that is set must name the same runtime; otherwise this
+ * throws instead of silently letting one win (for example, a `runtime: 'mrt'` left in
+ * `vite.config.ts` on a Vercel build). When none is set, the runtime is `Runtime.MRT`.
+ *
+ * Environment variables:
+ * - `RUNTIME_TARGET` - (Optional) Explicit runtime id: `mrt`, `cloudflare` or `vercel`. Any other
+ *   non-blank value throws. Set automatically by `sfnext cloudflare dev|push` and
+ *   `sfnext vercel build|push`. Example: `RUNTIME_TARGET=vercel`
+ * - `VERCEL` - (Optional) Set to `1` by the Vercel platform on its builds; set it yourself for
+ *   local Vercel builds. Any non-empty value other than `0`/`false` selects Vercel. Example: `VERCEL=1`
+ *
+ * @param env - Environment to read (defaults to `process.env`)
+ * @param runtime - Explicit runtime (the `runtime` option of `storefrontNextTargets`)
+ * @returns The selected runtime id; `Runtime.MRT` when nothing selects another one.
+ * @throws When the explicit runtime or `RUNTIME_TARGET` is an unknown value, or when the inputs
+ *   that are set name different runtimes
+ */
+declare function detectRuntime(env?: NodeJS.ProcessEnv, runtime?: Runtime): Runtime;
+/**
+ * Resolve the runtime target for the current process and verify it is ready to build.
+ *
+ * For `Runtime.VERCEL` this checks that `sfnext vercel init` has been run in `projectDirectory`
+ * (a valid `vercel.json` is present) and throws otherwise. Other runtimes need no setup here.
+ *
+ * See {@link detectRuntime} for the inputs that select the runtime and how conflicts are handled.
+ *
+ * @param projectDirectory - Project root holding `vercel.json` (defaults to `process.cwd()`)
+ * @param env - Environment to read (defaults to `process.env`)
+ * @param runtime - Explicit runtime (the `runtime` option of `storefrontNextTargets`)
+ * @throws When the runtime is unknown or the inputs conflict, or it is `VERCEL` and
+ *   `sfnext vercel init` has not been run
+ */
+declare function getRuntime(projectDirectory?: string, env?: NodeJS.ProcessEnv, runtime?: Runtime): Runtime;
+//#endregion
+export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextGraphqlConfig, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
 //# sourceMappingURL=index.d.ts.map

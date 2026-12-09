@@ -13,11 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { PluginOption } from 'vite';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import fs from 'fs-extra';
+import { initVercel } from './runtimes/vercel/init';
 import { storefrontNextTargets, type StorefrontNextTargetsConfig } from './storefront-next-targets';
 
 /**
@@ -36,6 +38,16 @@ function pluginNames(plugins: PluginOption[]): string[] {
 }
 
 describe('storefrontNextTargets', () => {
+    beforeEach(() => {
+        // Ambient runtime selection must not leak in (e.g. tests run on a Vercel build)
+        vi.stubEnv('VERCEL', '');
+        vi.stubEnv('RUNTIME_TARGET', '');
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     // TODO: Refactor these tests to be less fragile by:
     // - Removing most count assertions and checking for specific plugin names instead
     // - Only testing order if plugin order actually matters for functionality
@@ -271,13 +283,10 @@ describe('storefrontNextTargets', () => {
             }
         });
 
-        it('explicit runtime arg wins over RUNTIME_TARGET env var', () => {
+        it('throws when the explicit runtime arg conflicts with the RUNTIME_TARGET env var', () => {
             process.env.RUNTIME_TARGET = 'cloudflare';
             try {
-                const targets = storefrontNextTargets({ runtime: 'mrt' });
-                const names = pluginNames(targets);
-                expect(names).toContain('storefront-next:managed-runtime-bundle');
-                expect(names).not.toContain('sfnext-cloudflare:base-config');
+                expect(() => storefrontNextTargets({ runtime: 'mrt' })).toThrow(/Conflicting runtime targets/);
             } finally {
                 delete process.env.RUNTIME_TARGET;
             }
@@ -445,6 +454,74 @@ describe('storefrontNextTargets', () => {
                 vi.doUnmock('@cloudflare/vite-plugin');
                 vi.resetModules();
             }
+        });
+    });
+
+    describe('Vercel runtime', () => {
+        afterEach(() => {
+            vi.unstubAllEnvs();
+            vi.restoreAllMocks();
+        });
+
+        it('keeps the Managed Runtime plugins by default', () => {
+            const names = pluginNames(storefrontNextTargets());
+            expect(names).toContain('storefront-next:managed-runtime-bundle');
+            expect(names).not.toContain('storefront-next:vercel');
+        });
+
+        it('fails until `sfnext vercel init` has been run', () => {
+            vi.stubEnv('VERCEL', '1');
+            const dir = fs.mkdtempSync(join(tmpdir(), 'sfnext-targets-'));
+            vi.spyOn(process, 'cwd').mockReturnValue(dir);
+
+            expect(() => storefrontNextTargets()).toThrow(/sfnext vercel init/);
+            fs.removeSync(dir);
+        });
+
+        it('swaps the Managed Runtime bundle plugins for the Vercel plugin once initialized', () => {
+            vi.stubEnv('VERCEL', '1');
+            const dir = fs.mkdtempSync(join(tmpdir(), 'sfnext-targets-'));
+            initVercel({ projectDirectory: dir });
+            vi.spyOn(process, 'cwd').mockReturnValue(dir);
+
+            const names = pluginNames(storefrontNextTargets());
+            expect(names).toContain('storefront-next:vercel');
+            expect(names).not.toContain('storefront-next:managed-runtime-bundle');
+            expect(names).not.toContain('storefront-next:fix-react-router-manifest-urls');
+            expect(names).toContain('storefront-next:patch-react-router');
+            fs.removeSync(dir);
+        });
+
+        it('passes the resolved runtime to the platform entry plugin', () => {
+            const loadServerEntry = () => {
+                const plugin = storefrontNextTargets().find(
+                    (t) => t.name === 'storefront-next:platform-entry'
+                ) as unknown as {
+                    config: (config: object, env: { mode: string }) => void;
+                    configResolved: (config: object) => void;
+                    load: (id: string) => string | null;
+                };
+                const entry = join('/project', 'app', 'entry.server.tsx');
+                plugin.config({}, { mode: 'production' });
+                plugin.configResolved({
+                    __reactRouterPluginContext: {
+                        reactRouterConfig: { appDirectory: '/project/app', buildDirectory: '/project/build' },
+                        entryServerFilePath: entry,
+                        entryClientFilePath: join('/project', 'app', 'entry.client.tsx'),
+                    },
+                });
+                return plugin.load(entry) as string;
+            };
+
+            expect(loadServerEntry()).not.toContain('registerRuntime');
+
+            vi.stubEnv('VERCEL', '1');
+            const dir = fs.mkdtempSync(join(tmpdir(), 'sfnext-targets-'));
+            initVercel({ projectDirectory: dir });
+            vi.spyOn(process, 'cwd').mockReturnValue(dir);
+
+            expect(loadServerEntry()).toContain('registerRuntime("vercel");');
+            fs.removeSync(dir);
         });
     });
 });

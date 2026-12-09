@@ -1325,3 +1325,110 @@ describe('preferenceEnvelopeToMap', () => {
         expect(preferenceEnvelopeToMap({ data: { id: 'x', value: 1 } })).toEqual({});
     });
 });
+
+describe('runtimes without Data Store access', () => {
+    let context: RouterContextProvider;
+    let next: ReturnType<typeof vi.fn>;
+    let send: ReturnType<typeof vi.fn>;
+
+    const args = () => ({
+        request: new Request('https://example.com'),
+        context,
+        params: {},
+        pattern: '',
+        url: new URL('https://example.com'),
+    });
+
+    beforeEach(() => {
+        const store = new Map<unknown, unknown>();
+        context = {
+            set: (ctx: unknown, value: unknown) => store.set(ctx, value),
+            get: (ctx: unknown) => store.get(ctx),
+        } as unknown as RouterContextProvider;
+        next = vi.fn().mockResolvedValue(new Response('ok'));
+        send = vi.fn();
+        DataStore._testDocumentClient = { send } as unknown as typeof DataStore._testDocumentClient;
+        registerRuntime(Runtime.VERCEL);
+    });
+
+    afterEach(() => {
+        DataStore._testDocumentClient = null;
+    });
+
+    it('eager middleware leaves the context unset without touching the data store when no fallback is set', async () => {
+        const middleware = createDataStoreMiddleware({ entryKey: 'site-preferences', context: sitePreferencesContext });
+
+        await middleware(args(), next as MiddlewareNext);
+
+        expect(send).not.toHaveBeenCalled();
+        expect(context.get(sitePreferencesContext)).toBeUndefined();
+        expect(next).toHaveBeenCalledOnce();
+    });
+
+    it('eager middleware applies a constant fallback regardless of onUnavailable, without warning', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const middleware = createDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+            onUnavailable: 'throw',
+            fallbackValue: { fromFallback: true },
+        });
+
+        await middleware(args(), next as MiddlewareNext);
+
+        expect(send).not.toHaveBeenCalled();
+        expect(context.get(sitePreferencesContext)).toEqual({ fromFallback: true });
+        expect(warnSpy).not.toHaveBeenCalled();
+        warnSpy.mockRestore();
+    });
+
+    it("passes 'unavailable' to a fallback function and uses an alternate source value", async () => {
+        const fallbackValue = vi.fn(() => Promise.resolve(new AlternateSourceValue({ fromAlternate: true })));
+        const middleware = createLazyDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+            onUnavailable: 'fallback',
+            fallbackValue,
+        });
+
+        await middleware(args(), next as MiddlewareNext);
+        const value = await readLazyDataStoreEntry(context, sitePreferencesContext);
+
+        expect(value).toEqual({ fromAlternate: true });
+        expect(fallbackValue).toHaveBeenCalledWith(context, 'unavailable');
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('treats a throwing fallback function as missing', async () => {
+        const middleware = createLazyDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+            onUnavailable: 'fallback',
+            fallbackValue: () => {
+                throw new Error('boom');
+            },
+        });
+
+        await middleware(args(), next as MiddlewareNext);
+
+        await expect(readLazyDataStoreEntry(context, sitePreferencesContext)).resolves.toBeNull();
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('lazy middleware registers a loader resolving null without touching the data store', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const middleware = createLazyDataStoreMiddleware({
+            entryKey: 'site-preferences',
+            context: sitePreferencesContext,
+        });
+
+        await middleware(args(), next as MiddlewareNext);
+        const value = await readLazyDataStoreEntry(context, sitePreferencesContext);
+
+        expect(value).toBeNull();
+        expect(send).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(next).toHaveBeenCalledOnce();
+        warnSpy.mockRestore();
+    });
+});

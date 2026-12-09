@@ -22,7 +22,8 @@
  * for one specific runtime (which would be wrong for a third runtime).
  *
  * MRT is the default. A non-default runtime registers its id once at process/isolate
- * start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`).
+ * start-up (the Cloudflare worker factory does this as `Runtime.CLOUDFLARE`; the generated Vercel
+ * server entry as `Runtime.VERCEL`).
  *
  * This module must stay free of `node:*` imports so it is safe in MRT and browser bundles.
  */
@@ -30,6 +31,7 @@
 declare const Runtime: {
   readonly MRT: "mrt";
   readonly CLOUDFLARE: "cloudflare";
+  readonly VERCEL: "vercel";
 };
 type Runtime = (typeof Runtime)[keyof typeof Runtime];
 interface RuntimeCapabilities {
