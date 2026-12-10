@@ -1128,6 +1128,89 @@ describe('create-storefront', () => {
         });
     });
 
+    describe('extension defaultOn', () => {
+        const mockRegistry = (extensions: Record<string, unknown>) => {
+            vi.mocked(fs.existsSync).mockImplementation((p: any) => {
+                if (String(p).endsWith('.git')) return false;
+                if (String(p).endsWith('.env.default')) return false;
+                return true;
+            });
+            vi.mocked(fs.readFileSync).mockImplementation((p: any) => {
+                if (String(p).includes(join('extensions', 'config.json'))) return JSON.stringify({ extensions });
+                if (String(p).endsWith('config-meta.json')) return JSON.stringify({ configs: [] });
+                return '';
+            });
+        };
+        const registry = (shopByStoreOn?: boolean) => ({
+            SFDC_EXT_STORE_LOCATOR: { name: 'Store Locator', description: 'x', dependencies: [] },
+            SFDC_EXT_SHOP_BY_STORE: {
+                name: 'Shop by Store',
+                description: 'x',
+                dependencies: ['SFDC_EXT_STORE_LOCATOR'],
+                ...(shopByStoreOn === undefined ? {} : { defaultOn: shopByStoreOn }),
+            },
+        });
+        const interactiveSelection = () => {
+            const call = vi
+                .mocked(prompts)
+                .mock.calls.map((c: any) => c[0])
+                .find((o: any) => o?.name === 'selectedExtensions') as any;
+            return Object.fromEntries(call.choices.map((c: any) => [c.value, c.selected]));
+        };
+
+        it('treats a missing defaultOn as on with --defaults', async () => {
+            mockRegistry(registry());
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: true },
+                expect.any(Object)
+            );
+        });
+
+        it('Grocery-style registry: --defaults enables Shop by Store and Store Locator', async () => {
+            mockRegistry(registry(true));
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: true },
+                expect.any(Object)
+            );
+        });
+
+        it('Grocery-style registry: interactive prompt preselects Store Locator and Shop by Store', async () => {
+            mockRegistry(registry(true));
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template' });
+            expect(interactiveSelection()).toEqual({ SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: true });
+        });
+
+        it('non-Grocery registry: Shop by Store is not preselected or enabled by default', async () => {
+            mockRegistry(registry(false));
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template' });
+            expect(interactiveSelection()).toEqual({ SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: false });
+
+            vi.clearAllMocks();
+            mockRegistry(registry(false));
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_STORE_LOCATOR: true },
+                expect.any(Object)
+            );
+        });
+
+        it('non-Grocery registry: Shop by Store can still be opted into (pulls in Store Locator)', async () => {
+            mockRegistry(registry(false));
+            vi.mocked(prompts).mockResolvedValueOnce({ selectedExtensions: ['SFDC_EXT_SHOP_BY_STORE'] } as any);
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template' });
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: true },
+                expect.any(Object)
+            );
+        });
+    });
+
     describe('--defaults flag', () => {
         it('should skip extension and config prompts when defaults is true', async () => {
             vi.mocked(fs.existsSync).mockImplementation((p: any) => {

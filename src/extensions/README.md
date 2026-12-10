@@ -155,6 +155,16 @@ src/
 
 **Extension routes** (`src/extensions/<name>/routes/`) are merged into the route tree by the SDK's `flatRoutes()` (in `@salesforce/storefront-next-runtime/routing`). Per-vertical route overrides under `src/verticals/<name>/routes/` are merged on top — vertical wins on file-id collision. This applies to extension routes too, but the more common pattern is to override individual *files* the route imports.
 
+### Patching registry metadata (`defaultOn`)
+
+The overrides above replace extension *files*. To change an extension's *registry* metadata for one vertical, add `src/verticals/<name>/extensions/config.json`. Unlike every other overlay file, it **merges** into the canonical `src/extensions/config.json` instead of replacing it, so the extension's `name`, `description`, `dependencies` and `folder` are preserved:
+
+```json
+{ "extensions": { "SFDC_EXT_SHOP_BY_STORE": { "defaultOn": true } } }
+```
+
+Only boolean `defaultOn` on known extension IDs is accepted. An unknown ID, any other key (including an unrecognized top-level key such as a singular `extension`) or a non-boolean value fails the mirror. The merge is needed because `sfnext create-storefront` reads the merged registry, not the overlay. Grocery uses this to enable Shop by Store by default. See `README-MIRROR-PROCESS.md` under `docs/internal/multi-vertical/` for the mirror details.
+
 ### Out of scope: net-new extensions per vertical
 
 The aggregators (`pnpm locales:aggregate-extensions` and `pnpm config:aggregate-extensions`) scan canonical `src/extensions/` only — verticals can override files inside an existing extension, but they cannot register a *brand-new* extension that lives only under `src/verticals/<name>/extensions/<new-ext>/`. If a vertical needs a feature no other vertical has, add the extension under canonical and gate its UI through tokens or per-vertical config. File a follow-up if a true per-vertical extension surface is needed.
@@ -277,6 +287,7 @@ Each `config.json` must adhere to the following schema:
 | `installationInstructions`    | string   | no       | (Optional) Path to file with installation instructions                        |
 | `uninstallationInstructions`  | string   | no       | (Optional) Path to file with uninstallation instructions                      |
 | `folder`                      | string   | no       | (Optional) Folder containing extension specfic code                           |
+| `defaultOn`                   | boolean  | no       | (Optional) Preselect the extension in `sfnext create-storefront` and enable it with `--defaults`. Omitted means on; `false` makes the extension opt-in. A vertical can patch it (see [Per-Vertical Extension Overrides](#per-vertical-extension-overrides)) |
 
 ### Example `config.json`
 

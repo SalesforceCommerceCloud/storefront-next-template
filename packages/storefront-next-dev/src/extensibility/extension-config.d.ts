@@ -20,6 +20,11 @@ export type ExtensionMeta = {
     uninstallationInstructions: string;
     folder: string;
     dependencies: string[];
+    /**
+     * Whether `sfnext create-storefront` enables this extension by default (interactive preselection and
+     * `--defaults`). A missing value means on; set `false` to make an extension opt-in. A vertical can set it via
+     * `src/verticals/<name>/extensions/config.json`, merged into the canonical registry at mirror time.
+     */
     defaultOn?: boolean;
 };
 
