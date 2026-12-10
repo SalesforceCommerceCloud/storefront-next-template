@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import Catalog from './catalog';
+import Export from './export';
 import Finalize from './finalize';
 import Prepare from './prepare';
 import Progress from './progress';
@@ -30,9 +31,11 @@ describe('audit commands that report usage', () => {
         expect(reportsUsage(command)).toBe(true);
     });
 
-    // progress runs many times per audit, and serve keeps running; catalog only prints JSON.
+    // progress runs many times per audit, and serve keeps running; catalog only prints JSON; export only re-renders a
+    // finished report.
     it.each([
         ['catalog', Catalog],
+        ['export', Export],
         ['progress', Progress],
         ['serve', Serve],
     ])('%s does not report', (_name, command) => {

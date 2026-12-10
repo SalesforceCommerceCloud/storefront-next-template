@@ -239,6 +239,7 @@ export default defineConfig([
             'commands/audit/serve': 'src/commands/audit/serve.ts',
             'commands/audit/progress': 'src/commands/audit/progress.ts',
             'commands/audit/catalog': 'src/commands/audit/catalog.ts',
+            'commands/audit/export': 'src/commands/audit/export.ts',
             ...auditRuleScripts,
             // oclif hooks
             'hooks/init': 'src/hooks/init.ts',

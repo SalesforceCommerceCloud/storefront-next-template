@@ -15,6 +15,9 @@
  */
 export const pinnedRun = new URLSearchParams(window.location.search).get('run') ?? undefined;
 
+/** `?print=1`: the whole report as one printable document, for the PDF export. */
+export const printMode = new URLSearchParams(window.location.search).get('print') === '1';
+
 /** An API path for the run this tab shows. */
 export const forRun = (apiPath: string): string =>
     pinnedRun ? `${apiPath}?run=${encodeURIComponent(pinnedRun)}` : apiPath;

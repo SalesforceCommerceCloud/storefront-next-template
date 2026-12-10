@@ -16,23 +16,18 @@
 import type { AuditResult, WaterfallStep } from '../types';
 import { cn } from '../lib/cn';
 import { gridColumn, gridColumns } from '../lib/tone';
-import { callouts, depths, longestBlockingChain, requestCount, type PageWaterfall } from '../lib/waterfall';
+import {
+    callouts,
+    depths,
+    longestBlockingChain,
+    requestCount,
+    sourceOf,
+    suggestionOf,
+    type PageWaterfall,
+} from '../lib/waterfall';
 import { AiBadge } from './AiBadge';
 import { MetricStat } from './MetricStat';
 import { Notice } from './Notice';
-
-const OPPORTUNITY_LABEL: Record<NonNullable<WaterfallStep['opportunity']>, string> = {
-    parallelize: 'Run in parallel',
-    'scapi-hook': 'Combine with a SCAPI hook',
-    stream: 'Stream instead of awaiting',
-};
-
-/** What the AI suggests for a call; a chain without an opportunity is fine as it is. */
-const suggestionOf = (step: WaterfallStep): string =>
-    step.opportunity ? OPPORTUNITY_LABEL[step.opportunity] : 'No change needed';
-
-const sourceOf = (step: WaterfallStep): string =>
-    `${step.source.file}${step.source.line ? `:${step.source.line}` : ''}`;
 
 /** The chart's Source column: file name and line only; the full path is on hover and in the list below. */
 const fileOf = (step: WaterfallStep): string => sourceOf(step).split('/').at(-1) ?? '';

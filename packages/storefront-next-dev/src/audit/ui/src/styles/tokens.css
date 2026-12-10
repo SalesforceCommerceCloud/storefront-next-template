@@ -115,6 +115,18 @@
   --audit-size-col-source: var(--slds-g-sizing-14);
   --audit-size-severity-badge: var(--slds-g-sizing-12);
 
+  /* Print report (PDF export) */
+  --audit-print-cover-surface: var(--slds-g-color-brand-base-20);
+  --audit-print-cover-accent: var(--slds-g-color-brand-base-60);
+  --audit-print-cover-text: var(--slds-g-color-neutral-base-100);
+  --audit-print-cover-text-weak: var(--slds-g-color-brand-base-80);
+  --audit-print-code-surface: var(--slds-g-color-surface-container-2);
+  --audit-print-code-text: var(--slds-g-color-on-surface-2);
+  --audit-print-table-head: var(--slds-g-color-surface-container-2);
+  --audit-print-col-rule: var(--slds-g-sizing-14);
+  --audit-print-col-status: var(--slds-g-sizing-12);
+  --audit-print-col-meta: var(--slds-g-sizing-13);
+
   /* Motion */
   --audit-duration: var(--slds-g-duration-promptly);
   --audit-duration-pulse: var(--slds-g-duration-paused);

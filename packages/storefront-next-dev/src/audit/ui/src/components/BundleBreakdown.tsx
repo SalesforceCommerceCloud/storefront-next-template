@@ -20,6 +20,7 @@ import { Icon } from '../lib/slds';
 import { share, toneClass } from '../lib/tone';
 import { cn } from '../lib/cn';
 import { withCode } from '../lib/text';
+import { CHANGE_LABEL, TRIGGER_LABEL } from '../lib/recommendations';
 import { AiBadge } from './AiBadge';
 import { MetricStat } from './MetricStat';
 import { Notice } from './Notice';
@@ -45,20 +46,6 @@ const KIND_LABEL: Record<Owner['kind'], string> = {
     project: 'project code',
     build: 'added by the bundler',
 };
-const CHANGE_LABEL: Record<Recommendation['change'], string> = {
-    'lazy-component': 'Load the component later',
-    'dynamic-import': "Import it when it's needed",
-    'narrower-import': 'Import less of it',
-    replace: 'Replace it',
-    remove: 'Remove it from the client',
-};
-const TRIGGER_LABEL: Record<NonNullable<Recommendation['trigger']>, string> = {
-    interaction: 'on interaction',
-    visible: 'when it scrolls into view',
-    navigation: 'with the route that uses it',
-    idle: 'after load, when the browser is idle',
-};
-
 /**
  * The page's first-party JavaScript in three parts that never mix their sources: what the live site downloaded
  * (measured), what the page's routes load in a local build of the project folder (deterministic), and the AI's

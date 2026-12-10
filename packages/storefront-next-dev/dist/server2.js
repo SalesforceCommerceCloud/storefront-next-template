@@ -1,5 +1,6 @@
 import "./package.js";
-import { f as RUN_ID, h as runDir, m as listRuns, s as preparedSchema, t as LIGHTHOUSE_REPORT, x as AUDIT_ROOT } from "./results.js";
+import { p as AUDIT_ROOT, s as preparedSchema, t as LIGHTHOUSE_REPORT } from "./results.js";
+import { i as runDir, r as listRuns, s as sanitizeText, t as RUN_ID } from "./runs.js";
 import { i as BUNDLE_VISUALIZER } from "./schema.js";
 import { n as deriveStatus, o as readEvents, r as endsRun } from "./events.js";
 import { constants } from "node:fs";
@@ -152,12 +153,56 @@ function createApp(options) {
 		context.header("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox");
 		return context.html(await readFile(report, "utf8"));
 	});
+	let rendering = false;
+	app.get("/api/export.pdf", async (context) => {
+		const site = context.req.header("Sec-Fetch-Site");
+		if (site && site !== "same-origin" && site !== "none") return context.json({ error: "Cross-site request refused." }, 403);
+		const run = options.workspace ? await requestedRun(context) : await findRun();
+		if (!run) return context.json({ error: "No such run." }, 404);
+		if (await statusOf(run) !== "complete") return context.json({ error: "Audit is not complete." }, 409);
+		const origin = options.origin?.();
+		if (!origin) return context.json({ error: "PDF export is not available on this server." }, 503);
+		if (rendering) return context.json({ error: "Another PDF export is in progress." }, 429);
+		const paper = context.req.query("paper") === "a4" ? "a4" : "letter";
+		rendering = true;
+		let pdf;
+		try {
+			const { printUrl, renderAuditPdf } = await import("./export.js");
+			pdf = await (options.renderPdf ?? renderAuditPdf)(printUrl(origin, run.id), { paper });
+		} catch (error) {
+			return context.json({ error: sanitizeText(error instanceof Error ? error.message : String(error)) }, 500);
+		} finally {
+			rendering = false;
+		}
+		context.header("Content-Type", "application/pdf");
+		context.header("Content-Disposition", `attachment; filename="${await pdfFileName(run)}"`);
+		context.header("Cache-Control", "no-store");
+		return context.body(pdf);
+	});
 	app.use("/*", serveStatic({ root: path.relative(process.cwd(), uiDir) || "." }));
 	app.get("/*", serveStatic({ path: path.relative(process.cwd(), path.join(uiDir, "index.html")) }));
 	return app;
 }
+/** `site-audit-<project>-<run id>.pdf`, from characters that are safe in any file system and header. */
+async function pdfFileName(run) {
+	let project;
+	try {
+		const parsed = JSON.parse(await readFile(run.resultPath, "utf8"));
+		project = typeof parsed.project?.name === "string" ? parsed.project.name : void 0;
+	} catch {}
+	const safe = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+	return `${[
+		"site-audit",
+		project && safe(project),
+		run.id && safe(run.id)
+	].filter(Boolean).join("-")}.pdf`;
+}
 async function startServer(options) {
-	const app = createApp(options);
+	const bound = {};
+	const app = createApp({
+		...options,
+		origin: () => bound.origin
+	});
 	const port = options.port ?? 8787;
 	const host = options.host ?? "localhost";
 	const server = await new Promise((resolve$1, reject) => {
@@ -174,8 +219,10 @@ async function startServer(options) {
 		}
 		listening.once("error", fail);
 	});
+	const address = server.address();
+	bound.origin = `http://${host}:${typeof address === "object" && address ? address.port : port}`;
 	return {
-		url: `http://${host}:${port}`,
+		url: bound.origin,
 		close: () => server.close()
 	};
 }

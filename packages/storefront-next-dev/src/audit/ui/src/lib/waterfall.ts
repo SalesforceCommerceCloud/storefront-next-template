@@ -107,3 +107,16 @@ export function callouts(steps: readonly WaterfallStep[]): WaterfallStep[] {
         .slice()
         .sort((a, b) => Number(chains.has(b.id)) - Number(chains.has(a.id)));
 }
+
+const OPPORTUNITY_LABEL: Record<NonNullable<WaterfallStep['opportunity']>, string> = {
+    parallelize: 'Run in parallel',
+    'scapi-hook': 'Combine with a SCAPI hook',
+    stream: 'Stream instead of awaiting',
+};
+
+/** What the AI suggests for a call; a chain without an opportunity is fine as it is. */
+export const suggestionOf = (step: WaterfallStep): string =>
+    step.opportunity ? OPPORTUNITY_LABEL[step.opportunity] : 'No change needed';
+
+export const sourceOf = (step: WaterfallStep): string =>
+    `${step.source.file}${step.source.line ? `:${step.source.line}` : ''}`;

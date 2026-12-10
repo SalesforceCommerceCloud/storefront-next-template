@@ -14,41 +14,17 @@
  * limitations under the License.
  */
 import { useState } from 'react';
-import { type AuditResult, type Guidance, guidanceFor } from '../types';
+import type { AuditResult } from '../types';
 import { findings as findingsOf } from '../lib/audit';
 import { Button, Card, Icon } from '../lib/slds';
-import { toneClass, type Tone } from '../lib/tone';
+import { toneClass } from '../lib/tone';
+import { reasonFor, verdictOf } from '../lib/verdict';
 import { cn } from '../lib/cn';
 import { AiBadge } from './AiBadge';
 import { MetricStat } from './MetricStat';
 
-// The launch verdict is finalize's guidance, which it derives from the known
-// findings: a critical finding blocks launch, a high or medium one needs a fix.
-// Rules the audit could not verify are listed beside it and never change it.
-interface Verdict {
-    label: string;
-    tone: Tone;
-    icon: 'error' | 'warning' | 'success';
-}
-
-const VERDICTS: Record<Guidance, Verdict> = {
-    'no-go': { label: 'Not ready to launch', tone: 'critical', icon: 'error' },
-    'go-with-fixes': { label: 'Launch with fixes', tone: 'high', icon: 'warning' },
-    go: { label: 'Ready to launch', tone: 'pass', icon: 'success' },
-};
-
-const FIX_SEVERITIES = new Set(['critical', 'high', 'medium']);
 // The collapsed AI summary keeps this many sentences; the rest is one click away.
 const SUMMARY_SENTENCES = 2;
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
-/** One plain sentence that explains the verdict from the counts behind it. */
-function reasonFor(critical: number, toFix: number): string {
-    if (critical) return `${plural(critical, 'critical finding blocks', 'critical findings block')} launch.`;
-    if (toFix) return `${plural(toFix, 'finding', 'findings')} to fix before launch; nothing blocks launch.`;
-    return 'No findings need a fix before launch.';
-}
 
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+(?=[A-Z])/);
 
@@ -63,12 +39,9 @@ export function LaunchReadiness({
     onShowManualReview: () => void;
 }) {
     const findings = findingsOf(result);
-    const critical = findings.filter((item) => item.severity === 'critical').length;
-    const toFix = findings.filter((item) => FIX_SEVERITIES.has(item.severity ?? 'info')).length;
+    const { verdict, critical, toFix } = verdictOf(result);
     const passed = result.evaluations.filter((item) => item.disposition === 'pass').length;
     const unverified = result.evaluations.filter((item) => item.disposition === 'not-verified');
-    // Results written before guidance was derived may carry no summary or a retired value.
-    const verdict = VERDICTS[result.summary?.guidance as Guidance] ?? VERDICTS[guidanceFor(result.evaluations)];
 
     return (
         <Card

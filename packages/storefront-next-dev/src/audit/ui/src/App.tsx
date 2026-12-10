@@ -28,6 +28,7 @@ import { Category } from './panels/Category';
 import { AllFindings } from './panels/AllFindings';
 import { RunningView } from './panels/RunningView';
 import { RunPicker } from './components/RunPicker';
+import { ExportPdfButton } from './components/ExportPdfButton';
 import { Notice } from './components/Notice';
 
 // Severities shown as header highlights (info is an internal disposition, not
@@ -123,7 +124,10 @@ function Dashboard({ result }: { result: AuditResult }) {
                     title={result.project.name ?? 'storefront'}
                     onRenderActions={() => (
                         <PageHeaderControl>
-                            <RunPicker />
+                            <div className="slds-grid slds-grid_vertical-align-center audit-gap_small">
+                                <RunPicker />
+                                <ExportPdfButton runId={result.run.id} />
+                            </div>
                         </PageHeaderControl>
                     )}
                     details={[

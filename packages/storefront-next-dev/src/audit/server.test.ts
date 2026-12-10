@@ -17,7 +17,7 @@ import { access, appendFile, cp, mkdir, mkdtemp, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import type { Hono } from 'hono';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createApp } from './server';
 
 const ARCHIVE = path.join(import.meta.dirname, '__fixtures__', 'playhouse-archive');
@@ -185,5 +185,115 @@ describe('audit server', () => {
         expect(ended).toBe(true);
         expect(types(text)).toEqual(['run.start', 'run.error']);
         expect(text).toMatch(/^event: end$/m);
+    });
+});
+
+describe('GET /api/export.pdf', () => {
+    const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // %PDF
+    const origin = () => 'http://127.0.0.1:5000';
+
+    it('prints the requested run through the print view and downloads it under a safe file name', async () => {
+        const dir = await tempDir();
+        await finishedRun(path.join(dir, 'runs', OLDER), {
+            run: { id: OLDER },
+            project: { name: '@acme/Store Front' },
+        });
+        const calls: Array<{ url: string; paper: string }> = [];
+        const app = createApp({
+            workspace: dir,
+            origin,
+            renderPdf: (url, { paper }) => {
+                calls.push({ url, paper });
+                return Promise.resolve(PDF);
+            },
+        });
+
+        const response = await app.request(`/api/export.pdf?paper=a4&run=${OLDER}`);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get('Content-Type')).toBe('application/pdf');
+        expect(response.headers.get('Content-Disposition')).toBe(
+            `attachment; filename="site-audit-acme-store-front-${OLDER.toLowerCase()}.pdf"`
+        );
+        expect(new Uint8Array(await response.arrayBuffer())).toEqual(PDF);
+        expect(calls).toEqual([{ url: `http://127.0.0.1:5000/?print=1&run=${OLDER}`, paper: 'a4' }]);
+    });
+
+    it('prints a lone input file without a run id, on letter by default', async () => {
+        const dir = await finishedRun(await tempDir());
+        const urls: string[] = [];
+        const app = createApp({
+            input: path.join(dir, 'audit-result.json'),
+            origin,
+            renderPdf: (url, { paper }) => {
+                urls.push(`${url} ${paper}`);
+                return Promise.resolve(PDF);
+            },
+        });
+
+        const response = await app.request('/api/export.pdf?paper=tabloid');
+        // The dashboard names the run on screen; a lone input file is that run whatever its id.
+        const named = await app.request('/api/export.pdf?run=2026-10-14T10-26-00Z');
+
+        expect(response.status).toBe(200);
+        expect(named.status).toBe(200);
+        expect(urls).toEqual(['http://127.0.0.1:5000/?print=1 letter', 'http://127.0.0.1:5000/?print=1 letter']);
+    });
+
+    it('refuses cross-site requests and a second export while one renders', async () => {
+        const dir = await finishedRun(await tempDir());
+        let finish: ((pdf: Uint8Array) => void) | undefined;
+        const app = createApp({
+            input: path.join(dir, 'audit-result.json'),
+            origin,
+            // The first render is held open; later ones finish at once.
+            renderPdf: () =>
+                finish
+                    ? Promise.resolve(PDF)
+                    : new Promise((resolve) => {
+                          finish = resolve;
+                      }),
+        });
+
+        const crossSite = await app.request('/api/export.pdf', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+        const first = app.request('/api/export.pdf', { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        const second = await app.request('/api/export.pdf');
+        finish?.(PDF);
+
+        expect(crossSite.status).toBe(403);
+        expect(second.status).toBe(429);
+        expect((await first).status).toBe(200);
+        // A URL the user pasted into the address bar is their own navigation.
+        expect((await app.request('/api/export.pdf', { headers: { 'Sec-Fetch-Site': 'none' } })).status).toBe(200);
+    });
+
+    it('is 404 for an unknown run and 409 for one that is still running', async () => {
+        const { dir } = await workspaceWithRuns();
+        const app = createApp({ workspace: dir, origin, renderPdf: () => Promise.resolve(PDF) });
+
+        expect((await app.request('/api/export.pdf?run=2026-01-01T00-00-00Z')).status).toBe(404);
+        expect((await app.request(`/api/export.pdf?run=${LATEST}`)).status).toBe(409);
+    });
+
+    it('is 503 when the app does not know its own origin', async () => {
+        const dir = await finishedRun(await tempDir());
+        const app = createApp({ input: path.join(dir, 'audit-result.json'), renderPdf: () => Promise.resolve(PDF) });
+
+        expect((await app.request('/api/export.pdf')).status).toBe(503);
+    });
+
+    it('reports a render failure as a 500 with the reason', async () => {
+        const dir = await finishedRun(await tempDir());
+        const app = createApp({
+            input: path.join(dir, 'audit-result.json'),
+            origin,
+            renderPdf: () => Promise.reject(new Error('Chromium could not start')),
+        });
+
+        const response = await app.request('/api/export.pdf');
+
+        expect(response.status).toBe(500);
+        expect(await response.json()).toEqual({ error: 'Chromium could not start' });
     });
 });

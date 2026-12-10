@@ -128,7 +128,9 @@ describe('audit server edges', () => {
         const { run } = await workspace({ 'audit-result.json': '{"ok":1}' });
         const server = await startServer({ port: 0, host: '127.0.0.1', input: path.join(run, 'audit-result.json') });
         try {
-            expect(server.url).toBe('http://127.0.0.1:0');
+            // Port 0 lets the OS choose; the URL names the port actually bound, so it can be opened.
+            expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d*$/);
+            expect(await (await fetch(`${server.url}/api/audit`)).json()).toEqual({ ok: 1 });
         } finally {
             server.close();
         }

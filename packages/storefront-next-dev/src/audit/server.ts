@@ -26,6 +26,8 @@ import { AUDIT_ROOT } from './assets';
 import { BUNDLE_VISUALIZER } from './bundle/schema';
 import { LIGHTHOUSE_REPORT, preparedSchema } from './results';
 import { RUN_ID, listRuns, runDir } from './runs';
+import { sanitizeText } from './sanitize';
+import type { PaperSize } from './export';
 
 /**
  * The dashboard serves either an audit workspace or one finished
@@ -41,6 +43,13 @@ export interface ServeOptions {
     uiDir?: string;
     port?: number;
     host?: string;
+    /**
+     * The server's own address, for the PDF export to load the print view from. startServer sets it once it is
+     * listening; without it (an app that isn't listening) the export route is unavailable.
+     */
+    origin?: () => string | undefined;
+    /** Prints a print-view URL to PDF. Defaults to Chromium (see export.ts); tests pass a stand-in. */
+    renderPdf?: (url: string, options: { paper: PaperSize }) => Promise<Uint8Array>;
 }
 
 const defaultUiDir = path.join(AUDIT_ROOT, 'ui');
@@ -216,6 +225,38 @@ export function createApp(options: ServeOptions): Hono {
         return context.html(await readFile(report, 'utf8'));
     });
 
+    // The report as a PDF, printed from the print view by Chromium. Same renderer as `sfnext audit export`.
+    // Each render launches a browser, so other sites may not ask, and only one render runs at a time.
+    let rendering = false;
+    app.get('/api/export.pdf', async (context) => {
+        // `none` is a navigation the user started themselves, e.g. the URL pasted into the address bar.
+        const site = context.req.header('Sec-Fetch-Site');
+        if (site && site !== 'same-origin' && site !== 'none')
+            return context.json({ error: 'Cross-site request refused.' }, 403);
+        // A lone audit-result.json is the only run there is, whatever run the dashboard names.
+        const run = options.workspace ? await requestedRun(context) : await findRun();
+        if (!run) return context.json({ error: 'No such run.' }, 404);
+        if ((await statusOf(run)) !== 'complete') return context.json({ error: 'Audit is not complete.' }, 409);
+        const origin = options.origin?.();
+        if (!origin) return context.json({ error: 'PDF export is not available on this server.' }, 503);
+        if (rendering) return context.json({ error: 'Another PDF export is in progress.' }, 429);
+        const paper: PaperSize = context.req.query('paper') === 'a4' ? 'a4' : 'letter';
+        rendering = true;
+        let pdf: Uint8Array;
+        try {
+            const { printUrl, renderAuditPdf } = await import('./export');
+            pdf = await (options.renderPdf ?? renderAuditPdf)(printUrl(origin, run.id), { paper });
+        } catch (error) {
+            return context.json({ error: sanitizeText(error instanceof Error ? error.message : String(error)) }, 500);
+        } finally {
+            rendering = false;
+        }
+        context.header('Content-Type', 'application/pdf');
+        context.header('Content-Disposition', `attachment; filename="${await pdfFileName(run)}"`);
+        context.header('Cache-Control', 'no-store');
+        return context.body(pdf as Uint8Array<ArrayBuffer>);
+    });
+
     // Static assets, then SPA fallback to index.html for client-side routing.
     app.use('/*', serveStatic({ root: path.relative(process.cwd(), uiDir) || '.' }));
     app.get('/*', serveStatic({ path: path.relative(process.cwd(), path.join(uiDir, 'index.html')) }));
@@ -223,8 +264,27 @@ export function createApp(options: ServeOptions): Hono {
     return app;
 }
 
+/** `site-audit-<project>-<run id>.pdf`, from characters that are safe in any file system and header. */
+async function pdfFileName(run: Run): Promise<string> {
+    let project: string | undefined;
+    try {
+        const parsed = JSON.parse(await readFile(run.resultPath, 'utf8')) as { project?: { name?: unknown } };
+        project = typeof parsed.project?.name === 'string' ? parsed.project.name : undefined;
+    } catch {
+        /* the name is only cosmetic */
+    }
+    const safe = (value: string) =>
+        value
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+    return `${['site-audit', project && safe(project), run.id && safe(run.id)].filter(Boolean).join('-')}.pdf`;
+}
+
 export async function startServer(options: ServeOptions): Promise<{ url: string; close: () => void }> {
-    const app = createApp(options);
+    // The app needs its own origin to print itself (/api/export.pdf), and that is only known once it listens.
+    const bound: { origin?: string } = {};
+    const app = createApp({ ...options, origin: () => bound.origin });
     const port = options.port ?? 8787;
     const host = options.host ?? 'localhost';
     // Report the URL only once the server is listening, and a busy port as a usable error instead of a crash.
@@ -242,5 +302,9 @@ export async function startServer(options: ServeOptions): Promise<{ url: string;
         }
         listening.once('error', fail);
     });
-    return { url: `http://${host}:${port}`, close: () => server.close() };
+    // With port 0 the OS picks the port, so report the one actually bound.
+    const address = server.address();
+    const boundPort = typeof address === 'object' && address ? address.port : port;
+    bound.origin = `http://${host}:${boundPort}`;
+    return { url: bound.origin, close: () => server.close() };
 }

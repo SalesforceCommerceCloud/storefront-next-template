@@ -562,6 +562,18 @@ For optimal tree-shaking, use subpath exports:
 - `@salesforce/storefront-next-dev/react-router-preset` - React Router preset
 - `@salesforce/storefront-next-dev/react-router/Scripts` - React Router Scripts component
 
+## Site audit PDF export
+
+`sfnext audit export` prints a finished audit report to PDF, the same file the dashboard's **Export PDF** button downloads. It uses the Chromium that `sfnext audit prepare` installs (downloading it once if missing, or `PLAYHOUSE_CHROME_PATH`), and loads only the local report.
+
+```bash
+pnpm exec sfnext audit export                                   # latest run → .site-audit/runs/<run>/audit-report.pdf
+pnpm exec sfnext audit export --run 2026-10-14T10-26-00Z --paper a4 --out ./launch-review.pdf
+pnpm exec sfnext audit export --input ./audit-result.json       # a lone result file
+```
+
+The PDF has the launch verdict, executive summary, per-page Core Web Vitals, results by category, every finding in full with its evidence and recommended fix, observations, rules that need manual review, coverage gaps, and passed checks. It does not include the Lighthouse reports. Exporting does not report usage.
+
 ## Usage data
 
 The hidden `sfnext audit prepare` and `sfnext audit finalize` commands report anonymous usage to the same Application Insights resource as the B2C CLI: the command (`command`: `sfnext:audit:prepare` or `sfnext:audit:finalize`, the same under `pnpm exec sfnext` and `b2c sfnext`), its duration, the error type and exit code on failure, and per-run counts (pages collected, failed and missing, rules, findings by severity, runs, whether a build ran), the bundle analysis status, the launch guidance (`go`, `go-with-fixes`, `no-go`) and the run id. Each event also carries a `surface: sfnext-audit` tag, the version of this package, the name of the running CLI (`hostCli`: `@salesforce/storefront-next-dev` under `pnpm exec sfnext`, `@salesforce/b2c-cli` under `b2c`), and the SDK's usual fields: an anonymous random install id (`cliId`, kept in a file in the CLI's data directory), session id, version, platform, architecture, Node version, `NODE_ENV`, process uptime, timestamps, a CI flag, and, when an AI agent drives the command, the agent name and a one-way hash of its session. CI runs report too. URLs, hosts, page names, paths, finding text and error messages are never sent. Event names are always `@salesforce/storefront-next-dev/<event>`, whichever CLI runs the command. To tell one run from another, join on the install id (`cliId`) together with `auditRunId`; the run id alone is a timestamp.

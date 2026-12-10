@@ -19,9 +19,12 @@ import standardSprite from '@salesforce-ux/design-system/assets/icons/standard-s
 import utilitySprite from '@salesforce-ux/design-system/assets/icons/utility-sprite/svg/symbols.svg?url';
 import { IconSettings } from './lib/slds';
 import { App } from './App';
+import { PrintApp } from './panels/PrintReport';
+import { printMode } from './lib/run';
 import '@salesforce-ux/design-system/assets/styles/salesforce-lightning-design-system.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/print.css';
 
 // Icon sprites are bundled assets served by the same Hono server as the app,
 // so <use href> references stay same-origin and work offline.
@@ -30,7 +33,7 @@ if (!root) throw new Error('The dashboard page has no #root element');
 createRoot(root).render(
     <StrictMode>
         <IconSettings standardSprite={standardSprite} utilitySprite={utilitySprite}>
-            <App />
+            {printMode ? <PrintApp /> : <App />}
         </IconSettings>
     </StrictMode>
 );
