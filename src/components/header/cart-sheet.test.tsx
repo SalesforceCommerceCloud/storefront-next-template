@@ -401,6 +401,86 @@ describe('CartSheet remove flow', () => {
         expect(screen.getByText('Test Product')).toBeVisible();
         expect(mockAddToast).toHaveBeenCalledWith('failed', 'error');
     });
+
+    describe('reconciling against the live basket', () => {
+        const twoItems = [
+            { itemId: 'item-1', productId: 'prod-1', quantity: 2, productName: 'Product One' },
+            { itemId: 'item-2', productId: 'prod-2', quantity: 1, productName: 'Product Two' },
+        ];
+        const basketData = (productItems: typeof twoItems) => () => ({
+            basket: { basketId: 'basket-1', productItems, orderTotal: 12.5, productTotal: 12.5 },
+            productItems,
+            productsById: {},
+            isLoading: false,
+            error: null,
+        });
+        const rerenderSheet = (rerender: ReturnType<typeof render>['rerender']) =>
+            rerender(
+                <CartSheet>
+                    <button>open-mini-cart</button>
+                </CartSheet>
+            );
+
+        afterEach(() => {
+            miniCartDataFactory = buildDefaultMiniCartData;
+        });
+
+        it('re-enables checkout when the removed line leaves the basket before its settle effect runs', async () => {
+            // On success React Router idles the fetcher in the same commit the revalidated basket drops the
+            // line, so the line unmounts before `onRemoveEnd` can fire. Model it: the fetcher stays in flight.
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            // The list is reversed, so the first remove button belongs to the last line (item-2).
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            expect(mockSubmit).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            miniCartDataFactory = basketData(twoItems.slice(0, 1));
+            rerenderSheet(rerender);
+
+            const checkoutLink = screen.getByRole('link', { name: /checkout/i });
+            expect(checkoutLink).not.toHaveAttribute('aria-disabled', 'true');
+            expect(checkoutLink).not.toHaveClass('pointer-events-none');
+            expect(screen.queryByText('loading')).toBeNull();
+        });
+
+        it('keeps a removal pending while the line is still in the basket', async () => {
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            rerenderSheet(rerender);
+
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+        });
+
+        it('does not clear an in-flight removal while the basket is temporarily unavailable', async () => {
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            miniCartDataFactory = () => ({
+                basket: undefined,
+                productItems: [],
+                productsById: {},
+                isLoading: true,
+                error: null,
+            });
+            rerenderSheet(rerender);
+
+            miniCartDataFactory = basketData(twoItems);
+            rerenderSheet(rerender);
+
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+        });
+    });
 });
 
 describe('CartSheet remove close-flush handoff (W-24310245)', () => {

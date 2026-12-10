@@ -245,6 +245,27 @@ const CartSheetPanel = function CartSheetPanel({ onClose }: { onClose: () => voi
         });
     }, []);
 
+    // Reconcile pending/optimistic removals against the live basket. `handleRemoveEnd` alone is not enough:
+    // on a successful removal React Router commits the remove fetcher to idle in the same commit that the
+    // revalidated basket drops the line, so the line's container unmounts before its settle effect runs and
+    // `onRemoveEnd` never fires. The id would stay in `pendingRemoveItemIds`, pinning `isCartUpdating` (footer
+    // spinner, checkout disabled). This panel stays mounted, so once an id is gone from the basket the removal
+    // succeeded and it can be dropped. Failed removals keep the line in the basket, so their still-mounted
+    // container restores them through `onRemoveEnd(false)` and this leaves them alone. Skipped while there is
+    // no basket (loading) so a transient gap cannot clear in-flight removals.
+    useEffect(() => {
+        if (!basket?.basketId) {
+            return;
+        }
+        const liveItemIds = new Set((basket.productItems ?? []).map((item) => item.itemId));
+        const prune = (prev: Set<string>): Set<string> => {
+            const next = new Set([...prev].filter((id) => liveItemIds.has(id)));
+            return next.size === prev.size ? prev : next;
+        };
+        setPendingRemoveItemIds(prune);
+        setOptimisticallyRemovedItemIds(prune);
+    }, [basket]);
+
     const isCartUpdating = pendingRemoveItemIds.size > 0;
     const orderedProductItems = useMemo(() => [...enrichedProductItems].reverse(), [enrichedProductItems]);
     const visibleProductItemIds = useMemo(
