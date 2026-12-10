@@ -5,8 +5,8 @@ import path from "path";
 import chalk from "chalk";
 import express from "express";
 import { createRequestHandler } from "@react-router/express";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join as join$1, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import compression from "compression";
 import zlib from "node:zlib";
@@ -226,6 +226,175 @@ function createHostHeaderMiddleware() {
 }
 
 //#endregion
+//#region src/server/middleware/root-public-files.ts
+/**
+* Client build directories to look in, relative to the project directory.
+* Order: Managed Runtime bundle layout (`bld/`), then the local build output (`build/`).
+*/
+const CLIENT_BUILD_DIR_CANDIDATES = ["bld/client", "build/client"];
+/**
+* Root files are not content-hashed, so caching stays at one hour rather than `immutable`. The CDN
+* caches them for the same hour, so repeat requests rarely reach the app server. A changed file
+* (for example a verification file) can take up to an hour to show after a deploy.
+*/
+const ROOT_PUBLIC_FILE_CACHE_CONTROL = "public, max-age=3600, s-maxage=3600";
+/**
+* Top-level build outputs that are not public files. React Router `prerender` writes
+* `_root.data` (single-fetch data) and `__spa-fallback.html` there, and the live SSR handler
+* must keep answering those paths.
+*/
+function isFrameworkArtifact(name) {
+	return name.endsWith(".data") || name === "__spa-fallback.html" || name === "index.html";
+}
+/** Source maps are never public site files, even if a project emits them at the top level. */
+function isSourceMap(name) {
+	return name.endsWith(".map");
+}
+/**
+* Percent-decode a request path so files with spaces or non-ASCII names can match.
+* Returns `null` for malformed input or when decoding adds a `/`, `\` or NUL.
+* The result is only ever used as a key into the startup allow-list, never as a file path.
+*/
+function decodeRequestPath(path$2) {
+	try {
+		const decoded = decodeURIComponent(path$2);
+		return decoded.split("/").length === path$2.split("/").length && !decoded.includes("\0") && !decoded.includes("\\") ? decoded : null;
+	} catch {
+		return null;
+	}
+}
+/**
+* Find the client build directory for this deployment.
+*
+* @param projectDirectory - Project root directory
+* @returns Absolute path to the client build directory, or `null` if none exists
+*/
+function resolveClientBuildDir(projectDirectory) {
+	for (const candidate of CLIENT_BUILD_DIR_CANDIDATES) {
+		const dir = resolve(projectDirectory, candidate);
+		if (existsSync(dir)) return dir;
+	}
+	return null;
+}
+/** Expand optional segments (`en?`, `robots.txt?`) into every present/absent combination. */
+function expandOptionalSegments(path$2) {
+	let variants = [""];
+	for (const segment of path$2.split("/").filter(Boolean)) {
+		const optional = segment.endsWith("?");
+		const name = optional ? segment.slice(0, -1) : segment;
+		const next = variants.map((v) => `${v}/${name}`);
+		variants = optional ? [...variants, ...next] : next;
+	}
+	return variants;
+}
+/**
+* Collect the full URL paths of explicit (non-splat, non-dynamic) routes in the build,
+* for example `/robots.txt` for a `robots[.txt].ts` resource route. Optional segments match
+* both ways, so `/:locale?/robots.txt` and `/robots.txt?` both claim `/robots.txt`.
+* Routes are case-insensitive unless they (or an ancestor) set `caseSensitive`.
+*/
+function getExplicitRoutePaths(build) {
+	const claimed = {
+		exact: /* @__PURE__ */ new Set(),
+		insensitive: /* @__PURE__ */ new Set()
+	};
+	if (!build?.routes) return claimed;
+	const routes = build.routes;
+	const resolveRoute = (id) => {
+		const route = routes[id];
+		if (!route) return {
+			path: "",
+			caseSensitive: false
+		};
+		const parent = route.parentId ? resolveRoute(route.parentId) : {
+			path: "",
+			caseSensitive: false
+		};
+		return {
+			path: route.path ? `${parent.path}/${route.path}`.replace(/\/+/g, "/") : parent.path,
+			caseSensitive: parent.caseSensitive || Boolean(route.caseSensitive)
+		};
+	};
+	for (const id of Object.keys(routes)) {
+		const { path: path$2, caseSensitive } = resolveRoute(id);
+		if (!path$2 || path$2.includes("*")) continue;
+		for (const variant of expandOptionalSegments(path$2)) {
+			if (!variant || variant.includes(":")) continue;
+			claimed.exact.add(variant);
+			if (!caseSensitive) claimed.insensitive.add(variant.toLowerCase());
+		}
+	}
+	return claimed;
+}
+/** Whether an explicit route already serves `urlPath`. */
+function isClaimedByRoute(claimed, urlPath) {
+	return claimed.exact.has(urlPath) || claimed.insensitive.has(urlPath.toLowerCase());
+}
+/**
+* Serve top-level files from the client build (copied there from the template's `public/`
+* directory, such as `robots.txt` and search-engine verification files) at the site root,
+* ahead of the SSR catch-all.
+*
+* - Only top-level files are served, matched by exact name. Directories, dotfiles, source maps and framework artifacts are skipped.
+* - A file is skipped if an explicit app route already serves the same path, so existing
+*   routes keep working.
+* - Only `GET` and `HEAD` are handled. Everything else falls through to the next handler.
+*
+* The file list is read once at startup, because a deployed bundle is immutable.
+*
+* @param options - Middleware options
+* @returns Express middleware, or `null` when there is no client build or no eligible file
+*
+* @example
+* ```ts
+* const rootFiles = createRootPublicFilesMiddleware({ projectDirectory: process.cwd(), build });
+* if (rootFiles) app.use(rootFiles);
+* ```
+*/
+function createRootPublicFilesMiddleware(options) {
+	const { projectDirectory, build, basePath = "", warnIfMissing = false } = options;
+	const clientBuildDir = resolveClientBuildDir(projectDirectory);
+	if (!clientBuildDir) {
+		const message = `Root public files: no client build directory found in ${projectDirectory}, skipping`;
+		if (warnIfMissing) logger.warn(message);
+		else logger.info(message);
+		return null;
+	}
+	logger.debug(`Root public files: reading ${clientBuildDir}`);
+	const claimedPaths = getExplicitRoutePaths(build);
+	const files = /* @__PURE__ */ new Map();
+	for (const entry of readdirSync(clientBuildDir, { withFileTypes: true })) {
+		if (!entry.isFile() || entry.name.startsWith(".") || isFrameworkArtifact(entry.name) || isSourceMap(entry.name)) continue;
+		const urlPath = `/${entry.name}`;
+		if (isClaimedByRoute(claimedPaths, urlPath) || basePath && isClaimedByRoute(claimedPaths, `${basePath}${urlPath}`)) {
+			logger.debug(`Root public files: ${urlPath} is handled by an app route, not serving the file`);
+			continue;
+		}
+		files.set(urlPath, join$1(clientBuildDir, entry.name));
+		if (basePath) files.set(`${basePath}${urlPath}`, join$1(clientBuildDir, entry.name));
+	}
+	if (files.size === 0) return null;
+	logger.debug(`Root public files: serving ${[...files.keys()].join(", ")}`);
+	return (req, res, next) => {
+		if (req.method !== "GET" && req.method !== "HEAD") return next();
+		const requestPath = req.path.includes("%") ? decodeRequestPath(req.path) : req.path;
+		const filePath = requestPath ? files.get(requestPath) : void 0;
+		if (!filePath) return next();
+		res.sendFile(filePath, {
+			dotfiles: "allow",
+			headers: {
+				"Cache-Control": ROOT_PUBLIC_FILE_CACHE_CONTROL,
+				"X-Content-Type-Options": "nosniff"
+			}
+		}, (error) => {
+			if (!error || res.headersSent || error.code === "ECONNABORTED") return;
+			if (error.status === 404 || error.code === "ENOENT" || error.code === "EISDIR") return next();
+			next(error);
+		});
+	};
+}
+
+//#endregion
 //#region src/server/utils.ts
 /**
 * Patch React Router build to rewrite asset URLs with the correct bundle path
@@ -253,19 +422,22 @@ const ServerModeFeatureMap = {
 		enableStaticServing: false,
 		enableCompression: false,
 		enableLogging: true,
-		enableAssetUrlPatching: false
+		enableAssetUrlPatching: false,
+		enableRootPublicFiles: false
 	},
 	preview: {
 		enableStaticServing: true,
 		enableCompression: true,
 		enableLogging: true,
-		enableAssetUrlPatching: true
+		enableAssetUrlPatching: true,
+		enableRootPublicFiles: true
 	},
 	production: {
 		enableStaticServing: false,
 		enableCompression: true,
 		enableLogging: true,
-		enableAssetUrlPatching: true
+		enableAssetUrlPatching: true,
+		enableRootPublicFiles: true
 	}
 };
 
@@ -648,7 +820,7 @@ async function initBasePathEnv(projectDirectory) {
 * Create a unified Express server for development, preview, or production mode
 */
 async function createServer(options) {
-	const { mode, projectDirectory = process.cwd(), vite, build, streaming = false, enableStaticServing = ServerModeFeatureMap[mode].enableStaticServing, enableCompression = ServerModeFeatureMap[mode].enableCompression, enableLogging = ServerModeFeatureMap[mode].enableLogging, enableAssetUrlPatching = ServerModeFeatureMap[mode].enableAssetUrlPatching } = options;
+	const { mode, projectDirectory = process.cwd(), vite, build, streaming = false, enableStaticServing = ServerModeFeatureMap[mode].enableStaticServing, enableCompression = ServerModeFeatureMap[mode].enableCompression, enableLogging = ServerModeFeatureMap[mode].enableLogging, enableAssetUrlPatching = ServerModeFeatureMap[mode].enableAssetUrlPatching, enableRootPublicFiles = ServerModeFeatureMap[mode].enableRootPublicFiles } = options;
 	if (mode === "development" && !vite) throw new Error("Vite dev server instance is required for development mode");
 	if ((mode === "preview" || mode === "production") && !build) throw new Error("React Router server build is required for preview/production mode");
 	const bundleId = process.env.BUNDLE_ID ?? DEFAULT_BUNDLE_ID;
@@ -684,6 +856,15 @@ async function createServer(options) {
 	});
 	if (mode === "development" && vite) app.use(vite.middlewares);
 	const basePath = getBasePath();
+	if (enableRootPublicFiles && build) {
+		const rootPublicFiles = createRootPublicFilesMiddleware({
+			projectDirectory,
+			build,
+			basePath,
+			warnIfMissing: mode === "production"
+		});
+		if (rootPublicFiles) app.use(rootPublicFiles);
+	}
 	if (basePath) app.use((req, res, next) => {
 		if (req.path.startsWith(`${basePath}/`) || req.path === basePath) return next();
 		if (req.path.startsWith("/mobify/")) return next();

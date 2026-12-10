@@ -108,7 +108,7 @@ const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 443300
         : vertical === 'footwear'
-          ? 440300
+          ? 440400
           : vertical === 'grocery'
             ? 460000
             : vertical === 'cosmetic' || vertical === 'furniture'
@@ -151,13 +151,17 @@ const homeScriptSizeLimit =
 // foundations 507908, furniture 523932. Each tier raised to ~1.5 KB above measured. Luxury PDP: CI measured 511409, raised to 512900.
 // react-router 7.18.5 grows the shared client chunk by ~0.5 KB. CI, all seven runs: fashion 506376 B, cosmetic 510661 B.
 // Only those two tiers failed; each is raised to ~1.5 KB above its measurement.
+// Adding `/robots.txt` to url.excludeRoutes (@W-24752439@) grows the app config shipped to the client by ~120-390 B on
+// home and PDP. CI, failing tiers only: home fashion/foundations default 432131, footwear 438886, grocery 458489,
+// luxury 441790; PDP footwear 527837, luxury 513092, furniture 525747, grocery 527401, foundations 509523. Each failing
+// tier is raised to ~1.5 KB above its measurement; cosmetic and the cart/document limits are unchanged.
 const productScriptSizeLimit =
     vertical === 'footwear'
-        ? 529300
+        ? 529400
         : vertical === 'luxury'
           ? 514600
           : vertical === 'furniture'
-            ? 527200
+            ? 527300
             : vertical === 'cosmetic'
               ? 512200
               : vertical === 'grocery'

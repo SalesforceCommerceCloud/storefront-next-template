@@ -49,6 +49,10 @@ vi.mock('./middleware/static', () => ({
     createStaticMiddleware: vi.fn(),
 }));
 
+vi.mock('./middleware/root-public-files', () => ({
+    createRootPublicFilesMiddleware: vi.fn(),
+}));
+
 vi.mock('./middleware/compression', () => ({
     createCompressionMiddleware: vi.fn(),
 }));
@@ -94,6 +98,7 @@ const { createRequestHandler } = await import('@react-router/express');
 const { loadConfigFromEnv } = await import('./config');
 const { getBundlePath, getBasePath } = await import('../utils/paths');
 const { createStaticMiddleware } = await import('./middleware/static');
+const { createRootPublicFilesMiddleware } = await import('./middleware/root-public-files');
 const { createCompressionMiddleware } = await import('./middleware/compression');
 const { createLoggingMiddleware } = await import('./middleware/logging');
 const { createHostHeaderMiddleware } = await import('./middleware/host-header');
@@ -129,6 +134,7 @@ describe('server/index', () => {
 
         vi.mocked(getBundlePath).mockReturnValue('/bundles/test-bundle');
         vi.mocked(createStaticMiddleware).mockReturnValue(vi.fn() as any);
+        vi.mocked(createRootPublicFilesMiddleware).mockReturnValue(null);
         vi.mocked(createCompressionMiddleware).mockReturnValue(vi.fn() as any);
         vi.mocked(createLoggingMiddleware).mockReturnValue(vi.fn() as any);
         vi.mocked(patchReactRouterBuild).mockReturnValue(mockBuild);
@@ -461,6 +467,67 @@ describe('server/index', () => {
                     build: patchedBuild,
                     mode: process.env.NODE_ENV,
                 });
+            });
+        });
+
+        describe('root public files', () => {
+            afterEach(() => {
+                vi.mocked(getBasePath).mockReturnValue('');
+            });
+
+            it.each([
+                'preview',
+                'production',
+            ] as const)('should register root public files before the base-path redirect and SSR catch-all in %s mode', async (mode) => {
+                vi.mocked(getBasePath).mockReturnValue('/shop');
+                const rootFiles = vi.fn();
+                vi.mocked(createRootPublicFilesMiddleware).mockReturnValue(rootFiles as any);
+
+                await createServer({ mode, projectDirectory: '/test/project', build: mockBuild });
+
+                expect(vi.mocked(createRootPublicFilesMiddleware)).toHaveBeenCalledWith({
+                    projectDirectory: '/test/project',
+                    build: mockBuild,
+                    basePath: '/shop',
+                    warnIfMissing: mode === 'production',
+                });
+                const useCalls = mockExpressApp.use.mock.calls.map((call: unknown[]) => call[0]);
+                const rootFilesIndex = useCalls.indexOf(rootFiles);
+                const redirectIndex = useCalls.findIndex(
+                    (fn: unknown, i: number) => i > rootFilesIndex && typeof fn === 'function' && fn.length === 3
+                );
+                expect(rootFilesIndex).toBeGreaterThan(-1);
+                expect(redirectIndex).toBeGreaterThan(rootFilesIndex);
+                expect(mockExpressApp.use.mock.invocationCallOrder[rootFilesIndex]).toBeLessThan(
+                    mockExpressApp.all.mock.invocationCallOrder[0]
+                );
+            });
+
+            it('should not register root public files in development mode', async () => {
+                const mockVite = { middlewares: vi.fn(), environments: {} } as unknown as ViteDevServer;
+
+                await createServer({ mode: 'development', projectDirectory: '/test/project', vite: mockVite });
+
+                expect(vi.mocked(createRootPublicFilesMiddleware)).not.toHaveBeenCalled();
+            });
+
+            it('should not register root public files when enableRootPublicFiles is false', async () => {
+                await createServer({
+                    mode: 'production',
+                    projectDirectory: '/test/project',
+                    build: mockBuild,
+                    enableRootPublicFiles: false,
+                });
+
+                expect(vi.mocked(createRootPublicFilesMiddleware)).not.toHaveBeenCalled();
+            });
+
+            it('should skip registration when there are no root files to serve', async () => {
+                vi.mocked(createRootPublicFilesMiddleware).mockReturnValue(null);
+
+                await createServer({ mode: 'production', projectDirectory: '/test/project', build: mockBuild });
+
+                expect(mockExpressApp.use).not.toHaveBeenCalledWith(null);
             });
         });
 

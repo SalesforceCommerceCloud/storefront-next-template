@@ -134,6 +134,44 @@ it('preserves view param', () => {
 
 **When not to add a parameter:** If the parameter doesn't change the page's main content, don't add it to the allowlist. Examples include analytics flags, modal triggers, and UI preferences.
 
+## robots.txt and Root Public Files
+
+| What | Where it is served | Notes |
+|------|--------------------|-------|
+| `/robots.txt` | [`src/routes/robots[.txt].ts`](../src/routes/robots%5B.txt%5D.ts) | Allow-all by default. Deny-all when `app.robots.allowCrawlers` is `false`. |
+| Other top-level files in `public/` (verification files, `ads.txt`, `favicon.ico`) | `/<name>` and `<basePath>/<name>` | Served by the preview and Managed Runtime server before the app. Nested folders (`public/images/...`) are not served at the root. |
+| `/.well-known/*` | Not served in preview or on Managed Runtime | Add a resource route, or route the path at the CDN. |
+
+### Deny crawlers on non-production environments
+
+One bundle is promoted across Managed Runtime environments, so a static `public/robots.txt` cannot differ between production and staging. Set this variable on every non-production environment:
+
+```bash
+PUBLIC__app__robots__allowCrawlers=false
+```
+
+The route then returns `User-agent: *` / `Disallow: /`. Leave it unset (or `true`) on production. See [`app.robots`](./README-CONFIG-OPTIONS.md#robots).
+
+To serve a richer policy (sitemap links, per-path rules), edit the response bodies in the route. In a multi-site setup one policy applies to every site on the host, so use a route that reads the request host if sites need different policies.
+
+### Let Business Manager own robots.txt
+
+To manage the policy in Business Manager instead of code, route `/robots.txt` to the B2C Commerce origin with an eCDN routing rule:
+
+```
+http.request.uri.path eq "/robots.txt"
+```
+
+The eCDN picks the origin before the request reaches Managed Runtime, so the route can stay in place. The B2C Commerce origin serves the [Business Manager robots.txt](https://help.salesforce.com/s/articleView?id=cc.b2c_generating_a_robots_txt_file.htm&type=5) for the instance with a `200`, and the host must be in the site's hostname aliases. See [Configure Routing Rules in Business Manager](https://developer.salesforce.com/docs/commerce/sfnext/guide/sfnext-mrt-routing-bm.html).
+
+### Rules for root public files
+
+- **Precedence:** a route for the same path always wins, as does a custom server middleware. A same-named file shadows a splat or SEO URL rule for that path.
+- **Development:** Vite serves `public/` itself and runs before React Router, so in `pnpm dev` a file wins over a route of the same path. Preview and production prefer the route.
+- **Caching:** `Cache-Control: public, max-age=3600, s-maxage=3600`. A changed file can take up to an hour to reach the CDN after a deploy. `/robots.txt` from the route uses a five-minute TTL.
+- **Skipped:** dotfiles, directories, source maps, and React Router build artifacts (`*.data`, `__spa-fallback.html`, `index.html`).
+- **Security headers:** these responses bypass the app's [security headers](./README-SECURITY-HEADERS.md) and set only `X-Content-Type-Options: nosniff`. Do not put HTML that relies on CSP in `public/`.
+
 ## Page Titles and Meta Tags (`SeoMeta`)
 
 `SeoMeta` is a React component defined in [`src/components/seo-meta/index.tsx`](../src/components/seo-meta/index.tsx). Route components render this component to add page-level `<title>` and `<meta>` tags. `SeoMeta` handles page titles, descriptions, robots directives, Open Graph tags, and X (formerly Twitter) Card tags.

@@ -30,6 +30,9 @@ export interface ServerModeFeatures {
 
     /** Enable patching of asset URLs with bundle path (for CDN deployment) */
     enableAssetUrlPatching: boolean;
+
+    /** Serve top-level client build files (e.g. robots.txt) at the site root, ahead of the SSR catch-all */
+    enableRootPublicFiles: boolean;
 }
 
 /**
@@ -41,17 +44,21 @@ export const ServerModeFeatureMap: Record<ServerMode, ServerModeFeatures> = {
         enableCompression: false,
         enableLogging: true,
         enableAssetUrlPatching: false,
+        // Vite already serves public/ at the root in development
+        enableRootPublicFiles: false,
     },
     preview: {
         enableStaticServing: true,
         enableCompression: true,
         enableLogging: true,
         enableAssetUrlPatching: true,
+        enableRootPublicFiles: true,
     },
     production: {
         enableStaticServing: false,
         enableCompression: true,
         enableLogging: true,
         enableAssetUrlPatching: true,
+        enableRootPublicFiles: true,
     },
 };

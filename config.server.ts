@@ -296,6 +296,11 @@ export default defineConfig<Config>(
             seoFallback: {
                 sites: {},
             },
+            // Crawler policy served at /robots.txt. Set PUBLIC__app__robots__allowCrawlers=false on
+            // every non-production environment. See CONFIG-OPTIONS.md#robots
+            robots: {
+                allowCrawlers: true,
+            },
             // Hybrid mode configuration
             // See CONFIG-OPTIONS.md#hybrid for detailed documentation
             hybrid: {
@@ -886,6 +891,8 @@ export default defineConfig<Config>(
                     '/api/graphql/**',
                     '/api/v1/sessions/**',
                     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    // robots.txt is crawled at the origin root, not under /:siteId/:localeId.
+                    '/robots.txt',
                 ],
             },
             security: {

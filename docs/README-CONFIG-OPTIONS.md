@@ -11,6 +11,7 @@ This reference provides detailed documentation for all configuration options ava
     - [commerce](#commerce) - B2C Commerce API details
     - [siteAliasMap](#sitealiasmap) - Site alias mapping configuration
     - [seoFallback](#seofallback) - Shopper SEO URL Rules fallback policy
+    - [robots](#robots) - Crawler policy served at `/robots.txt`
     - [hybrid](#hybrid) - Hybrid mode configuration
     - [auth](#auth) - Authentication configuration shared across all auth features
     - [features](#features) - Feature flags
@@ -701,6 +702,24 @@ seoFallback: {
     },
 }
 ```
+
+---
+
+## robots
+
+Crawler policy for the `/robots.txt` route ([`src/routes/robots[.txt].ts`](../src/routes/robots%5B.txt%5D.ts)).
+
+Type:
+
+```typescript
+robots: {
+    allowCrawlers: boolean;
+}
+```
+
+Default: `{ allowCrawlers: true }`
+
+When `false`, `/robots.txt` returns `User-agent: *` / `Disallow: /`. Set `PUBLIC__app__robots__allowCrawlers=false` on every non-production environment. See [SEO](./README-SEO.md#robotstxt-and-root-public-files).
 
 ---
 

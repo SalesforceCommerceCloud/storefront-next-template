@@ -674,6 +674,10 @@ export type AppConfig = {
     seoFallback?: {
         sites: Record<string, SeoFallbackSitePolicy>;
     };
+    robots?: {
+        /** When `false`, `/robots.txt` returns a deny-all policy. Set it to `false` on non-production environments. */
+        allowCrawlers: boolean;
+    };
     url?: Url;
     security?: {
         turnstile?: {

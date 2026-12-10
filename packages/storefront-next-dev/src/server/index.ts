@@ -26,6 +26,7 @@ import { createStaticMiddleware } from './middleware/static';
 import { createCompressionMiddleware } from './middleware/compression';
 import { createLoggingMiddleware } from './middleware/logging';
 import { createHostHeaderMiddleware } from './middleware/host-header';
+import { createRootPublicFilesMiddleware } from './middleware/root-public-files';
 import { patchReactRouterBuild } from './utils';
 import { ServerModeFeatureMap, type ServerMode, type ServerModeFeatures } from './modes';
 import { getBundlePath, getBasePath } from '../utils/paths';
@@ -101,6 +102,7 @@ export async function createServer(options: ServerOptions): Promise<Express> {
         enableCompression = ServerModeFeatureMap[mode].enableCompression,
         enableLogging = ServerModeFeatureMap[mode].enableLogging,
         enableAssetUrlPatching = ServerModeFeatureMap[mode].enableAssetUrlPatching,
+        enableRootPublicFiles = ServerModeFeatureMap[mode].enableRootPublicFiles,
     } = options;
 
     if (mode === 'development' && !vite) {
@@ -195,6 +197,21 @@ export async function createServer(options: ServerOptions): Promise<Express> {
     // (e.g., mrt-env.mobify-storefront.com/category/womens) are redirected to the prefixed URL,
     // since the CDN routes by base path on the vanity domain but direct MRT access skips it.
     const basePath = getBasePath();
+
+    // Serve root public files (robots.txt, verification files) before the base-path redirect
+    // and the SSR catch-all, so crawlers get the file instead of the app's not-found page.
+    if (enableRootPublicFiles && build) {
+        const rootPublicFiles = createRootPublicFilesMiddleware({
+            projectDirectory,
+            build,
+            basePath,
+            warnIfMissing: mode === 'production',
+        });
+        if (rootPublicFiles) {
+            app.use(rootPublicFiles);
+        }
+    }
+
     if (basePath) {
         app.use((req, res, next) => {
             if (req.path.startsWith(`${basePath}/`) || req.path === basePath) {
