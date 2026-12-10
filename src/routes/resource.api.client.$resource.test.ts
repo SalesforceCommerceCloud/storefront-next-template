@@ -16,7 +16,7 @@
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { mockConfig } from '@/test-utils/config';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type RouterContextProvider } from 'react-router';
+import { RouterContextProvider } from 'react-router';
 import { encodeBase64Url } from '@/lib/url';
 import { encodeResource } from '@/lib/scapi/resource-encoding';
 import { action, loader, type ApiResponse } from './resource.api.client.$resource';
@@ -34,6 +34,7 @@ const apiClientMocks = vi.hoisted(() => ({
     mockAuthLoginAsGuest: vi.fn(),
     mockLoyaltyGetLoyaltyPoints: vi.fn(),
     mockShopperProductsGetProducts: vi.fn(),
+    mockAllowedOperation: vi.fn(),
 }));
 
 // Mock dependencies
@@ -58,6 +59,7 @@ const {
     mockAuthLoginAsGuest,
     mockLoyaltyGetLoyaltyPoints,
     mockShopperProductsGetProducts,
+    mockAllowedOperation,
 } = apiClientMocks;
 const mockExtractResponseError = vi.mocked(extractResponseError);
 const mockGetErrorMessage = vi.mocked(getErrorMessage);
@@ -72,6 +74,10 @@ vi.mock('@/lib/api-clients.server', () => ({
         shopperCustomers: {
             getCustomer: mockShopperCustomersGetCustomer,
             updateCustomer: mockShopperCustomersUpdateCustomer,
+            createCustomerAddress: mockAllowedOperation,
+            updateCustomerAddress: mockAllowedOperation,
+            updateCustomerPassword: mockAllowedOperation,
+            removeCustomerAddress: mockAllowedOperation,
             // Reserved proxy members exposed by the underlying ProxyClient — must NOT be
             // invocable through the resource route, even though they are functions.
             use: mockShopperCustomersUse,
@@ -79,7 +85,9 @@ vi.mock('@/lib/api-clients.server', () => ({
         },
         shopperBasketsV2: {
             addItemToBasket: mockShopperBasketsAddItemToBasket,
+            getBasket: mockAllowedOperation,
         },
+        shopperSearch: { getSearchSuggestions: mockAllowedOperation },
         basket: {
             getOrCreateBasket: mockBasketGetOrCreateBasket,
         },
@@ -142,6 +150,8 @@ describe('Commerce SDK resource', () => {
 
         // New API returns { data, response } format
         mockShopperCustomersGetCustomer.mockResolvedValue({ data: mockResponseData });
+        mockShopperProductsGetProducts.mockResolvedValue({ data: mockResponseData });
+        mockAllowedOperation.mockResolvedValue({ data: mockResponseData });
     });
 
     afterEach(() => {
@@ -155,6 +165,40 @@ describe('Commerce SDK resource', () => {
             request: new Request('http://localhost/test'),
             url: new URL('http://localhost/test'),
             pattern: 'resource/api/client/:resource',
+        });
+
+        it.each([
+            { '../../../../custom/secret': '' },
+            ['id'],
+        ])('rejects a non-primitive path parameter before dispatch', async (id) => {
+            const resource = encodeBase64Url(
+                JSON.stringify(['shopperProducts', 'getProduct', { params: { path: { id } } }])
+            );
+            const result = await loader(createLoaderArgs(resource));
+            expect(result.success).toBe(false);
+            expect(mockShopperCustomersGetCustomer).not.toHaveBeenCalled();
+        });
+
+        // URL-significant characters pass through here; the SDK guard encodes them into
+        // a single path segment, so they cannot reach another operation.
+        it.each(['../secret', 'a/b', 'a#b'])('dispatches a primitive path parameter %j', async (id) => {
+            const resource = encodeBase64Url(
+                JSON.stringify(['shopperProducts', 'getProduct', { params: { path: { id } } }])
+            );
+            const result = await loader(createLoaderArgs(resource));
+            expect(result.success).toBe(true);
+            expect(mockShopperCustomersGetCustomer).toHaveBeenCalledOnce();
+            expect(mockShopperCustomersGetCustomer.mock.calls[0][0]).toMatchObject({ params: { path: { id } } });
+        });
+
+        it.each([
+            ['shopperBasketsV2', 'getBasket', { path: { basketId: 'basket-1' } }],
+            ['shopperProducts', 'getProduct', { path: { id: 'sku' }, query: { expand: ['images'] } }],
+            ['shopperProducts', 'getProducts', { query: { ids: ['sku'], expand: ['images'] } }],
+            ['shopperSearch', 'getSearchSuggestions', { query: { q: 'shoe' } }],
+        ])('dispatches valid allowed read %s.%s', async (client, method, params) => {
+            const resource = encodeBase64Url(JSON.stringify([client, method, { params }]));
+            expect((await loader(createLoaderArgs(resource))).success).toBe(true);
         });
 
         describe('successful requests', () => {
@@ -352,6 +396,23 @@ describe('Commerce SDK resource', () => {
 
         beforeEach(() => {
             mockShopperCustomersUpdateCustomer.mockResolvedValue({ data: mockActionResponseData });
+        });
+
+        it.each([
+            'createCustomerAddress',
+            'updateCustomerAddress',
+            'updateCustomer',
+            'updateCustomerPassword',
+            'removeCustomerAddress',
+        ])('dispatches valid allowed write %s', async (method) => {
+            const resource = encodeBase64Url(
+                JSON.stringify([
+                    'shopperCustomers',
+                    method,
+                    { params: { path: { customerId: 'customer-123', addressName: 'home' } } },
+                ])
+            );
+            expect((await action(createActionArgs(resource, { firstName: 'Ada' }))).success).toBe(true);
         });
 
         describe('successful requests', () => {

@@ -31,6 +31,7 @@ import type { OperationAuthorizationPolicy, OperationMap, ProxyClient } from './
 import { ApiError, type ErrorDetail } from './ApiError';
 import { AuthTokenInvalidError } from './AuthTokenInvalidError';
 import { SLAS_AUTH_ENDPOINTS } from './constants';
+import { createOperationGuardMiddleware } from './operation-guard';
 import type { ClientContextTokenManager, ClientContextTokenSnapshot, SCAPIRequestAuth } from './auth/types';
 
 const CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME = 'ShopperClientContextToken';
@@ -87,7 +88,11 @@ export interface GlobalRequestParameters {
  * - siteId and locale into params.query
  *
  * Caller-provided values take precedence over global defaults, allowing
- * overrides when needed while reducing boilerplate for the common case.
+ * overrides when needed while reducing boilerplate for the common case. A
+ * caller passing `locale: undefined` drops the configured locale for operations
+ * that do not accept one. The guard middleware below rejects any final request
+ * whose site or locale does not match the configured context, so this
+ * precedence only fills omitted defaults — it never enables a context pivot.
  *
  * @param options - The options provided by the caller (may be undefined)
  * @param globalParams - The global request parameters containing organizationId, siteId, and locale
@@ -337,8 +342,23 @@ async function executeOperation(args: {
         throw new Error(`Client method ${httpMethod} not found. This is likely a bug in the proxy client.`);
     }
 
-    // Build request options with global params (organizationId, siteId) applied as defaults
-    const mergedOptions = buildRequestOptions(callOptions, globalParams);
+    // Reject non-primitive path values: a single-element array or object can
+    // serialize to a value that still matches the operation template below. The
+    // guard middleware checks everything else (path structure, query keys, context).
+    let mergedOptions = buildRequestOptions(callOptions, globalParams);
+    // baseUrl is fixed when the client is created. A per-call override would let the
+    // origin check below validate the request against a caller-chosen origin, so drop it.
+    if (mergedOptions?.baseUrl !== undefined) {
+        // oxlint-disable-next-line no-console
+        console.warn('[scapi] Ignoring per-call baseUrl override; the client origin is fixed at creation.');
+        mergedOptions = { ...mergedOptions };
+        delete mergedOptions.baseUrl;
+    }
+    for (const value of Object.values(mergedOptions?.params?.path ?? {})) {
+        if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+            throw new TypeError('Invalid SCAPI path parameter');
+        }
+    }
 
     // Older generated SLAS overrides lack security metadata; preserve their prior endpoint behavior.
     const needsShopperAuth =
@@ -348,7 +368,15 @@ async function executeOperation(args: {
             : allowsSecurityScheme(operationInfo.a, 'ShopperToken'));
     const requestAuth = needsShopperAuth ? await options?.getRequestAuth?.() : undefined;
     let cctRequest: { usid: string; dnt: '0' | '1' | undefined; snapshot: ClientContextTokenSnapshot } | undefined;
-    let authorizedOptions = mergedOptions;
+    const guardedOptions = {
+        ...mergedOptions,
+        redirect: mergedOptions?.redirect ?? 'error',
+        middleware: [
+            ...(mergedOptions?.middleware ?? []),
+            createOperationGuardMiddleware({ path, mergedOptions, globalParams }),
+        ],
+    };
+    let authorizedOptions = guardedOptions;
 
     if (requestAuth?.type === 'client-context-token') {
         if (!allowsSecurityScheme(operationInfo.a, CLIENT_CONTEXT_TOKEN_SECURITY_SCHEME)) {
@@ -359,7 +387,7 @@ async function executeOperation(args: {
             throw new Error('Client context token manager is required for client-context guest requests');
         }
         const auth = requestAuth;
-        const cleanedOptions = removeCallerOwnedCCTHeaders(mergedOptions) ?? {};
+        const cleanedOptions = removeCallerOwnedCCTHeaders(guardedOptions) ?? {};
         // Run after client middleware so local responses do not acquire a CCT.
         authorizedOptions = {
             ...cleanedOptions,
@@ -383,7 +411,7 @@ async function executeOperation(args: {
         // Preserve existing shopper-token behavior for registered and pre-enable guest sessions.
         // Security metadata still determines CCT eligibility, but legacy sessions retain their
         // established SCAPI behavior while migration is rolled out separately.
-        authorizedOptions = withShopperToken(mergedOptions, requestAuth.accessToken);
+        authorizedOptions = withShopperToken(guardedOptions, requestAuth.accessToken);
     }
 
     const invoke = (

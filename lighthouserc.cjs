@@ -98,6 +98,12 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // Cosmetic/furniture home raised 436400 -> 438100: CI measured 436624 B (seven identical runs) after main's
 // consent (#3234) and DIS-realm warning (#3249) changes grew the shared chunks. The Vercel runtime PR adds
 // no client bytes (byte-identical client build against its base). ~1.5 KB headroom; other tiers unchanged.
+// Re-measured after the SCAPI resource-guard change (CI medians, seven runs identical per route). This change
+// drops the browser-route query allowlist and adds a small SDK guard module, so its net bundle impact is
+// ~neutral; the overages are main baseline drift. Only breaching tiers rise, to ~1.5 KB above the measured
+// median. Home: fashion 432069, footwear 438800, grocery 458419, luxury 441725. PDP: foundations 509517,
+// luxury 513004, furniture 525604, grocery 527359, footwear 527746. On merge with main we keep the larger
+// ceiling per tier (cosmetic/furniture take main's 438100). Cart, document and score limits are unchanged.
 const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 443300

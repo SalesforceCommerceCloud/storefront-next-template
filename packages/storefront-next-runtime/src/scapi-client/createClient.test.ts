@@ -132,10 +132,22 @@ describe('createClient', () => {
 
             const result = await proxyClient.getTest(options);
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', options);
+            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', expect.objectContaining(options));
             expect(result).toHaveProperty('data');
             expect(result).toHaveProperty('response');
             expect(result).not.toHaveProperty('error');
+        });
+
+        it('drops a per-call baseUrl override and warns', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const proxyClient = createClient(mockClient, mockOperations) as any;
+
+            await proxyClient.getTest({ baseUrl: 'https://evil.example.com', params: { path: { id: '123' } } });
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('baseUrl'));
+            const callOptions = vi.mocked(mockClient.GET).mock.calls[0][1] as Record<string, unknown>;
+            expect(callOptions).not.toHaveProperty('baseUrl');
+            warn.mockRestore();
         });
 
         it('should proxy POST operation to client.POST with correct path', async () => {
@@ -147,7 +159,7 @@ describe('createClient', () => {
 
             const result = await proxyClient.createTest(options);
 
-            expect(mockClient.POST).toHaveBeenCalledWith('/api/v1/test/{id}', options);
+            expect(mockClient.POST).toHaveBeenCalledWith('/api/v1/test/{id}', expect.objectContaining(options));
             expect(result).toHaveProperty('data');
             expect(result).toHaveProperty('response');
         });
@@ -157,7 +169,10 @@ describe('createClient', () => {
 
             const result = await proxyClient.listUsers();
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/users');
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/users',
+                expect.objectContaining({ redirect: 'error' })
+            );
             expect(result).toHaveProperty('data');
             expect(result).toHaveProperty('response');
         });
@@ -168,7 +183,7 @@ describe('createClient', () => {
 
             const result = await proxyClient.getTest(options);
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', options);
+            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', expect.objectContaining(options));
             expect(result).toHaveProperty('data');
             expect(result).toHaveProperty('response');
         });
@@ -192,14 +207,56 @@ describe('createClient', () => {
         };
 
         async function runRequestMiddleware(options: any) {
-            const request = new Request('https://api.example.com/test/123', { headers: options.headers });
-            for (const middleware of options.middleware ?? []) await middleware.onRequest({ request });
+            const request = new Request('https://api.example.com/api/v1/test/123', { headers: options.headers });
+            for (const middleware of options.middleware ?? [])
+                await middleware.onRequest({ request, options: { baseUrl: 'https://api.example.com' } });
             options.headers = request.headers;
         }
 
         beforeEach(() => {
             getToken.mockReset().mockResolvedValue({ clientContextToken: 'cct-a', cacheVersion: 'v1' });
             recoverToken.mockReset().mockResolvedValue({ clientContextToken: 'cct-b', cacheVersion: 'v2' });
+        });
+
+        it('rejects a mismatched path before obtaining a CCT', async () => {
+            mockOperations = {
+                getTest: { m: 'GET', b: '/api/v1', s: '/test/{id}', a: [['ShopperClientContextToken']] },
+            };
+            const proxyClient = createClient(mockClient, mockOperations, undefined, {
+                getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                clientContextTokenManager: cctManager,
+            }) as any;
+            vi.mocked(mockClient.GET).mockImplementation(async (_path, options) => {
+                const request = new Request('https://api.example.com/custom/secret');
+                for (const middleware of (options as any).middleware)
+                    await middleware.onRequest({ request, options: { baseUrl: 'https://api.example.com' } });
+                return { data: {}, response: new Response() } as any;
+            });
+            await expect(proxyClient.getTest({ params: { path: { id: '123' } } })).rejects.toThrow();
+            expect(getToken).not.toHaveBeenCalled();
+        });
+
+        it('rejects a duplicated site before acquiring a CCT', async () => {
+            mockOperations = {
+                getTest: { m: 'GET', b: '/api/v1', s: '/test/{id}', a: [['ShopperClientContextToken']] },
+            };
+            const proxyClient = createClient(
+                mockClient,
+                mockOperations,
+                { organizationId: 'org', siteId: 'site' },
+                {
+                    getRequestAuth: () => Promise.resolve({ type: 'client-context-token', usid: 'usid-a' }),
+                    clientContextTokenManager: cctManager,
+                }
+            ) as any;
+            vi.mocked(mockClient.GET).mockImplementation(async (_path, requestOptions) => {
+                const request = new Request('https://api.example.com/api/v1/test/123?siteId=site&siteId=other');
+                for (const entry of (requestOptions as any).middleware)
+                    await entry.onRequest({ request, options: { baseUrl: 'https://api.example.com' } });
+                return { data: {}, response: new Response() } as any;
+            });
+            await expect(proxyClient.getTest({ params: { path: { id: '123' } } })).rejects.toThrow();
+            expect(getToken).not.toHaveBeenCalled();
         });
 
         it('adds runtime-owned CCT and USID headers only to CCT-eligible operations', async () => {
@@ -325,7 +382,7 @@ describe('createClient', () => {
                 },
             };
             const rejectedResponse = new Response(null, { status: 401, statusText: 'Unauthorized' });
-            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/test/123' });
+            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/api/v1/test/123' });
             mockClient.GET = vi.fn().mockImplementation(async (_path, options) => {
                 await runRequestMiddleware(options);
                 return vi.mocked(mockClient.GET).mock.calls.length === 1
@@ -359,7 +416,7 @@ describe('createClient', () => {
                 },
             };
             const rejectedResponse = new Response(null, { status: 401, statusText: 'Unauthorized' });
-            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/test/123' });
+            Object.defineProperty(rejectedResponse, 'url', { value: 'https://api.example.com/api/v1/test/123' });
             mockClient.GET = vi.fn().mockImplementation(async (_path, options) => {
                 await runRequestMiddleware(options);
                 return { error: { title: 'Unauthorized' }, response: rejectedResponse };
@@ -431,7 +488,7 @@ describe('createClient', () => {
                 status: 404,
                 statusText: 'Not Found',
                 headers: new Headers({ 'content-type': 'application/json' }),
-                url: 'https://api.example.com/test/123',
+                url: 'https://api.example.com/api/v1/test/123',
                 ok: false,
                 clone: () => ({
                     text: vi.fn().mockResolvedValue(JSON.stringify(errorBody)),
@@ -503,7 +560,7 @@ describe('createClient', () => {
                 status: 404,
                 statusText: 'Not Found',
                 headers: new Headers(),
-                url: 'https://api.example.com/test/123',
+                url: 'https://api.example.com/api/v1/test/123',
                 ok: false,
                 clone: () => ({
                     text: vi.fn().mockResolvedValue(JSON.stringify(errorBody)),
@@ -673,7 +730,7 @@ describe('createClient', () => {
                 status: 401,
                 statusText: 'Unauthorized',
                 headers: new Headers(),
-                url: 'https://api.example.com/test/123',
+                url: 'https://api.example.com/api/v1/test/123',
                 ok: false,
                 clone: () => ({
                     text: vi.fn().mockResolvedValue(JSON.stringify(errorBody)),
@@ -699,7 +756,7 @@ describe('createClient', () => {
                 status: 401,
                 statusText: 'Unauthorized',
                 headers: new Headers(),
-                url: 'https://api.example.com/test/123',
+                url: 'https://api.example.com/api/v1/test/123',
                 ok: false,
                 clone: () => ({
                     text: vi.fn().mockResolvedValue(JSON.stringify(errorBody)),
@@ -875,11 +932,11 @@ describe('createClient', () => {
             await (proxyClient as any).patchOp();
             await (proxyClient as any).deleteOp();
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/test');
-            expect(mockClient.POST).toHaveBeenCalledWith('/api/test');
-            expect(mockClient.PUT).toHaveBeenCalledWith('/api/test');
-            expect(mockClient.PATCH).toHaveBeenCalledWith('/api/test');
-            expect(mockClient.DELETE).toHaveBeenCalledWith('/api/test');
+            expect(mockClient.GET).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
+            expect(mockClient.POST).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
+            expect(mockClient.PUT).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
+            expect(mockClient.PATCH).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
+            expect(mockClient.DELETE).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
         });
 
         it('should handle case-insensitive HTTP method names', async () => {
@@ -894,8 +951,8 @@ describe('createClient', () => {
             await (proxyClient as any).getOp();
             await (proxyClient as any).postOp();
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/test');
-            expect(mockClient.POST).toHaveBeenCalledWith('/api/test');
+            expect(mockClient.GET).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
+            expect(mockClient.POST).toHaveBeenCalledWith('/api/test', expect.objectContaining({ redirect: 'error' }));
         });
     });
 
@@ -907,12 +964,15 @@ describe('createClient', () => {
 
             await proxyClient.getTest({ params: { path: { id: '123' } } });
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', {
-                params: {
-                    path: { id: '123', organizationId: 'test-org' },
-                    query: { siteId: 'test-site' },
-                },
-            });
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/test/{id}',
+                expect.objectContaining({
+                    params: {
+                        path: { id: '123', organizationId: 'test-org' },
+                        query: { siteId: 'test-site' },
+                    },
+                })
+            );
         });
 
         it('should merge global params with existing query params', async () => {
@@ -925,12 +985,15 @@ describe('createClient', () => {
                 },
             });
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', {
-                params: {
-                    path: { id: '123', organizationId: 'test-org' },
-                    query: { filter: 'active', siteId: 'test-site' },
-                },
-            });
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/test/{id}',
+                expect.objectContaining({
+                    params: {
+                        path: { id: '123', organizationId: 'test-org' },
+                        query: { filter: 'active', siteId: 'test-site' },
+                    },
+                })
+            );
         });
 
         it('should work when caller provides no options', async () => {
@@ -938,15 +1001,18 @@ describe('createClient', () => {
 
             await proxyClient.listUsers();
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/users', {
-                params: {
-                    path: { organizationId: 'test-org' },
-                    query: { siteId: 'test-site' },
-                },
-            });
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/users',
+                expect.objectContaining({
+                    params: {
+                        path: { organizationId: 'test-org' },
+                        query: { siteId: 'test-site' },
+                    },
+                })
+            );
         });
 
-        it('should allow caller-provided organizationId/siteId to override global values', async () => {
+        it('lets caller values override the configured organizationId/siteId defaults', async () => {
             const proxyClient = createClient(mockClient, mockOperations, globalParams) as any;
 
             await proxyClient.getTest({
@@ -956,13 +1022,17 @@ describe('createClient', () => {
                 },
             });
 
-            // Caller-provided values override global defaults
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', {
-                params: {
-                    path: { id: '123', organizationId: 'caller-org' },
-                    query: { siteId: 'caller-site' },
-                },
-            });
+            // Caller-provided values take precedence; the guard middleware (exercised against a real
+            // transport, not this mock) is what rejects a site/locale that pivots away from the context.
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/test/{id}',
+                expect.objectContaining({
+                    params: {
+                        path: { id: '123', organizationId: 'caller-org' },
+                        query: { siteId: 'caller-site' },
+                    },
+                })
+            );
         });
 
         it('should preserve other options like headers and body', async () => {
@@ -974,14 +1044,17 @@ describe('createClient', () => {
                 headers: { 'X-Custom': 'header' },
             });
 
-            expect(mockClient.POST).toHaveBeenCalledWith('/api/v1/test/{id}', {
-                params: {
-                    path: { id: '123', organizationId: 'test-org' },
-                    query: { siteId: 'test-site' },
-                },
-                body: { value: 42 },
-                headers: { 'X-Custom': 'header' },
-            });
+            expect(mockClient.POST).toHaveBeenCalledWith(
+                '/api/v1/test/{id}',
+                expect.objectContaining({
+                    params: {
+                        path: { id: '123', organizationId: 'test-org' },
+                        query: { siteId: 'test-site' },
+                    },
+                    body: { value: 42 },
+                    headers: { 'X-Custom': 'header' },
+                })
+            );
         });
 
         it('should work without global params (backward compatible)', async () => {
@@ -994,12 +1067,15 @@ describe('createClient', () => {
                 },
             });
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/test/{id}', {
-                params: {
-                    path: { id: '123', organizationId: 'manual-org' },
-                    query: { siteId: 'manual-site', filter: 'active' },
-                },
-            });
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/test/{id}',
+                expect.objectContaining({
+                    params: {
+                        path: { id: '123', organizationId: 'manual-org' },
+                        query: { siteId: 'manual-site', filter: 'active' },
+                    },
+                })
+            );
         });
 
         it('should merge into empty options object', async () => {
@@ -1007,12 +1083,15 @@ describe('createClient', () => {
 
             await proxyClient.listUsers({});
 
-            expect(mockClient.GET).toHaveBeenCalledWith('/api/v1/users', {
-                params: {
-                    path: { organizationId: 'test-org' },
-                    query: { siteId: 'test-site' },
-                },
-            });
+            expect(mockClient.GET).toHaveBeenCalledWith(
+                '/api/v1/users',
+                expect.objectContaining({
+                    params: {
+                        path: { organizationId: 'test-org' },
+                        query: { siteId: 'test-site' },
+                    },
+                })
+            );
         });
     });
 });

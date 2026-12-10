@@ -47,12 +47,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function copyOperationParameters(value: unknown, serverOwnedKeys: ReadonlySet<string>): Record<string, unknown> {
+function copyOperationParameters(
+    value: unknown,
+    serverOwnedKeys: ReadonlySet<string>,
+    isPath: boolean
+): Record<string, unknown> {
     if (!isRecord(value)) {
         return {};
     }
 
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !serverOwnedKeys.has(key)));
+    const entries = Object.entries(value).filter(([key]) => !serverOwnedKeys.has(key));
+    const primitive = (item: unknown) =>
+        typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean';
+    for (const [, item] of entries) {
+        // The SDK guard validates path structure and query keys; here we only keep
+        // non-primitive (and non-array query) values from reaching serialization.
+        const valid = primitive(item) || (!isPath && Array.isArray(item) && item.every(primitive));
+        if (!valid) {
+            throw new TypeError('Invalid resource parameter');
+        }
+    }
+    return Object.fromEntries(entries);
 }
 
 /**
@@ -88,8 +103,8 @@ export function sanitizeResourceOptions(value: unknown): SanitizedResourceOption
         return {};
     }
 
-    const path = copyOperationParameters(value.params.path, SERVER_OWNED_PATH_PARAMETERS);
-    const query = copyOperationParameters(value.params.query, SERVER_OWNED_QUERY_PARAMETERS);
+    const path = copyOperationParameters(value.params.path, SERVER_OWNED_PATH_PARAMETERS, true);
+    const query = copyOperationParameters(value.params.query, SERVER_OWNED_QUERY_PARAMETERS, false);
 
     if (Object.keys(path).length === 0 && Object.keys(query).length === 0) {
         return {};

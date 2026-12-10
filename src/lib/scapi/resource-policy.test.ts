@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { isResourceLoaderAllowed, isResourceOperationAllowed } from './resource-policy';
+import { isResourceLoaderAllowed, isResourceOperationAllowed, sanitizeResourceOptions } from './resource-policy';
 
 describe('resource operation boundaries', () => {
     it.each([
@@ -50,5 +50,26 @@ describe('resource operation boundaries', () => {
         expect(isResourceLoaderAllowed(client, method)).toBe(false);
         expect(isResourceOperationAllowed('loader', client, method)).toBe(false);
         expect(isResourceOperationAllowed('action', client, method)).toBe(false);
+    });
+});
+
+describe('resource parameter validation', () => {
+    it.each([{ '../../custom/secret': '' }, ['id']])('rejects a non-primitive path value %j', (id) => {
+        expect(() => sanitizeResourceOptions({ params: { path: { id } } })).toThrow();
+    });
+    // URL-significant characters are kept verbatim here; the SDK guard encodes them
+    // into a single path segment, so they cannot reach another operation.
+    it.each(['../secret', 'a/b', 'a#b', 'a?b', 'a\\b'])('keeps a primitive path value %j', (id) => {
+        expect(sanitizeResourceOptions({ params: { path: { id } } })).toEqual({
+            params: { path: { id } },
+        });
+    });
+    it('keeps caller query parameters without an operation allowlist', () => {
+        expect(sanitizeResourceOptions({ params: { query: { q: 'x', c_custom: 'y' } } })).toEqual({
+            params: { query: { q: 'x', c_custom: 'y' } },
+        });
+    });
+    it('rejects nested query objects', () => {
+        expect(() => sanitizeResourceOptions({ params: { query: { expand: { injected: 'x' } } } })).toThrow();
     });
 });

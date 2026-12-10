@@ -11,6 +11,8 @@ Both modes use the same command (`sfnext scapi add`) and produce type-safe TypeS
 
 For an existing storefront, apply the [CCT upgrade steps](./README-CCT.md#upgrade-an-existing-storefront) before enabling CCT. The runtime then selects authorization for generated clients; individual callers do not need to attach CCT headers.
 
+Configured organization, site, and locale values take precedence over per-request values. To use a different context, create a client with that configuration.
+
 For a registered custom SCAPI endpoint or override:
 
 1. Confirm that the deployed operation accepts CCT and that its OpenAPI security declaration includes it. Confirm the SLAS client has the operation's required scope.

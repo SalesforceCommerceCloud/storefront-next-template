@@ -16,6 +16,7 @@
 // happy-dom removes DNT from Request headers; use Node to test server-side SCAPI requests.
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import { createServer } from 'node:http';
 import { createCommerceApiClients, type Clients } from './createClients';
 import { ApiError } from './ApiError';
 import createFetchClient, { type Middleware } from 'openapi-fetch';
@@ -26,13 +27,248 @@ import { resetClientContextTokenCacheForTests } from './auth/client-context-cach
 
 describe('createCommerceApiClients', () => {
     const baseUrl = 'https://test.commercecloud.salesforce.com';
-    const organizationId = 'f_ecom_test_prd';
+    const organizationId = 'org123';
     const siteId = 'RefArch';
     const clientId = 'test-client-id';
     const redirectUri = 'https://example.com/callback';
 
     // Default config with required injection parameters
     const defaultConfig = { baseUrl, organizationId, siteId, clientId, redirectUri };
+
+    describe('operation path security', () => {
+        it.each([
+            { '../../../../custom/secret#': '' },
+            ['../secret'],
+        ])('rejects a non-primitive path value %j before dispatch', async (id) => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            await expect(clients.shopperProducts.getProduct({ params: { path: { id } } } as never)).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        // URL-significant characters are encoded into a single path segment, so the
+        // request still resolves to the declared operation and cannot reach another path.
+        it.each([
+            '../secret',
+            'a/b',
+            'a?b',
+            'a#b',
+            'a\\b',
+        ])('encodes URL-significant path value %j into one segment', async (id) => {
+            let requestUrl: URL | undefined;
+            const fetch = vi.fn((request: Request) => {
+                requestUrl = new URL(request.url);
+                return Promise.resolve(Response.json({}));
+            });
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            await clients.shopperProducts.getProduct({ params: { path: { id } } });
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(requestUrl?.pathname.endsWith(`/products/${encodeURIComponent(id)}`)).toBe(true);
+            expect(requestUrl?.hash).toBe('');
+        });
+    });
+
+    it('blocks a middleware-altered operation path before dispatch', async () => {
+        const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+        const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+        clients.use({
+            onRequest: ({ request }) =>
+                new Request(
+                    new URL(
+                        `/custom/secret/organizations/${new URL(request.url).pathname.split('/organizations/')[1]}`,
+                        request.url
+                    ),
+                    request
+                ),
+        });
+        await expect(clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } })).rejects.toThrow();
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('rejects a caller organizationId that pivots away from the configured org', async () => {
+        // organizationId is server-owned. A caller-supplied path value must not be able to
+        // redirect the request to another tenant's organization.
+        const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+        const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+        await expect(
+            clients.shopperProducts.getProduct({
+                params: { path: { id: 'sku', organizationId: 'f_ecom_other_prd' } },
+            } as never)
+        ).rejects.toThrow();
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('allows a trusted middleware to append a query parameter', async () => {
+        // The guard validates the caller's declared params, not the final URL, so a trusted
+        // client middleware (e.g. the non-personalized-response classifier) may append its own
+        // query key without being rejected as undeclared.
+        let requestUrl: URL | undefined;
+        const fetch = vi.fn((request: Request) => {
+            requestUrl = new URL(request.url);
+            return Promise.resolve(Response.json({}));
+        });
+        const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+        clients.use({
+            onRequest: ({ request }) => {
+                const url = new URL(request.url);
+                url.searchParams.set('personalized', 'none');
+                return new Request(url, request);
+            },
+        });
+        await clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } });
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(requestUrl?.searchParams.get('personalized')).toBe('none');
+    });
+
+    it('does not follow redirects by default', async () => {
+        const fetch = vi.fn((request: Request) => {
+            expect(request.redirect).toBe('error');
+            return Promise.resolve(Response.json({}));
+        });
+        const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+        await clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } });
+    });
+
+    describe('server-owned parameters with legacy resource sanitization', () => {
+        it.each([
+            { 'x&siteId=other': 'value' },
+            { 'site%49d': 'other' },
+            { filter: { 'x&siteId=other': 'value' } },
+            { filter: { siteId: 'other' } },
+        ])('prevents a query from introducing another siteId: %j', async (query) => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            // Older customer-owned policies remove only top-level server-owned keys.
+            const sanitizedQuery = Object.fromEntries(
+                Object.entries(query).filter(([key]) => !['siteId', 'locale'].includes(key))
+            );
+            await expect(
+                clients.shopperProducts.getProduct({ params: { path: { id: 'sku' }, query: sanitizedQuery } } as never)
+            ).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('fills omitted site and locale from the configured context', async () => {
+            const fetch = vi.fn((request: Request) => {
+                const url = new URL(request.url);
+                expect(url.pathname).toContain(`/organizations/${organizationId}/`);
+                expect(url.searchParams.getAll('siteId')).toEqual([siteId]);
+                expect(url.searchParams.getAll('locale')).toEqual(['en-US']);
+                return Promise.resolve(Response.json({}));
+            });
+            const clients = createCommerceApiClients({ ...defaultConfig, locale: 'en-US', fetch });
+            await clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } });
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+
+        it('rejects a caller site or locale that pivots away from the configured context', async () => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, locale: 'en-US', fetch });
+            await expect(
+                clients.shopperProducts.getProduct({
+                    params: { path: { id: 'sku' }, query: { siteId: 'other', locale: 'fr-FR' } },
+                } as never)
+            ).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('preserves a caller locale when no locale was configured', async () => {
+            const fetch = vi.fn((request: Request) => {
+                expect(new URL(request.url).searchParams.getAll('locale')).toEqual(['fr-FR']);
+                return Promise.resolve(Response.json({}));
+            });
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            await clients.shopperProducts.getProduct({ params: { path: { id: 'sku' }, query: { locale: 'fr-FR' } } });
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+
+        it('rejects a custom serializer that inserts a second server-owned parameter', async () => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({
+                ...defaultConfig,
+                fetch,
+                querySerializer: () => `siteId=${siteId}&siteId=other`,
+            });
+            await expect(clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } })).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    // The guard runs for every proxied client, not just the resource-route allowlist.
+    describe('guard applies to factory-built and SLAS clients', () => {
+        const customOperations = {
+            getThing: { m: 'GET', b: '', s: '/organizations/{organizationId}/things/{id}' },
+        } as const;
+        type CustomClient = {
+            getThing: (options?: unknown) => Promise<unknown>;
+            use: (middleware: Middleware) => void;
+        };
+
+        it('enforces the configured context on a createSCAPIClient custom client', async () => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            const custom = clients.createSCAPIClient(createFetchClient({ baseUrl, fetch }), customOperations, {
+                organizationId,
+                siteId,
+            }) as unknown as CustomClient;
+            await expect(
+                custom.getThing({ params: { path: { id: 'x' }, query: { siteId: 'other' } } })
+            ).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('blocks a middleware-altered path on a createSCAPIClient custom client', async () => {
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            const custom = clients.createSCAPIClient(createFetchClient({ baseUrl, fetch }), customOperations, {
+                organizationId,
+                siteId,
+            }) as unknown as CustomClient;
+            custom.use({ onRequest: ({ request }) => new Request(new URL('/custom/secret', request.url), request) });
+            await expect(custom.getThing({ params: { path: { id: 'x' } } })).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('enforces the configured context on a createSLASClient', async () => {
+            const slasOperations = {
+                token: { m: 'post', b: '/organizations/{organizationId}', s: '/oauth2/token' },
+            } as const;
+            const fetch = vi.fn(() => Promise.resolve(Response.json({})));
+            const clients = createCommerceApiClients({ ...defaultConfig, fetch });
+            const slas = clients.createSLASClient(createFetchClient({ baseUrl, fetch }), slasOperations, {
+                organizationId,
+                siteId,
+            }) as unknown as { token: (options?: unknown) => Promise<unknown> };
+            await expect(slas.token({ params: { query: { siteId: 'other' } } })).rejects.toThrow();
+            expect(fetch).not.toHaveBeenCalled();
+        });
+    });
+
+    it('does not send a redirected SCAPI request to the redirect target', async () => {
+        let redirectTargetReached = false;
+        const server = createServer((request, response) => {
+            if (request.url?.startsWith('/redirect-target')) {
+                redirectTargetReached = true;
+                response.end('{}');
+            } else {
+                response.writeHead(302, { Location: '/redirect-target' });
+                response.end();
+            }
+        });
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+        });
+        try {
+            const address = server.address();
+            if (!address || typeof address === 'string') throw new Error('Missing server address');
+            const clients = createCommerceApiClients({ ...defaultConfig, baseUrl: `http://127.0.0.1:${address.port}` });
+            await expect(clients.shopperProducts.getProduct({ params: { path: { id: 'sku' } } })).rejects.toThrow();
+            expect(redirectTargetReached).toBe(false);
+        } finally {
+            await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+        }
+    });
 
     describe('required parameter validation', () => {
         it('should throw error when clientId is missing', () => {
@@ -920,7 +1156,10 @@ describe('createCommerceApiClients', () => {
                 }
             });
 
-            it('should support baseUrl override', async () => {
+            it('ignores a per-call baseUrl override and keeps the configured origin', async () => {
+                // baseUrl is fixed at client creation. Honoring a per-call override would let a
+                // caller point the request at another origin while the guard validates against
+                // that same caller-chosen origin, so the override is dropped.
                 mockFetch.mockResolvedValue({
                     ok: true,
                     status: 200,
@@ -944,7 +1183,8 @@ describe('createCommerceApiClients', () => {
                 expect(mockFetch).toHaveBeenCalledTimes(1);
                 const [request] = mockFetch.mock.calls[0];
                 const url = request instanceof Request ? request.url : String(request);
-                expect(url).toContain('https://custom.api.com');
+                expect(url).not.toContain('custom.api.com');
+                expect(url).toContain('test.commercecloud.salesforce.com');
             });
         });
 
