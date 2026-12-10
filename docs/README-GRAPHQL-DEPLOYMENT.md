@@ -1,6 +1,6 @@
 # Deploying the BFF
 
-The BFF ([README-GRAPHQL.md](./README-GRAPHQL.md)) has two transports: **in process** (`execute`, called from your loaders and actions) and **HTTP** (`/api/graphql` and `/api/v1/sessions/*`). Each deployment serves the transports you choose. This page is a how-to; it describes the target state, and [Status](#status) lists what works today.
+The BFF ([README-GRAPHQL.md](./README-GRAPHQL.md)) has two transports: **in process** (`execute`, called from your loaders and actions) and **HTTP** (`/api/graphql` and `/api/v1/sessions/*`). Each deployment serves the transports you choose. This page is a how-to; [Capabilities](#capabilities) lists what is supported. The BFF is a developer preview: a generated storefront does not include it unless you select the [extension key](#extension-key).
 
 ## Pick your setup
 
@@ -20,13 +20,13 @@ The setup to avoid is serving HTTP from inside the storefront ([below](#exceptio
 For a storefront that is the BFF's only client. A new storefront is set up this way.
 
 1. Call `execute` from loaders and actions ([README-GRAPHQL.md](./README-GRAPHQL.md#how-do-i-use-graphql-in-a-loader-or-action)).
-2. Keep the HTTP transport off ([extension keys](#extension-keys)). The deployment then has no `/api/*` endpoints, no GraphQL guard and no session API.
+2. Select the [extension key](#extension-key) when you generate the project. It brings the HTTP endpoints with it; they cannot be turned off while keeping `execute` ([Capabilities](#capabilities)).
 
-Requests use the shopper's session from the page request: no bearer mode, no CORS surface. GraphiQL needs the HTTP endpoint, so it is not available here; develop operations through loaders and tests, or against a BFF-only deployment.
+Once the HTTP endpoints can be off, requests use the shopper's session from the page request: no bearer mode, no CORS surface, no GraphiQL.
 
 ## How to: deploy a BFF-only deployment
 
-1. Generate a project from the `minimal` template, with the HTTP transport on and the in-process transport off ([extension keys](#extension-keys)).
+1. Generate a project from the `minimal` template. It ships the BFF with the [extension key](#extension-key) on, and it cannot be generated without it.
 2. Configure the Commerce API organization and short code of your storefronts, and list every site the BFF serves under `app.commerce.sites`. For session endpoints, also configure the SLAS client as for a storefront ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md)).
 3. Give the deployment its own hostname, for example `api.example.com`. On Managed Runtime (MRT) an environment answers only requests whose `Host` header matches its external hostname, and a hostname belongs to one environment. Do not plan on routing paths of the storefront's hostname to a second environment.
 4. Lock it down for your clients: [persisted operations](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations), CORS origins and the [pre-ship checklist](./README-GRAPHQL.md#before-you-ship).
@@ -86,7 +86,7 @@ On plain Cloudflare, a [service binding](https://developers.cloudflare.com/worke
 | Interface | Caller | Callee | Notes |
 |---|---|---|---|
 | HTTP | `env.BFF.fetch(request)` | The worker's `fetch()` handler, the one that serves the public endpoints | Needs no change to the BFF-only worker |
-| RPC | `await env.BFF.method(args)` | A named `WorkerEntrypoint` class with public methods | Cloudflare recommends RPC for most uses. The BFF-only worker does not ship such an entrypoint yet |
+| RPC | `await env.BFF.method(args)` | A named `WorkerEntrypoint` class with public methods | Cloudflare recommends RPC for most uses. The BFF-only worker ships no such entrypoint |
 
 A worker can export a `fetch()` handler and any number of named entrypoints, so the HTTP endpoints for native apps and a binding for the storefront can live in one worker, one codebase and one engine.
 
@@ -101,27 +101,18 @@ What Cloudflare documents for service bindings:
 
 ### On Managed Runtime for Cloudflare
 
-On Managed Runtime, your workers run as customer scripts behind a platform worker: a customer script has no route of its own, and the platform maps each environment's hostname to its script. Cloudflare's documentation describes no service binding between two customer scripts, so the binding is a platform feature that is planned and not available yet. Until it is, the storefront calls the BFF-only environment over HTTP through its hostname, as on [MRT](#managed-runtime-mrt), and native apps use the same hostname. Whether an environment can run with no hostname at all is a platform question and is not promised here.
+On Managed Runtime, your workers run as customer scripts behind a platform worker: a customer script has no route of its own, and the platform maps each environment's hostname to its script. Cloudflare's documentation describes no service binding between two customer scripts, so no binding between them is available. The storefront calls the BFF-only environment over HTTP through its hostname, as on [MRT](#managed-runtime-mrt), and native apps use the same hostname. Whether an environment can run with no hostname at all is a platform question and is not promised here.
 
-## Extension keys
+## Extension key
 
-Two extension keys select the transports ([src/extensions/README.md](../src/extensions/README.md)). The shared prefix leaves room for further BFF keys.
+One key, `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`, controls the BFF ([src/extensions/README.md](../src/extensions/README.md)).
 
-| Key | Removes when off |
-|---|---|
-| `SFDC_EXT_BFF_TRANSPORT_IN_PROCESS` | `execute`, the in-process typed documents and the build's `gql()` replacement |
-| `SFDC_EXT_BFF_TRANSPORT_HTTP` | The route modules (`api.graphql`, `api.v1.sessions*`), the GraphQL guard, the Yoga adapter and GraphiQL, the `bffRoutes` and `url.excludeRoutes` entries, and the HTTP typed documents |
-
-| In process | HTTP | Result |
+| Template | Default | Key off |
 |---|---|---|
-| on | off | Storefront that runs the BFF itself (default for a new storefront) |
-| off | on | BFF-only deployment (default of `minimal`) |
-| off | off | Storefront that calls a BFF-only deployment. The engine, schema and resolvers stay in place and are unused |
-| on | on | The [exception](#exception-http-endpoints-inside-the-storefront) |
+| Storefront verticals | Off | The generated project has no GraphQL or BFF code, dependency, script or doc |
+| `minimal` | On | Not possible: `minimal` requires at least one extension, and this is its only one |
 
-The engine, schema, resolvers, limits and middleware carry no marker: both transports share them.
-
-The keys use the markers the trimmer already supports: `@sfdc-extension-file` deletes a whole file when its key is off, `@sfdc-extension-line` and the `-block-start` / `-block-end` pair cover code inside shared files. Marker lines match key names by substring, so no key name may contain another.
+When it is on, the project has the engine, the schema, `execute`, `/api/graphql` and `/api/v1/sessions/*`. The HTTP transport (routes, GraphQL guard, headless session library) lives in `src/extensions/graphql-transport-http/`; the engine stays in `src/graphql/`. The HTTP endpoints cannot be switched off on their own ([Capabilities](#capabilities)).
 
 ## Exception: HTTP endpoints inside the storefront
 
@@ -134,21 +125,21 @@ Keeping both transports in the storefront deployment is allowed and works. It is
 | Larger public surface | The storefront's hostname serves the endpoints: security review, WAF rules and load tests cover them. |
 | Cookie sessions | Cookie sessions on `/api/graphql` are refused in production by default; apps use bearer tokens. |
 
-It is a reasonable choice for one site with one companion app on MRT, where a second environment means a second hostname and pipeline, and you accept the coupling. On Cloudflare, a service binding avoids the network hop and the extra request fee, but only once the platform provides it ([Cloudflare](#cloudflare)); until then the second deployment is reached over its hostname.
+It is a reasonable choice for one site with one companion app on MRT, where a second environment means a second hostname and pipeline, and you accept the coupling. On Cloudflare, the second deployment is reached over its hostname, because no service binding is available ([Cloudflare](#cloudflare)).
 
-## Status
+## Capabilities
 
-| Capability | Today |
+| Capability | State |
 |---|---|
 | Storefront that runs the BFF through `execute` | Works. The HTTP endpoints ship with it and stay on. |
-| Remove the HTTP transport | By hand: [the removal list](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-remove-the-graphql-feature). |
-| The two extension keys | Planned. They own no `src/extensions/<folder>`, so `folder` becomes optional in `ExtensionMeta`. |
-| `execute` without the HTTP adapter | Planned. `execute` builds the Yoga server through `getGraphqlServer()`, so the HTTP code cannot go without breaking it. The engine moves into its own module. |
-| BFF-only on `minimal` | Planned. `minimal` serves one route, has no GraphQL guard, and the mirrored minimal project does not include `src/graphql` or the API routes. |
+| Extension key `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` | Works. Off by default for storefronts, where off removes the whole BFF; on for `minimal`. |
+| Remove the HTTP transport and keep `execute` | Not supported. `execute` builds the Yoga server through `getGraphqlServer()`, so the HTTP code cannot go without breaking it. The key controls the whole BFF. |
+| Remove the BFF | At generation: leave the key off. From an existing project: `sfnext extensions remove` ([what it removes and what stays](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-remove-the-graphql-feature)). |
+| BFF-only on `minimal` | Works. `minimal` serves the engine, `/api/graphql`, `/api/v1/sessions/*` and the GraphQL guard. It has no GraphQL-free variant. |
 | Deploying a BFF-only project | MRT: the generated `minimal` project has `push`. Cloudflare: `push:cloudflare` exists in the storefront template; the generated `minimal` project has no equivalent. |
-| A storefront calling a BFF-only deployment | Planned. `createApiClients` rejects any origin other than SCAPI, so a remote BFF client is new code. Until then, a storefront that needs the operations keeps the in-process BFF. |
-| Service binding between storefront and BFF-only worker | Planned: Managed Runtime's Cloudflare platform would provide the binding, so the storefront does not configure it. Not available yet, and its mechanism is not confirmed. How the binding reaches app code depends on that. Today the Cloudflare worker passes `env` only to its `onRequest`, `onResponse` and `onError` hooks, and the router context receives only the platform context; a hook can put a binding into the context yourself. |
-| RPC entrypoint on the BFF-only worker | Planned. The HTTP binding works with the existing `fetch()` handler. |
+| A storefront calling a BFF-only deployment | Not supported. `createApiClients` rejects any origin other than SCAPI. A storefront that needs the operations keeps the in-process BFF. |
+| Service binding between storefront and BFF-only worker | Not available. Whether and how Managed Runtime's Cloudflare platform provides one is not confirmed. The Cloudflare worker passes `env` only to its `onRequest`, `onResponse` and `onError` hooks, and the router context receives only the platform context; a hook can put a binding into the context. |
+| RPC entrypoint on the BFF-only worker | Not available. The BFF-only worker serves its `fetch()` handler only, and an HTTP binding works with it. |
 
 ## Next steps
 

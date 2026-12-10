@@ -12,7 +12,7 @@ The storefront ships an optional backend-for-frontend (BFF) between your clients
 | Add your own types and fields | `src/graphql/schema/extensions/index.server.ts` ([README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-add-a-field)) |
 | Change limits, rules, middleware | `DEFAULT_GRAPHQL_RULES` and `DEFAULT_OPERATION_MIDDLEWARE` in `src/graphql/config.server.ts`, or the options in `getGraphqlServer()` in `src/graphql/graphql.server.ts` ([README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md#where-do-i-change-what)) |
 
-The HTTP rows need a deployment that serves the HTTP transport: a BFF-only deployment, or a storefront with that transport on. A storefront that runs the BFF only for its own loaders and actions serves no `/api/*` endpoints. Which setup fits you, and what works today: [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md).
+The HTTP rows need a deployment that serves the HTTP transport: a BFF-only deployment, or a storefront with that transport on. A storefront that runs the BFF only for its own loaders and actions serves no `/api/*` endpoints. Which setup fits you, and what is supported: [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md).
 
 ## What is the BFF layer and why use it
 
@@ -812,7 +812,7 @@ try {
 
 ## How do I test GraphQL code?
 
-Loader or action that calls `execute`: mock `@/graphql/execute.server` and pass a plain `RouterContextProvider`. `src/routes/api.graphql.test.ts` uses the same pattern for `getGraphqlServer` from `@/graphql/graphql.server`.
+Loader or action that calls `execute`: mock `@/graphql/execute.server` and pass a plain `RouterContextProvider`. `src/extensions/graphql-transport-http/routes/api.graphql.test.ts` uses the same pattern for `getGraphqlServer` from `@/graphql/graphql.server`.
 
 ```ts
 import { RouterContextProvider } from 'react-router';

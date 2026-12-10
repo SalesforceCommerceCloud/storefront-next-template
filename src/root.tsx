@@ -95,7 +95,8 @@ import { siteUrlConfigMiddleware } from '@/middlewares/site-url-config.server';
 import { modeDetectionMiddlewareServer, modeDetectionMiddlewareClient } from '@/middlewares/mode-detection';
 import { maintenanceMiddleware } from '@/middlewares/maintenance.server';
 import { securityHeadersMiddleware } from '@/middlewares/security-headers.server';
-import graphqlGuardMiddleware from '@/middlewares/graphql-guard.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import { getSecurityNonce } from '@salesforce/storefront-next-runtime/security';
 import { useSecurityNonceFromContext } from '@salesforce/storefront-next-runtime/security/react';
 import { errorCacheControlMiddleware } from '@/middlewares/error-cache-control.server';
@@ -205,6 +206,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     modeDetectionMiddlewareServer,
     appConfigMiddlewareServer,
     securityHeadersMiddleware,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     graphqlGuardMiddleware,
     // Registers the lazy DAL sites loader, then (behind commerce.sitesFromDal) rewrites
     // commerce.sites before siteContextMiddleware reads it. Both must run after appConfig

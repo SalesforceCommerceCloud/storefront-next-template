@@ -17,6 +17,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import config from '@/config/server';
 
+afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+});
+
 describe('test site configuration', () => {
     it('keeps the RefArch test sites aligned with their URL aliases', () => {
         const siteIds = config.app.commerce.sites.map(({ id }) => id);
@@ -32,11 +37,6 @@ describe('test site configuration', () => {
 
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
 describe('deliverySlots.mode config', () => {
-    afterEach(() => {
-        vi.unstubAllEnvs();
-        vi.resetModules();
-    });
-
     it('defaults to address when env var is not set', async () => {
         const { default: freshConfig } = await import('@/config/server');
         expect(freshConfig.app.deliverySlots?.mode).toBe('address');
@@ -56,12 +56,8 @@ describe('deliverySlots.mode config', () => {
 });
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 describe('security-relevant config paths', () => {
-    afterEach(() => {
-        vi.unstubAllEnvs();
-        vi.resetModules();
-    });
-
     it('refuses to let an environment variable decide whether /api/graphql accepts cookie sessions', async () => {
         vi.stubEnv('PUBLIC__app__security__graphql__allowCookieSessions', 'true');
         vi.resetModules();
@@ -71,3 +67,4 @@ describe('security-relevant config paths', () => {
         );
     });
 });
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP

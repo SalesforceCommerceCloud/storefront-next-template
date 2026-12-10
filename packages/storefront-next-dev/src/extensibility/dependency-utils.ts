@@ -18,6 +18,8 @@ import type { ExtensionMeta } from './extension-config';
 
 export type ExtensionConfig = {
     extensions: Record<string, ExtensionMeta>;
+    /** A minimum number of enabled extensions, or the keys of the extensions a project can never do without. */
+    required?: number | string[];
 };
 
 /**
@@ -154,6 +156,25 @@ export function validateNoCycles(config: ExtensionConfig): void {
     // Check each extension as a starting point
     for (const key of Object.keys(config.extensions)) {
         visit(key, []);
+    }
+}
+
+/**
+ * Reject registries where one extension key contains another. The trimmer matches markers by
+ * substring, so a marker for `SFDC_EXT_STORE_LOCATOR` would also match a key `SFDC_EXT_STORE`.
+ *
+ * @param config - The extension configuration to validate
+ * @throws Error naming the first pair of overlapping keys
+ */
+export function validateNoOverlappingKeys(config: ExtensionConfig): void {
+    const keys = Object.keys(config.extensions);
+    for (const key of keys) {
+        const other = keys.find((candidate) => candidate !== key && candidate.includes(key));
+        if (other) {
+            throw new Error(
+                `Extension key ${key} is contained in ${other}; markers are matched by substring, so keys must not overlap`
+            );
+        }
     }
 }
 

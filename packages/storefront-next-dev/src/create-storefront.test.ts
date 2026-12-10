@@ -629,6 +629,241 @@ describe('create-storefront', () => {
         });
     });
 
+    describe('required extensions', () => {
+        const registry = (extra: Record<string, unknown> = {}) => ({
+            required: 1,
+            extensions: {
+                SFDC_EXT_A: { name: 'Extension A', description: 'A', defaultOn: false },
+                SFDC_EXT_B: { name: 'Extension B', description: 'B', defaultOn: false },
+            },
+            ...extra,
+        });
+
+        const mockRegistry = (config: unknown) => {
+            vi.mocked(fs.existsSync).mockImplementation((p: any) => {
+                if (String(p).endsWith('.git')) return false;
+                if (String(p).endsWith('.env.default')) return false;
+                return true;
+            });
+            vi.mocked(fs.readFileSync).mockImplementation((p: any) => {
+                if (String(p).endsWith(join('extensions', 'config.json'))) return JSON.stringify(config);
+                if (String(p).endsWith('config-meta.json')) return JSON.stringify({ configs: [] });
+                return '';
+            });
+        };
+
+        it('should abort --defaults when fewer extensions are on by default than required', async () => {
+            mockRegistry(registry());
+
+            try {
+                await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+            } catch {
+                // process.exit is mocked and may let execution continue
+            }
+
+            expect(exitMock).toHaveBeenCalledWith(1);
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires at least 1 extension')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should accept --defaults when enough extensions are on by default and pass the minimum on', async () => {
+            const config = registry();
+            config.extensions.SFDC_EXT_A.defaultOn = true;
+            mockRegistry(config);
+
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+
+            expect(exitMock).not.toHaveBeenCalled();
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_A: true },
+                { extensions: config.extensions, required: 1 }
+            );
+        });
+
+        it('should require the minimum in the extension prompt', async () => {
+            mockRegistry(registry());
+            (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', ['SFDC_EXT_B']]);
+
+            try {
+                await createStorefront({});
+            } catch {
+                // Expected
+            }
+
+            expect(prompts).toHaveBeenCalledWith(expect.objectContaining({ name: 'selectedExtensions', min: 1 }));
+        });
+
+        it('should not set a prompt minimum when the registry has none', async () => {
+            mockRegistry(registry({ required: undefined }));
+            (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', ['SFDC_EXT_B']]);
+
+            try {
+                await createStorefront({});
+            } catch {
+                // Expected
+            }
+
+            const extensionPrompt = vi
+                .mocked(prompts)
+                .mock.calls.map(([options]) => options as any)
+                .find((options) => options.name === 'selectedExtensions');
+            expect(extensionPrompt).toBeDefined();
+            expect(extensionPrompt.min).toBeUndefined();
+        });
+
+        describe('pinned extensions', () => {
+            const pinnedRegistry = () => ({
+                required: ['SFDC_EXT_A'],
+                extensions: {
+                    SFDC_EXT_A: { name: 'Extension A', description: 'A', defaultOn: false },
+                    SFDC_EXT_B: { name: 'Extension B', description: 'B', defaultOn: false },
+                },
+            });
+
+            it('should always enable a pinned extension with --defaults, even when it is not on by default', async () => {
+                const config = pinnedRegistry();
+                mockRegistry(config);
+
+                await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+
+                expect(exitMock).not.toHaveBeenCalled();
+                expect(trimExtensions).toHaveBeenCalledWith(
+                    'my-storefront',
+                    { SFDC_EXT_A: true },
+                    { extensions: config.extensions, required: ['SFDC_EXT_A'] }
+                );
+            });
+
+            it('should preselect a pinned extension in the prompt and not set a prompt minimum', async () => {
+                mockRegistry(pinnedRegistry());
+                (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', ['SFDC_EXT_A']]);
+
+                try {
+                    await createStorefront({});
+                } catch {
+                    // Expected
+                }
+
+                const extensionPrompt = vi
+                    .mocked(prompts)
+                    .mock.calls.map(([options]) => options as any)
+                    .find((options) => options.name === 'selectedExtensions');
+                expect(extensionPrompt.min).toBeUndefined();
+                expect(extensionPrompt.choices).toEqual([
+                    expect.objectContaining({ value: 'SFDC_EXT_A', selected: true }),
+                    expect.objectContaining({ value: 'SFDC_EXT_B', selected: false }),
+                ]);
+            });
+
+            it('should add a pinned extension back when the selection leaves it out, and say so', async () => {
+                const config = pinnedRegistry();
+                mockRegistry(config);
+                (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', ['SFDC_EXT_B']]);
+
+                try {
+                    await createStorefront({});
+                } catch {
+                    // Expected
+                }
+
+                expect(exitMock).not.toHaveBeenCalled();
+                expect(console.warn).toHaveBeenCalledWith(
+                    expect.stringContaining('[sfnext:warn]'),
+                    expect.stringContaining('Extension A is required and has been automatically added')
+                );
+                expect(trimExtensions).toHaveBeenCalledWith(
+                    'my-storefront',
+                    { SFDC_EXT_B: true, SFDC_EXT_A: true },
+                    { extensions: config.extensions, required: ['SFDC_EXT_A'] }
+                );
+            });
+
+            it('should not take an inherited object property for a registered extension', async () => {
+                mockRegistry({ ...pinnedRegistry(), required: ['constructor'] });
+
+                try {
+                    await createStorefront({
+                        name: 'my-storefront',
+                        template: 'file:///local/template',
+                        defaults: true,
+                    });
+                } catch {
+                    // process.exit is mocked and may let execution continue
+                }
+
+                expect(exitMock).toHaveBeenCalledWith(1);
+                expect(console.error).toHaveBeenCalledWith(
+                    expect.stringContaining('[sfnext:error]'),
+                    expect.stringContaining('requires the extension constructor')
+                );
+                expect(trimExtensions).not.toHaveBeenCalled();
+            });
+
+            it('should abort when the list names an extension the registry does not have', async () => {
+                const config = { ...pinnedRegistry(), required: ['SFDC_EXT_MISSING'] };
+                mockRegistry(config);
+
+                try {
+                    await createStorefront({
+                        name: 'my-storefront',
+                        template: 'file:///local/template',
+                        defaults: true,
+                    });
+                } catch {
+                    // process.exit is mocked and may let execution continue
+                }
+
+                expect(exitMock).toHaveBeenCalledWith(1);
+                expect(console.error).toHaveBeenCalledWith(
+                    expect.stringContaining('[sfnext:error]'),
+                    expect.stringContaining('requires the extension SFDC_EXT_MISSING')
+                );
+                expect(trimExtensions).not.toHaveBeenCalled();
+            });
+        });
+
+        it('should abort when the selection is below the minimum and not trim', async () => {
+            mockRegistry(registry());
+            (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', []]);
+
+            try {
+                await createStorefront({});
+            } catch {
+                // Expected
+            }
+
+            expect(exitMock).toHaveBeenCalledWith(1);
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should abort when two extension keys overlap', async () => {
+            mockRegistry({
+                extensions: {
+                    SFDC_EXT_GRAPHQL: { name: 'Short', description: 'x' },
+                    SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: { name: 'Long', description: 'x' },
+                },
+            });
+            (prompts as any).inject(['my-storefront', 'custom', 'https://example.com/t.git', []]);
+
+            try {
+                await createStorefront({});
+            } catch {
+                // Expected
+            }
+
+            expect(exitMock).toHaveBeenCalledWith(1);
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('Extension configuration error')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+    });
+
     describe('local development setup (file:// templates)', () => {
         beforeEach(() => {
             // Clear the localDevSetup mock before each test in this block

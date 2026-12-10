@@ -29,7 +29,7 @@ The examples use `https://shop.example.com` and `jq`.
 
 All routes are `POST` with a JSON body. Every response is `Cache-Control: no-store`.
 
-The API is cookie-free: the server ignores the `Cookie` request header and no response carries `Set-Cookie`, including errors and preflights. One guard (`src/middlewares/graphql-guard.server.ts`) enforces this for every route here and rejects browser requests. This is not configurable.
+The API is cookie-free: the server ignores the `Cookie` request header and no response carries `Set-Cookie`, including errors and preflights. One guard (`src/extensions/graphql-transport-http/lib/graphql-guard.server.ts`) enforces this for every route here and rejects browser requests. This is not configurable.
 
 | Request | Answer |
 |---|---|

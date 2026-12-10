@@ -1,7 +1,7 @@
 import "../../package.js";
 import "../../logger.js";
 import "../../logger2.js";
-import "../../dependency-utils.js";
+import "../../trim-extensions.js";
 import "../../format-with-project-biome.js";
 import { i as commonFlags } from "../../flags.js";
 import { r as manageExtensions } from "../../manage-extensions.js";

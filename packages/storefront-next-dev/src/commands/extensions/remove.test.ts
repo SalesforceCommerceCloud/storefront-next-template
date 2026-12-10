@@ -52,6 +52,26 @@ describe('extensions remove command', () => {
         });
     });
 
+    it('should not be strict unless asked', () => {
+        expect(Remove.flags.strict.default).toBe(false);
+    });
+
+    it('should pass the strict flag on', async () => {
+        const cmd = new Remove([], {} as never);
+
+        vi.spyOn(cmd as any, 'parse').mockResolvedValue({
+            flags: { 'project-directory': '/test/project', extensions: 'SFDC_EXT_A', yes: true, strict: true },
+            args: {},
+            argv: [],
+            raw: [],
+            metadata: {},
+        });
+
+        await cmd.run();
+
+        expect(manageExtensions).toHaveBeenCalledWith(expect.objectContaining({ strict: true }));
+    });
+
     it('should pass undefined extensions when not provided', async () => {
         const cmd = new Remove([], {} as never);
 

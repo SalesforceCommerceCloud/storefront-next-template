@@ -36,32 +36,8 @@
  * malformed or expired ones; it does not verify the signature. SCAPI verifies it on every call, so a resolver must not
  * authorize anything from the session's claims without a SCAPI round trip.
  *
- * Removing the GraphQL feature deletes `src/graphql/` and its docs, and deletes or reverts these:
- * - `bffRoutes.graphql` in `src/route-paths.ts`
- * - in `src/lib/api-clients.server.ts`: `BEARER_CONTEXT_HEADERS`, the `contextHeaders` member of `ScapiAuthentication` with
- *   its forwarding in the bearer branch, the `signal` option and the `stats` member with its `count` fetch layer. Keep the
- *   rest of `ScapiAuthentication`, `scapiAuthenticationContext` and the `authentication` parameter of `publishRequestAuth`
- *   in `src/middlewares/auth.utils.ts`: the headless session API publishes a bearer source too
- * - the `BEARER_CONTEXT_HEADERS` mock entry in `src/middlewares/auth.server.test.ts` and the `contextHeaders` fixtures and
- *   assertions in `src/lib/api-clients.server.test.ts` and `src/lib/api-clients.authorization.integration.test.ts`
- * - `src/lib/api-clients.stats.server.ts`, its test and its integration test
- * - `src/middlewares/graphql-guard.server.ts`: the GraphQL route match, its preflight, bearer and cookie-session
- *   branches, `bearerContextHeaders` with the `contextHeaders` it publishes and its `@/lib/api-clients.server` import,
- *   `graphqlUnavailableResponse` (collapse the route-based choice of the maintenance response to
- *   `sessionUnavailableResponse`) and the `missingSession` and `recovered` hooks. Keep the
- *   module, it also guards the headless session API; delete it, its test and its registration in `src/root.tsx` only
- *   together with the session routes
- * - the `signal` option of `loginRegisteredUser` in `src/middlewares/auth.server.ts`
- * - `src/routes/api.graphql.ts` and `'/api/graphql/**'` in `url.excludeRoutes` in `config.server.ts`
- * - `vite-plugins/graphql-operations.ts`, its two tests and the `graphql` option in `vite-plugins/storefront-next.ts` (with its assertion in `vite-plugins/storefront-next.test.ts`)
- * - the GraphiQL branch (`isGraphqlRequest`) in `src/middlewares/security-headers.server.ts` and its test, and the export in the guard
- * - the GraphQL entries in `.oxlintrc.json` and `biome.json` ignores
- * - the GraphQL inline deps and coverage thresholds in `vitest.config.ts`
- * - the `schema.draft.graphql` and `schema.exceptions.json` entries in `.gitignore`
- * - the GraphQL dependencies and the `graphql:generate` and `graphql:check` scripts in `package.json`, and `pnpm graphql:generate &&` in
- *   the `typecheck` scripts that run `tsc`
- * - `scripts/generate-graphql-fixtures.mjs`
- * - the `'api.graphql'` entry in the allowlist of `scripts/a11yScanCoverage.js`
+ * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`; what it removes and the general-purpose hooks
+ * it leaves in the core are listed in docs/README-GRAPHQL-CUSTOMIZATION.md ("How do I remove the GraphQL feature?").
  *
  * Environment variables:
  * - `NODE_ENV` (optional, e.g. `production`): when it is `production`, schema introspection is rejected and GraphiQL is

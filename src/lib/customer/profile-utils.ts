@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import { customerAddressToOrderAddress } from '@/lib/address/address-utils';
 
 /**

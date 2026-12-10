@@ -39,6 +39,11 @@ export default class Remove extends Command {
             description: 'Confirm uninstalling dependent extensions without prompting',
             default: false,
         }),
+        strict: Flags.boolean({
+            description:
+                'Fail instead of warning when an uninstall script of the extension registry has a rule that matches nothing in the project',
+            default: false,
+        }),
     };
 
     async run(): Promise<void> {
@@ -52,6 +57,7 @@ export default class Remove extends Command {
             uninstall: true,
             extensions,
             yes: flags.yes,
+            strict: flags.strict,
         });
     }
 }

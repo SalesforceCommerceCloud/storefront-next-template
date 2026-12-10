@@ -27,7 +27,6 @@ import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
 import type { Logger } from '@/lib/logger';
 import {
     authContext,
-    authDataFromAccessToken,
     authStorageContext,
     publishRequestAuth,
     scapiAuthenticationContext,
@@ -103,7 +102,7 @@ describe('Authorization of the SCAPI clients', () => {
         expect(sent().get('authorization')).toBe('Bearer client-token');
     });
 
-    /** A SLAS-shaped access token: the claims `authDataFromAccessToken` reads, an unverified signature. */
+    /** A SLAS-shaped access token with an unverified signature. */
     const slasToken = (claims: Record<string, unknown>) =>
         ['{"alg":"none"}', JSON.stringify(claims), 'sig']
             .map((part) => Buffer.from(part).toString('base64url'))
@@ -120,9 +119,11 @@ describe('Authorization of the SCAPI clients', () => {
         token: string,
         authentication?: Parameters<typeof publishRequestAuth>[2]
     ) => {
-        const result = authDataFromAccessToken(token);
-        if ('error' in result) throw new Error(result.error);
-        publishRequestAuth(context, result.authData, authentication);
+        publishRequestAuth(
+            context,
+            { accessToken: token, usid: 'usid-1', customerId: 'guest-1', userType: 'guest' },
+            authentication
+        );
     };
 
     test('bridges the DWSID of a cookie session next to its token', async () => {

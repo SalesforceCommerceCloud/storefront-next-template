@@ -285,9 +285,33 @@ Each `config.json` must adhere to the following schema:
 | `name`                        | string   | yes      | Human-readable name of the extension                                          |
 | `description`                 | string   | yes      | A short description of what the extension does                                |
 | `installationInstructions`    | string   | no       | (Optional) Path to file with installation instructions                        |
-| `uninstallationInstructions`  | string   | no       | (Optional) Path to file with uninstallation instructions                      |
-| `folder`                      | string   | no       | (Optional) Folder containing extension specfic code                           |
+| `uninstallationInstructions`  | string   | no       | (Optional) Path to the uninstallation instructions: an agent file (`.mdc`) or a script (`.mjs`/`.js`) that `sfnext` runs; see below |
+| `folder`                      | string   | no       | (Optional) Folder under `src/extensions/` with extension-specific code; one outside it is refused |
+| `files`                       | string[] | no       | (Optional) Project-root-relative paths of files the extension keeps in its folder but that belong at that path in the project; see below |
 | `defaultOn`                   | boolean  | no       | (Optional) Preselect the extension in `sfnext create-storefront` and enable it with `--defaults`. Omitted means on; `false` makes the extension opt-in. A vertical can patch it (see [Per-Vertical Extension Overrides](#per-vertical-extension-overrides)) |
+| `dependencies`                | string[] | no       | Keys of extensions this one requires                                          |
+
+Top-level fields next to `extensions`:
+
+| Field             | Type   | Description                                                                                                                      |
+| ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `required` | number \| string[] | A number is the fewest extensions a project may have enabled. A list holds extension keys that are always copied into a project and can never be removed (project creation enables them, `sfnext extensions remove` refuses them). Enforced by `create-storefront`, the trimmer and `sfnext extensions remove`. Declare it only in a registry that must never be installed bare (the `minimal` vertical) |
+
+Keys are matched as substrings in marker comments, so no key may be a substring of another; the registry is rejected otherwise.
+
+### Extension files
+
+Routes, locales and config are merged by scanning the extension folders; nothing does that for other files. A file that belongs at a path of the project outside the extension folder, and should leave with the extension, is kept at the same path inside the folder and listed in `files`: `docs/README-X.md` is kept at `src/extensions/<folder>/docs/README-X.md`. `sfnext` moves it to `docs/README-X.md` when the extension is enabled (project creation, `sfnext extensions install`) and deletes `docs/README-X.md` when it is removed. A file of a disabled extension never leaves its folder, so deleting the folder removes it. A file the project already has is kept. `sfnext extensions install` also takes the file from the source project's `docs/README-X.md` when that project has moved it already, as a generated project has. An entry names a file, not a directory. An entry is a `/`-separated relative path without `.` or `..` segments, and the file may not resolve, symlinks included, outside the extension folder.
+
+Write relative links in such a file, and in files that link to it, for the place the file has in the extension folder. When `sfnext` moves the file it rewrites the relative links inside it and the relative links to it in the project's `.md` and `.mdc` files, so they still reach their targets. Links in fenced code blocks, links with a scheme, an absolute path, a `%` escape or a parenthesis, fragment-only links and footnote definitions are left alone.
+
+### Uninstall scripts
+
+Markers only reach `.ts`/`.tsx` files, and the trimmer only deletes `src/extensions/<folder>`. An extension that also owns files, `package.json` entries or text lines elsewhere names an uninstall script in `uninstallationInstructions`, for example `instructions/uninstall-graphql-transport-http.mjs`. The trimmer runs it when the extension is disabled, before marker processing, at project creation and in `sfnext extensions remove`. A `.mdc` file is not run; it stays an instruction for an agent.
+
+The script's default export receives `{ projectDirectory, strict }` and returns `{ modified, warnings }`: the absolute paths it edited, and the rules that found nothing in the project. A project may have changed those files, so unmatched rules only warn. With `strict` (`sfnext extensions remove --strict`, used in CI to catch rules that went stale) the script throws instead. The script should plan every edit before it writes, so a failing run leaves the project as it was, and be idempotent. Edited `.json` files are formatted afterwards. The path must stay inside the project, lexically and through symlinks.
+
+A script runs with the permissions of the CLI, and `create-storefront` also runs the scripts of the extensions you do not select. Only generate projects from templates you trust.
 
 ### Example `config.json`
 

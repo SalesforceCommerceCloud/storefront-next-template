@@ -762,8 +762,8 @@ export function createApiClients(
                 throw new Error('Login basket handoff remains uncertain');
             }
 
-            // Read per request, not when the clients are created: a request that changes identity (the headless
-            // session API) publishes the new source before its next SCAPI call.
+            // Read per request, not when the clients are created: a request that changes identity
+            // publishes the new source before its next SCAPI call.
             const authentication = context.get(scapiAuthenticationContext);
             if (authentication.type === 'bearer') {
                 request.headers.delete(DWSID_HEADER);

@@ -32,7 +32,7 @@ For calling the endpoint see [README-GRAPHQL.md](./README-GRAPHQL.md); for headl
 | Have the compiler check my resolvers | `Resolvers<GraphqlContext>`, `RESOLVER_TYPE_IMPORTS` in `schema/resolver-mappers.ts` | [Type your resolvers](#how-do-i-type-my-resolvers) |
 | Test an extension or middleware | A `*.test.ts` next to it | [Test your changes](#how-do-i-test-an-extension-or-middleware) |
 | Connect Apollo, Hive, Mesh, SOFA (REST) or another GraphQL system | See the status table | [Other GraphQL systems](#how-do-i-connect-other-graphql-systems) |
-| Remove the feature | The removal list | [Remove the feature](#how-do-i-remove-the-graphql-feature) |
+| Remove the feature | `sfnext extensions remove`, and what it leaves | [Remove the feature](#how-do-i-remove-the-graphql-feature) |
 
 File map of `src/graphql`:
 
@@ -55,7 +55,7 @@ File map of `src/graphql`:
 
 Every exported type lives in the `types.ts` of its folder; the other modules export values only.
 
-The route itself is `src/routes/api.graphql.ts`; it answers every response with `Cache-Control: no-store`.
+The route itself is `src/extensions/graphql-transport-http/routes/api.graphql.ts`; it answers every response with `Cache-Control: no-store`.
 
 ### SDK or template?
 
@@ -1184,28 +1184,18 @@ export const action = handle;
 
 ## How do I remove the GraphQL feature?
 
-Delete or revert exactly these (the same list sits at the top of `src/graphql/graphql.server.ts`):
+At generation, leave the `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` extension key off. In an existing project, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. The command removes the whole BFF: the HTTP endpoints and the headless session API (`src/extensions/graphql-transport-http/`), the engine (`src/graphql/`) and its tooling, the guides `docs/README-GRAPHQL.md`, `docs/README-GRAPHQL-AUTH.md`, `docs/README-GRAPHQL-CUSTOMIZATION.md` and `docs/README-GRAPHQL-DEPLOYMENT.md`, the `package.json` entries, the ignore and workspace entries, and the `@sfdc-extension-*` blocks in `route-paths.ts`, `root.tsx`, `config.server.ts`, `vite.config.ts`, `vitest.config.ts` and `security-headers.server.ts`. The guides are the extension's `files` in `src/extensions/config.json`; the rules for the rest are in `instructions/uninstall-graphql-transport-http.mjs`, and `--strict` fails on a rule that matches nothing.
+
+There is no `sfnext extensions install` path back: the extension has no installation instructions, and `install` copies only `src/extensions/graphql-transport-http/` and the guides, not the engine, the dependencies or the wiring outside it. To get the BFF back, generate a project with the key on or restore the removed files from version control.
+
+Run `pnpm typecheck`, `pnpm lint` and `pnpm test` afterwards. Two things are yours to check: every `gql('...')` call and test of your own code that uses the engine or the endpoints.
+
+The removal leaves these general-purpose hooks in the core. Nothing uses them without the BFF, and they cost nothing at runtime; delete them if you want the code gone:
 
 | Where | What |
 |-------|------|
-| `src/route-paths.ts` | `bffRoutes.graphql` |
-| `src/lib/api-clients.server.ts` | `BEARER_CONTEXT_HEADERS` (and its mock entry in `src/middlewares/auth.server.test.ts`), the `contextHeaders` member of `ScapiAuthentication` with its forwarding in the bearer branch and the `contextHeaders` fixtures and assertions in `src/lib/api-clients.server.test.ts` and `src/lib/api-clients.authorization.integration.test.ts`, the `signal` option of `createApiClients`, and its `stats` member with the `count` fetch layer. Keep the rest of `ScapiAuthentication`, `scapiAuthenticationContext` in `src/middlewares/auth.utils.ts` and the `authentication` parameter of `publishRequestAuth`: the headless session API publishes a bearer source too |
+| `src/lib/api-clients.server.ts` | `BEARER_CONTEXT_HEADERS` and the `contextHeaders` member of `ScapiAuthentication` with its forwarding in the bearer branch, the `signal` option of `createApiClients`, and the `stats` member with the `count` fetch layer. Their tests and fixtures in `src/lib/api-clients.server.test.ts`, `src/lib/api-clients.authorization.integration.test.ts` and the `BEARER_CONTEXT_HEADERS` mock entry in `src/middlewares/auth.server.test.ts` go with them |
 | `src/lib/api-clients.stats.server.ts` | The module, with its test and integration test |
-| `src/middlewares/graphql-guard.server.ts` | The GraphQL route match, its preflight, bearer and cookie-session branches, `bearerContextHeaders` with the `contextHeaders` it publishes and its `@/lib/api-clients.server` import, `graphqlUnavailableResponse` (collapse the route-based choice of the maintenance response to `sessionUnavailableResponse`) and the `missingSession` and `recovered` hooks. Keep the module: it also guards the headless session API. Delete it with its test and its registration in `src/root.tsx` only together with the session routes |
 | `src/middlewares/auth.server.ts` | The `signal` option of `loginRegisteredUser` |
-| `src/routes/api.graphql.ts` | The route file |
-| `config.server.ts` | `'/api/graphql/**'` in `url.excludeRoutes` (and `'/api/v1/sessions/**'` if you remove the session API) |
-| `vite-plugins/graphql-operations.ts`, `vite-plugins/storefront-next.ts` | The plugin options, their tests (`graphql-operations.test.ts`, `graphql-operations.integration.test.ts`) and the `graphql` option (with its assertion in `storefront-next.test.ts`) |
-| `src/middlewares/security-headers.server.ts` | The GraphiQL branch (it calls `isGraphqlRequest`) and its test. Then also delete the `isGraphqlRequest` export in `src/middlewares/graphql-guard.server.ts` |
-| `.oxlintrc.json`, `biome.json` | The GraphQL entries in the ignores |
-| `.gitignore` | The `schema.draft.graphql` and `schema.exceptions.json` entries |
-| `vitest.config.ts` | The GraphQL inline deps and coverage thresholds |
-| `package.json` | The GraphQL dependencies, the `graphql:generate` and `graphql:check` scripts, and `pnpm graphql:generate &&` in the `typecheck` scripts that run `tsc` |
-| `scripts/generate-graphql-fixtures.mjs` | The script (it writes `src/graphql/__fixtures__/operations`, removed with `src/graphql/`) |
-| `scripts/a11yScanCoverage.js` | The `'api.graphql'` entry in the allowlist. The check fails on an entry whose route no longer exists |
-| `src/graphql/` | The whole folder, which includes `generated/` and `__fixtures__/` |
-| Everywhere else | Every `gql('...')` call and the tests that reference the GraphQL route or the bearer path |
 
-The headless session API (`api.v1.sessions*`, `bffRoutes.sessions`) is separate from GraphQL. Bearer clients use it; keep it unless you remove those clients as well.
-
-Comments that mention GraphQL (for example in `config.server.ts` and `AGENTS.md`) are harmless but worth a search after removal. Run `pnpm typecheck`, `pnpm lint` and `pnpm test` to find anything left behind.
+The bearer credential source (`scapiAuthenticationContext`, the `authentication` parameter of `publishRequestAuth`), `authRequestPolicyContext`, `maintenanceResponseContext` and `ErrorCode.SERVICE_UNAVAILABLE` are part of the auth and maintenance middlewares; keep them.

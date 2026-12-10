@@ -47,7 +47,8 @@ import { buildMockAccessToken, buildMockTokenResponse } from '@/test-utils/auth'
 import { TrackingConsent } from '@/types/tracking-consent';
 import { getBasePath } from '@/lib/utils';
 import { advanceAuthGeneration } from '@/lib/auth/auth-generation.server';
-import graphqlGuardMiddleware from '@/middlewares/graphql-guard.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import authMiddleware, {
     refreshAccessToken,
     loginGuestUser,
@@ -5667,6 +5668,7 @@ describe('auth middleware (server)', () => {
                 expect(next).toHaveBeenCalledOnce();
             });
 
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             describe('behind the GraphQL guard', () => {
                 const runGuarded = async (
                     url: string,
@@ -5768,6 +5770,7 @@ describe('auth middleware (server)', () => {
                     expect(response.status).not.toBe(401);
                 });
             });
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         });
     });
 

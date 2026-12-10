@@ -28,7 +28,8 @@ import { getScapiBaseUrl } from '@/lib/utils';
 // version permitting the OSM tile origin. A relative import would pin the default and leave those
 // map tiles CSP-blocked.
 import { createOpenStreetMapCspContributor } from '@/middlewares/csp-contributors/openstreetmap';
-import { isGraphqlRequest } from '@/middlewares/graphql-guard.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { isGraphqlRequest } from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import { mergeExtensionServerCsp } from './csp-contributors/extension-server-csp.js';
 
 let middleware: MiddlewareFunction<Response> | null = null;
@@ -40,14 +41,18 @@ let middleware: MiddlewareFunction<Response> | null = null;
  * overrides via `mergeEnvConfig` are picked up. Same pattern as
  * `i18nextMiddleware`.
  *
+ * @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  * Environment variables:
  * - `NODE_ENV` (optional, e.g. `production`): when it is not `production`, requests to the GraphQL endpoint get no
  *   security headers so the GraphiQL IDE can load.
+ * @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  */
 export const securityHeadersMiddleware: MiddlewareFunction<Response> = async (args, next) => {
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     // Outside production the GraphQL endpoint serves GraphiQL, which loads scripts and styles from a CDN and runs inline
     // scripts that cannot carry the CSP nonce.
     if (process.env.NODE_ENV !== 'production' && isGraphqlRequest(args.request, args.context)) return next();
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     if (!middleware) {
         const config = getConfig(args.context);
         const contributors = [

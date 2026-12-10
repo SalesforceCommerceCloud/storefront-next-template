@@ -51,7 +51,8 @@ function diagnostics(source: string): string[] {
         .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
 }
 
-describe('printed type consumers', () => {
+// The first compile loads the TypeScript libraries from disk, which takes longer than the default on a cold Windows run.
+describe('printed type consumers', { timeout: 30_000 }, () => {
     test('accepts operation defaults and nested nullable lists while rejecting missing inputs, nulls and invalid enums', () => {
         const schema = buildSchema(`
             scalar Date

@@ -693,6 +693,7 @@ export type AppConfig = {
          * See docs/README-SECURITY-HEADERS.md for the defaults table and recipes.
          */
         headers?: SecurityConfig;
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         /** Access policy of the HTTP GraphQL endpoint (`/api/graphql`). In-process `execute` is not affected. */
         graphql?: {
             /**
@@ -706,6 +707,7 @@ export type AppConfig = {
              */
             allowCookieSessions?: boolean;
         };
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     };
 };
 

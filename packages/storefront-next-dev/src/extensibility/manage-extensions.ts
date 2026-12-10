@@ -18,10 +18,19 @@ import path from 'path';
 import fs from 'fs-extra';
 import type { ExtensionMeta } from './extension-config';
 import trimExtensions from './trim-extensions';
+import { assertExtensionFilesInstallable, copyExtensionFilesFromSource, hoistExtensionFiles } from './extension-files';
+import { isUninstallScript } from './run-uninstall-script';
+import { assertDestinationInsideProject, isInside, resolveExtensionFolder } from './path-util';
+import { assertRequiredExtensions, getPinnedExtensions, type RequiredExtensions } from './required-extensions';
 import os from 'os';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { z } from 'zod';
-import { getMissingDependencies, resolveDependentsForMultiple, type ExtensionConfig } from './dependency-utils';
+import {
+    getMissingDependencies,
+    resolveDependentsForMultiple,
+    validateNoOverlappingKeys,
+    type ExtensionConfig,
+} from './dependency-utils';
 import { logger } from '../logger';
 
 const EXTENSIONS_DIR = ['src', 'extensions'];
@@ -62,6 +71,24 @@ const getExtensionConfig = (projectDirectory: string): Record<string, ExtensionM
         process.exit(1);
     }
     return JSON.parse(fs.readFileSync(extensionConfigPath, 'utf8')).extensions;
+};
+
+/**
+ * Read what the registry requires (a minimum number of extensions, or the keys of extensions that must stay), if it
+ * declares anything.
+ */
+const getRequired = (projectDirectory: string): RequiredExtensions | undefined => {
+    return JSON.parse(fs.readFileSync(getExtensionConfigPath(projectDirectory), 'utf8')).required;
+};
+
+/**
+ * Write the extensions to config.json while keeping the registry's other top-level fields
+ * (such as `required`).
+ */
+const writeExtensionConfig = (projectDirectory: string, extensionConfig: Record<string, ExtensionMeta>) => {
+    const configPath = getExtensionConfigPath(projectDirectory);
+    const registry = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    fs.writeFileSync(configPath, JSON.stringify({ ...registry, extensions: extensionConfig }, null, 4));
 };
 
 /**
@@ -111,11 +138,19 @@ const handleUninstall = async (
         projectDirectory: string;
         extensions?: string[];
         yes?: boolean;
+        strict?: boolean;
     }
 ) => {
     let installedExtensions: string[] = Object.keys(extensionConfig);
     if (installedExtensions.length === 0) {
         consoleLog('\n You have not installed any extensions yet.', 'error');
+        return;
+    }
+    const required = getRequired(options.projectDirectory);
+    // An extension the registry pins cannot be removed, so the prompt does not offer it.
+    const pinnedExtensions = getPinnedExtensions(required);
+    if (!options.extensions && installedExtensions.every((key) => pinnedExtensions.includes(key))) {
+        consoleLog('\n Every installed extension is required and cannot be removed.', 'error');
         return;
     }
     const selectedExtensions = options.extensions
@@ -124,7 +159,8 @@ const handleUninstall = async (
               'multiselect',
               extensionConfig,
               '🔌 Which extensions would you like to uninstall?',
-              installedExtensions
+              installedExtensions,
+              pinnedExtensions
           );
     if (selectedExtensions == null || selectedExtensions.length === 0) {
         consoleLog('\n Please select at least one extension to uninstall.', 'error');
@@ -142,6 +178,16 @@ const handleUninstall = async (
     // Find additional dependents that weren't originally selected
     const selectedSet = new Set(selectedExtensions);
     const additionalDependents = extensionsToUninstall.filter((key) => !selectedSet.has(key));
+
+    // Refuse before prompting or deleting anything when the project would fall short of what the registry requires
+    const extensionsToUninstallSet = new Set(extensionsToUninstall);
+    installedExtensions = installedExtensions.filter((ext) => !extensionsToUninstallSet.has(ext));
+    try {
+        assertRequiredExtensions(installedExtensions, required);
+    } catch (e) {
+        consoleLog(`\n ${(e as Error).message}`, 'error');
+        return;
+    }
 
     // If there are additional dependents, prompt the user
     if (additionalDependents.length > 0) {
@@ -177,23 +223,80 @@ const handleUninstall = async (
         }
     }
 
-    // Uninstall in reverse topological order (dependents first, then dependencies)
-    // delete the extension folders
-    extensionsToUninstall.forEach((ext: string) => {
-        if (extensionConfig[ext]?.folder) {
-            fs.rmSync(path.join(options.projectDirectory, ...EXTENSIONS_DIR, extensionConfig[ext].folder), {
-                recursive: true,
-                force: true,
-            });
-        }
-    });
-    // trim the extensions in source project
-    const extensionsToUninstallSet = new Set(extensionsToUninstall);
-    installedExtensions = installedExtensions.filter((ext) => !extensionsToUninstallSet.has(ext));
-    await trimExtensions(options.projectDirectory, Object.fromEntries(installedExtensions.map((ext) => [ext, true])), {
-        extensions: extensionConfig,
-    });
+    // Trim the extensions in the source project. The trimmer runs the uninstall scripts of the disabled extensions and deletes
+    // the folders of the extensions that are no longer selected.
+    await trimExtensions(
+        options.projectDirectory,
+        Object.fromEntries(installedExtensions.map((ext) => [ext, true])),
+        { extensions: extensionConfig, required },
+        { strict: Boolean(options.strict) }
+    );
     consoleLog(' Extensions uninstalled.', 'success');
+};
+
+/**
+ * The extension folder as a copy operation from the source project into the project. The `folder` comes from the
+ * source project's registry and is stored in the project's registry, where `extensions remove` deletes it again, so one
+ * that leaves `src/extensions` is refused, lexically or through a symlink in the source.
+ */
+const resolveFolders = (
+    extension: ExtensionMeta,
+    sourceDirectory: string,
+    projectDirectory: string
+): { source: string; destination: string } | undefined => {
+    if (!extension.folder) return undefined;
+    const sourceRoot = path.join(sourceDirectory, ...EXTENSIONS_DIR);
+    // One check covers both sides: the same relative folder lies inside the source's extensions directory exactly when
+    // it lies inside the project's.
+    const destination = resolveExtensionFolder(path.join(projectDirectory, ...EXTENSIONS_DIR), extension.folder);
+    const source = path.join(sourceRoot, extension.folder);
+    if (fs.existsSync(source) && !isInside(fs.realpathSync(sourceRoot), fs.realpathSync(source))) {
+        throw new Error(`Extension folder "${extension.folder}" resolves outside the extensions directory`);
+    }
+    return { source, destination };
+};
+
+/** Refuse an instruction file whose destination would land outside the project, through a symlink. */
+const assertInstructionDestination = (projectDirectory: string, destination: string, file: string): void =>
+    assertDestinationInsideProject(
+        projectDirectory,
+        destination,
+        `Instruction file "${file}" would be written outside the project directory`,
+        fs
+    );
+
+/**
+ * The install and uninstall instruction files the extension names, as copy operations from the source project into the
+ * project: the agent reads the install instructions from there, and `extensions remove` runs the uninstall script from
+ * there. Paths come from the source project's registry, so one that leaves the source or the project root, lexically or
+ * through a symlink, is refused. An uninstall script the source does not contain is refused, because the extension
+ * could not be removed again; any other missing file is skipped.
+ */
+const resolveInstructionFiles = (
+    extension: ExtensionMeta,
+    sourceDirectory: string,
+    projectDirectory: string
+): { file: string; source: string; destination: string }[] => {
+    const files: { file: string; source: string; destination: string }[] = [];
+    for (const file of [extension.installationInstructions, extension.uninstallationInstructions]) {
+        if (!file) continue;
+        const source = path.resolve(sourceDirectory, file);
+        const destination = path.resolve(projectDirectory, file);
+        if (!isInside(sourceDirectory, source) || !isInside(projectDirectory, destination)) {
+            throw new Error(`Instruction file "${file}" is outside the project directory`);
+        }
+        if (!fs.existsSync(source)) {
+            if (isUninstallScript(file)) throw new Error(`Uninstall script "${file}" is missing from the extension`);
+            continue;
+        }
+        const real = fs.realpathSync(source);
+        if (!isInside(fs.realpathSync(sourceDirectory), real)) {
+            throw new Error(`Instruction file "${file}" resolves outside the project directory`);
+        }
+        assertInstructionDestination(projectDirectory, destination, file);
+        files.push({ file, source: real, destination });
+    }
+    return files;
 };
 
 /**
@@ -210,18 +313,45 @@ const installSingleExtension = (
     const extension = srcExtensionConfig[extensionKey];
 
     const startTime = Date.now();
+    // Validate before anything is copied: a refused extension leaves nothing behind.
+    let instructionFiles: { file: string; source: string; destination: string }[];
+    let folders: { source: string; destination: string } | undefined;
+    try {
+        assertExtensionFilesInstallable(tmpDir, projectDirectory, extension);
+        folders = resolveFolders(extension, tmpDir, projectDirectory);
+        instructionFiles = resolveInstructionFiles(extension, tmpDir, projectDirectory);
+    } catch (e) {
+        consoleLog(`Error installing ${extension.name}. ${(e as Error).message}`, 'error');
+        return false;
+    }
     // copy the extension folder to the project directory
-    if (extension.folder) {
-        fs.copySync(
-            path.join(tmpDir, ...EXTENSIONS_DIR, extension.folder),
-            path.join(projectDirectory, ...EXTENSIONS_DIR, extension.folder)
-        );
+    if (folders) {
+        fs.copySync(folders.source, folders.destination);
+    }
+    // A file the project already has is kept: it may carry the project's edits.
+    try {
+        for (const { file, source, destination } of instructionFiles) {
+            // The folder just copied may hold a symlink that the destination now passes through.
+            assertInstructionDestination(projectDirectory, destination, file);
+            fs.copySync(source, destination, { overwrite: false });
+        }
+    } catch (e) {
+        consoleLog(`Error installing ${extension.name}. ${(e as Error).message}`, 'error');
+        return false;
     }
     if (extension.installationInstructions) {
         logger.info(`⏳ Installing ${extension.name}, this will take a few minutes...`);
         try {
-            execSync(
-                `cursor-agent -p --force 'Execute the steps specified in the installation instructions file: ${extension.installationInstructions}' --output-format text`,
+            // No shell: the instructions path comes from the source project's registry and must stay a plain argument.
+            execFileSync(
+                'cursor-agent',
+                [
+                    '-p',
+                    '--force',
+                    `Execute the steps specified in the installation instructions file: ${extension.installationInstructions}`,
+                    '--output-format',
+                    'text',
+                ],
                 { cwd: projectDirectory, stdio: 'inherit' }
             );
         } catch (e) {
@@ -229,12 +359,19 @@ const installSingleExtension = (
             return false;
         }
     }
+    // The files that belong outside the folder travel inside it, or sit at their project path already when the source
+    // project is a generated one. They arrive last, so an extension that fails to install does not leave files in the
+    // project that no registry entry accounts for.
+    try {
+        copyExtensionFilesFromSource(tmpDir, projectDirectory, extension);
+        hoistExtensionFiles(projectDirectory, extension);
+    } catch (e) {
+        consoleLog(`Error installing ${extension.name}. ${(e as Error).message}`, 'error');
+        return false;
+    }
     // update config.json to include the installed extension
     extensionConfig[extensionKey] = extension;
-    fs.writeFileSync(
-        getExtensionConfigPath(projectDirectory),
-        JSON.stringify({ extensions: extensionConfig }, null, 4)
-    );
+    writeExtensionConfig(projectDirectory, extensionConfig);
     consoleLog(`${extension.name} was installed successfully. (${Date.now() - startTime}ms)`, 'success');
     return true;
 };
@@ -264,7 +401,8 @@ const handleInstall = async (
         initial: options.sourceGitUrl,
     });
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `sfnext-extensions-${Date.now()}`));
-    execSync(`git clone ${sourceGitUrl} ${tmpDir}`);
+    // No shell, and `--` so a URL that starts with a dash cannot be read as an option.
+    execFileSync('git', ['clone', '--', sourceGitUrl, tmpDir]);
     const srcExtensionConfig = getExtensionConfig(tmpDir);
     if (srcExtensionConfig == null || Object.keys(srcExtensionConfig).length === 0) {
         consoleLog(
@@ -294,7 +432,7 @@ const handleInstall = async (
     const hasInstructionsInChain = Object.values(srcExtensionConfig).some((ext) => ext.installationInstructions);
     if (hasInstructionsInChain) {
         try {
-            execSync('cursor-agent -v', { stdio: 'ignore' });
+            execFileSync('cursor-agent', ['-v'], { stdio: 'ignore' });
             // oxlint-disable-next-line @typescript-eslint/no-unused-vars
         } catch (e) {
             consoleLog(
@@ -384,6 +522,7 @@ export const manageExtensions = async (options: {
     extensions?: string[];
     sourceGitUrl?: string;
     yes?: boolean;
+    strict?: boolean;
 }) => {
     if (options.install && options.uninstall) {
         consoleLog('Please select either install or uninstall, not both.', 'error');
@@ -480,6 +619,22 @@ export const createExtension = async (options: { projectDirectory: string; name:
         extensionDescription = value.extensionDescription;
     }
     const folderName = getExtensionFolderName(extensionName);
+    const marker = getExtensionMarker(extensionName);
+    const extension: ExtensionMeta = {
+        name: extensionName,
+        description: extensionDescription,
+        installationInstructions: '',
+        uninstallationInstructions: '',
+        folder: folderName,
+        dependencies: [],
+    };
+    // Markers are matched by substring, so a key inside another key would trim the wrong code later.
+    try {
+        validateNoOverlappingKeys({ extensions: { ...extensionConfig, [marker]: extension } });
+    } catch (e) {
+        consoleLog(`\n ${(e as Error).message}`, 'error');
+        return;
+    }
     // create the extension directory and a read me file
     const extensionFolderPath = path.join(projectDirectory, ...EXTENSIONS_DIR, folderName);
     fs.mkdirSync(extensionFolderPath, { recursive: true });
@@ -488,18 +643,7 @@ export const createExtension = async (options: { projectDirectory: string; name:
     });
     fs.writeFileSync(path.join(extensionFolderPath, 'README.md'), `# ${extensionName}\n\n${extensionDescription}`);
     // update the extension config.json file
-    const marker = getExtensionMarker(extensionName);
-    extensionConfig[marker] = {
-        name: extensionName,
-        description: extensionDescription,
-        installationInstructions: '',
-        uninstallationInstructions: '',
-        folder: folderName,
-        dependencies: [],
-    };
-    fs.writeFileSync(
-        path.join(projectDirectory, ...CONFIG_PATH),
-        JSON.stringify({ extensions: extensionConfig }, null, 4)
-    );
+    extensionConfig[marker] = extension;
+    writeExtensionConfig(projectDirectory, extensionConfig);
     consoleLog(`Extension "${extensionName}" scaffolding was created successfully.`, 'success');
 };

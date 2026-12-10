@@ -25,6 +25,8 @@ import { normalizePath } from '../test-utils';
 let vol: any;
 let resolvePathFromAlias: (p: string, root: string) => string;
 let isSupportedFileExtension: (f: string) => boolean;
+let isInside: (root: string, target: string) => boolean;
+let resolveExtensionFolder: (root: string, folder: string) => string;
 let FILE_EXTENSIONS: string[];
 
 async function loadModuleWithFs(files: Record<string, string> = {}) {
@@ -37,12 +39,50 @@ async function loadModuleWithFs(files: Record<string, string> = {}) {
     const mod = await import('./path-util');
     resolvePathFromAlias = mod.resolvePathFromAlias;
     isSupportedFileExtension = mod.isSupportedFileExtension;
+    isInside = mod.isInside;
+    resolveExtensionFolder = mod.resolveExtensionFolder;
     FILE_EXTENSIONS = mod.FILE_EXTENSIONS;
 }
 
 describe('path-util', () => {
     const mockProjectRoot = '/mock/project';
     const tsconfigPath = path.join(mockProjectRoot, 'tsconfig.json');
+
+    describe('isInside', () => {
+        it.each([
+            ['a child', '/root/a', true],
+            ['a nested child', '/root/a/b', true],
+            ['a name that starts with two dots', '/root/..notes', true],
+            ['the root itself', '/root', false],
+            ['the parent of the root', '/', false],
+            ['a sibling of the root', '/other', false],
+            ['a sibling with the root as name prefix', '/root-two', false],
+        ])('%s', async (_name, target, expected) => {
+            await loadModuleWithFs();
+            expect(isInside('/root', target)).toBe(expected);
+        });
+
+        it('rejects a path on another root', async () => {
+            await loadModuleWithFs();
+            const relative = vi.spyOn(path, 'relative').mockReturnValue('/elsewhere/file');
+            expect(isInside('/root', '/elsewhere/file')).toBe(false);
+            relative.mockRestore();
+        });
+    });
+
+    describe('resolveExtensionFolder', () => {
+        it('resolves a folder below the extensions directory', async () => {
+            await loadModuleWithFs();
+            expect(resolveExtensionFolder('/p/src/extensions', 'bopis')).toBe(path.resolve('/p/src/extensions/bopis'));
+        });
+
+        it.each(['.', '..', '../..', '../../../other', '../bopis', '/etc'])('refuses "%s"', async (folder) => {
+            await loadModuleWithFs();
+            expect(() => resolveExtensionFolder('/p/src/extensions', folder)).toThrow(
+                `Extension folder "${folder}" is outside the extensions directory`
+            );
+        });
+    });
 
     describe('isSupportedFileExtension', () => {
         it('returns true for supported extensions', async () => {

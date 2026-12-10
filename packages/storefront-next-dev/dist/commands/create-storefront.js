@@ -2,7 +2,7 @@ import "../package.js";
 import { t as logger } from "../logger.js";
 import "../logger2.js";
 import { t as generateEnvFile } from "../utils.js";
-import { a as trimExtensions, i as validateNoCycles, n as resolveDependenciesForMultiple } from "../dependency-utils.js";
+import { a as validateNoCycles, c as getPinnedExtensions, o as validateNoOverlappingKeys, r as resolveDependenciesForMultiple, s as assertRequiredExtensions, t as trimExtensions } from "../trim-extensions.js";
 import "../format-with-project-biome.js";
 import { t as prepareForLocalDev } from "../local-dev-setup.js";
 import { Command, Flags } from "@oclif/core";
@@ -165,24 +165,40 @@ const createStorefront = async (options = {}) => {
 		if (extensionConfig.extensions) {
 			try {
 				validateNoCycles(extensionConfig);
+				validateNoOverlappingKeys(extensionConfig);
 			} catch (e) {
 				logger.error(`Extension configuration error: ${e.message}`);
 				process.exit(1);
+				return;
 			}
+			const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) => Object.hasOwn(extensionConfig.extensions, ext));
 			let selectedExtensions;
-			if (options.defaults) selectedExtensions = Object.keys(extensionConfig.extensions).filter((ext) => extensionConfig.extensions[ext].defaultOn ?? true);
-			else ({selectedExtensions} = await prompts({
-				type: "multiselect",
-				name: "selectedExtensions",
-				message: "🔌 Which extension would you like to enable? (Use arrow keys to select, space to toggle, and enter to confirm.)\n",
-				choices: Object.keys(extensionConfig.extensions).map((extension) => ({
-					title: `${extensionConfig.extensions[extension].name} - ${extensionConfig.extensions[extension].description}`,
-					value: extension,
-					selected: extensionConfig.extensions[extension].defaultOn ?? true
-				})),
-				instructions: false
-			}));
+			if (options.defaults) selectedExtensions = Object.keys(extensionConfig.extensions).filter((ext) => (extensionConfig.extensions[ext].defaultOn ?? true) || pinnedExtensions.includes(ext));
+			else {
+				({selectedExtensions} = await prompts({
+					type: "multiselect",
+					name: "selectedExtensions",
+					message: "🔌 Which extension would you like to enable? (Use arrow keys to select, space to toggle, and enter to confirm.)\n",
+					choices: Object.keys(extensionConfig.extensions).map((extension) => ({
+						title: `${extensionConfig.extensions[extension].name} - ${extensionConfig.extensions[extension].description}`,
+						value: extension,
+						selected: (extensionConfig.extensions[extension].defaultOn ?? true) || pinnedExtensions.includes(extension)
+					})),
+					instructions: false,
+					min: typeof extensionConfig.required === "number" ? extensionConfig.required : void 0
+				}));
+				const deselected = pinnedExtensions.filter((ext) => !selectedExtensions.includes(ext));
+				for (const ext of deselected) logger.warn(`${extensionConfig.extensions[ext].name} is required and has been automatically added.`);
+				selectedExtensions = [...selectedExtensions, ...deselected];
+			}
 			const resolvedExtensions = resolveDependenciesForMultiple(selectedExtensions, extensionConfig);
+			try {
+				assertRequiredExtensions(resolvedExtensions, extensionConfig.required);
+			} catch (e) {
+				logger.error(`Extension configuration error: ${e.message}`);
+				process.exit(1);
+				return;
+			}
 			const selectedSet = new Set(selectedExtensions);
 			const autoAdded = resolvedExtensions.filter((ext) => !selectedSet.has(ext));
 			if (autoAdded.length > 0) for (const addedExt of autoAdded) {
@@ -195,7 +211,10 @@ const createStorefront = async (options = {}) => {
 					logger.warn(`${dependentNames} requires ${addedName}. ${addedName} has been automatically added.`);
 				}
 			}
-			await trimExtensions(outputPath, Object.fromEntries(resolvedExtensions.map((ext) => [ext, true])), { extensions: extensionConfig.extensions });
+			await trimExtensions(outputPath, Object.fromEntries(resolvedExtensions.map((ext) => [ext, true])), {
+				extensions: extensionConfig.extensions,
+				required: extensionConfig.required
+			});
 		}
 	}
 	const configMetaPath = fs.existsSync(path.join(outputPath, "config-meta.json")) ? path.join(outputPath, "config-meta.json") : path.join(outputPath, "src", "config", "config-meta.json");

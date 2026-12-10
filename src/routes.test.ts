@@ -15,6 +15,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { matchRoutes, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -33,6 +34,8 @@ describe('routes.ts', () => {
         globalThis.__reactRouterAppDirectory = originalReactRouterAppDirectory;
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const API_ROUTE_ID = /^(extensions\/graphql-transport-http\/)?routes\/api\./;
     it.each([
         '/api/graphql',
         '/api/v1/sessions',
@@ -56,11 +59,12 @@ describe('routes.ts', () => {
         const bare = matchRoutes(routeObjects, path);
         const prefixed = matchRoutes(routeObjects, `/us/en${path}`);
 
-        expect(bare?.at(-1)?.route.id).toMatch(/^routes\/api\./);
+        expect(bare?.at(-1)?.route.id).toMatch(API_ROUTE_ID);
         expect(bare?.at(-1)?.params).toEqual({});
-        expect(prefixed?.at(-1)?.route.id).not.toMatch(/^routes\/api\./);
+        expect(prefixed?.at(-1)?.route.id).not.toMatch(API_ROUTE_ID);
         expect(JSON.stringify(await routes)).not.toContain('--bare');
     });
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
     it('should export the routes object', async () => {
         const { default: routes } = await import('./routes');

@@ -85,6 +85,7 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         expect(res.headers.get('permissions-policy')).not.toBeNull();
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     describe('GraphQL endpoint (GraphiQL)', () => {
         const origNodeEnv = process.env.NODE_ENV;
         afterEach(() => {
@@ -130,6 +131,7 @@ describe('securityHeadersMiddleware (template wiring)', () => {
             expect(res.headers.get('content-security-policy')).not.toBeNull();
         });
     });
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
     it('exposes a nonce in context that matches the CSP header nonce', async () => {
         const { args, context } = makeArgs();

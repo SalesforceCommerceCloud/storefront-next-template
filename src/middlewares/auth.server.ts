@@ -1219,7 +1219,7 @@ const handleAuthTokenInvalidation = async ({
         }
     }
 
-    // A request policy (e.g. the GraphQL guard) can replace the redirect with a response its client can act on.
+    // A request policy can replace the redirect with a response its client can act on.
     const recovered = context.get(authRequestPolicyContext).recovered;
     if (recovered) {
         return { authRecoveryTriggered: true, response: recovered() };

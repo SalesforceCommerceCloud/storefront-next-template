@@ -141,3 +141,46 @@ export function resolvePathFromAlias(importPath: string, projectRoot: string): s
 export function isSupportedFileExtension(fileName: string): boolean {
     return FILE_EXTENSIONS.some((ext) => fileName.endsWith(ext));
 }
+
+/** Whether `target` is strictly below `root`: not `root` itself, and not outside it (lexically). */
+export function isInside(root: string, target: string): boolean {
+    const relative = path.relative(root, target);
+    return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/**
+ * Refuse a destination whose nearest existing ancestor resolves, through a symlink, outside the project: a write or a
+ * delete there would land outside it although the path itself lies inside.
+ * @param message the error message when the destination leaves the project
+ * @param io the file system to resolve paths with
+ * @throws an error with `message` when the destination leaves the project
+ */
+export function assertDestinationInsideProject(
+    projectDirectory: string,
+    destination: string,
+    message: string,
+    io: Pick<typeof fs, 'existsSync' | 'realpathSync'> = fs
+): void {
+    let existing = destination;
+    while (!io.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
+    const root = path.resolve(io.realpathSync(projectDirectory));
+    const real = path.resolve(io.realpathSync(existing));
+    // The project root itself is a valid ancestor; `isInside` only accepts what lies below its root.
+    if (real !== root && !isInside(root, real)) {
+        throw new Error(message);
+    }
+}
+
+/**
+ * The directory an extension's registry entry names, below `extensionsDirectory`.
+ * The `folder` of a registry entry can come from a foreign project, and it is later deleted, so one that leaves the
+ * extensions directory is refused.
+ * @throws if `folder` resolves to the extensions directory itself or outside it
+ */
+export function resolveExtensionFolder(extensionsDirectory: string, folder: string): string {
+    const resolved = path.resolve(extensionsDirectory, folder);
+    if (!isInside(extensionsDirectory, resolved)) {
+        throw new Error(`Extension folder "${folder}" is outside the extensions directory`);
+    }
+    return resolved;
+}

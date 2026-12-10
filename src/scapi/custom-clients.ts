@@ -19,8 +19,10 @@
  */
 import { type Client, type Clients, type MergeClients, type ProxyClient } from '@salesforce/storefront-next-runtime/scapi';
 
+// @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
 import type { paths as P0 } from './generated/sfnext-appointment-v1';
 import { operations as ops0 } from './generated/sfnext-appointment-v1.operations';
+// @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
 import type { paths as P1 } from './generated/sfnext-notify-v1';
 import { operations as ops1 } from './generated/sfnext-notify-v1.operations';
 

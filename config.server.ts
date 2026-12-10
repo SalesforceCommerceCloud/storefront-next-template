@@ -44,8 +44,10 @@ export const protectedConfigPaths = [
     'app__url__prefix',
     'app__url__excludeRoutes',
     'app__url__seoRoutes',
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     // Access policy of the HTTP GraphQL endpoint: set it in this file, never through an environment variable.
     'app__security__graphql__allowCookieSessions',
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 ];
 
 /**
@@ -875,9 +877,16 @@ export default defineConfig<Config>(
             serverExtension: generatedServerExtensionConfig,
             url: {
                 prefix: '/:siteId/:localeId',
-                // The GraphQL endpoint and the headless session API are served at one path for all sites; clients
-                // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
-                excludeRoutes: ['/resource/**', '/action/**', '/api/graphql/**', '/api/v1/sessions/**'],
+                excludeRoutes: [
+                    '/resource/**',
+                    '/action/**',
+                    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    // The GraphQL endpoint and the headless session API are served at one path for all sites; clients
+                    // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
+                    '/api/graphql/**',
+                    '/api/v1/sessions/**',
+                    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                ],
             },
             security: {
                 turnstile: {

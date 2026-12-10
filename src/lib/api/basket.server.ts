@@ -180,8 +180,8 @@ export async function calculateBasket(
  * Note: As of ShopperBasketsV2 API v2.3.0, mergeBasket may return 204 (No Content) if neither shopper had an active basket.
  * In this case, we return undefined and defer basket creation until an item is added.
  *
- * A request whose SCAPI credentials are a bearer token (a headless client, see `scapiAuthenticationContext`) has no
- * storefront session. Its basket lives with the client, so the request-scoped basket resource is left alone.
+ * A request whose SCAPI credentials are a bearer token (see `scapiAuthenticationContext`) has no storefront
+ * session. Its basket lives with the client, so the request-scoped basket resource is left alone.
  *
  * @param context - Router context for authentication
  * @returns The merged basket, or undefined if neither shopper had a basket

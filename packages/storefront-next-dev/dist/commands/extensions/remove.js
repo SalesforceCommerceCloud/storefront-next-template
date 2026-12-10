@@ -1,7 +1,7 @@
 import "../../package.js";
 import "../../logger.js";
 import "../../logger2.js";
-import "../../dependency-utils.js";
+import "../../trim-extensions.js";
 import "../../format-with-project-biome.js";
 import { i as commonFlags } from "../../flags.js";
 import { r as manageExtensions } from "../../manage-extensions.js";
@@ -23,6 +23,10 @@ var Remove = class Remove extends Command {
 		yes: Flags.boolean({
 			description: "Confirm uninstalling dependent extensions without prompting",
 			default: false
+		}),
+		strict: Flags.boolean({
+			description: "Fail instead of warning when an uninstall script of the extension registry has a rule that matches nothing in the project",
+			default: false
 		})
 	};
 	async run() {
@@ -32,7 +36,8 @@ var Remove = class Remove extends Command {
 			projectDirectory: flags["project-directory"],
 			uninstall: true,
 			extensions,
-			yes: flags.yes
+			yes: flags.yes,
+			strict: flags.strict
 		});
 	}
 };

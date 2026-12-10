@@ -24,8 +24,10 @@ import trimExtensions from './extensibility/trim-extensions';
 import {
     resolveDependenciesForMultiple,
     validateNoCycles,
+    validateNoOverlappingKeys,
     type ExtensionConfig,
 } from './extensibility/dependency-utils';
+import { assertRequiredExtensions, getPinnedExtensions } from './extensibility/required-extensions';
 import { prepareForLocalDev } from './utils/local-dev-setup';
 
 const DEFAULT_STOREFRONT = 'sfcc-storefront';
@@ -262,18 +264,24 @@ export const createStorefront = async (
         const extensionConfigText = fs.readFileSync(path.join(outputPath, 'src', 'extensions', 'config.json'), 'utf8');
         const extensionConfig: ExtensionConfig = JSON.parse(extensionConfigText);
         if (extensionConfig.extensions) {
-            // Validate no circular dependencies before proceeding
+            // Validate the registry before proceeding
             try {
                 validateNoCycles(extensionConfig);
+                validateNoOverlappingKeys(extensionConfig);
             } catch (e) {
                 logger.error(`Extension configuration error: ${(e as Error).message}`);
                 process.exit(1);
+                return;
             }
 
+            // Extensions the registry pins are always copied: they start selected and the selection cannot drop them.
+            const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) =>
+                Object.hasOwn(extensionConfig.extensions, ext)
+            );
             let selectedExtensions: string[];
             if (options.defaults) {
                 selectedExtensions = Object.keys(extensionConfig.extensions).filter(
-                    (ext) => extensionConfig.extensions[ext].defaultOn ?? true
+                    (ext) => (extensionConfig.extensions[ext].defaultOn ?? true) || pinnedExtensions.includes(ext)
                 );
             } else {
                 ({ selectedExtensions } = await prompts({
@@ -286,14 +294,34 @@ export const createStorefront = async (
                             extensionConfig.extensions[extension].description
                         }`,
                         value: extension,
-                        selected: extensionConfig.extensions[extension].defaultOn ?? true,
+                        selected:
+                            (extensionConfig.extensions[extension].defaultOn ?? true) ||
+                            pinnedExtensions.includes(extension),
                     })),
                     instructions: false,
+                    min: typeof extensionConfig.required === 'number' ? extensionConfig.required : undefined,
                 }));
+
+                // The prompt cannot keep a toggled-off extension from being submitted, so add back what is pinned.
+                const deselected = pinnedExtensions.filter((ext) => !selectedExtensions.includes(ext));
+                for (const ext of deselected) {
+                    logger.warn(
+                        `${extensionConfig.extensions[ext].name} is required and has been automatically added.`
+                    );
+                }
+                selectedExtensions = [...selectedExtensions, ...deselected];
             }
 
             // Resolve all dependencies for selected extensions
             const resolvedExtensions = resolveDependenciesForMultiple(selectedExtensions, extensionConfig);
+
+            try {
+                assertRequiredExtensions(resolvedExtensions, extensionConfig.required);
+            } catch (e) {
+                logger.error(`Extension configuration error: ${(e as Error).message}`);
+                process.exit(1);
+                return;
+            }
 
             // Check if any dependencies were auto-added
             const selectedSet = new Set(selectedExtensions);
@@ -322,7 +350,10 @@ export const createStorefront = async (
             }
 
             const enabledExtensions = Object.fromEntries(resolvedExtensions.map((ext: string) => [ext, true]));
-            await trimExtensions(outputPath, enabledExtensions, { extensions: extensionConfig.extensions });
+            await trimExtensions(outputPath, enabledExtensions, {
+                extensions: extensionConfig.extensions,
+                required: extensionConfig.required,
+            });
         }
     }
     // interview for config overrides

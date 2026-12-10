@@ -90,7 +90,7 @@ The `url` config in `config.server.ts` controls how site context URLs and build-
 url: {
     prefix: '/:siteId/:localeId',
     search: '?lng=:localeId',
-    excludeRoutes: ['/resource/**', '/action/**', '/api/graphql/**', '/api/v1/sessions/**'],
+    excludeRoutes: ['/resource/**', '/action/**'],
     seoRoutes: {
         RefArchGlobal: {
             product: {prefix: 'p'},
@@ -108,7 +108,7 @@ url: {
 
 - **`prefix`** — Path segments prepended to every subpage URL. Uses `:param` placeholders that are replaced with values from `params` at build time.
 - **`search`** — Query parameters appended to every subpage URL. Uses the same `:param` placeholder syntax. The **keys are literal query param names** — you choose them (see [Search Params](#search-params-urlsearch) below).
-- **`excludeRoutes`** — Glob patterns for routes that should NOT be wrapped with the prefix (e.g., API resource routes, server actions). The reference config also lists the GraphQL endpoint and the headless session API there, so they are served at one path for all sites. Requests to them select the site and locale through query parameters or headers instead of the path; see [Site and locale](./README-GRAPHQL.md#site-and-locale).
+- **`excludeRoutes`** — Glob patterns for routes that should NOT be wrapped with the prefix (e.g., API resource routes, server actions).
 - **`seoRoutes`** — Business Manager-mirrored product, category, and optional standalone-content prefixes keyed directly by Commerce site ID, or by `'*'` for every site without its own entry. Prefixes are static segments without slashes. Category mode is `id-suffix` or `slug-path`.
 
 All properties are optional. The reference config leaves `seoRoutes` unset so

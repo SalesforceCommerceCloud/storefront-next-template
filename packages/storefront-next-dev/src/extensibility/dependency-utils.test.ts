@@ -20,6 +20,7 @@ import {
     getDependents,
     resolveDependents,
     validateNoCycles,
+    validateNoOverlappingKeys,
     getMissingDependencies,
     resolveDependenciesForMultiple,
     resolveDependentsForMultiple,
@@ -396,5 +397,42 @@ describe('dependency-utils', () => {
             expect(bopisIndex).toBeLessThan(storeLocatorIndex);
             expect(storeLocatorIndex).toBeLessThan(baseMapsIndex);
         });
+    });
+});
+
+describe('validateNoOverlappingKeys', () => {
+    const entry = {
+        name: 'x',
+        description: 'x',
+        installationInstructions: '',
+        uninstallationInstructions: '',
+        folder: 'x',
+        dependencies: [],
+    };
+
+    it('accepts keys that do not contain each other', () => {
+        expect(() =>
+            validateNoOverlappingKeys({ extensions: { SFDC_EXT_STORE_LOCATOR: entry, SFDC_EXT_SHOP_BY_STORE: entry } })
+        ).not.toThrow();
+    });
+
+    it('rejects a key that is a substring of another, because the trimmer matches markers by substring', () => {
+        expect(() =>
+            validateNoOverlappingKeys({
+                extensions: { SFDC_EXT_STORE: entry, SFDC_EXT_STORE_LOCATOR: entry },
+            })
+        ).toThrow(/SFDC_EXT_STORE.*SFDC_EXT_STORE_LOCATOR/);
+    });
+
+    it('rejects a key that sits inside another key rather than at its start', () => {
+        expect(() =>
+            validateNoOverlappingKeys({
+                extensions: { SFDC_EXT_STORE: entry, SFDC_EXT_SHOP_SFDC_EXT_STORE: entry },
+            })
+        ).toThrow(/SFDC_EXT_STORE is contained in SFDC_EXT_SHOP_SFDC_EXT_STORE/);
+    });
+
+    it('accepts an empty registry', () => {
+        expect(() => validateNoOverlappingKeys({ extensions: {} })).not.toThrow();
     });
 });

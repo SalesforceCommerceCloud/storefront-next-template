@@ -30,11 +30,12 @@
  */
 import DataLoader from 'dataloader';
 import type { AppClients } from '@/scapi';
-import { SCAPI_GET_PRODUCTS_MAX_IDS } from '@/lib/api/products.server';
 import { badInput, isScapiClientError, mapScapiError, scapiErrorCode } from '@/graphql/scapi/errors.server';
 import type { ScapiProduct } from '@/graphql/schema/types';
 import type { GraphqlLoaders, ProductLookup } from './types';
 
+/** SCAPI's `shopperProducts.getProducts` accepts at most 24 `ids` per request. */
+const PRODUCTS_PER_REQUEST = 24;
 const MAX_ID_LENGTH = 100;
 const MAX_EXPANSIONS = 20;
 const MAX_INVENTORY_IDS = 10;
@@ -128,8 +129,8 @@ async function fetchGroup(
         return results;
     }
     const chunks: string[][] = [];
-    for (let index = 0; index < ids.length; index += SCAPI_GET_PRODUCTS_MAX_IDS) {
-        chunks.push(ids.slice(index, index + SCAPI_GET_PRODUCTS_MAX_IDS));
+    for (let index = 0; index < ids.length; index += PRODUCTS_PER_REQUEST) {
+        chunks.push(ids.slice(index, index + PRODUCTS_PER_REQUEST));
     }
     await Promise.all(
         chunks.map(async (chunk) => {
@@ -168,7 +169,7 @@ export function createLoaders(scapi: AppClients): GraphqlLoaders {
                 ({ id, query }) => fetched.get(querySignature(query))?.get(id) ?? (null as ScapiProduct | null)
             );
         },
-        { cacheKeyFn: lookupKey, maxBatchSize: SCAPI_GET_PRODUCTS_MAX_IDS * 4 }
+        { cacheKeyFn: lookupKey, maxBatchSize: PRODUCTS_PER_REQUEST * 4 }
     );
     return {
         product: {

@@ -17,7 +17,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { RouterContextProvider } from 'react-router';
 import { loginRegisteredUser, updateAuth } from '@/middlewares/auth.server';
-import { authContext, authDataFromAccessToken, publishRequestAuth } from '@/middlewares/auth.utils';
+import {
+    authContext,
+    deriveUserTypeFromClaims,
+    getCustomerIdFromClaims,
+    getSLASAccessTokenClaims,
+    publishRequestAuth,
+} from '@/middlewares/auth.utils';
 import { basketMetadataContext, basketResourceContext } from '@/middlewares/basket.server';
 import { createBearerSession, createRouterSession, toSessionTokens } from './session.server';
 
@@ -148,8 +154,18 @@ describe('createBearerSession', () => {
     /** The guard publishes the auth state of a bearer request before the session exists; `token` undefined = none. */
     const bearer = (token?: string) => {
         const routerContext = new RouterContextProvider();
-        const result = token ? authDataFromAccessToken(token) : undefined;
-        publishRequestAuth(routerContext, result && 'authData' in result ? result.authData : undefined);
+        const claims = token ? getSLASAccessTokenClaims(token) : undefined;
+        publishRequestAuth(
+            routerContext,
+            token && claims
+                ? {
+                      accessToken: token,
+                      usid: claims.usid ?? '',
+                      customerId: getCustomerIdFromClaims(claims) ?? '',
+                      userType: deriveUserTypeFromClaims(claims),
+                  }
+                : undefined
+        );
         return { routerContext, session: createBearerSession(routerContext, signal) };
     };
     const futureExp = Math.floor(Date.now() / 1000) + 600;

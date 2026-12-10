@@ -202,7 +202,7 @@ A [`<Suspense>`](https://react.dev/reference/react/Suspense#reference) boundary 
 
 So the rule is: *the same logical operation must produce the same promise object across renders*.
 
-Promises returned from a route `loader` satisfy this automatically — React Router preserves their identity for the lifetime of the active route match, whether read via `useLoaderData`, `useRouteLoaderData`, or `useOutletContext`. This includes the promises `execute` produces for GraphQL `@defer` and `@stream` ([README-GRAPHQL.md](./README-GRAPHQL.md#streaming-defer-and-stream-to-the-page)). Anything composed in the component body with `Promise.all`, `Promise.race`, `.then(...)`, or any wrapper expression does not: the expression is evaluated on every render, producing a brand-new Promise object each time.
+Promises returned from a route `loader` satisfy this automatically — React Router preserves their identity for the lifetime of the active route match, whether read via `useLoaderData`, `useRouteLoaderData`, or `useOutletContext`. Anything composed in the component body with `Promise.all`, `Promise.race`, `.then(...)`, or any wrapper expression does not: the expression is evaluated on every render, producing a brand-new Promise object each time.
 
 #### Anti-pattern: composing promises in the component
 

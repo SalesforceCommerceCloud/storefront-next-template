@@ -17,9 +17,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs-extra';
 import path from 'path';
 import { manageExtensions, createExtension, listExtensions } from './manage-extensions';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import prompts from 'prompts';
 import trimExtensions from './trim-extensions';
+import { assertExtensionFilesInstallable, copyExtensionFilesFromSource, hoistExtensionFiles } from './extension-files';
+import type { ExtensionMeta } from './extension-config';
 import { createPathRegex, pathsEqual } from '../test-utils';
 
 const SOURCE_GIT_URL = 'https://github.com/SalesforceCommerceCloud/storefront-next-template.git';
@@ -35,7 +37,7 @@ vi.mock('prompts', () => ({
 }));
 
 vi.mock('child_process', () => ({
-    execSync: vi.fn(),
+    execFileSync: vi.fn(),
 }));
 
 vi.mock('os', () => {
@@ -49,6 +51,19 @@ vi.mock('os', () => {
 vi.mock('./trim-extensions', () => ({
     default: vi.fn(),
 }));
+
+// Moving the files touches the file system; validating their paths does not, so it stays real.
+vi.mock('./extension-files', async (importActual) => {
+    const actual = await importActual<typeof import('./extension-files')>();
+    return {
+        ...actual,
+        hoistExtensionFiles: vi.fn(() => []),
+        copyExtensionFilesFromSource: vi.fn(),
+        assertExtensionFilesInstallable: vi.fn((_source: string, _project: string, extension: ExtensionMeta) =>
+            actual.validateExtensionFiles(extension)
+        ),
+    };
+});
 
 const consoleLog = vi.fn();
 vi.spyOn(console, 'log').mockImplementation(consoleLog);
@@ -165,9 +180,20 @@ describe('manageExtensions', () => {
                         folder: 'store-locator',
                     },
                 },
-            }
+            },
+            { strict: false }
         );
         expect(console.log).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Extensions uninstalled.'));
+    });
+
+    it('should pass strict removal on to the trimmer when requested', async () => {
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            uninstall: true,
+            extensions: ['SFDC_EXT_STORE_LOCATOR'],
+            strict: true,
+        });
+        expect(trimExtensions).toHaveBeenCalledWith('/test-project', {}, expect.anything(), { strict: true });
     });
 
     it('should prompt and uninstall dependents when uninstalling a dependency', async () => {
@@ -249,18 +275,13 @@ describe('manageExtensions', () => {
         });
 
         expect(prompts).not.toHaveBeenCalled();
-        expect(fs.rmSync).toHaveBeenNthCalledWith(1, path.join('/test-project', 'src', 'extensions', 'bopis'), {
-            recursive: true,
-            force: true,
-        });
-        expect(fs.rmSync).toHaveBeenNthCalledWith(2, path.join('/test-project', 'src', 'extensions', 'multiship'), {
-            recursive: true,
-            force: true,
-        });
+        // The trimmer deletes the folders after it has run the uninstall scripts, so uninstall deletes none itself.
+        expect(fs.rmSync).not.toHaveBeenCalled();
         expect(trimExtensions).toHaveBeenCalledWith(
             '/test-project',
             { SFDC_EXT_STORE_LOCATOR: true },
-            expect.anything()
+            expect.anything(),
+            { strict: false }
         );
         expect(console.log).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Extensions uninstalled.'));
     });
@@ -330,8 +351,8 @@ describe('manageExtensions', () => {
             }
             return '{}';
         });
-        (execSync as any).mockImplementation((command: string) => {
-            if (command.indexOf('cursor-agent -v') !== -1) {
+        (execFileSync as any).mockImplementation((file: string, args: string[]) => {
+            if (file === 'cursor-agent' && args[0] === '-v') {
                 throw new Error('not installed');
             }
             return '';
@@ -385,6 +406,376 @@ describe('manageExtensions', () => {
         );
     });
 
+    it('passes the git URL and the instructions path to their commands as single arguments', async () => {
+        const instructions = "instructions/x.mdc'; touch /tmp/pwned; echo '";
+        vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+            if (filePath === getExtensionConfigPath('/test-project')) {
+                return JSON.stringify({ extensions: {} });
+            }
+            if (filePath === getExtensionConfigPath(`/tmp/sfnext-extensions-${MOCK_NOW}`)) {
+                return JSON.stringify({
+                    extensions: {
+                        SFDC_EXT_STORE_LOCATOR: {
+                            name: 'Store Locator',
+                            description: 'Enables a shopper to find a store based on a given location.',
+                            installationInstructions: instructions,
+                            uninstallationInstructions: 'instructions/uninstall-store-locator.mdc',
+                            folder: 'store-locator',
+                            dependencies: [],
+                        },
+                    },
+                });
+            }
+            return '{}';
+        });
+        const hostileUrl = 'https://example.test/repo.git; touch /tmp/pwned';
+        const answers = prompts as unknown as { mockResolvedValueOnce: (value: any) => void };
+        answers.mockResolvedValueOnce({ operation: 'install' });
+        answers.mockResolvedValueOnce({ sourceGitUrl: hostileUrl });
+        (execFileSync as any).mockImplementation(() => {});
+
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            sourceGitUrl: hostileUrl,
+            extensions: ['SFDC_EXT_STORE_LOCATOR'],
+        });
+
+        expect(execFileSync).toHaveBeenCalledWith('git', [
+            'clone',
+            '--',
+            hostileUrl,
+            expect.stringContaining('sfnext-extensions-'),
+        ]);
+        expect(execFileSync).toHaveBeenCalledWith(
+            'cursor-agent',
+            expect.arrayContaining([
+                `Execute the steps specified in the installation instructions file: ${instructions}`,
+            ]),
+            expect.anything()
+        );
+    });
+
+    describe('instruction files', () => {
+        const tmp = `/tmp/sfnext-extensions-${MOCK_NOW}`;
+        const install = (
+            entry: Record<string, unknown>,
+            sourceFiles: string[],
+            realPath: (filePath: string) => string = (filePath) => filePath,
+            projectFiles: string[] = [],
+            agentFails = false
+        ) => {
+            vi.spyOn(fs, 'existsSync').mockImplementation((filePath) =>
+                [
+                    getExtensionConfigPath('/test-project'),
+                    getExtensionConfigPath(tmp),
+                    path.resolve('/test-project'),
+                    ...projectFiles.map((file) => path.resolve('/test-project', file)),
+                    ...sourceFiles.flatMap((file) => [path.resolve(tmp, file), path.join(tmp, file)]),
+                ].includes(filePath as string)
+            );
+            vi.spyOn(fs, 'realpathSync').mockImplementation(((filePath: string) =>
+                realPath(filePath)) as unknown as typeof fs.realpathSync);
+            vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+                if (filePath === getExtensionConfigPath('/test-project')) return JSON.stringify({ extensions: {} });
+                if (filePath === getExtensionConfigPath(tmp)) {
+                    return JSON.stringify({
+                        extensions: { SFDC_EXT_X: { name: 'X', description: 'x', folder: 'x', ...entry } },
+                    });
+                }
+                return '{}';
+            });
+            (prompts as unknown as { mockResolvedValueOnce: (value: any) => void }).mockResolvedValueOnce({
+                operation: 'install',
+            });
+            (execFileSync as any).mockImplementation((file: string, args: string[] = []) => {
+                if (agentFails && file === 'cursor-agent' && args[0] === '-p') throw new Error('agent failed');
+            });
+            return manageExtensions({
+                projectDirectory: '/test-project',
+                sourceGitUrl: SOURCE_GIT_URL,
+                extensions: ['SFDC_EXT_X'],
+            });
+        };
+        const expectRefused = (message: string) => {
+            expect(console.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining(message));
+            expect(fs.copySync).not.toHaveBeenCalled();
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        };
+
+        it('copies the install and uninstall instruction files into the project without overwriting', async () => {
+            await install(
+                {
+                    installationInstructions: 'instructions/install-x.mdc',
+                    uninstallationInstructions: 'instructions/uninstall-x.mjs',
+                },
+                ['instructions/install-x.mdc', 'instructions/uninstall-x.mjs']
+            );
+
+            for (const file of ['instructions/install-x.mdc', 'instructions/uninstall-x.mjs']) {
+                expect(fs.copySync).toHaveBeenCalledWith(path.resolve(tmp, file), path.resolve('/test-project', file), {
+                    overwrite: false,
+                });
+            }
+        });
+
+        it('copies the file a symlink in the source resolves to, inside the source', async () => {
+            await install(
+                { uninstallationInstructions: 'instructions/uninstall-x.mjs' },
+                ['instructions/uninstall-x.mjs'],
+                (filePath) => (filePath.endsWith('uninstall-x.mjs') ? `${tmp}/shared/real.mjs` : filePath)
+            );
+
+            expect(fs.copySync).toHaveBeenCalledWith(
+                `${tmp}/shared/real.mjs`,
+                path.resolve('/test-project', 'instructions/uninstall-x.mjs'),
+                { overwrite: false }
+            );
+        });
+
+        it('accepts a file name that starts with two dots', async () => {
+            await install({ installationInstructions: '..notes/install-x.mdc' }, ['..notes/install-x.mdc']);
+
+            expect(fs.copySync).toHaveBeenCalledWith(
+                path.resolve(tmp, '..notes/install-x.mdc'),
+                path.resolve('/test-project', '..notes/install-x.mdc'),
+                { overwrite: false }
+            );
+        });
+
+        it('skips an install instruction file the source does not contain', async () => {
+            await install({ installationInstructions: 'instructions/install-x.mdc' }, []);
+
+            expect(fs.copySync).not.toHaveBeenCalledWith(
+                path.resolve(tmp, 'instructions/install-x.mdc'),
+                expect.anything(),
+                expect.anything()
+            );
+            expect(console.log).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.stringContaining('X was installed successfully.')
+            );
+        });
+
+        it('refuses an uninstall script the source does not contain, so nothing is copied', async () => {
+            await install(
+                {
+                    installationInstructions: 'instructions/install-x.mdc',
+                    uninstallationInstructions: 'instructions/uninstall-x.mjs',
+                },
+                ['instructions/install-x.mdc']
+            );
+
+            expectRefused('Uninstall script "instructions/uninstall-x.mjs" is missing');
+        });
+
+        it.each([
+            ['outside the source and the project', '../../etc/outside.mjs'],
+            ['outside the source only', '../test-project/outside.mjs'],
+            ['outside the project only', `../sfnext-extensions-${MOCK_NOW}/outside.mjs`],
+            ['the source root itself', '.'],
+            ['the parent of the source', '..'],
+            ['an absolute path', '/etc/outside.mjs'],
+        ])('refuses an instruction path %s, so nothing is copied', async (_name, file) => {
+            await install(
+                { installationInstructions: 'instructions/install-x.mdc', uninstallationInstructions: file },
+                ['instructions/install-x.mdc']
+            );
+
+            expectRefused('outside the project directory');
+        });
+
+        it('refuses a symlink that resolves outside the source, so nothing is copied', async () => {
+            await install(
+                { uninstallationInstructions: 'instructions/uninstall-x.mjs' },
+                ['instructions/uninstall-x.mjs'],
+                (filePath) => (filePath.endsWith('uninstall-x.mjs') ? '/etc/passwd' : filePath)
+            );
+
+            expectRefused('resolves outside the project directory');
+        });
+
+        it('refuses a destination below a project directory that is a symlink leading outside, so nothing is copied', async () => {
+            await install(
+                { uninstallationInstructions: 'instructions/uninstall-x.mjs' },
+                ['instructions/uninstall-x.mjs'],
+                (filePath) => (filePath.replace(/\\/g, '/').endsWith('/test-project/instructions') ? '/etc' : filePath),
+                ['instructions']
+            );
+
+            expectRefused('would be written outside the project directory');
+        });
+
+        it('refuses a destination that passes through a symlink the extension folder just created', async () => {
+            const projectInstructions = path.resolve('/test-project', 'instructions');
+            await install(
+                { uninstallationInstructions: 'instructions/uninstall-x.mjs' },
+                ['instructions/uninstall-x.mjs'],
+                (filePath) =>
+                    // Only after the folder copy does the project's `instructions` lead outside.
+                    vi.mocked(fs.copySync).mock.calls.length > 0 && filePath === projectInstructions
+                        ? '/etc'
+                        : filePath,
+                ['instructions']
+            );
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.stringContaining('would be written outside the project directory')
+            );
+            expect(fs.copySync).toHaveBeenCalledTimes(1);
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        });
+
+        it('copies the extension folder from the source into the project', async () => {
+            await install({}, []);
+
+            expect(fs.copySync).toHaveBeenCalledWith(
+                path.join(tmp, 'src', 'extensions', 'x'),
+                path.resolve('/test-project/src/extensions/x')
+            );
+        });
+
+        it('moves the extension files to their project paths once the folder is copied', async () => {
+            await install({ files: ['docs/README-X.md'] }, []);
+
+            expect(hoistExtensionFiles).toHaveBeenCalledWith(
+                '/test-project',
+                expect.objectContaining({ folder: 'x', files: ['docs/README-X.md'] })
+            );
+            expect(copyExtensionFilesFromSource).toHaveBeenCalledWith(
+                tmp,
+                '/test-project',
+                expect.objectContaining({ folder: 'x', files: ['docs/README-X.md'] })
+            );
+            expect(vi.mocked(fs.copySync).mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(copyExtensionFilesFromSource).mock.invocationCallOrder[0]
+            );
+            expect(vi.mocked(copyExtensionFilesFromSource).mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(hoistExtensionFiles).mock.invocationCallOrder[0]
+            );
+            expect(fs.writeFileSync).toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('README-X.md')
+            );
+        });
+
+        it('moves no file into the project when the installation instructions fail', async () => {
+            await install(
+                { files: ['docs/README-X.md'], installationInstructions: 'instructions/install-x.mdc' },
+                ['instructions/install-x.mdc'],
+                (filePath) => filePath,
+                [],
+                true
+            );
+
+            expect(console.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('agent failed'));
+            expect(hoistExtensionFiles).not.toHaveBeenCalled();
+            expect(copyExtensionFilesFromSource).not.toHaveBeenCalled();
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        });
+
+        it.each([
+            '../../package.json',
+            '/etc/passwd',
+            'docs//x.md',
+            '..',
+        ])('refuses the extension file %j, so nothing is copied or registered', async (file) => {
+            await install({ files: [file] }, []);
+
+            expectRefused('Extension file');
+            expect(hoistExtensionFiles).not.toHaveBeenCalled();
+            expect(copyExtensionFilesFromSource).not.toHaveBeenCalled();
+        });
+
+        it('copies nothing and runs nothing when the extension files are refused up front', async () => {
+            vi.mocked(assertExtensionFilesInstallable).mockImplementationOnce(() => {
+                throw new Error('Extension file "docs" is not a file');
+            });
+
+            await install({ files: ['docs'], installationInstructions: 'instructions/install-x.mdc' }, [
+                'instructions/install-x.mdc',
+            ]);
+
+            expect(console.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('is not a file'));
+            expect(assertExtensionFilesInstallable).toHaveBeenCalledWith(
+                tmp,
+                '/test-project',
+                expect.objectContaining({ files: ['docs'] })
+            );
+            expect(fs.copySync).not.toHaveBeenCalled();
+            expect(hoistExtensionFiles).not.toHaveBeenCalled();
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        });
+
+        it('does not register the extension when its files cannot be copied from the source', async () => {
+            vi.mocked(copyExtensionFilesFromSource).mockImplementationOnce(() => {
+                throw new Error('Extension file "docs/README-X.md" resolves outside the source project');
+            });
+
+            await install({ files: ['docs/README-X.md'] }, []);
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.stringContaining('resolves outside the source project')
+            );
+            expect(hoistExtensionFiles).not.toHaveBeenCalled();
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        });
+
+        it('does not register the extension when its files cannot be moved', async () => {
+            vi.mocked(hoistExtensionFiles).mockImplementationOnce(() => {
+                throw new Error('Extension file "docs/README-X.md" would be written outside the project directory');
+            });
+
+            await install({ files: ['docs/README-X.md'] }, []);
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.stringContaining('would be written outside the project directory')
+            );
+            expect(fs.writeFileSync).not.toHaveBeenCalledWith(
+                getExtensionConfigPath('/test-project'),
+                expect.stringContaining('SFDC_EXT_X')
+            );
+        });
+
+        it.each([
+            ['the extensions directory itself', '.'],
+            ['the parent of the extensions directory', '..'],
+            ['the project root', '../..'],
+            ['outside the project', '../../../other'],
+            ['a sibling of the extensions directory', '../x'],
+            ['an absolute path', '/etc'],
+        ])('refuses an extension folder that is %s, so nothing is copied or registered', async (_name, folder) => {
+            await install({ folder }, []);
+
+            expectRefused('outside the extensions directory');
+        });
+
+        it('refuses an extension folder that is a symlink resolving outside the source', async () => {
+            await install({}, ['src/extensions/x'], (filePath) =>
+                filePath.replace(/\\/g, '/').endsWith('src/extensions/x') ? '/etc' : filePath
+            );
+
+            expectRefused('Extension folder "x" resolves outside the extensions directory');
+        });
+    });
+
     it('should run install based on -i flag', async () => {
         // Mock project config as empty (no extensions installed yet)
         vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
@@ -410,7 +801,7 @@ describe('manageExtensions', () => {
         (prompts as unknown as { mockResolvedValueOnce: (value: any) => void }).mockResolvedValueOnce({
             operation: 'install',
         });
-        (execSync as any).mockImplementation(() => {});
+        (execFileSync as any).mockImplementation(() => {});
         await manageExtensions({
             projectDirectory: '/test-project',
             sourceGitUrl: SOURCE_GIT_URL,
@@ -419,11 +810,18 @@ describe('manageExtensions', () => {
         // verify the extension folder is copied to the project directory
         expect(fs.copySync).toHaveBeenCalledWith(
             path.join(`/tmp`, `sfnext-extensions-${MOCK_NOW}`, 'src', 'extensions', 'store-locator'),
-            path.join(`/test-project`, 'src', 'extensions', 'store-locator')
+            path.resolve(`/test-project`, 'src', 'extensions', 'store-locator')
         );
         // verify the cursor-agent command is executed
-        expect(execSync).toHaveBeenCalledWith(
-            `cursor-agent -p --force 'Execute the steps specified in the installation instructions file: instructions/install-store-locator.mdc' --output-format text`,
+        expect(execFileSync).toHaveBeenCalledWith(
+            'cursor-agent',
+            [
+                '-p',
+                '--force',
+                'Execute the steps specified in the installation instructions file: instructions/install-store-locator.mdc',
+                '--output-format',
+                'text',
+            ],
             { cwd: '/test-project', stdio: 'inherit' }
         );
         // Use pathsEqual for cross-platform path comparison
@@ -453,7 +851,7 @@ describe('manageExtensions', () => {
         (prompts as unknown as { mockResolvedValueOnce: (value: any) => void }).mockResolvedValueOnce({
             operation: 'install',
         });
-        (execSync as any).mockImplementation(() => {});
+        (execFileSync as any).mockImplementation(() => {});
         await manageExtensions({
             projectDirectory: '/test-project',
         });
@@ -481,8 +879,8 @@ describe('manageExtensions', () => {
             }
             return '{}';
         });
-        (execSync as any).mockImplementation((command: string) => {
-            if (command.includes('cursor-agent -p --force')) {
+        (execFileSync as any).mockImplementation((file: string, args: string[]) => {
+            if (file === 'cursor-agent' && args[0] === '-p') {
                 throw new Error('error');
             }
             return '';
@@ -524,7 +922,11 @@ describe('manageExtensions', () => {
             sourceGitUrl: SOURCE_GIT_URL,
             extensions: ['SFDC_EXT_STORE_LOCATOR'],
         });
-        expect(execSync).not.toHaveBeenCalledWith(expect.stringContaining('cursor-agent -p --force'));
+        expect(execFileSync).not.toHaveBeenCalledWith(
+            'cursor-agent',
+            expect.arrayContaining(['-p']),
+            expect.anything()
+        );
     });
 
     it('should prompt and install dependencies when installing extension with missing dependencies', async () => {
@@ -562,7 +964,7 @@ describe('manageExtensions', () => {
             if (promptCallCount === 1) return { sourceGitUrl: SOURCE_GIT_URL };
             return { confirmInstall: true };
         });
-        (execSync as any).mockImplementation(() => {});
+        (execFileSync as any).mockImplementation(() => {});
         await manageExtensions({
             projectDirectory: '/test-project',
             install: true,
@@ -577,11 +979,11 @@ describe('manageExtensions', () => {
         // Should install both extensions (Store Locator first, then BOPIS)
         expect(fs.copySync).toHaveBeenCalledWith(
             path.join(`/tmp`, `sfnext-extensions-${MOCK_NOW}`, 'src', 'extensions', 'store-locator'),
-            path.join(`/test-project`, 'src', 'extensions', 'store-locator')
+            path.resolve(`/test-project`, 'src', 'extensions', 'store-locator')
         );
         expect(fs.copySync).toHaveBeenCalledWith(
             path.join(`/tmp`, `sfnext-extensions-${MOCK_NOW}`, 'src', 'extensions', 'bopis'),
-            path.join(`/test-project`, 'src', 'extensions', 'bopis')
+            path.resolve(`/test-project`, 'src', 'extensions', 'bopis')
         );
     });
 
@@ -690,6 +1092,233 @@ describe('manageExtensions', () => {
             uninstallationInstructions: '',
             folder: 'my-extension',
             dependencies: [],
+        });
+    });
+
+    describe('required extensions', () => {
+        const mockRegistry = (required: number | string[] | undefined) => {
+            vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+                if (filePath === getExtensionConfigPath('/test-project')) {
+                    return JSON.stringify({
+                        required,
+                        extensions: {
+                            SFDC_EXT_A: { name: 'A', description: 'A', folder: 'a', dependencies: [] },
+                            SFDC_EXT_B: { name: 'B', description: 'B', folder: 'b', dependencies: [] },
+                        },
+                    });
+                }
+                return '{}';
+            });
+        };
+
+        it('should refuse an uninstall that leaves fewer extensions than required, without deleting anything', async () => {
+            mockRegistry(2);
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A'],
+            });
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires at least 2 extension')
+            );
+            expect(fs.rmSync).not.toHaveBeenCalled();
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should refuse before asking about dependents when the dependents take the project below the minimum', async () => {
+            vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+                if (filePath === getExtensionConfigPath('/test-project')) {
+                    return JSON.stringify({
+                        required: 2,
+                        extensions: {
+                            SFDC_EXT_A: { name: 'A', description: 'A', folder: 'a', dependencies: [] },
+                            SFDC_EXT_B: { name: 'B', description: 'B', folder: 'b', dependencies: ['SFDC_EXT_A'] },
+                            SFDC_EXT_C: { name: 'C', description: 'C', folder: 'c', dependencies: [] },
+                        },
+                    });
+                }
+                return '{}';
+            });
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A'],
+            });
+
+            expect(prompts).not.toHaveBeenCalled();
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires at least 2 extension')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should uninstall down to the required minimum and keep the minimum in the registry', async () => {
+            mockRegistry(1);
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A'],
+            });
+
+            expect(trimExtensions).toHaveBeenCalledWith(
+                '/test-project',
+                { SFDC_EXT_B: true },
+                expect.objectContaining({ required: 1 }),
+                { strict: false }
+            );
+        });
+
+        it('should refuse to uninstall a pinned extension, without deleting anything', async () => {
+            mockRegistry(['SFDC_EXT_A']);
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A'],
+            });
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires the extension SFDC_EXT_A')
+            );
+            expect(fs.rmSync).not.toHaveBeenCalled();
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should refuse an uninstall whose dependents include a pinned extension', async () => {
+            vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+                if (filePath === getExtensionConfigPath('/test-project')) {
+                    return JSON.stringify({
+                        required: ['SFDC_EXT_B'],
+                        extensions: {
+                            SFDC_EXT_A: { name: 'A', description: 'A', folder: 'a', dependencies: [] },
+                            SFDC_EXT_B: { name: 'B', description: 'B', folder: 'b', dependencies: ['SFDC_EXT_A'] },
+                        },
+                    });
+                }
+                return '{}';
+            });
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A'],
+            });
+
+            expect(prompts).not.toHaveBeenCalled();
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires the extension SFDC_EXT_B')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should uninstall an extension that is not pinned and keep the list in the registry', async () => {
+            mockRegistry(['SFDC_EXT_A']);
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_B'],
+            });
+
+            expect(trimExtensions).toHaveBeenCalledWith(
+                '/test-project',
+                { SFDC_EXT_A: true },
+                expect.objectContaining({ required: ['SFDC_EXT_A'] }),
+                { strict: false }
+            );
+        });
+
+        it('should not offer a pinned extension in the uninstall prompt', async () => {
+            mockRegistry(['SFDC_EXT_A']);
+            (prompts as any).mockReset();
+            (prompts as any).mockResolvedValueOnce({ selectedExtensions: ['SFDC_EXT_B'] });
+
+            await manageExtensions({ projectDirectory: '/test-project', uninstall: true });
+
+            expect(prompts).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    name: 'selectedExtensions',
+                    choices: [expect.objectContaining({ value: 'SFDC_EXT_B' })],
+                })
+            );
+        });
+
+        it('should say so instead of prompting when every installed extension is pinned', async () => {
+            mockRegistry(['SFDC_EXT_A', 'SFDC_EXT_B']);
+
+            await manageExtensions({ projectDirectory: '/test-project', uninstall: true });
+
+            expect(prompts).not.toHaveBeenCalled();
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('Every installed extension is required')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
+        it('should not restrict uninstalls when the registry has no minimum', async () => {
+            mockRegistry(undefined);
+
+            await manageExtensions({
+                projectDirectory: '/test-project',
+                uninstall: true,
+                extensions: ['SFDC_EXT_A', 'SFDC_EXT_B'],
+            });
+
+            expect(trimExtensions).toHaveBeenCalledWith('/test-project', {}, expect.any(Object), {
+                strict: false,
+            });
+        });
+
+        it('should refuse to scaffold an extension whose key is part of an existing key', async () => {
+            vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+                if (filePath === getExtensionConfigPath('/test-project')) {
+                    return JSON.stringify({
+                        extensions: {
+                            SFDC_EXT_MY_EXTENSION_PRO: { name: 'Pro', description: 'Pro', folder: 'pro' },
+                        },
+                    });
+                }
+                return '{}';
+            });
+
+            await createExtension({
+                projectDirectory: '/test-project',
+                name: 'My Extension',
+                description: 'My Extension description',
+            });
+
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('SFDC_EXT_MY_EXTENSION is contained in SFDC_EXT_MY_EXTENSION_PRO')
+            );
+            expect(fs.mkdirSync).not.toHaveBeenCalled();
+            expect(fs.writeFileSync).not.toHaveBeenCalled();
+        });
+
+        it('should keep top-level registry fields when scaffolding an extension', async () => {
+            mockRegistry(1);
+
+            await createExtension({
+                projectDirectory: '/test-project',
+                name: 'My Extension',
+                description: 'My Extension description',
+            });
+
+            const configWrite = (fs.writeFileSync as any).mock.calls.find(
+                ([target]: [string]) => target === getExtensionConfigPath('/test-project')
+            );
+            const written = JSON.parse(configWrite[1]);
+            expect(written.required).toBe(1);
+            expect(Object.keys(written.extensions)).toEqual(['SFDC_EXT_A', 'SFDC_EXT_B', 'SFDC_EXT_MY_EXTENSION']);
         });
     });
 
