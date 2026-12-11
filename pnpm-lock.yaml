@@ -8018,8 +8018,8 @@ packages:
     engines: {node: '>=0.12.18'}
     hasBin: true
 
-  electron-to-chromium@1.5.503:
-    resolution: {integrity: sha512-6HYhslZLU7eTAmH/tryVGBETKLZHzk/77enRp95NxDAeGPH4mnEAeVJkwo5gK67duALbzUSH6oG4Jdcq9W/GKw==}
+  electron-to-chromium@1.5.504:
+    resolution: {integrity: sha512-O0cyU+BBK9YG23S9lMVw0fshIhB/RKuQCs8pgeefj7YltmFlSrqLMDyiQHBP8xWlg+mhdE3lZsmwTrQm9CtTWA==}
 
   embla-carousel-react@8.6.0:
     resolution: {integrity: sha512-0/PjqU7geVmo6F734pmPqpyHqiM99olvyecY7zdweCw+6tKEXnrE90pBiBbMMU8s5tICemzpQ3hi5EpxzGW+JA==}
@@ -19970,7 +19970,7 @@ snapshots:
     dependencies:
       baseline-browser-mapping: 2.11.43
       caniuse-lite: 1.0.30001832
-      electron-to-chromium: 1.5.503
+      electron-to-chromium: 1.5.504
       node-releases: 2.0.67
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
 
@@ -21056,7 +21056,7 @@ snapshots:
 
   ejs@6.0.1: {}
 
-  electron-to-chromium@1.5.503: {}
+  electron-to-chromium@1.5.504: {}
 
   embla-carousel-react@8.6.0(react@19.2.3):
     dependencies:

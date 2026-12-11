@@ -57,6 +57,14 @@ describe('deliverySlots.mode config', () => {
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+describe('url.excludeRoutes', () => {
+    it('keeps every BFF endpoint out of the site/locale prefix', () => {
+        expect(config.app.url?.excludeRoutes).toEqual(
+            expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**', '/api/v1/sessions/**'])
+        );
+    });
+});
+
 describe('security-relevant config paths', () => {
     it('refuses to let an environment variable decide whether /api/graphql accepts cookie sessions', async () => {
         vi.stubEnv('PUBLIC__app__security__graphql__allowCookieSessions', 'true');
@@ -64,6 +72,15 @@ describe('security-relevant config paths', () => {
 
         await expect(import('../config.server')).rejects.toThrow(
             /protected config path "app__security__graphql__allowCookieSessions"/
+        );
+    });
+
+    it('refuses to let an environment variable decide whether /api/graphiql answers', async () => {
+        vi.stubEnv('PUBLIC__app__security__graphql__allowGraphiql', 'true');
+        vi.resetModules();
+
+        await expect(import('../config.server')).rejects.toThrow(
+            /protected config path "app__security__graphql__allowGraphiql"/
         );
     });
 });

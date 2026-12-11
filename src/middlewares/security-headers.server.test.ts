@@ -21,10 +21,16 @@ import { securityContext } from '@salesforce/storefront-next-runtime/security';
 type Args = Parameters<MiddlewareFunction<Response>>[0];
 type Next = Parameters<MiddlewareFunction<Response>>[1];
 
-const appUrl = vi.hoisted(() => ({ config: undefined as { prefix?: string; excludeRoutes?: string[] } | undefined }));
+const appUrl = vi.hoisted(() => ({
+    config: undefined as { prefix?: string; excludeRoutes?: string[] } | undefined,
+    allowGraphiql: undefined as boolean | undefined,
+}));
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    getConfig: () => ({ security: { headers: {} }, url: appUrl.config }),
+    getConfig: () => ({
+        security: { headers: {}, graphql: { allowGraphiql: appUrl.allowGraphiql } },
+        url: appUrl.config,
+    }),
 }));
 
 function makeArgs(): { args: Args; context: RouterContextProvider } {
@@ -86,49 +92,84 @@ describe('securityHeadersMiddleware (template wiring)', () => {
     });
 
     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-    describe('GraphQL endpoint (GraphiQL)', () => {
-        const origNodeEnv = process.env.NODE_ENV;
+    describe('GraphiQL explorer', () => {
         afterEach(() => {
-            vi.stubEnv('NODE_ENV', origNodeEnv);
+            vi.unstubAllEnvs();
             appUrl.config = undefined;
+            appUrl.allowGraphiql = undefined;
         });
 
-        function graphqlArgs(path: string): Args {
+        function requestArgs(path: string, method = 'GET'): Args {
             const { args } = makeArgs();
             const url = new URL(`http://localhost${path}`);
-            return { ...args, request: new Request(url), url } as Args;
+            const init: RequestInit = method === 'GET' ? {} : { method, body: '{}' };
+            return { ...args, request: new Request(url, init), url } as Args;
         }
 
         const next = (() => Promise.resolve(new Response('ok'))) as unknown as Next;
+        const csp = async (path: string, method?: string) =>
+            (await run(securityHeadersMiddleware, requestArgs(path, method), next)).headers.get(
+                'content-security-policy'
+            );
 
         it.each([
-            ['/api/graphql', undefined],
-            ['/API/GraphQL', undefined],
-            ['/us/en-US/api/graphql', { prefix: '/:siteId/:localeId' }],
-            ['/api/graphql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphql/**'] }],
-        ])('sends no CSP for %s with url config %j outside production, so GraphiQL can load', async (path, urlConfig) => {
-            vi.stubEnv('NODE_ENV', 'development');
+            ['/api/graphiql', undefined],
+            ['/API/GraphiQL', undefined],
+            ['/us/en-US/api/graphiql', { prefix: '/:siteId/:localeId' }],
+            ['/api/graphiql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphiql/**'] }],
+        ])('sends no CSP for %s with url config %j while GraphiQL is allowed, so the IDE can load', async (path, urlConfig) => {
+            appUrl.allowGraphiql = true;
             appUrl.config = urlConfig;
-            const res = await run(securityHeadersMiddleware, graphqlArgs(path), next);
-            expect(res.headers.get('content-security-policy')).toBeNull();
+            expect(await csp(path)).toBeNull();
         });
 
         it.each([
-            ['/api/graphql-docs', undefined],
-            ['/elsewhere/api/graphql', undefined],
-            ['/us/en-US/api/graphql', undefined],
-            ['/us/en-US/api/graphql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphql/**'] }],
-        ])('still sends a CSP for %s with url config %j outside production', async (path, urlConfig) => {
-            vi.stubEnv('NODE_ENV', 'development');
+            ['/api/graphiql-docs', undefined],
+            ['/api/graphiql/anything', undefined],
+            ['/elsewhere/api/graphiql', undefined],
+            ['/us/en-US/api/graphiql', undefined],
+            ['/us/en-US/api/graphiql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphiql/**'] }],
+        ])('still sends a CSP for %s with url config %j while GraphiQL is allowed', async (path, urlConfig) => {
+            appUrl.allowGraphiql = true;
             appUrl.config = urlConfig;
-            const res = await run(securityHeadersMiddleware, graphqlArgs(path), next);
-            expect(res.headers.get('content-security-policy')).not.toBeNull();
+            expect(await csp(path)).not.toBeNull();
         });
 
-        it('sends the CSP for the GraphQL endpoint in production', async () => {
-            vi.stubEnv('NODE_ENV', 'production');
-            const res = await run(securityHeadersMiddleware, graphqlArgs('/api/graphql'), next);
-            expect(res.headers.get('content-security-policy')).not.toBeNull();
+        it.each([
+            ['POST', '/api/graphiql'],
+            ['PUT', '/api/graphiql'],
+            ['GET', '/api/graphiql?query=%7B__typename%7D'],
+            ['GET', '/api/graphiql?query='],
+        ])('still sends a CSP for %s %s while GraphiQL is allowed, because it runs an operation', async (method, path) => {
+            appUrl.allowGraphiql = true;
+            expect(await csp(path, method)).not.toBeNull();
+        });
+
+        it('sends no CSP for the page request when the query string carries only other parameters', async () => {
+            appUrl.allowGraphiql = true;
+            expect(await csp('/api/graphiql?foo=bar')).toBeNull();
+        });
+
+        it.each([
+            ['production', undefined, false],
+            ['development', undefined, true],
+            ['test', undefined, true],
+            ['production', true, true],
+            ['development', false, false],
+        ])('with NODE_ENV %s and allowGraphiql %s, skips the headers on /api/graphiql: %s', async (env, allow, skipped) => {
+            vi.stubEnv('NODE_ENV', env);
+            appUrl.allowGraphiql = allow;
+            expect((await csp('/api/graphiql')) === null).toBe(skipped);
+        });
+
+        it.each([
+            'production',
+            'development',
+            'test',
+        ])('sends the CSP for /api/graphql when NODE_ENV is %s', async (env) => {
+            vi.stubEnv('NODE_ENV', env);
+            appUrl.allowGraphiql = true;
+            expect(await csp('/api/graphql')).not.toBeNull();
         });
     });
     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP

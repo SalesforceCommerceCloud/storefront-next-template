@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /**
- * Per-request batching. `createLoaders` is called once per request (see `createGraphqlServer`) and the result is
+ * Per-request batching. `createLoaders` is called once per request (see `createContextFactory`) and the result is
  * available to every resolver as `context.loaders`, so lookups issued by different fields, aliases or extensions in one
  * operation share one cache and one SCAPI round trip.
  *

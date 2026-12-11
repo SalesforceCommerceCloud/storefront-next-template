@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /** Catalog extension: product, products, productRecommendations, productSearch, category and categories. */
-import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, serveEngine, type TestGraphql } from '@/graphql/__fixtures__/harness';
 import { runWithInjectedExtensions } from '@/graphql/__fixtures__/schema-extensions';
 import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
@@ -22,7 +22,6 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 import type { SchemaExtension } from '@/graphql/schema/types';
 import { catalogExtension } from './catalog.server';
 
@@ -65,11 +64,11 @@ function stub() {
             ),
         },
     };
-    return { clients, yoga: createGraphqlServer({ createClients: () => asApiClients(clients) }) };
+    return { clients, yoga: serveEngine({ createClients: () => asApiClients(clients) }) };
 }
 
 /** Runs a query; `currency` is the request's site-context currency. */
-async function run(yoga: ReturnType<typeof createGraphqlServer>, query: string, currency?: string) {
+async function run(yoga: TestGraphql, query: string, currency?: string) {
     const routerContext = createRouterContext();
     if (currency) routerContext.set(siteContext, { ...routerContext.get(siteContext), currency } as never);
     const response = await yoga.fetch(
@@ -950,7 +949,7 @@ describe('product expansion planning', () => {
                         data: arg.params.query.expand.includes('prices') ? PRODUCT : { id: 'p1', name: 'Shirt' },
                     })) as never);
                 const yoga = runWithInjectedExtensions([catalogExtension, points], () =>
-                    createGraphqlServer({ createClients: () => asApiClients(clients) })
+                    serveEngine({ createClients: () => asApiClients(clients) })
                 );
                 return { clients, yoga };
             };

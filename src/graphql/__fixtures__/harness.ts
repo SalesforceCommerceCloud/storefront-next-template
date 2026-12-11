@@ -27,9 +27,10 @@ import type { ApiClients, ScapiAuthentication } from '@/lib/api-clients.server';
 import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { createApiClientStats } from '@/lib/api-clients.stats.server';
 import { createCors } from '@/graphql/plugins/cors.server';
+import { createGraphqlEngine } from '@/graphql/engine.server';
 import { createGraphqlServer } from '@/graphql/graphql.server';
 import type { SchemaExtension } from '@/graphql/schema/types';
-import type { GraphqlServerOptions } from '@/graphql/types';
+import type { GraphqlEngineOptions, GraphqlServerOptions } from '@/graphql/types';
 import extensions from './extensions';
 import { extensionsInjectable, runWithInjectedExtensions } from './schema-extensions';
 import { runWithInjectedYogaOptions } from './yoga-options';
@@ -60,7 +61,8 @@ export function bearerRouterContext(
     return context;
 }
 
-export const ENDPOINT = 'http://localhost/api/graphql';
+export const ENDPOINT_PATH = '/api/graphql';
+export const ENDPOINT = `http://localhost${ENDPOINT_PATH}`;
 export const JSON_HEADERS = { 'content-type': 'application/json' };
 
 /** A test double of the clients of one request, given the `stats` that every clients object from `createApiClients` has. */
@@ -77,6 +79,11 @@ export function sendingClients() {
 
 export type TestGraphql = ReturnType<typeof createGraphqlServer>;
 
+/** The HTTP server over an engine built from `options`, with the storefront defaults for what `options` leaves out. */
+export function serveEngine(options: GraphqlEngineOptions = {}): TestGraphql {
+    return createGraphqlServer(createGraphqlEngine(options), { endpoint: ENDPOINT_PATH });
+}
+
 /**
  * A GraphQL whose SCAPI clients are `{ marker: 'stub' }`, without the default rules and middleware. Its schema is the
  * default extensions plus the fixture extensions when the test file installs `withInjectedExtensions`, otherwise the
@@ -89,12 +96,14 @@ export function createTestGraphql(
         plugins = [],
         cors,
         extensions: schemaExtensions = extensionsInjectable() ? extensions : undefined,
-        ...options
-    }: GraphqlServerOptions & {
-        extensions?: readonly SchemaExtension[];
-        plugins?: readonly Plugin[];
-        cors?: { allowedOrigins: readonly string[] };
-    } = {},
+        persistedOperations,
+        ...engineOptions
+    }: GraphqlEngineOptions &
+        Pick<GraphqlServerOptions, 'persistedOperations'> & {
+            extensions?: readonly SchemaExtension[];
+            plugins?: readonly Plugin[];
+            cors?: { allowedOrigins: readonly string[] };
+        } = {},
     createClients = vi.fn((_context: unknown, _signal: AbortSignal) => asApiClients({ marker: 'stub' }))
 ) {
     const corsSetup = cors && createCors(cors);
@@ -103,12 +112,15 @@ export function createTestGraphql(
             { plugins: [...(corsSetup?.plugins ?? []), ...plugins], cors: corsSetup?.policy },
             () => {
                 const create = () =>
-                    createGraphqlServer({
-                        createClients,
-                        rules: [],
-                        ...options,
-                        middleware: { operation: [], ...options.middleware },
-                    });
+                    createGraphqlServer(
+                        createGraphqlEngine({
+                            createClients,
+                            rules: [],
+                            ...engineOptions,
+                            middleware: { operation: [], ...engineOptions.middleware },
+                        }),
+                        { endpoint: ENDPOINT_PATH, persistedOperations }
+                    );
                 return schemaExtensions ? runWithInjectedExtensions(schemaExtensions, create) : create();
             }
         ),

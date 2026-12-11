@@ -15,9 +15,11 @@
  */
 /** The types of the GraphQL server and of running operations in-process. */
 import type { RouterContextProvider } from 'react-router';
+import type { Engine } from '@salesforce/storefront-next-runtime/graphql';
 import type { ValidationRule } from 'graphql';
 import type { ApiClients } from '@/lib/api-clients.server';
-import type { GraphqlSession } from './context/types';
+import type { createContextFactory } from './context/context.server';
+import type { GraphqlServices, GraphqlSession } from './context/types';
 import type { GraphqlFieldMiddleware, GraphqlOperationMiddleware } from './middleware/types';
 
 export type {
@@ -27,11 +29,14 @@ export type {
     Streamed,
 } from '@salesforce/storefront-next-runtime/graphql';
 
-/**
- * The options of `createGraphqlServer`. Yoga's own settings (`maxRequestBodySize`, `extraParamNames`, `requestId`,
- * `logging`, ...) are not options: `graphql.server.ts` is yours, so change them directly in its `createYoga` call.
- */
-export interface GraphqlServerOptions {
+/** What a transport runs operations with: the engine, and the factory of the resolver context of one operation. */
+export interface GraphqlEngine {
+    engine: Engine<GraphqlServices>;
+    createContext: ReturnType<typeof createContextFactory>;
+}
+
+/** The options of `createGraphqlEngine`: what an operation runs with, over HTTP and in-process alike. */
+export interface GraphqlEngineOptions {
     /**
      * SCAPI clients of one operation. Defaults to the storefront's `createApiClients` bound to the request signal. A
      * custom one returns clients from `createApiClients`, created with the given `signal`: their `stats` count the
@@ -45,8 +50,6 @@ export interface GraphqlServerOptions {
      * token (`scapiAuthenticationContext`), otherwise to the router context's auth and basket state.
      */
     createSession?: (routerContext: Readonly<RouterContextProvider>, signal: AbortSignal) => GraphqlSession;
-    /** Opt-in: id to document text. When set, only these operations run over HTTP. */
-    persistedOperations?: Readonly<Record<string, string>>;
     /**
      * Validation rules, for HTTP and in-process execution alike. Default: `DEFAULT_GRAPHQL_RULES` (`config.server.ts`). A list given here
      * replaces the default; spread `DEFAULT_GRAPHQL_RULES` to keep it.
@@ -63,6 +66,18 @@ export interface GraphqlServerOptions {
         operation?: readonly GraphqlOperationMiddleware[];
         field?: readonly GraphqlFieldMiddleware[];
     };
+}
+
+/**
+ * The options of `createGraphqlServer`. Yoga's own settings (`maxRequestBodySize`, `extraParamNames`, `requestId`,
+ * `logging`, ...) are not options: `graphql.server.ts` is yours, so change them in `createSharedYogaOptions` (every instance
+ * over the engine) or in the `createYoga` call of `createGraphqlServer` (this instance only).
+ */
+export interface GraphqlServerOptions {
+    /** The route path the instance serves, e.g. `/api/graphql`. The URL may carry a base path and a site/locale prefix before it. */
+    endpoint: string;
+    /** Opt-in: id to document text. When set, only these operations run over HTTP. */
+    persistedOperations?: Readonly<Record<string, string>>;
 }
 
 /** The server context `yoga.fetch(request, ...)` expects. */

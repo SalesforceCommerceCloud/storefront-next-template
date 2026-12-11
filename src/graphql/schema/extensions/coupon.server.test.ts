@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 /** Coupon extension: applyCoupon, removeCoupon and Basket.couponItems, composed with the cart extension. */
-import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, serveEngine, type TestGraphql } from '@/graphql/__fixtures__/harness';
 import { describe, expect, test, vi } from 'vitest';
 import { ApiError } from '@/scapi';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 
 const COUPON_ITEM = { couponItemId: 'c1', code: 'SAVE10', statusCode: 'applied', valid: true };
 const BASKET = { basketId: 'b1', currency: 'USD', couponItems: [COUPON_ITEM] };
@@ -38,14 +37,14 @@ function stub(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
         },
     };
     const session = fakeSession(sessionOptions);
-    const yoga = createGraphqlServer({
+    const yoga = serveEngine({
         createClients: () => asApiClients(clients),
         createSession: () => session,
     });
     return { clients, session, yoga };
 }
 
-async function run(yoga: ReturnType<typeof createGraphqlServer>, query: string, headers: Record<string, string> = {}) {
+async function run(yoga: TestGraphql, query: string, headers: Record<string, string> = {}) {
     const response = await yoga.fetch(
         'http://localhost/en-US/api/graphql',
         {

@@ -707,18 +707,29 @@ export type AppConfig = {
          */
         headers?: SecurityConfig;
         // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-        /** Access policy of the HTTP GraphQL endpoint (`/api/graphql`). In-process `execute` is not affected. */
+        /**
+         * Access policy of the HTTP GraphQL endpoint (`/api/graphql`) and its GraphiQL explorer (`/api/graphiql`).
+         * In-process `execute` is not affected.
+         */
         graphql?: {
             /**
              * Whether `/api/graphql` accepts storefront cookie sessions. When `false`, only `Authorization: Bearer`
              * requests (and CORS preflights) pass; any other request is answered
              * `401 {"error":"authentication_required"}`, cookies or not. Bearer requests and preflights never read or
              * write cookies, whatever this value: the `Cookie` request header is ignored and no response sets cookies.
-             * Default: `false` when `NODE_ENV` is `production`, `true` otherwise (so GraphiQL keeps working locally).
+             * Default: `false`. `/api/graphiql` is not affected: it always accepts cookie sessions while it answers.
              * Set it in `config.server.ts`: the path is protected, so a
              * `PUBLIC__app__security__graphql__allowCookieSessions` environment variable fails startup.
              */
             allowCookieSessions?: boolean;
+            /**
+             * Whether `/api/graphiql`, the GraphiQL explorer, answers; otherwise it is 404. The dev server always has the
+             * route; a production build has it only when made with `SFNEXT_GRAPHIQL=true`, so both are needed in production.
+             * Default: `true` unless `NODE_ENV` is `production`.
+             * Set it in `config.server.ts`: the path is protected, so a
+             * `PUBLIC__app__security__graphql__allowGraphiql` environment variable fails startup.
+             */
+            allowGraphiql?: boolean;
         };
         // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     };

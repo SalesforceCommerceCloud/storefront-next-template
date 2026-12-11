@@ -17,14 +17,13 @@
  * Customer extension: sign in, registration, profile, addresses and password over HTTP and in-process, with SCAPI
  * stubbed. Passwords must never appear in a response body.
  */
-import { asApiClients, bearerRouterContext, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, bearerRouterContext, createRouterContext, serveEngine } from '@/graphql/__fixtures__/harness';
 import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 
 const PASSWORD = 'Sup3r$ecret-pw';
 const NEW_PASSWORD = 'N3w$ecret-pw-x';
@@ -70,7 +69,7 @@ function setup(sessionOptions: FakeSessionOptions = { customer: REGISTERED }) {
         },
     };
     const session = fakeSession(sessionOptions);
-    const yoga = createGraphqlServer({
+    const yoga = serveEngine({
         createClients: () => asApiClients(clients),
         createSession: () => session,
     });

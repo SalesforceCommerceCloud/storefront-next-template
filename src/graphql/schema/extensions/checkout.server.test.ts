@@ -18,14 +18,13 @@
  * in-process, with SCAPI stubbed. Card numbers must never appear in a response body or be sent to SCAPI in full.
  */
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, serveEngine } from '@/graphql/__fixtures__/harness';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 
 const CARD = '4111111111111111';
 const SAME_ORIGIN = { origin: 'http://localhost' };
@@ -90,7 +89,7 @@ function setup(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
         },
     };
     const session = fakeSession(sessionOptions);
-    const yoga = createGraphqlServer({
+    const yoga = serveEngine({
         createClients: () => asApiClients(clients),
         createSession: () => session,
     });

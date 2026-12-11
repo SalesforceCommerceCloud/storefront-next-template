@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 /**
- * Replaces the schema extensions that `createGraphqlServer` builds its schema from, the way a project edits
+ * Replaces the schema extensions that `createGraphqlEngine` builds its schema from, the way a project edits
  * `schema/extensions/index.server.ts`, so a test runs another schema through the real composition without
- * `createGraphqlServer` exposing an option for it.
+ * `createGraphqlEngine` exposing an option for it.
  *
  * A test file that passes `extensions` to `createTestGraphql` (or wants the fixture schema) installs the wrapper once,
  * at its top:

@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 /**
- * The Yoga plugin that runs the engine: applies its validation rules (plus a rejection of schema introspection in
- * production), executes through `engine.execute` and ends the operation when its signal aborts. Errors that travel in
+ * The Yoga plugin that runs the engine: applies its validation rules (plus a rejection of schema introspection
+ * unless it is turned on), executes through `engine.execute` and ends the operation when its signal aborts. Errors that travel in
  * the later parts of a `@defer` / `@stream` response are masked here, since Yoga masks only the first result.
  */
 import type { Engine } from '@salesforce/storefront-next-runtime/graphql';
@@ -103,13 +103,16 @@ async function* maskLaterParts(
 
 /**
  * @param engine - the engine whose rules and `execute` the plugin applies
- * @param options.isProd - reject schema introspection (set for `NODE_ENV=production`)
+ * @param options.introspection - allow `__schema` and `__type`; when false, validation rejects them (`__typename` stays allowed)
  */
-export function createEnginePlugin(engine: Engine<GraphqlServices>, { isProd }: { isProd: boolean }): Plugin {
+export function createEnginePlugin(
+    engine: Engine<GraphqlServices>,
+    { introspection }: { introspection: boolean }
+): Plugin {
     return {
         onValidate: ({ addValidationRule }) => {
             engine.rules.forEach(addValidationRule);
-            if (isProd) addValidationRule(NoSchemaIntrospectionCustomRule);
+            if (!introspection) addValidationRule(NoSchemaIntrospectionCustomRule);
         },
         onExecute: ({ setExecuteFn }) =>
             setExecuteFn((async (args: Parameters<typeof engine.execute>[0]) => {

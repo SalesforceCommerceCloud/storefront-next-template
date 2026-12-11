@@ -22,20 +22,31 @@ vi.mock('@react-router/fs-routes', () => ({
     flatRoutes: vi.fn(),
 }));
 
+// Mock the app directory React Router hands to route config files
+const app = vi.hoisted(() => ({ directory: undefined as string | undefined }));
+vi.mock('@react-router/dev/routes', () => ({
+    getAppDirectory: () => app.directory ?? `${process.cwd()}/src`,
+}));
+
 // Mock fs/promises
 vi.mock('node:fs/promises', () => ({
     default: {
         readdir: vi.fn(() => Promise.reject(new Error('ENOENT'))),
         access: vi.fn(() => Promise.reject(new Error('ENOENT'))),
+        readFile: vi.fn(() => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))),
     },
 }));
+
+// Mock jiti — loads an extension's route-config.ts
+const jitiImport = vi.hoisted(() => vi.fn());
+vi.mock('jiti', () => ({ createJiti: () => ({ import: jitiImport }) }));
 
 // Mock loadConfig — returns empty config by default (no URL customisation)
 vi.mock('../config/load-config', () => ({
     loadConfig: vi.fn().mockResolvedValue({} as BaseConfig),
 }));
 
-import { flatRoutes } from './flat-routes';
+import { extensionRoutes, flatRoutes } from './flat-routes';
 import { flatRoutes as _flatRoutes } from '@react-router/fs-routes';
 import { loadConfig } from '../config/load-config';
 import fs from 'node:fs/promises';
@@ -73,6 +84,28 @@ describe('flatRoutes', () => {
         mockLoadConfig.mockResolvedValue({} as BaseConfig);
         // Default: no VERTICAL env override (some tests below set it explicitly)
         delete process.env.VERTICAL;
+        app.directory = undefined;
+        // Default: no extensions directory and nothing accessible
+        vi.mocked(fs.readdir).mockRejectedValue(new Error('ENOENT'));
+        vi.mocked(fs.access).mockRejectedValue(new Error('ENOENT'));
+    });
+
+    it('resolves the extension routes relative to the app directory of React Router', async () => {
+        mockFlatRoutes.mockResolvedValue([]);
+        app.directory = path.resolve('src', 'verticals', 'minimal');
+        vi.mocked(fs.readdir).mockResolvedValue(['my-ext'] as any);
+        vi.mocked(fs.access).mockImplementation((p) =>
+            String(p) === path.join('.', 'src', 'extensions', 'my-ext', 'routes')
+                ? Promise.resolve()
+                : Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+        );
+
+        await flatRoutes();
+
+        expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+            ignoredRouteFiles: ['../../extensions/my-ext/routes/**/*.test.{ts,tsx}'],
+            rootDirectory: '../../extensions/my-ext/routes',
+        });
     });
 
     it('should return routes as-is when no options are provided', async () => {
@@ -106,14 +139,14 @@ describe('flatRoutes', () => {
         const baseRoutes: RouteConfigEntry[] = [
             layoutRoute('routes/_app', 'routes/_app.tsx', [indexRoute('routes/_app._index', 'routes/_app._index.tsx')]),
         ];
-        const extensionRoutes: RouteConfigEntry[] = [layoutRoute('routes/_app', 'routes/_app.tsx', [])];
+        const extensionTree: RouteConfigEntry[] = [layoutRoute('routes/_app', 'routes/_app.tsx', [])];
 
-        mockFlatRoutes.mockResolvedValueOnce(baseRoutes).mockResolvedValueOnce(extensionRoutes);
+        mockFlatRoutes.mockResolvedValueOnce(baseRoutes).mockResolvedValueOnce(extensionTree);
 
         vi.mocked(fs.readdir).mockResolvedValue(['my-ext'] as any);
         vi.mocked(fs.access).mockImplementation((p) => {
             if (String(p) === path.join('.', 'src', 'extensions', 'my-ext', 'routes')) return Promise.resolve();
-            return Promise.reject(new Error('ENOENT'));
+            return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
         });
 
         const result = await flatRoutes();
@@ -124,6 +157,156 @@ describe('flatRoutes', () => {
             rootDirectory: 'extensions/my-ext/routes',
         });
         expect(result).toBe(baseRoutes);
+    });
+
+    describe('extension route-config.ts', () => {
+        const routesDir = path.join('.', 'src', 'extensions', 'my-ext', 'routes');
+        const configFile = path.resolve('src', 'extensions', 'my-ext', 'route-config.ts');
+
+        const withExtension = (hasConfig: boolean) => {
+            mockFlatRoutes.mockResolvedValue([]);
+            vi.mocked(fs.readdir).mockResolvedValue(['my-ext'] as any);
+            vi.mocked(fs.access).mockImplementation((p) => {
+                if (String(p) === routesDir || (hasConfig && String(p) === configFile)) return Promise.resolve();
+                return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+            });
+        };
+
+        it('adds the ignored route files of the extension to its own routes only', async () => {
+            withExtension(true);
+            jitiImport.mockResolvedValue({ default: { ignoredRouteFiles: ['**/api.hidden.ts'] } });
+
+            await flatRoutes();
+
+            expect(jitiImport).toHaveBeenCalledWith(configFile);
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(1, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}'],
+                rootDirectory: undefined,
+            });
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}', 'extensions/my-ext/routes/**/api.hidden.ts'],
+                rootDirectory: 'extensions/my-ext/routes',
+            });
+        });
+
+        it('anchors a plain file name of the extension at its routes directory inside the app directory', async () => {
+            withExtension(true);
+            jitiImport.mockResolvedValue({ default: { ignoredRouteFiles: ['api.hidden.ts'] } });
+
+            await flatRoutes();
+
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}', 'extensions/my-ext/routes/api.hidden.ts'],
+                rootDirectory: 'extensions/my-ext/routes',
+            });
+        });
+
+        it('does not carry the ignored route files of one extension over to the next', async () => {
+            mockFlatRoutes.mockResolvedValue([]);
+            vi.mocked(fs.readdir).mockResolvedValue(['my-ext', 'other-ext'] as any);
+            vi.mocked(fs.access).mockImplementation((p) =>
+                String(p) === routesDir || String(p) === path.join('.', 'src', 'extensions', 'other-ext', 'routes')
+                    ? Promise.resolve()
+                    : String(p) === configFile
+                      ? Promise.resolve()
+                      : Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+            );
+            jitiImport.mockResolvedValue({ default: { ignoredRouteFiles: ['**/api.hidden.ts'] } });
+
+            await flatRoutes();
+
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(3, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}'],
+                rootDirectory: 'extensions/other-ext/routes',
+            });
+        });
+
+        it.each(['ENOENT', 'ENOTDIR'])('skips an extension folder whose routes path fails with %s', async (code) => {
+            mockFlatRoutes.mockResolvedValue([]);
+            vi.mocked(fs.readdir).mockResolvedValue(['README.md'] as any);
+            vi.mocked(fs.access).mockRejectedValue(Object.assign(new Error(code), { code }));
+
+            await flatRoutes();
+
+            expect(mockFlatRoutes).toHaveBeenCalledOnce();
+        });
+
+        it.each(['EACCES', 'ELOOP'])('throws when the routes directory of an extension fails with %s', async (code) => {
+            mockFlatRoutes.mockResolvedValue([]);
+            vi.mocked(fs.readdir).mockResolvedValue(['my-ext'] as any);
+            vi.mocked(fs.access).mockRejectedValue(Object.assign(new Error(`${code}: my-ext/routes`), { code }));
+
+            await expect(flatRoutes()).rejects.toThrow(`${code}: my-ext/routes`);
+        });
+
+        it('accepts a config without ignored route files', async () => {
+            withExtension(true);
+            jitiImport.mockResolvedValue({ default: {} });
+
+            await flatRoutes();
+
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}'],
+                rootDirectory: 'extensions/my-ext/routes',
+            });
+        });
+
+        it('accepts a config module that has no default export', async () => {
+            withExtension(true);
+            jitiImport.mockResolvedValue({ ignoredRouteFiles: ['**/api.hidden.ts'] });
+
+            await flatRoutes();
+
+            expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+                ignoredRouteFiles: ['**/*.test.{ts,tsx}', 'extensions/my-ext/routes/**/api.hidden.ts'],
+                rootDirectory: 'extensions/my-ext/routes',
+            });
+        });
+
+        it('does not load anything for an extension without a route-config.ts', async () => {
+            withExtension(false);
+
+            await flatRoutes();
+
+            expect(jitiImport).not.toHaveBeenCalled();
+        });
+
+        it('fails with the file name when the route-config.ts cannot be loaded', async () => {
+            withExtension(true);
+            jitiImport.mockRejectedValue(new Error('boom'));
+
+            await expect(flatRoutes()).rejects.toThrow(/Failed to load .*route-config\.ts\.\nboom/);
+        });
+
+        it('fails instead of ignoring the config when the route-config.ts cannot be accessed', async () => {
+            withExtension(true);
+            const denied = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+            vi.mocked(fs.access).mockImplementation((p) =>
+                String(p) === routesDir ? Promise.resolve() : Promise.reject(denied)
+            );
+
+            await expect(flatRoutes()).rejects.toThrow('EACCES');
+            expect(jitiImport).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['an array default export', ['**/api.hidden.ts']],
+            ['a non-object default export', 'nope'],
+            ['an ignoredRouteFiles that is not an array', { ignoredRouteFiles: '**/api.hidden.ts' }],
+            ['an ignoredRouteFiles with a non-string entry', { ignoredRouteFiles: ['**/api.hidden.ts', 1] }],
+        ])('fails with the file name for %s', async (_name, exported) => {
+            withExtension(true);
+            jitiImport.mockResolvedValue({ default: exported });
+
+            await expect(flatRoutes()).rejects.toThrow(/Invalid .*route-config\.ts.*ignoredRouteFiles/s);
+        });
+
+        it('reports a thrown non-error value', async () => {
+            withExtension(true);
+            jitiImport.mockRejectedValue('boom');
+
+            await expect(flatRoutes()).rejects.toThrow(/route-config\.ts\.\nboom/);
+        });
     });
 
     it('should apply URL config with default wrapperFile', async () => {
@@ -384,5 +567,224 @@ describe('flatRoutes', () => {
         } finally {
             delete process.env.VERTICAL;
         }
+    });
+});
+
+describe('extensionRoutes', () => {
+    /** Where the extension folders are: below the app directory, or in the `src` of the project for a vertical. */
+    const extensionsDir = () => {
+        const dir = app.directory ?? path.resolve('src');
+        return path.basename(path.dirname(dir)) === 'verticals'
+            ? path.join(path.dirname(path.dirname(dir)), 'extensions')
+            : path.join(dir, 'extensions');
+    };
+    const registryFile = () => path.join(app.directory ?? path.resolve('src'), 'extensions', 'config.json');
+    const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+
+    /** The registry of the project and the extension folders that have a `routes/` directory. */
+    const project = (registry: unknown, withRoutes: string[], withConfig: string[] = []) => {
+        vi.mocked(fs.readFile).mockImplementation((p) =>
+            String(p) === registryFile()
+                ? Promise.resolve(typeof registry === 'string' ? registry : JSON.stringify(registry))
+                : Promise.reject(enoent())
+        );
+        vi.mocked(fs.access).mockImplementation((p) => {
+            const file = String(p);
+            const hasRoutes = withRoutes.some((ext) => file === path.join(extensionsDir(), ext, 'routes'));
+            const hasConfig = withConfig.some((ext) => file === path.join(extensionsDir(), ext, 'route-config.ts'));
+            return hasRoutes || hasConfig ? Promise.resolve() : Promise.reject(enoent());
+        });
+    };
+    const registry = (...folders: string[]) => ({
+        extensions: Object.fromEntries(folders.map((folder, i) => [`EXT_${i}`, { folder }])),
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockLoadConfig.mockResolvedValue({} as BaseConfig);
+        app.directory = undefined;
+        vi.mocked(fs.readFile).mockRejectedValue(enoent());
+        vi.mocked(fs.access).mockRejectedValue(enoent());
+    });
+
+    it('returns the routes of the registered extensions only, and no route of the base tree', async () => {
+        project(registry('zeta', 'alpha'), ['zeta', 'alpha', 'unregistered']);
+        mockFlatRoutes.mockImplementation((options) => {
+            const rootDirectory = String(options?.rootDirectory);
+            const name = `api.${rootDirectory.split('/')[1]}`;
+            return Promise.resolve([
+                route(`${rootDirectory}/${name}`, `${rootDirectory}/${name}.ts`, name.replace('.', '/')),
+            ]);
+        });
+
+        const result = await extensionRoutes();
+
+        expect(mockFlatRoutes.mock.calls.map(([options]) => options?.rootDirectory)).toEqual([
+            'extensions/alpha/routes',
+            'extensions/zeta/routes',
+        ]);
+        expect(result.map((entry) => entry.id).sort()).toEqual(['routes/api.alpha', 'routes/api.zeta']);
+        expect(result.map((entry) => entry.file).sort()).toEqual([
+            'extensions/alpha/routes/api.alpha.ts',
+            'extensions/zeta/routes/api.zeta.ts',
+        ]);
+    });
+
+    it('is empty without a registry', async () => {
+        project(undefined, ['my-ext']);
+        vi.mocked(fs.readFile).mockRejectedValue(enoent());
+
+        expect(await extensionRoutes()).toEqual([]);
+        expect(mockFlatRoutes).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a registry without extensions', {}],
+        ['an empty registry', { extensions: {} }],
+        ['registered extensions without a routes directory', registry('my-ext')],
+    ])('is empty for %s', async (_name, content) => {
+        project(content, []);
+
+        expect(await extensionRoutes()).toEqual([]);
+        expect(mockFlatRoutes).not.toHaveBeenCalled();
+    });
+
+    it('does not use the URL configuration, the SEO aliases or a wrapper', async () => {
+        project(registry('my-ext'), ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([route('extensions/my-ext/routes/api.x', 'x.ts', 'api/x')]);
+
+        const result = await extensionRoutes();
+
+        expect(mockLoadConfig).not.toHaveBeenCalled();
+        expect(result).toHaveLength(1);
+        expect(result[0]?.path).toBe('api/x');
+    });
+
+    it('resolves the routes relative to the app directory when it lies below the project source', async () => {
+        app.directory = path.resolve('src', 'verticals', 'minimal');
+        project(registry('my-ext'), ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([
+            route('../../extensions/my-ext/routes/api.x', '../../extensions/my-ext/routes/api.x.ts', 'api/x'),
+        ]);
+
+        const result = await extensionRoutes();
+
+        expect(mockFlatRoutes).toHaveBeenCalledWith({
+            ignoredRouteFiles: ['../../extensions/my-ext/routes/**/*.test.{ts,tsx}'],
+            rootDirectory: '../../extensions/my-ext/routes',
+        });
+        expect(result).toEqual([
+            { id: 'routes/api.x', file: '../../extensions/my-ext/routes/api.x.ts', path: 'api/x' },
+        ]);
+    });
+
+    it('applies the route-config.ts of each extension to its own routes', async () => {
+        project(registry('a-ext', 'b-ext'), ['a-ext', 'b-ext'], ['a-ext']);
+        mockFlatRoutes.mockResolvedValue([]);
+        jitiImport.mockResolvedValue({ default: { ignoredRouteFiles: ['**/api.hidden.ts'] } });
+
+        await extensionRoutes({ ignoredRouteFiles: ['**/*.skip.ts'] });
+
+        expect(mockFlatRoutes).toHaveBeenNthCalledWith(1, {
+            ignoredRouteFiles: ['**/*.skip.ts', 'extensions/a-ext/routes/**/api.hidden.ts'],
+            rootDirectory: 'extensions/a-ext/routes',
+        });
+        expect(mockFlatRoutes).toHaveBeenNthCalledWith(2, {
+            ignoredRouteFiles: ['**/*.skip.ts'],
+            rootDirectory: 'extensions/b-ext/routes',
+        });
+    });
+
+    it('anchors the ignore globs at the routes directory when it lies outside the app directory', async () => {
+        app.directory = path.resolve('src', 'verticals', 'minimal');
+        project(registry('my-ext'), ['my-ext'], ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([]);
+        jitiImport.mockResolvedValue({ default: { ignoredRouteFiles: ['**/api.hidden.ts'] } });
+
+        await extensionRoutes();
+
+        expect(mockFlatRoutes).toHaveBeenCalledWith({
+            ignoredRouteFiles: [
+                '../../extensions/my-ext/routes/**/*.test.{ts,tsx}',
+                '../../extensions/my-ext/routes/**/api.hidden.ts',
+            ],
+            rootDirectory: '../../extensions/my-ext/routes',
+        });
+    });
+
+    it('nests a route below the route of its parent name, as flatRoutes does', async () => {
+        project(registry('my-ext'), ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([
+            route('extensions/my-ext/routes/api.v1.sessions', 'a.ts', 'api/v1/sessions'),
+            route('extensions/my-ext/routes/api.v1.sessions.login', 'b.ts', 'api/v1/sessions/login'),
+        ]);
+
+        const result = await extensionRoutes();
+
+        expect(result).toHaveLength(1);
+        expect(result[0]?.children?.[0]).toMatchObject({ id: 'routes/api.v1.sessions.login', path: 'login' });
+    });
+
+    it('finds the registry and the extension folders from the app directory, whatever the working directory is', async () => {
+        app.directory = path.resolve(path.sep, 'customer', 'project', 'src');
+        project(registry('my-ext'), ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([route('extensions/my-ext/routes/api.x', 'x.ts', 'api/x')]);
+
+        const result = await extensionRoutes();
+
+        expect(vi.mocked(fs.access)).toHaveBeenCalledWith(
+            path.resolve(path.sep, 'customer', 'project', 'src', 'extensions', 'my-ext', 'routes')
+        );
+        expect(mockFlatRoutes).toHaveBeenCalledWith({
+            ignoredRouteFiles: ['**/*.test.{ts,tsx}'],
+            rootDirectory: 'extensions/my-ext/routes',
+        });
+        expect(result).toHaveLength(1);
+    });
+
+    it('merges the routes of an extension registered under two keys once', async () => {
+        project({ extensions: { A: { folder: 'my-ext' }, B: { folder: 'my-ext' } } }, ['my-ext']);
+        mockFlatRoutes.mockResolvedValue([]);
+
+        await extensionRoutes();
+
+        expect(mockFlatRoutes).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails with the name of the extension when its routes cannot be discovered', async () => {
+        project(registry('my-ext'), ['my-ext']);
+        mockFlatRoutes.mockRejectedValue(new Error('Route paths must not contain ":"'));
+
+        await expect(extensionRoutes()).rejects.toThrow(/extension "my-ext"[\s\S]*Route paths must not contain/);
+    });
+
+    it('fails with the file name when the registry cannot be read', async () => {
+        vi.mocked(fs.readFile).mockRejectedValue(
+            Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+        );
+
+        await expect(extensionRoutes()).rejects.toThrow(/Failed to read .*config\.json[\s\S]*EACCES/);
+    });
+
+    it('fails with the file name when the registry is not valid JSON', async () => {
+        project('{ nope', []);
+
+        await expect(extensionRoutes()).rejects.toThrow(/Invalid .*config\.json/);
+    });
+
+    it.each([
+        ['a registry that is not an object', 'null'],
+        ['extensions that are not an object', JSON.stringify({ extensions: [] })],
+        ['an extension without a folder', JSON.stringify({ extensions: { A: {} } })],
+        ['an extension that is not an object', JSON.stringify({ extensions: { A: 'x' } })],
+        ['a folder with a slash', JSON.stringify(registry('a/b'))],
+        ['a folder with a backslash', JSON.stringify(registry('a\\b'))],
+        ['a folder that climbs up', JSON.stringify(registry('..'))],
+        ['a folder that is the current directory', JSON.stringify(registry('.'))],
+        ['an empty folder', JSON.stringify(registry(''))],
+    ])('fails with the file name for %s', async (_name, content) => {
+        project(content, []);
+
+        await expect(extensionRoutes()).rejects.toThrow(/Invalid .*config\.json/);
     });
 });

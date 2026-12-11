@@ -48,6 +48,10 @@ Similarly, a custom context provider can also be inserted into the application r
 ### Route
 To add a custom route for an extension, simply create a new file under the `src/extensions/<your-extension>/routes` folder. Any file under this folder will be processed as a new route.
 
+To leave route files out depending on the build, add `src/extensions/<your-extension>/route-config.ts` that default-exports `{ ignoredRouteFiles: string[] }` (globs relative to `routes/`, typed by `ExtensionRouteConfig` from `@salesforce/storefront-next-runtime/routing`). `flatRoutes()` reads it at route discovery, so it may read `process.env` but must not import app code (`@/...`). A `route-config.ts` that cannot be read, fails to load, or exports anything else fails route discovery with an error naming the file.
+
+A project with no routes of its own, such as the minimal vertical, uses `extensionRoutes()` from `@salesforce/storefront-next-runtime/routing` as its whole route config: it returns only the routes of the extensions registered in `extensions/config.json`, and `route-config.ts` applies the same way. To add a route of its own, chain onto it: `export default extensionRoutes().then((routes) => [...routes, route('/x', 'routes/x.ts')]) satisfies Promise<RouteConfig>;`.
+
 ## Extension Integration
 This folder contains only "net-new" files related to an extention. Integration changes, i.e., additional code changes to the core application, are made in files outside the extension folder. They're marked by special comment markers to indicate the annotated code snippet is a part of an extension.
 
@@ -154,6 +158,8 @@ src/
 **How resolution works**: at dev time, the vertical-first Vite resolver (`vite-plugins/vertical-resolvers.ts`) checks `src/verticals/${VERTICAL}/<spec>` before canonical `src/<spec>` for any `@/...` import. At mirror time, `overlayVerticalSrcTree()` in `scripts/internal/mirror.mjs` copies vertical files over canonical so the customer artifact has a single flat tree with the override baked in. **The overlay only resolves when the consumer imports through the `@/...` alias** — sibling-relative imports bypass the resolver and pin the canonical file.
 
 **Extension routes** (`src/extensions/<name>/routes/`) are merged into the route tree by the SDK's `flatRoutes()` (in `@salesforce/storefront-next-runtime/routing`). Per-vertical route overrides under `src/verticals/<name>/routes/` are merged on top — vertical wins on file-id collision. This applies to extension routes too, but the more common pattern is to override individual *files* the route imports.
+
+The minimal vertical has no routes of its own: its `routes.ts` calls `extensionRoutes()`, so its route tree is exactly what the registered extensions contribute. When the vertical runs from source inside the monorepo, its registry is `src/verticals/minimal/extensions/config.json` and must list every extension it uses in full.
 
 ### Patching registry metadata (`defaultOn`)
 

@@ -21,10 +21,11 @@
 import type { RouterContextProvider } from 'react-router';
 import { createInProcessExecutor } from '@salesforce/storefront-next-runtime/graphql';
 import type { GraphqlServices } from './context/types';
-import { getGraphqlServer, type createGraphqlServer } from './graphql.server';
+import { getGraphqlEngine } from './engine.server';
+import type { GraphqlEngine } from './types';
 
 /** GraphQL errors surface as the first error; aborts and transport failures as an `Error`. */
-export function createExecutor(gql: Pick<ReturnType<typeof createGraphqlServer>, 'engine' | 'createContext'>) {
+export function createExecutor(gql: GraphqlEngine) {
     return createInProcessExecutor<Readonly<RouterContextProvider>, GraphqlServices>(gql.engine, {
         createContext: ({ request, context }) => gql.createContext(context, request, 'in-process'),
     });
@@ -34,6 +35,6 @@ let executor: ReturnType<typeof createExecutor> | undefined;
 
 /** Runs an operation in-process from a loader or action: `execute({ request, context }, { query, variables })`. */
 export const execute: ReturnType<typeof createExecutor> = (args, operation) => {
-    executor ??= createExecutor(getGraphqlServer());
+    executor ??= createExecutor(getGraphqlEngine());
     return executor(args, operation);
 };

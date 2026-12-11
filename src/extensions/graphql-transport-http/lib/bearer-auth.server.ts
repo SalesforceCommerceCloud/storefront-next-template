@@ -55,7 +55,7 @@ export function authDataFromAccessToken(
 }
 
 /**
- * Records a request the BFF endpoints (`/api/graphql`, `/api/v1/sessions`) denied, in the repo's audit format. The
+ * Records a request the BFF endpoints (`/api/graphql`, `/api/graphiql`, `/api/v1/sessions`) denied, in the repo's audit format. The
  * caller is unauthenticated at this point and token claims are not signature-verified, so the actor is always
  * `anonymous` and nothing from the request is logged; the request's client IP and correlation ID come from the
  * request logger's bindings. `warn` keeps denials visible at the default production log level. Callers do not audit
@@ -63,7 +63,7 @@ export function authDataFromAccessToken(
  */
 export function auditDenied(
     logger: Logger,
-    action: 'headless-session-request' | 'graphql-request',
+    action: 'headless-session-request' | 'graphql-request' | 'graphiql-request',
     target: string,
     reason:
         | 'browser-request'
@@ -72,6 +72,7 @@ export function auditDenied(
         | 'guest-token-rejected'
         | 'cookie-sessions-disabled'
         | 'no-credentials'
+        | 'graphiql-disabled'
 ): void {
     logger.warn('Auth audit', {
         category: 'auth-audit',

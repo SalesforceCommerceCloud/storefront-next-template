@@ -3,6 +3,30 @@ import { RouteConfigEntry } from "@react-router/dev/routes";
 //#region src/routing/flat-routes.d.ts
 
 /**
+ * What an extension's optional `src/extensions/<name>/route-config.ts` default-exports. The file runs at route
+ * discovery time (typegen, dev, build), so it may read `process.env`; it must not import app code (`@/...`).
+ */
+interface ExtensionRouteConfig {
+  /** Globs, relative to the extension's `routes/` folder, of route files to leave out of the route tree. */
+  ignoredRouteFiles?: string[];
+}
+/**
+ * Returns only the routes of the extensions registered in `<appDirectory>/extensions/config.json`, and nothing else:
+ * no base routes, no per-vertical overrides, no URL prefix or SEO aliases. A project without extensions yields an
+ * empty list.
+ *
+ * Use it as the whole route config of a project that has no routes of its own, so its routes come exclusively from
+ * its extensions. The registry and the extension folders are found from React Router's app directory, whatever the
+ * working directory is: `<app directory>/extensions` in a project, `src/extensions` of the project when a vertical
+ * runs from source (app directory `src/verticals/<name>`, registry `<app directory>/extensions/config.json`). Each
+ * extension's `route-config.ts` applies as it does for `flatRoutes`.
+ *
+ * @param options.ignoredRouteFiles - Glob patterns for files to ignore. Defaults to test files.
+ */
+declare function extensionRoutes(options?: {
+  ignoredRouteFiles?: string[];
+}): Promise<RouteConfigEntry[]>;
+/**
  * Discovers all file-based routes, merges extension routes, merges any per-vertical
  * route overrides, and applies site context URL configuration if defined in the
  * project's `config.server.ts`.
@@ -42,5 +66,5 @@ declare function flatRoutes(options?: {
  */
 declare function mergeRoutes(routes: RouteConfigEntry[], extensionRoutes: RouteConfigEntry[], extensionIdPrefix: string): void;
 //#endregion
-export { flatRoutes, mergeRoutes };
+export { type ExtensionRouteConfig, extensionRoutes, flatRoutes, mergeRoutes };
 //# sourceMappingURL=routing.d.ts.map

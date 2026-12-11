@@ -17,7 +17,7 @@
  * Validation rules for mutation operations. An exclusive mutation field must be the only root field of its operation,
  * and `@defer` / `@stream` are rejected in mutations unless allowed. Both decisions come from the query text alone, so
  * they are rules and reject the operation before any resolver runs. Pass the rules to
- * `createGraphqlServer({ rules })`.
+ * `createGraphqlEngine({ rules })`.
  */
 import {
     GraphQLError,

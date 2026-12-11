@@ -20,9 +20,9 @@
  * - Allowed request and response headers: `DEFAULT_ALLOWED_REQUEST_HEADERS`, `DEFAULT_ALLOWED_RESPONSE_HEADERS`.
  * - Origins: `DEFAULT_MUTATION_ALLOWED_ORIGINS`, `DEFAULT_CORS_ALLOWED_ORIGINS`.
  *
- * Two more places are not here: the options passed to `createGraphqlServer` in `getGraphqlServer()`
- * (`graphql.server.ts`: clients, session, persisted operations, rules, middleware) and Yoga's own settings
- * in its `createYoga` call.
+ * Three more places are not here: the options passed to `createGraphqlEngine` in `getGraphqlEngine()`
+ * (`engine.server.ts`: clients, session, rules, middleware), the options passed to `createGraphqlServer` in the route
+ * (`persistedOperations`), and Yoga's own settings in `createSharedYogaOptions` (`graphql.server.ts`).
  */
 import type { ValidationRule } from 'graphql';
 import { BEARER_CONTEXT_HEADERS } from '@/lib/api-clients.server';
@@ -33,7 +33,7 @@ import { createLimitsRule } from './rules/limits.server';
 import { createMutationRules } from './rules/mutations.server';
 
 /**
- * The validation rules `createGraphqlServer` applies unless `rules` is given: queries are limited to depth 20, 100
+ * The validation rules `createGraphqlEngine` applies unless `rules` is given: queries are limited to depth 20, 100
  * aliases and 1000 fields (`createLimitsRule`), and `registerCustomer` and `updateCustomerPassword` must be the only
  * root field of their operation (`createMutationRules`).
  */
@@ -43,7 +43,7 @@ export const DEFAULT_GRAPHQL_RULES: readonly ValidationRule[] = [
 ];
 
 /**
- * The operation middleware `createGraphqlServer` applies unless `middleware.operation` is given: at most 25 upstream
+ * The operation middleware `createGraphqlEngine` applies unless `middleware.operation` is given: at most 25 upstream
  * calls per request (every call of the request's clients counts, from where the operation began) and one log line per
  * operation.
  */
@@ -79,14 +79,14 @@ export const DEFAULT_ALLOWED_RESPONSE_HEADERS: readonly string[] = [
 ];
 
 /**
- * The origins that may send mutations in addition to the request URL's own, applied by `createGraphqlServer` through
+ * The origins that may send mutations in addition to the request URL's own, applied by `createSharedYogaOptions` through
  * `createMutationGuard`: exact origins, no wildcard. Set the public origin here when a proxy changes the origin the
  * server sees. None by default.
  */
 export const DEFAULT_MUTATION_ALLOWED_ORIGINS: readonly string[] = [];
 
 /**
- * The origins that may read responses from a browser, applied by `createGraphqlServer` through `createCors`: exact
+ * The origins that may read responses from a browser, applied by `createSharedYogaOptions` through `createCors`: exact
  * origins, no wildcard. None by default, so no CORS headers are sent.
  */
 export const DEFAULT_CORS_ALLOWED_ORIGINS: readonly string[] = [];

@@ -24,7 +24,7 @@ import { getLogger } from '@/lib/logger.server';
 import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { createLoaders } from './loaders.server';
 import { requestSiteContext } from './site-context.server';
-import type { GraphqlServerOptions } from '@/graphql/types';
+import type { GraphqlEngineOptions } from '@/graphql/types';
 import type { GraphqlTransport } from './types';
 import { createUpstream } from './upstream.server';
 
@@ -62,7 +62,7 @@ export function createOperationContext<TServices>(
 export function createContextFactory({
     createClients,
     createSession,
-}: Required<Pick<GraphqlServerOptions, 'createClients' | 'createSession'>>) {
+}: Required<Pick<GraphqlEngineOptions, 'createClients' | 'createSession'>>) {
     return (routerContext: Readonly<RouterContextProvider>, request: Request, transport: GraphqlTransport) =>
         createOperationContext(request, ({ signal }) => {
             const scapi = createClients(routerContext, signal);

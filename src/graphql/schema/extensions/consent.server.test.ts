@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 /** Consent extension: marketing consent subscriptions and their updates, over HTTP with SCAPI stubbed. */
-import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, serveEngine } from '@/graphql/__fixtures__/harness';
 import { describe, expect, test, vi } from 'vitest';
 import { ApiError } from '@/scapi';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 
 const SUBSCRIPTION = {
     subscriptionId: 'news',
@@ -51,7 +50,7 @@ function setup() {
             ),
         },
     };
-    const yoga = createGraphqlServer({
+    const yoga = serveEngine({
         createClients: () => asApiClients(clients),
     });
     return { clients, yoga };

@@ -14,17 +14,17 @@
  * limitations under the License.
  */
 import type { Route } from './+types/api.graphql';
-import { getGraphqlServer } from '@/graphql/graphql.server';
+import { getGraphqlEngine } from '@/graphql/engine.server';
+import { createGraphqlServer } from '@/graphql/graphql.server';
+import routes from '@/extensions/graphql-transport-http/lib/routes';
+import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server';
 
-/**
- * Marks a response uncacheable: GraphQL responses depend on the shopper's credentials. A `Cache-Control` that already
- * forbids storing is kept. The body is passed through untouched, so event streams keep streaming.
- */
-function noStore(response: Response): Response {
-    if (/\bno-store\b/i.test(response.headers.get('Cache-Control') ?? '')) return response;
-    const headers = new Headers(response.headers);
-    headers.set('Cache-Control', 'no-store');
-    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+let server: ReturnType<typeof createGraphqlServer> | undefined;
+
+/** The HTTP server of the storefront's engine, created on first use. Pass options to `createGraphqlServer` here to customize it, e.g. `persistedOperations`. */
+function getGraphqlServer() {
+    server ??= createGraphqlServer(getGraphqlEngine(), { endpoint: routes.graphql });
+    return server;
 }
 
 /**

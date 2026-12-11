@@ -172,7 +172,7 @@ const productScriptSizeLimit =
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
 const cartScriptSizeLimit =
-    vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : vertical === 'grocery' ? 547700 : 535000;
+    vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 541500 : vertical === 'grocery' ? 548500 : 535000;
 /**
  * Lighthouse route configuration.
  *

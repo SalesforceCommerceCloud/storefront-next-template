@@ -22,28 +22,32 @@ import { createApiClientStats } from '@/lib/api-clients.stats.server';
 import type { ApiClients } from '@/lib/api-clients.server';
 import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
 import { createOperationLogging } from './logging.server';
+import { createGraphqlEngine } from '@/graphql/engine.server';
 import { createGraphqlServer } from '@/graphql/graphql.server';
 
 function setup() {
     const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } satisfies Logger;
-    const yoga = createGraphqlServer({
-        createClients: () => {
-            // Every product lookup is one upstream call through the statistics of the request's clients, as with the real clients.
-            const { stats, count } = createApiClientStats();
-            const upstreamCall = count(() => Promise.resolve(new Response()));
-            return {
-                stats,
-                shopperProducts: {
-                    getProduct: vi.fn(async () => {
-                        await upstreamCall('https://scapi.example/product');
-                        return { data: { id: 'p1', name: 'Shirt' } };
-                    }),
-                    getProducts: vi.fn(),
-                },
-            } as unknown as ApiClients;
-        },
-        middleware: { operation: [createOperationLogging()] },
-    });
+    const yoga = createGraphqlServer(
+        createGraphqlEngine({
+            createClients: () => {
+                // Every product lookup is one upstream call through the statistics of the request's clients, as with the real clients.
+                const { stats, count } = createApiClientStats();
+                const upstreamCall = count(() => Promise.resolve(new Response()));
+                return {
+                    stats,
+                    shopperProducts: {
+                        getProduct: vi.fn(async () => {
+                            await upstreamCall('https://scapi.example/product');
+                            return { data: { id: 'p1', name: 'Shirt' } };
+                        }),
+                        getProducts: vi.fn(),
+                    },
+                } as unknown as ApiClients;
+            },
+            middleware: { operation: [createOperationLogging()] },
+        }),
+        { endpoint: '/api/graphql' }
+    );
     const send = async (query: string, variables?: Record<string, unknown>, accept = 'application/json') => {
         const routerContext = createRouterContext();
         routerContext.set(loggerContext, logger);
@@ -152,12 +156,15 @@ describe('createOperationLogging', () => {
 
     test('logs an operation whose chain rejects before the first part', async () => {
         const { logger } = setup();
-        const yoga = createGraphqlServer({
-            createClients: () => asApiClients({}),
-            middleware: {
-                operation: [createOperationLogging(), () => Promise.reject(new GraphQLError('Slow down.'))],
-            },
-        });
+        const yoga = createGraphqlServer(
+            createGraphqlEngine({
+                createClients: () => asApiClients({}),
+                middleware: {
+                    operation: [createOperationLogging(), () => Promise.reject(new GraphQLError('Slow down.'))],
+                },
+            }),
+            { endpoint: '/api/graphql' }
+        );
         const routerContext = createRouterContext();
         routerContext.set(loggerContext, logger);
 

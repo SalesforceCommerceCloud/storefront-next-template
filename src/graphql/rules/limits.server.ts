@@ -17,7 +17,7 @@
  * Validation rule that bounds the size of an operation: field nesting depth, number of aliased fields and number of
  * selected fields. Every limit is optional and only the ones given are enforced. A limit is a number, or a function that
  * picks the number for each operation of the document. The inner selection of `__schema` and `__type` is exempt, so the
- * standard introspection query passes. Pass the rule to `createGraphqlServer({ rules })`.
+ * standard introspection query passes. Pass the rule to `createGraphqlEngine({ rules })`.
  */
 import {
     GraphQLError,

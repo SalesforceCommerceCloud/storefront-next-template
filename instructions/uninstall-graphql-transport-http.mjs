@@ -68,7 +68,7 @@ const LINES = [
     { file: '.gitignore', contains: ['GraphQL schema contract', 'src/graphql/generated/schema.'] },
     { file: 'biome.json', contains: ['src/graphql/'] },
     { file: '.oxlintrc.json', contains: ['src/graphql/'] },
-    { file: 'scripts/a11yScanCoverage.js', contains: ["'api.graphql'", "'api.v1.sessions"] },
+    { file: 'scripts/a11yScanCoverage.js', contains: ["'api.graphql'", "'api.graphiql'", "'api.v1.sessions"] },
     {
         file: 'pnpm-workspace.yaml.hbs',
         from: '# GraphQL Hive and Mesh devDependencies',

@@ -28,12 +28,12 @@ import {
     authDataFromAccessToken,
     getBearerAccessToken,
 } from '@/extensions/graphql-transport-http/lib/bearer-auth.server';
-import { bffRoutes } from '@/route-paths';
+import routes from '@/extensions/graphql-transport-http/lib/routes';
 import type { AppConfig } from '@/types/config';
 
 /**
- * Everything the storefront does for its two API endpoints, `bffRoutes.graphql` (GraphQL) and
- * `bffRoutes.sessions` (headless session API), lives in this module. Removing the module and its registration in
+ * Everything the storefront does for its API endpoints, `routes.graphql` (GraphQL), `routes.graphiql` (the
+ * GraphiQL explorer over the same engine) and `routes.sessions` (headless session API), lives in this module. Removing the module and its registration in
  * `root.tsx` removes the endpoints' request handling; the auth middleware only keeps the generic hooks it exposes
  * through `authRequestPolicyContext`.
  *
@@ -49,22 +49,25 @@ import type { AppConfig } from '@/types/config';
  * - **GraphQL, any other request, cookie sessions not allowed**: refused with 401, with the same cookie handling.
  * - **GraphQL, any other request, cookie sessions allowed**: the auth middleware runs its cookie flow, except that a
  *   request without any session cookie gets 401 instead of a guest session.
- * - **Every request to either endpoint**: names the 503 response the maintenance middleware gives it when SCAPI reports
+ * - **GraphiQL**: answered 404 unless `security.graphql.allowGraphiql` is true (see {@link isGraphiqlAllowed}); then it
+ *   is handled like GraphQL, except that cookie sessions are always accepted, whatever `allowCookieSessions` says.
+ * - **Every request to these endpoints**: names the 503 response the maintenance middleware gives it when SCAPI reports
  *   maintenance ({@link maintenanceResponseContext}), since these clients cannot follow a redirect to the maintenance page.
  *
  * Routes match the way the router matches them: case-insensitive and percent-decoded, under the configured `url.prefix`
- * (`/us/en/api/graphql` for `/:siteId/:localeId`), or bare when no prefix is configured or `url.excludeRoutes` keeps the
- * route out of it.
+ * (`/us/en/api/graphql` for `/:siteId/:localeId`; with or without `/en` for `/:siteId/:localeId?`), or bare when no
+ * prefix is configured or `url.excludeRoutes` keeps the route out of it.
  *
- * Cookie sessions are allowed when `security.graphql.allowCookieSessions` is true; unset, they are allowed outside
- * production (GraphiQL) only. If the config cannot be read, cookie sessions count as not allowed.
+ * `/api/graphql` accepts cookie sessions only when `security.graphql.allowCookieSessions` is true (unset: false).
+ * `/api/graphiql` answers only when `security.graphql.allowGraphiql` is true (unset: true outside production). If the
+ * config cannot be read, cookie sessions on `/api/graphql` and the explorer count as not allowed.
  *
- * @environment NODE_ENV - Optional; `production` turns cookie sessions off on `/api/graphql` unless the config sets them.
+ * @environment NODE_ENV - Optional; `production` turns the explorer off unless the config sets `allowGraphiql`.
  * @environment MRT_ENV_BASE_PATH - Optional deployment basename, e.g. `/site-a`; stripped before the route is matched.
  */
 const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
-    const { prefixDepthOf, cookieSessionsAllowed, configReadable } = readSettings(context);
-    const route = matchedBffRoute(requestPath(request), prefixDepthOf);
+    const { prefixDepthOf, cookieSessionsAllowed, graphiqlAllowed, configReadable } = readSettings(context);
+    const route = matchedGraphqlRoute(requestPath(request), prefixDepthOf);
     if (!route) return next();
     context.set(
         maintenanceResponseContext,
@@ -76,16 +79,25 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
         logger.warn('GraphQL guard: app config is unavailable, cookie sessions are treated as not allowed');
     }
 
+    // The explorer is off unless the config says otherwise; its own route answers 404 too, this covers a route that
+    // exists but must not be reached by anything, credentials included.
+    if (route === 'graphiql' && !graphiqlAllowed) {
+        auditDenied(logger, 'graphiql-request', routes.graphiql, 'graphiql-disabled');
+        return notFoundResponse();
+    }
+
     if (route === 'sessions') {
         const rejection = rejectSessionRequest(request);
         if (rejection) {
-            auditDenied(logger, 'headless-session-request', bffRoutes.sessions, rejection.reason);
+            auditDenied(logger, 'headless-session-request', routes.sessions, rejection.reason);
             return rejection.response;
         }
         request.headers.delete('Cookie');
         publishRequestAuth(context);
         return nextWithoutSetCookie(next);
     }
+
+    const endpoint = routes[route];
 
     // Only a cookie session needs cookies. A bearer request is authenticated by its token alone and a preflight carries
     // no credentials, so neither reads or writes a cookie, whatever the configuration says.
@@ -101,14 +113,14 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
     }
 
     if (bearerAccessToken) {
-        return authenticateBearer(context, request, bearerAccessToken, logger) ?? nextWithoutSetCookie(next);
+        return authenticateBearer(context, request, bearerAccessToken, logger, endpoint) ?? nextWithoutSetCookie(next);
     }
 
     // Operators can reserve the HTTP endpoint for bearer clients: a request without a bearer token (a browser calling
     // the endpoint directly with its cookie session) is refused before its cookies are parsed. Pages use in-process
-    // `execute` and are not affected.
-    if (!cookieSessionsAllowed) {
-        auditDenied(logger, 'graphql-request', bffRoutes.graphql, 'cookie-sessions-disabled');
+    // `execute` and are not affected. The explorer is the browser's tool and always takes cookie sessions.
+    if (route === 'graphql' && !cookieSessionsAllowed) {
+        auditDenied(logger, 'graphql-request', endpoint, 'cookie-sessions-disabled');
         return authErrorResponse('authentication_required');
     }
 
@@ -116,7 +128,7 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
         // A request with neither bearer token nor session cookies does not bootstrap a guest session the way a page
         // route does.
         missingSession: () => {
-            auditDenied(logger, 'graphql-request', bffRoutes.graphql, 'no-credentials');
+            auditDenied(logger, 'graphql-request', endpoint, 'no-credentials');
             return authErrorResponse('authentication_required');
         },
         // A GraphQL client cannot follow a redirect that replays a POST: it gets a GraphQL-shaped 401 and retries.
@@ -131,7 +143,7 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
 
 export default graphqlGuardMiddleware;
 
-type BffRoute = 'graphql' | 'sessions';
+type BffRoute = 'graphql' | 'graphiql' | 'sessions';
 
 /**
  * The settings the guard depends on. Unreadable config counts as: any URL prefix, cookie sessions not allowed, so a
@@ -140,6 +152,7 @@ type BffRoute = 'graphql' | 'sessions';
 function readSettings(context: Readonly<RouterContextProvider>): {
     prefixDepthOf: (routePath: string) => PrefixDepth;
     cookieSessionsAllowed: boolean;
+    graphiqlAllowed: boolean;
     configReadable: boolean;
 } {
     try {
@@ -148,37 +161,53 @@ function readSettings(context: Readonly<RouterContextProvider>): {
             // A route that `url.excludeRoutes` keeps out of the prefix is served bare, like the router serves it.
             prefixDepthOf: (routePath) =>
                 config.url?.prefix && !isExcludedRoute(routePath, config.url)
-                    ? config.url.prefix.split('/').filter(Boolean).length
-                    : 0,
-            cookieSessionsAllowed:
-                config.security?.graphql?.allowCookieSessions ?? process.env.NODE_ENV !== 'production',
+                    ? prefixDepthRange(config.url.prefix)
+                    : { min: 0, max: 0 },
+            cookieSessionsAllowed: config.security?.graphql?.allowCookieSessions ?? false,
+            graphiqlAllowed: config.security?.graphql?.allowGraphiql ?? process.env.NODE_ENV !== 'production',
             configReadable: true,
         };
     } catch {
-        return { prefixDepthOf: () => 'any', cookieSessionsAllowed: false, configReadable: false };
+        return {
+            prefixDepthOf: () => 'any',
+            cookieSessionsAllowed: false,
+            graphiqlAllowed: false,
+            configReadable: false,
+        };
     }
 }
 
-function matchedBffRoute(path: string, prefixDepthOf: (routePath: string) => PrefixDepth): BffRoute | null {
-    if (matchesPath(path, bffRoutes.graphql, prefixDepthOf(bffRoutes.graphql))) return 'graphql';
-    if (matchesPath(path, bffRoutes.sessions, prefixDepthOf(bffRoutes.sessions))) return 'sessions';
+function matchedGraphqlRoute(path: string, prefixDepthOf: (routePath: string) => PrefixDepth): BffRoute | null {
+    if (matchesPath(path, routes.graphql, prefixDepthOf(routes.graphql))) return 'graphql';
+    if (matchesPath(path, routes.graphiql, prefixDepthOf(routes.graphiql))) return 'graphiql';
+    if (matchesPath(path, routes.sessions, prefixDepthOf(routes.sessions))) return 'sessions';
     return null;
 }
 
-/** Number of URL prefix segments a route may sit under, or `'any'` when that is unknown. */
-type PrefixDepth = number | 'any';
+/** How many URL prefix segments a route may sit under, or `'any'` when that is unknown. */
+type PrefixDepth = { min: number; max: number } | 'any';
+
+/** An optional segment (`:localeId?`) may be left out of the URL, as the router allows. Any `?` counts as optional. */
+function prefixDepthRange(prefix: string): PrefixDepth {
+    const segments = prefix.split('/').filter(Boolean);
+    return { min: segments.filter((segment) => !segment.includes('?')).length, max: segments.length };
+}
 
 const routeMatchers = new Map<string, RegExp>();
 
-/** `routePath` under exactly `depth` prefix segments (any number for `'any'`), optionally with a suffix. */
-function routeMatcher(routePath: string, depth: PrefixDepth): RegExp {
-    const key = `${depth}:${routePath}`;
+/**
+ * `routePath` under `depth.min` to `depth.max` prefix segments (any number for `'any'`), optionally with a suffix; with
+ * `exact`, only the path itself, with or without a trailing slash.
+ */
+function routeMatcher(routePath: string, depth: PrefixDepth, exact: boolean): RegExp {
+    const depthKey = depth === 'any' ? depth : `${depth.min}-${depth.max}`;
+    const key = `${exact ? 'exact:' : ''}${depthKey}:${routePath}`;
     let matcher = routeMatchers.get(key);
     if (!matcher) {
         const escaped = routePath.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const prefix = depth === 'any' ? '(?:/[^/]+)*' : `(?:/[^/]+){${depth}}`;
+        const prefix = depth === 'any' ? '(?:/[^/]+)*' : `(?:/[^/]+){${depth.min},${depth.max}}`;
         // Case-insensitive like the router's own route matching, which is also what a browser's casing cannot dodge.
-        matcher = new RegExp(`^${prefix}${escaped}(?:/|$)`, 'i');
+        matcher = new RegExp(`^${prefix}${escaped}${exact ? '/?$' : '(?:/|$)'}`, 'i');
         routeMatchers.set(key, matcher);
     }
     return matcher;
@@ -206,22 +235,41 @@ function requestPath(request: Request): string {
     return basePath && path.toLowerCase().startsWith(`${basePath.toLowerCase()}/`) ? path.slice(basePath.length) : path;
 }
 
-const matchesPath = (path: string, routePath: string, prefixDepth: PrefixDepth): boolean =>
-    routeMatcher(routePath, prefixDepth).test(path);
+const matchesPath = (path: string, routePath: string, prefixDepth: PrefixDepth, exact = false): boolean =>
+    routeMatcher(routePath, prefixDepth, exact).test(path);
 
 /**
- * Whether the request is for the GraphQL endpoint, matched the way the guard matches it: after the optional deployment
- * base path, under the prefix `url.prefix` and `url.excludeRoutes` imply (bare by default, `/us/en/api/graphql` for a
- * route under `/:siteId/:localeId`), case-insensitive and percent-decoded as for the router.
+ * Whether the request is for the GraphiQL page itself, matched the way the guard matches it: after the optional
+ * deployment base path, under the prefix `url.prefix` and `url.excludeRoutes` imply (bare by default,
+ * `/us/en/api/graphiql` for a route under `/:siteId/:localeId`, with or without `/en` under `/:siteId/:localeId?`),
+ * case-insensitive and percent-decoded as for the router. Paths below it are not the page. It does not say whether the
+ * explorer answers; see {@link isGraphiqlAllowed}.
  */
-export const isGraphqlRequest = (request: Request, context: Readonly<RouterContextProvider>): boolean =>
-    matchesPath(requestPath(request), bffRoutes.graphql, readSettings(context).prefixDepthOf(bffRoutes.graphql));
+export const isGraphiqlRequest = (request: Request, context: Readonly<RouterContextProvider>): boolean =>
+    matchesPath(requestPath(request), routes.graphiql, readSettings(context).prefixDepthOf(routes.graphiql), true);
+
+/**
+ * Whether the request asks for the GraphiQL IDE page rather than running an operation: a GET without a `query`
+ * parameter. Any other request (POST, or a GET carrying a `query`) runs an operation. It says nothing about the path;
+ * combine it with {@link isGraphiqlRequest}.
+ */
+export const isGraphiqlPageRequest = ({ method, url }: Request): boolean =>
+    method === 'GET' && !new URL(url).searchParams.has('query');
+
+/**
+ * Whether the explorer answers: `security.graphql.allowGraphiql`, which is true outside production when unset. False
+ * when the config cannot be read.
+ */
+export const isGraphiqlAllowed = (context: Readonly<RouterContextProvider>): boolean =>
+    readSettings(context).graphiqlAllowed;
 
 const errorResponse = (status: number, error: string): Response =>
     new Response(JSON.stringify({ error }), {
         status,
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     });
+
+const notFoundResponse = (): Response => errorResponse(404, 'not_found');
 
 const authErrorResponse = (error: 'invalid_token' | 'token_expired' | 'authentication_required'): Response =>
     errorResponse(401, error);
@@ -301,12 +349,13 @@ function authenticateBearer(
     context: Readonly<RouterContextProvider>,
     request: Request,
     bearerAccessToken: string,
-    logger: ReturnType<typeof getLogger>
+    logger: ReturnType<typeof getLogger>,
+    endpoint: string
 ): Response | null {
     const result = authDataFromAccessToken(bearerAccessToken);
     if ('error' in result) {
         if (result.error === 'token_expired') logger.debug('GraphQL guard: bearer token expired');
-        else auditDenied(logger, 'graphql-request', bffRoutes.graphql, 'invalid-token');
+        else auditDenied(logger, 'graphql-request', endpoint, 'invalid-token');
         return authErrorResponse(result.error);
     }
     const { authData } = result;

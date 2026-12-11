@@ -18,7 +18,11 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { matchRoutes, RouterContextProvider, type RouteObject } from 'react-router';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
-import graphqlGuardMiddleware, { isGraphqlRequest } from './graphql-guard.server';
+import graphqlGuardMiddleware, {
+    isGraphiqlAllowed,
+    isGraphiqlPageRequest,
+    isGraphiqlRequest,
+} from './graphql-guard.server';
 import { maintenanceResponseContext, maintenanceContext } from '@/lib/maintenance';
 import { maintenanceMiddleware } from '@/middlewares/maintenance.server';
 import {
@@ -39,9 +43,10 @@ vi.mock('@/lib/logger.server', () => ({
 }));
 
 const GRAPHQL = 'https://example.com/api/graphql';
+const GRAPHIQL = 'https://example.com/api/graphiql';
 const SESSIONS = 'https://example.com/api/v1/sessions';
 
-type Settings = { allowCookieSessions?: boolean };
+type Settings = { allowCookieSessions?: boolean; allowGraphiql?: boolean };
 
 /** Runs the guard once. `config: null` leaves the app config unset. */
 async function run(
@@ -241,7 +246,10 @@ describe('graphqlGuardMiddleware', () => {
         });
 
         // The template's `url` defaults: prefix for pages, none for the BFF routes.
-        const APP_URL = { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphql/**', '/api/v1/sessions/**'] };
+        const APP_URL = {
+            prefix: '/:siteId/:localeId',
+            excludeRoutes: ['/api/graphql/**', '/api/graphiql/**', '/api/v1/sessions/**'],
+        };
 
         test.each(SESSION_PATHS)('%s resolves to a session route and is guarded', async (path) => {
             const leaf = matchRoutes(routeObjects, path)?.at(-1)?.route;
@@ -969,15 +977,15 @@ describe('graphqlGuardMiddleware', () => {
 
         describe('cookie session default when security.graphql.allowCookieSessions is unset', () => {
             test.each([
-                ['production', 401],
-                ['development', 200],
-                ['test', 200],
-            ])('NODE_ENV=%s answers a cookie session with %i', async (nodeEnv, status) => {
+                'production',
+                'development',
+                'test',
+            ])('NODE_ENV=%s answers a cookie session with 401', async (nodeEnv) => {
                 vi.stubEnv('NODE_ENV', nodeEnv);
 
                 const { response } = await run(GRAPHQL, { method: 'POST', headers: { Cookie: 'cc-nx-g=x' } });
 
-                expect(response.status).toBe(status);
+                expect(response.status).toBe(401);
             });
 
             test('an explicit true wins over production', async () => {
@@ -1062,6 +1070,29 @@ describe('graphqlGuardMiddleware', () => {
                 }
             });
 
+            // The router serves a route under `:param?` segments with or without them, so the guard covers every depth.
+            test.each([
+                ['/:siteId/:localeId?', 'https://example.com/api/graphql', false],
+                ['/:siteId/:localeId?', 'https://example.com/us/api/graphql', true],
+                ['/:siteId/:localeId?', 'https://example.com/us/en/api/graphql', true],
+                ['/:siteId/:localeId?', 'https://example.com/us/en/fr/api/graphql', false],
+                ['/:siteId?/:localeId?', 'https://example.com/api/graphql', true],
+                ['/:siteId?/:localeId?', 'https://example.com/us/api/graphql', true],
+                ['/:siteId?/:localeId?', 'https://example.com/us/en/api/graphql', true],
+                ['/:siteId?/:localeId?', 'https://example.com/us/en/fr/api/graphql', false],
+                ['/shop/:siteId?', 'https://example.com/shop/api/graphql', true],
+                ['/shop/:siteId?', 'https://example.com/shop/us/api/graphql', true],
+                ['/shop/:siteId?', 'https://example.com/api/graphql', false],
+            ])('optional prefix %s: %s is guarded: %s', async (prefix, url, guarded) => {
+                const { response, next } = await run(url, cookieRequest, {
+                    prefix,
+                    graphql: { allowCookieSessions: false },
+                });
+
+                expect(response.status).toBe(guarded ? 401 : 200);
+                expect(next).toHaveBeenCalledTimes(guarded ? 0 : 1);
+            });
+
             // `url.excludeRoutes` keeps a route out of the prefix, so the router serves it bare.
             test.each([
                 [['/api/**'], 'https://example.com/api/graphql', true],
@@ -1099,60 +1130,302 @@ describe('graphqlGuardMiddleware', () => {
     });
 });
 
+describe('graphiql route', () => {
+    const enabled = { allowGraphiql: true };
+    const disabled = { allowGraphiql: false };
+    const COOKIE_POST = { method: 'POST', headers: { Cookie: 'cc-nx-g=refresh' } };
+
+    afterEach(() => {
+        logger.warn.mockClear();
+        vi.unstubAllEnvs();
+    });
+
+    describe('when security.graphql.allowGraphiql is false', () => {
+        test('answers a path below the explorer with 404 as well', async () => {
+            const { response, next } = await run(`${GRAPHIQL}/x`, COOKIE_POST, {
+                graphql: disabled,
+                next: settingCookies,
+            });
+
+            expect(response.status).toBe(404);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['a GET', { headers: { Accept: 'text/html', Cookie: 'cc-nx-g=refresh' } }],
+            ['a POST with a cookie', COOKIE_POST],
+            ['a POST with a bearer token', bearer(buildMockAccessToken())],
+            ['a preflight', { method: 'OPTIONS' }],
+        ])('answers %s with 404 and no-store, before authentication', async (_name, init) => {
+            const { response, next } = await run(GRAPHIQL, init, { graphql: disabled, next: settingCookies });
+
+            expect(await errorOf(response)).toEqual({
+                status: 404,
+                body: { error: 'not_found' },
+                contentType: 'application/json',
+            });
+            expect(response.headers.get('Cache-Control')).toBe('no-store');
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        test('leaves one audit record per denied request, with nothing taken from the request', async () => {
+            await run(`${GRAPHIQL}/x`, COOKIE_POST, { graphql: disabled });
+
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Auth audit', {
+                category: 'auth-audit',
+                actor: 'anonymous',
+                action: 'graphiql-request',
+                target: '/api/graphiql',
+                timestamp: expect.any(String),
+                outcome: 'denied',
+                reason: 'graphiql-disabled',
+            });
+        });
+    });
+
+    describe('when security.graphql.allowGraphiql is unset', () => {
+        test.each([
+            ['production', 404],
+            ['development', 200],
+            ['test', 200],
+        ])('NODE_ENV=%s answers a cookie session with %i', async (nodeEnv, status) => {
+            vi.stubEnv('NODE_ENV', nodeEnv);
+
+            const { response } = await run(GRAPHIQL, COOKIE_POST);
+
+            expect(response.status).toBe(status);
+        });
+
+        test('an explicit true wins over production', async () => {
+            vi.stubEnv('NODE_ENV', 'production');
+
+            const { response } = await run(GRAPHIQL, COOKIE_POST, { graphql: enabled });
+
+            expect(response.status).toBe(200);
+        });
+    });
+
+    test('is 404 when the config cannot be read, whatever the environment', async () => {
+        vi.stubEnv('NODE_ENV', 'development');
+
+        const { response, next } = await run(GRAPHIQL, COOKIE_POST, { config: null });
+
+        expect(response.status).toBe(404);
+        expect(next).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('app config is unavailable'));
+    });
+
+    describe('cookie sessions', () => {
+        test('are accepted although allowCookieSessions is false', async () => {
+            const { next, request, context } = await run(GRAPHIQL, COOKIE_POST, {
+                graphql: { allowGraphiql: true, allowCookieSessions: false },
+            });
+
+            expect(next).toHaveBeenCalledOnce();
+            expect(request.headers.get('Cookie')).toBe('cc-nx-g=refresh');
+            expect(context.get(scapiAuthenticationContext)).toEqual({ type: 'session' });
+        });
+
+        test('keep the Set-Cookie headers of the auth middleware, so a recovered session travels', async () => {
+            const { response } = await run(GRAPHIQL, COOKIE_POST, { graphql: enabled, next: settingCookies });
+
+            expect(response.headers.getSetCookie()).toHaveLength(2);
+        });
+
+        test('get the GraphQL policy: no guest session without a cookie, a retry answer after a recovery', async () => {
+            const { context } = await run(GRAPHIQL, COOKIE_POST, { graphql: enabled });
+
+            const policy = context.get(authRequestPolicyContext);
+            const missing = policy.missingSession?.() as Response;
+            const recovered = policy.recovered?.() as Response;
+
+            expect(await errorOf(missing)).toEqual({
+                status: 401,
+                body: { error: 'authentication_required' },
+                contentType: 'application/json',
+            });
+            expect(logger.warn).toHaveBeenCalledWith(
+                'Auth audit',
+                expect.objectContaining({
+                    action: 'graphql-request',
+                    target: '/api/graphiql',
+                    reason: 'no-credentials',
+                })
+            );
+            expect(recovered.status).toBe(401);
+            expect(recovered.headers.get('x-sfnext-auth-recovery')).toBe('1');
+        });
+    });
+
+    describe('bearer tokens', () => {
+        test('authenticate alone: the Cookie header is hidden and Set-Cookie is removed', async () => {
+            const token = buildMockAccessToken();
+
+            const { response, request, context } = await run(
+                GRAPHIQL,
+                { ...bearer(token), headers: { Authorization: `Bearer ${token}`, Cookie: 'cc-nx-g=refresh' } },
+                { graphql: enabled, next: settingCookies }
+            );
+
+            expect(response.status).toBe(200);
+            expect(request.headers.has('Cookie')).toBe(false);
+            expect(response.headers.getSetCookie()).toEqual([]);
+            expect(context.get(scapiAuthenticationContext)).toMatchObject({ type: 'bearer', token });
+        });
+
+        test('an invalid token is a 401 audited against the explorer path', async () => {
+            const { response, next } = await run(GRAPHIQL, bearer('not-a-token'), { graphql: enabled });
+
+            expect(await errorOf(response)).toMatchObject({ status: 401, body: { error: 'invalid_token' } });
+            expect(next).not.toHaveBeenCalled();
+            expect(logger.warn).toHaveBeenCalledWith(
+                'Auth audit',
+                expect.objectContaining({ target: '/api/graphiql', reason: 'invalid-token' })
+            );
+        });
+    });
+
+    test('lets a CORS preflight through without cookies', async () => {
+        const { response, next, request } = await run(
+            GRAPHIQL,
+            { method: 'OPTIONS', headers: { Cookie: 'cc-nx-g=refresh' } },
+            { graphql: enabled, next: settingCookies }
+        );
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(request.headers.has('Cookie')).toBe(false);
+        expect(response.headers.getSetCookie()).toEqual([]);
+    });
+
+    test('names the GraphQL-shaped 503 for maintenance', async () => {
+        const { context } = await run(GRAPHIQL, COOKIE_POST, { graphql: enabled });
+
+        const unavailable = context.get(maintenanceResponseContext)?.() as Response;
+
+        expect(await errorOf(unavailable)).toMatchObject({ status: 503, body: { error: 'service_unavailable' } });
+    });
+
+    test('does not change how /api/graphql treats the same request', async () => {
+        const { response } = await run(GRAPHQL, COOKIE_POST, { graphql: enabled });
+
+        expect(response.status).toBe(401);
+    });
+});
+
+describe('isGraphiqlAllowed', () => {
+    const contextWith = (graphql?: Settings, config = true) => {
+        const context = new RouterContextProvider();
+        if (config) {
+            context.set(appConfigContext, {
+                ...structuredClone(mockConfig),
+                security: { ...mockConfig.security, graphql },
+            });
+        }
+        return context;
+    };
+
+    test.each([
+        [{ allowGraphiql: true }, true],
+        [{ allowGraphiql: false }, false],
+    ])('follows the setting %j', (graphql, expected) => {
+        vi.stubEnv('NODE_ENV', 'production');
+        expect(isGraphiqlAllowed(contextWith(graphql))).toBe(expected === true);
+        vi.unstubAllEnvs();
+    });
+
+    test.each([
+        ['production', false],
+        ['development', true],
+        ['test', true],
+    ])('defaults by NODE_ENV=%s to %s', (nodeEnv, expected) => {
+        vi.stubEnv('NODE_ENV', nodeEnv);
+        expect(isGraphiqlAllowed(contextWith())).toBe(expected);
+        vi.unstubAllEnvs();
+    });
+
+    test('is false when the config cannot be read', () => {
+        vi.stubEnv('NODE_ENV', 'development');
+        expect(isGraphiqlAllowed(contextWith(undefined, false))).toBe(false);
+        vi.unstubAllEnvs();
+    });
+});
+
 describe('route matching', () => {
     const request = (url: string, authorization?: string) =>
         new Request(url, { headers: authorization === undefined ? {} : { Authorization: authorization } });
 
-    describe('isGraphqlRequest', () => {
+    describe('isGraphiqlPageRequest', () => {
+        test.each([
+            ['GET', 'https://x.test/api/graphiql', true],
+            ['GET', 'https://x.test/api/graphiql?foo=bar', true],
+            ['GET', 'https://x.test/api/graphiql?query=%7B__typename%7D', false],
+            ['GET', 'https://x.test/api/graphiql?query=', false],
+            ['POST', 'https://x.test/api/graphiql', false],
+            ['HEAD', 'https://x.test/api/graphiql', false],
+        ])('%s %s: %s', (method, url, expected) => {
+            expect(isGraphiqlPageRequest(new Request(url, { method }))).toBe(expected);
+        });
+    });
+
+    describe('isGraphiqlRequest', () => {
         const PREFIX = '/:siteId/:localeId';
-        const isGraphql = (url: string, urlConfig?: { prefix?: string; excludeRoutes?: string[] } | null) => {
+        const isGraphiql = (url: string, urlConfig?: { prefix?: string; excludeRoutes?: string[] } | null) => {
             const context = new RouterContextProvider();
             if (urlConfig !== null) {
                 context.set(appConfigContext, { ...structuredClone(mockConfig), url: { ...urlConfig } });
             }
-            return isGraphqlRequest(request(url), context);
+            return isGraphiqlRequest(request(url), context);
         };
 
         test.each([
-            ['https://x.test/api/graphql', undefined, true],
-            ['https://x.test/api/graphql/', undefined, true],
-            ['https://x.test/api/graphql/x', undefined, true],
-            ['https://x.test/us/en/api/graphql', undefined, false],
-            ['https://x.test/api/graphqlx', undefined, false],
-            ['https://x.test/cart?next=/api/graphql', undefined, false],
+            ['https://x.test/api/graphiql', undefined, true],
+            ['https://x.test/api/graphiql/', undefined, true],
+            ['https://x.test/api/graphiql/x', undefined, false],
+            ['https://x.test/us/en/api/graphiql', undefined, false],
+            ['https://x.test/api/graphiqlx', undefined, false],
+            ['https://x.test/cart?next=/api/graphiql', undefined, false],
             ['https://x.test/', undefined, false],
             ['https://x.test/api/v1/sessions', undefined, false],
-            ['https://x.test/API/GRAPHQL', undefined, true],
-            ['https://x.test/api/graph%71l', undefined, true],
-            ['https://x.test/api/graphql%zz', undefined, false],
-            ['https://x.test/api/graphql/%E0%A4%A', undefined, true],
-            ['https://x.test/api/graphql%2Fx', undefined, false],
-            ['https://x.test/api/graphql', { prefix: PREFIX }, false],
-            ['https://x.test/us/en/api/graphql', { prefix: PREFIX }, true],
-            ['https://x.test/us/en/Api/GraphQL/x', { prefix: PREFIX }, true],
-            ['https://x.test/us/api/graphql', { prefix: PREFIX }, false],
-            ['https://x.test/a/b/c/api/graphql', { prefix: PREFIX }, false],
-            ['https://x.test/us/en/api%2Fgraphql', { prefix: PREFIX }, false],
-            ['https://x.test/us/api/graphql', { prefix: '/:siteId' }, true],
-            ['https://x.test/api/graphql', { prefix: PREFIX, excludeRoutes: ['/api/graphql/**'] }, true],
-            ['https://x.test/us/en/api/graphql', { prefix: PREFIX, excludeRoutes: ['/api/graphql/**'] }, false],
-            ['https://x.test/us/en/api/graphql', { prefix: PREFIX, excludeRoutes: ['/resource/**'] }, true],
-            ['https://x.test/api/graphql', null, true],
-            ['https://x.test/us/en/api/graphql', null, true],
-            ['https://x.test/a/b/c/api/graphql', null, true],
+            ['https://x.test/api/graphql', undefined, false],
+            ['https://x.test/us/en/api/graphql', { prefix: PREFIX }, false],
+            ['https://x.test/API/GRAPHIQL', undefined, true],
+            ['https://x.test/api/graphi%71l', undefined, true],
+            ['https://x.test/api/graphiql%zz', undefined, false],
+            ['https://x.test/api/graphiql/%E0%A4%A', undefined, false],
+            ['https://x.test/api/graphiql%E0%A4%A', undefined, false],
+            ['https://x.test/api/graphiql%2Fx', undefined, false],
+            ['https://x.test/api/graphiql', { prefix: PREFIX }, false],
+            ['https://x.test/us/en/api/graphiql', { prefix: PREFIX }, true],
+            ['https://x.test/us/en/Api/GraphiQL/', { prefix: PREFIX }, true],
+            ['https://x.test/us/en/Api/GraphiQL/x', { prefix: PREFIX }, false],
+            ['https://x.test/us/api/graphiql', { prefix: PREFIX }, false],
+            ['https://x.test/a/b/c/api/graphiql', { prefix: PREFIX }, false],
+            ['https://x.test/us/en/api%2Fgraphiql', { prefix: PREFIX }, false],
+            ['https://x.test/us/api/graphiql', { prefix: '/:siteId' }, true],
+            ['https://x.test/api/graphiql', { prefix: PREFIX, excludeRoutes: ['/api/graphiql/**'] }, true],
+            ['https://x.test/us/en/api/graphiql', { prefix: PREFIX, excludeRoutes: ['/api/graphiql/**'] }, false],
+            ['https://x.test/us/en/api/graphiql', { prefix: PREFIX, excludeRoutes: ['/resource/**'] }, true],
+            ['https://x.test/api/graphiql', { prefix: '/:siteId/:localeId?' }, false],
+            ['https://x.test/us/api/graphiql', { prefix: '/:siteId/:localeId?' }, true],
+            ['https://x.test/us/en/api/graphiql', { prefix: '/:siteId/:localeId?' }, true],
+            ['https://x.test/api/graphiql', { prefix: '/:siteId?/:localeId?' }, true],
+            ['https://x.test/us/api/graphiql/x', { prefix: '/:siteId?/:localeId?' }, false],
+            ['https://x.test/api/graphiql', null, true],
+            ['https://x.test/us/en/api/graphiql', null, true],
+            ['https://x.test/a/b/c/api/graphiql', null, true],
             ['https://x.test/cart', null, false],
         ])('%s with url config %j -> %s', (url, urlConfig, expected) => {
-            expect(isGraphql(url, urlConfig)).toBe(expected);
+            expect(isGraphiql(url, urlConfig)).toBe(expected);
         });
     });
 
-    describe('isGraphqlRequest with a base path', () => {
+    describe('isGraphiqlRequest with a base path', () => {
         test.each([
-            ['https://x.test/shop/api/graphql', false],
-            ['https://x.test/shop/us/en/api/graphql', true],
-            ['https://x.test/shop/api/graphqlx', false],
+            ['https://x.test/shop/api/graphiql', false],
+            ['https://x.test/shop/us/en/api/graphiql', true],
+            ['https://x.test/shop/api/graphiqlx', false],
             ['https://x.test/shop/cart', false],
-            ['https://x.test/SHOP/us/en/API/GraphQL', true],
+            ['https://x.test/SHOP/us/en/API/GraphiQL', true],
         ])('%s -> %s', (url, expected) => {
             // The base path is read from the environment on the server only.
             vi.stubGlobal('window', undefined);
@@ -1160,7 +1433,7 @@ describe('route matching', () => {
             const context = new RouterContextProvider();
             context.set(appConfigContext, { ...structuredClone(mockConfig), url: { prefix: '/:siteId/:localeId' } });
 
-            expect(isGraphqlRequest(request(url), context)).toBe(expected);
+            expect(isGraphiqlRequest(request(url), context)).toBe(expected);
         });
 
         test('guards the session API and GraphQL under the base path', async () => {

@@ -28,8 +28,13 @@ import { getScapiBaseUrl } from '@/lib/utils';
 // version permitting the OSM tile origin. A relative import would pin the default and leave those
 // map tiles CSP-blocked.
 import { createOpenStreetMapCspContributor } from '@/middlewares/csp-contributors/openstreetmap';
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-import { isGraphqlRequest } from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import {
+    isGraphiqlAllowed,
+    isGraphiqlPageRequest,
+    isGraphiqlRequest,
+} from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { mergeExtensionServerCsp } from './csp-contributors/extension-server-csp.js';
 
 let middleware: MiddlewareFunction<Response> | null = null;
@@ -42,16 +47,21 @@ let middleware: MiddlewareFunction<Response> | null = null;
  * `i18nextMiddleware`.
  *
  * @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
- * Environment variables:
- * - `NODE_ENV` (optional, e.g. `production`): when it is not `production`, requests to the GraphQL endpoint get no
- *   security headers so the GraphiQL IDE can load.
+ * The GraphiQL IDE page (a GET of `/api/graphiql` without a `query` parameter) gets no security headers while
+ * `security.graphql.allowGraphiql` is true (default: outside production), so it can load. Operations sent to
+ * `/api/graphiql` and everything on `/api/graphql` always get them.
  * @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  */
 export const securityHeadersMiddleware: MiddlewareFunction<Response> = async (args, next) => {
     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-    // Outside production the GraphQL endpoint serves GraphiQL, which loads scripts and styles from a CDN and runs inline
-    // scripts that cannot carry the CSP nonce.
-    if (process.env.NODE_ENV !== 'production' && isGraphqlRequest(args.request, args.context)) return next();
+    // The GraphiQL IDE loads scripts and styles from a CDN and runs inline scripts that cannot carry the CSP nonce.
+    if (
+        isGraphiqlAllowed(args.context) &&
+        isGraphiqlRequest(args.request, args.context) &&
+        isGraphiqlPageRequest(args.request)
+    ) {
+        return next();
+    }
     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     if (!middleware) {
         const config = getConfig(args.context);

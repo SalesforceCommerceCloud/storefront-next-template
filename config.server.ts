@@ -34,6 +34,10 @@ import generatedExtensionConfig from './src/extensions/config/index';
 // the AST validator forbids process.env, so server-only secrets must be read from process.env
 // in a route handler.
 import generatedServerExtensionConfig from './src/extensions/config/server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// The GraphQL endpoint paths, so the prefix exclusion below cannot drift from the routes themselves.
+import graphqlRoutes from './src/extensions/graphql-transport-http/lib/routes';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 export const protectedConfigPaths = [
     'app__engagement__adapters__einstein',
@@ -45,8 +49,10 @@ export const protectedConfigPaths = [
     'app__url__excludeRoutes',
     'app__url__seoRoutes',
     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-    // Access policy of the HTTP GraphQL endpoint: set it in this file, never through an environment variable.
+    // Access policy of the HTTP GraphQL endpoint and its explorer: set it in this file, never through an environment
+    // variable.
     'app__security__graphql__allowCookieSessions',
+    'app__security__graphql__allowGraphiql',
     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 ];
 
@@ -891,10 +897,9 @@ export default defineConfig<Config>(
                     '/resource/**',
                     '/action/**',
                     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-                    // The GraphQL endpoint and the headless session API are served at one path for all sites; clients
+                    // The GraphQL and the headless session endpoints are served at one path for all sites; clients
                     // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
-                    '/api/graphql/**',
-                    '/api/v1/sessions/**',
+                    ...Object.values(graphqlRoutes).map((route) => `${route}/**`),
                     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                     // robots.txt is crawled at the origin root, not under /:siteId/:localeId.
                     '/robots.txt',

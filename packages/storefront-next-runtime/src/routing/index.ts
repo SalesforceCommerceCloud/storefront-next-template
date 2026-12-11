@@ -15,5 +15,5 @@
  */
 // WARNING: This entry point is server-only (uses Node APIs via flatRoutes → loadConfig).
 // Do NOT add browser-safe exports here — they will pull Node modules into client bundles.
-export { flatRoutes } from './flat-routes';
+export { extensionRoutes, flatRoutes, type ExtensionRouteConfig } from './flat-routes';
 export { mergeRoutes } from './merge-routes';

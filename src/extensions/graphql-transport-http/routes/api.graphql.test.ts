@@ -17,13 +17,21 @@ import { RouterContextProvider } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { action, loader } from './api.graphql';
 
-const fetchMock = vi.hoisted(() => vi.fn());
+const mocks = vi.hoisted(() => ({
+    fetch: vi.fn(),
+    engine: { engine: 'engine', createContext: 'createContext' },
+    createGraphqlServer: vi.fn(),
+}));
+const fetchMock = mocks.fetch;
 
-vi.mock('@/graphql/graphql.server', () => ({ getGraphqlServer: () => ({ fetch: fetchMock }) }));
+vi.mock('@/graphql/engine.server', () => ({ getGraphqlEngine: () => mocks.engine }));
+vi.mock('@/graphql/graphql.server', () => ({ createGraphqlServer: mocks.createGraphqlServer }));
 
 describe('api.graphql route', () => {
     beforeEach(() => {
         fetchMock.mockReset();
+        mocks.createGraphqlServer.mockClear();
+        mocks.createGraphqlServer.mockReturnValue({ fetch: fetchMock });
         fetchMock.mockResolvedValue(new Response('{}'));
     });
 
@@ -40,31 +48,25 @@ describe('api.graphql route', () => {
         expect(await response.text()).toBe('{}');
     });
 
-    test.each([
-        ['a success', () => new Response('{}', { status: 200 }), 200],
-        ['an error', () => new Response('{"errors":[]}', { status: 500 }), 500],
-        ['no cache header', () => new Response('{}', { headers: { 'Cache-Control': 'public, max-age=60' } }), 200],
-    ])('answers %s with Cache-Control: no-store', async (_name, makeResponse, status) => {
-        fetchMock.mockResolvedValue(makeResponse());
+    test('serves the storefront engine at the GraphQL route path, creating the server once', async () => {
+        vi.resetModules();
+        const fresh = await import('./api.graphql');
+        const args = { request: new Request('http://localhost/api/graphql'), context: new RouterContextProvider() };
 
-        const response = await loader({
-            request: new Request('http://localhost/api/graphql'),
-            context: new RouterContextProvider(),
-        } as never);
+        await fresh.loader(args as never);
+        await fresh.action(args as never);
 
-        expect(response.status).toBe(status);
-        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(mocks.createGraphqlServer).toHaveBeenCalledTimes(1);
+        expect(mocks.createGraphqlServer).toHaveBeenCalledWith(mocks.engine, { endpoint: '/api/graphql' });
     });
 
-    test('keeps a stricter Cache-Control already set', async () => {
-        fetchMock.mockResolvedValue(new Response('{}', { headers: { 'Cache-Control': 'no-store, private' } }));
-
+    test('answers with Cache-Control: no-store', async () => {
         const response = await loader({
             request: new Request('http://localhost/api/graphql'),
             context: new RouterContextProvider(),
         } as never);
 
-        expect(response.headers.get('Cache-Control')).toBe('no-store, private');
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
     });
 
     test('streams an event-stream body with no-store and keeps its content type', async () => {

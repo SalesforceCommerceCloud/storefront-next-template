@@ -27,7 +27,8 @@ import {
     authDataFromAccessToken,
     getBearerAccessToken,
 } from '@/extensions/graphql-transport-http/lib/bearer-auth.server';
-import { bffRoutes } from '@/route-paths';
+import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server';
+import routes from '@/extensions/graphql-transport-http/lib/routes';
 
 /**
  * Wire shape returned by every `/api/v1/sessions*` route that mints or refreshes a SLAS session
@@ -54,12 +55,6 @@ export function toSessionTokenResponse(tokenResponse: AuthResponse): SessionToke
         usid: tokenResponse.usid,
         customerId: tokenResponse.customer_id,
     };
-}
-
-/** Session responses carry credentials or reflect credential state: never cacheable. */
-function noStore(response: Response): Response {
-    response.headers.set('Cache-Control', 'no-store');
-    return response;
 }
 
 /** JSON success response. */
@@ -176,7 +171,7 @@ export async function adoptGuestSession(
     const token = body.guestAccessToken;
     if (token === undefined || token === null || token === '') return false;
     const invalid = () => {
-        auditDenied(getLogger(context), 'headless-session-request', bffRoutes.sessions, 'invalid-token');
+        auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
         return sessionError(ErrorCode.INVALID_INPUT, 'guestAccessToken must be the access token of a guest session');
     };
     if (typeof token !== 'string') return invalid();
@@ -198,7 +193,7 @@ export async function adoptGuestSession(
     } catch (error) {
         // The SCAPI client reports a 401 as AuthTokenInvalidError.
         if (error instanceof AuthTokenInvalidError || (error instanceof ApiError && error.status === 403)) {
-            auditDenied(getLogger(context), 'headless-session-request', bffRoutes.sessions, 'guest-token-rejected');
+            auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'guest-token-rejected');
             return sessionError(ErrorCode.NOT_AUTHENTICATED, 'guestAccessToken was rejected');
         }
         throw error;
@@ -216,13 +211,13 @@ export async function adoptGuestSession(
 export function adoptRequestBearer(context: ActionFunctionArgs['context'], request: Request): Response | undefined {
     const token = getBearerAccessToken(request);
     if (!token) {
-        auditDenied(getLogger(context), 'headless-session-request', bffRoutes.sessions, 'no-credentials');
+        auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'no-credentials');
         return sessionError(ErrorCode.NOT_AUTHENTICATED, 'Authorization: Bearer <access token> is required');
     }
     const result = authDataFromAccessToken(token);
     if ('error' in result) {
         if (result.error !== 'token_expired') {
-            auditDenied(getLogger(context), 'headless-session-request', bffRoutes.sessions, 'invalid-token');
+            auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
         }
         return sessionError(
             ErrorCode.NOT_AUTHENTICATED,

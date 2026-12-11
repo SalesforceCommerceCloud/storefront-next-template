@@ -55,12 +55,6 @@ import type { SeoRoutesConfig } from '@salesforce/storefront-next-runtime/config
  *   Used with `<Form action={...}>`, `fetcher.submit()`, and `fetcher.load(...)`.
  *   These have no site prefix (excluded via `config.server.ts` → `url.excludeRoutes`).
  *
- * @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
- * A third group, **`bffRoutes`**, holds the GraphQL endpoint and the headless session API. They are excluded like
- * `resourceRoutes`, so they are served at one path for all sites (`/api/graphql`); clients pass site and locale as
- * query parameters or headers.
- *
- * @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  * ## Usage with `routeHref()`
  *
  * For routes with dynamic segments (`:param`), use `routeHref()` to interpolate values:
@@ -448,15 +442,3 @@ function removeCategoryRefinements(searchParams: URLSearchParams): void {
     searchParams.delete('refine');
     refinements.forEach((refinement) => searchParams.append('refine', refinement));
 }
-
-// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-/**
- * Paths of the backend-for-frontend API: the GraphQL endpoint and the headless session API.
- * Excluded from the site/locale prefix via `config.server.ts` → `url.excludeRoutes`; site and locale selection for
- * these requests is described in `README-GRAPHQL.md`.
- */
-export const bffRoutes = {
-    graphql: '/api/graphql',
-    sessions: '/api/v1/sessions',
-} as const;
-// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP

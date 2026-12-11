@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /** Cart extension: basket, addToCart and updateCartItem. */
-import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, serveEngine, type TestGraphql } from '@/graphql/__fixtures__/harness';
 import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
@@ -22,7 +22,6 @@ import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 import { requireBasket } from './cart.server';
 
 const BASKET = {
@@ -53,16 +52,11 @@ function stub(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
     };
     const createClients = () => asApiClients(clients);
     const session = fakeSession(sessionOptions);
-    return { clients, session, yoga: createGraphqlServer({ createClients, createSession: () => session }) };
+    return { clients, session, yoga: serveEngine({ createClients, createSession: () => session }) };
 }
 
 /** Runs a query; `currency` is the request's site-context currency. */
-async function run(
-    yoga: ReturnType<typeof createGraphqlServer>,
-    query: string,
-    headers: Record<string, string> = {},
-    currency?: string
-) {
+async function run(yoga: TestGraphql, query: string, headers: Record<string, string> = {}, currency?: string) {
     const routerContext = createRouterContext();
     if (currency) routerContext.set(siteContext, { ...routerContext.get(siteContext), currency } as never);
     const response = await yoga.fetch(

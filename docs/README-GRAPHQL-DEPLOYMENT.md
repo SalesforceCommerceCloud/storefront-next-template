@@ -22,7 +22,7 @@ For a storefront that is the BFF's only client. A new storefront is set up this 
 1. Call `execute` from loaders and actions ([README-GRAPHQL.md](./README-GRAPHQL.md#how-do-i-use-graphql-in-a-loader-or-action)).
 2. Select the [extension key](#extension-key) when you generate the project. It brings the HTTP endpoints with it; they cannot be turned off while keeping `execute` ([Capabilities](#capabilities)).
 
-Once the HTTP endpoints can be off, requests use the shopper's session from the page request: no bearer mode, no CORS surface, no GraphiQL.
+Once the HTTP endpoints can be off, requests use the shopper's session from the page request: no bearer mode, no CORS surface, no GraphiQL route.
 
 ## How to: deploy a BFF-only deployment
 
@@ -133,7 +133,7 @@ It is a reasonable choice for one site with one companion app on MRT, where a se
 |---|---|
 | Storefront that runs the BFF through `execute` | Works. The HTTP endpoints ship with it and stay on. |
 | Extension key `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` | Works. Off by default for storefronts, where off removes the whole BFF; on for `minimal`. |
-| Remove the HTTP transport and keep `execute` | Not supported. `execute` builds the Yoga server through `getGraphqlServer()`, so the HTTP code cannot go without breaking it. The key controls the whole BFF. |
+| Remove the HTTP transport and keep `execute` | Not supported. The key removes the engine (`src/graphql/`) together with the HTTP transport, and `execute` runs on it. `execute` uses `getGraphqlEngine()` and does not build the Yoga server. |
 | Remove the BFF | At generation: leave the key off. From an existing project: `sfnext extensions remove` ([what it removes and what stays](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-remove-the-graphql-feature)). |
 | BFF-only on `minimal` | Works. `minimal` serves the engine, `/api/graphql`, `/api/v1/sessions/*` and the GraphQL guard. It has no GraphQL-free variant. |
 | Deploying a BFF-only project | MRT: the generated `minimal` project has `push`. Cloudflare: `push:cloudflare` exists in the storefront template; the generated `minimal` project has no equivalent. |

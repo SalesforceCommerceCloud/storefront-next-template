@@ -168,6 +168,7 @@ const ALLOWLIST = {
     '_empty.login_.agent_.complete':
         'deferred:auto-discovery,popup handoff page reachable only after a completed authorization, no Scenario yet',
     'api.graphql': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.graphiql': 'deferred:auto-discovery,build-gated developer tool, no Scenario yet',
     'api.v1.sessions': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     'api.v1.sessions.login': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     'api.v1.sessions.logout': 'deferred:auto-discovery,auth-gated, no Scenario yet',

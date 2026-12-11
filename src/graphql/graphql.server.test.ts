@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 /**
- * Tests for `createGraphqlServer` and the storefront instance: the HTTP transport, incremental delivery, error masking,
+ * Tests for `createGraphqlServer`: the HTTP transport, incremental delivery, error masking,
  * operation abort, optional persisted operations and rules, operation and field middleware, the origin lists and
- * header allowlists, the default SCAPI clients, the upstream call limit and the defaults, the generated `in-process`
+ * header allowlists, the upstream call limit, the generated `in-process`
  * and `http` trees against what each transport delivers for a `@defer` / `@stream` operation, and every committed
  * operation against the validation of the running engine (the build validates with the specified rules only; the
  * engine adds the limits and mutation rules). The plugins, the context and `execute` have test files of their own.
@@ -30,21 +30,13 @@ import { RouterContextProvider } from 'react-router';
 import { GraphQLError, Kind, parse, print, type DocumentNode } from 'graphql';
 import { generateGraphqlOperations } from '@salesforce/storefront-next-dev/graphql';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
-import { loggerContext } from '@/lib/logger.server';
-import { createApiClientStats } from '@/lib/api-clients.stats.server';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { createExecutor } from './execute.server';
 import { createUpstreamCallLimit } from './middleware/limits.server';
 import { createLimitsRule } from './rules/limits.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
-import type { SchemaExtension } from './schema/types';
-import { createGraphqlServer, getGraphqlServer as getStorefrontServer } from './graphql.server';
-import {
-    DEFAULT_CORS_ALLOWED_ORIGINS,
-    DEFAULT_GRAPHQL_RULES,
-    DEFAULT_MUTATION_ALLOWED_ORIGINS,
-    DEFAULT_OPERATION_MIDDLEWARE,
-} from './config.server';
+import { getGraphqlEngine } from './engine.server';
+import { DEFAULT_CORS_ALLOWED_ORIGINS, DEFAULT_MUTATION_ALLOWED_ORIGINS } from './config.server';
 import {
     DeferStreamFetch,
     type DeferStreamQuery as HttpDeferStreamQuery,
@@ -53,7 +45,6 @@ import {
 import { DeferStreamDocument, type DeferStreamQuery } from './__fixtures__/operations/generated/in-process/DeferStream';
 import fixtureManifest from './__fixtures__/operations/persisted-operations.json';
 import storefrontManifest from './generated/persisted-operations.json';
-import { runWithInjectedExtensions } from './__fixtures__/schema-extensions';
 import { fakeSession } from './__fixtures__/session';
 import {
     bearerRouterContext,
@@ -298,28 +289,38 @@ describe('HTTP transport', () => {
         expect(response.status).toBe(404);
     });
 
-    test('serves GraphiQL to a browser GET outside production', async () => {
-        const { gql } = createTestGraphql();
+    test.each([
+        'test',
+        'development',
+        'production',
+    ])('does not serve GraphiQL to a browser GET when NODE_ENV is %s', async (nodeEnv) => {
+        vi.stubEnv('NODE_ENV', nodeEnv);
+        try {
+            const { gql } = createTestGraphql();
 
-        const page = await gql.fetch(
-            ENDPOINT,
-            { headers: { accept: 'text/html' } },
-            { routerContext: createRouterContext() }
-        );
+            const page = await gql.fetch(
+                ENDPOINT,
+                { headers: { accept: 'text/html' } },
+                { routerContext: createRouterContext() }
+            );
 
-        expect(page.headers.get('content-type')).toMatch(/text\/html/);
-        expect(await page.text()).toContain('GraphiQL');
+            expect(page.headers.get('content-type') ?? '').not.toContain('text/html');
+            expect(await page.text()).not.toContain('GraphiQL');
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
-    test('does not serve GraphiQL in production', async () => {
-        vi.stubEnv('NODE_ENV', 'production');
+    test.each(['test', 'development'])('rejects schema introspection when NODE_ENV is %s', async (nodeEnv) => {
+        vi.stubEnv('NODE_ENV', nodeEnv);
         try {
-            const get = (gql: ReturnType<typeof createTestGraphql>['gql']) =>
-                gql.fetch(ENDPOINT, { headers: { accept: 'text/html' } }, { routerContext: createRouterContext() });
+            const { gql } = createTestGraphql();
 
-            const off = await get(createTestGraphql().gql);
+            const schema = await query(gql, '{ __schema { queryType { name } } }');
+            const type = await query(gql, '{ __type(name: "Query") { name } }');
 
-            expect(off.headers.get('content-type') ?? '').not.toContain('text/html');
+            expect(schema.errors?.[0]?.message).toContain('introspection');
+            expect(type.errors?.[0]?.message).toContain('introspection');
         } finally {
             vi.unstubAllEnvs();
         }
@@ -377,6 +378,23 @@ describe('optional persisted operations', () => {
 
         expect(body.data).toBeUndefined();
         expect(body.errors).toHaveLength(1);
+    });
+
+    test('answers a rejected id to an allowed origin with its CORS headers, so the browser can read the error', async () => {
+        const origins = DEFAULT_CORS_ALLOWED_ORIGINS as string[];
+        const configured = [...origins];
+        origins.push('https://shop.example.com');
+        try {
+            const { gql } = createTestGraphql({ persistedOperations });
+
+            const response = await sendById(gql, 'unknown', { origin: 'https://shop.example.com' });
+
+            expect((await response.json()).errors).toHaveLength(1);
+            expect(response.headers.get('access-control-allow-origin')).toBe('https://shop.example.com');
+            expect(response.headers.get('vary')).toContain('Origin');
+        } finally {
+            origins.splice(0, origins.length, ...configured);
+        }
     });
 
     test('does not treat inherited object keys as ids', async () => {
@@ -1105,128 +1123,6 @@ describe('path prefixes', () => {
     });
 });
 
-describe('default SCAPI clients', () => {
-    const createApiClients = vi.fn((..._args: unknown[]) => {
-        const { stats, count } = createApiClientStats();
-        return { stats, send: count(() => Promise.resolve(new Response('{}'))) };
-    });
-    const createRouterSessionSpy = vi.fn();
-    const createBearerSessionSpy = vi.fn();
-    let createServer: typeof import('./graphql.server').createGraphqlServer;
-    let freshRouterContext: typeof createRouterContext;
-    let freshBearerRouterContext: typeof bearerRouterContext;
-
-    beforeAll(async () => {
-        vi.resetModules();
-        vi.doMock('@/lib/api-clients.server', async (importOriginal) => ({
-            ...(await importOriginal<typeof import('@/lib/api-clients.server')>()),
-            createApiClients,
-        }));
-        vi.doMock('./context/session.server', async (importOriginal) => {
-            const original = await importOriginal<typeof import('./context/session.server')>();
-            return {
-                ...original,
-                createRouterSession: createRouterSessionSpy.mockImplementation(original.createRouterSession),
-                createBearerSession: createBearerSessionSpy.mockImplementation(original.createBearerSession),
-            };
-        });
-        ({ createGraphqlServer: createServer } = await import('./graphql.server'));
-        ({ createRouterContext: freshRouterContext, bearerRouterContext: freshBearerRouterContext } = await import(
-            './__fixtures__/harness'
-        ));
-    });
-
-    afterEach(() => {
-        vi.unstubAllGlobals();
-    });
-
-    afterAll(() => {
-        vi.doUnmock('@/lib/api-clients.server');
-        vi.doUnmock('./context/session.server');
-        vi.resetModules();
-    });
-
-    const ping = (options: Parameters<typeof createServer>[0] = {}, routerContext = freshRouterContext()) => {
-        createApiClients.mockClear();
-        return createServer(options).fetch(
-            'http://localhost/api/graphql',
-            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ _ping }' }) },
-            { routerContext }
-        );
-    };
-
-    const optionsOf = (call: unknown[]) => call[1] as { signal: AbortSignal };
-    /** The clients that the server created for the `index`th request. */
-    const clientsOf = (index: number) => createApiClients.mock.results[index].value;
-
-    test('binds the clients to the request signal, and gives callers no way to choose their credentials', async () => {
-        await ping();
-
-        expect(optionsOf(createApiClients.mock.calls[0])).toEqual({ signal: expect.any(AbortSignal) });
-    });
-
-    test('hands the clients no fetch client, so the runtime fetch stays what sends their calls', async () => {
-        await ping();
-
-        expect(optionsOf(createApiClients.mock.calls[0])).not.toHaveProperty('fetch');
-    });
-
-    test('keeps the call count and limit of one request apart from another on the same server', async () => {
-        const server = createServer();
-        createApiClients.mockClear();
-        const first = server.createContext(freshRouterContext(), new Request('http://localhost/api/graphql'), 'http');
-        const second = server.createContext(freshRouterContext(), new Request('http://localhost/api/graphql'), 'http');
-
-        first.upstream.limit(1);
-        await clientsOf(0).send('https://scapi.example/a');
-        await expect(clientsOf(0).send('https://scapi.example/b')).rejects.toThrow();
-        await clientsOf(1).send('https://scapi.example/a');
-        await clientsOf(1).send('https://scapi.example/b');
-
-        expect([first.upstream.calls(), second.upstream.calls()]).toEqual([1, 2]);
-    });
-
-    test.each([
-        ['a session request', createRouterSessionSpy, () => freshRouterContext()],
-        ['a bearer request', createBearerSessionSpy, () => freshBearerRouterContext()],
-    ])('creates the default session of %s from the router context and the request signal', async (_name, spy, routerContext) => {
-        createApiClients.mockClear();
-        spy.mockClear();
-
-        await ping({}, routerContext());
-
-        expect(spy.mock.calls[0]).toEqual([expect.any(RouterContextProvider), expect.any(AbortSignal)]);
-    });
-
-    test('exposes the count and the limit of the request clients as context.upstream', async () => {
-        createApiClients.mockClear();
-        const context = createServer().createContext(
-            freshRouterContext(),
-            new Request('http://localhost/api/graphql'),
-            'http'
-        );
-        const { send } = clientsOf(0);
-
-        expect(context.upstream.calls()).toBe(0);
-        await send('https://scapi.example/a');
-        expect(context.upstream.calls()).toBe(1);
-        context.upstream.limit(1);
-        await expect(send('https://scapi.example/b')).rejects.toMatchObject({
-            extensions: { code: 'TOO_MANY_UPSTREAM_CALLS' },
-        });
-        expect(context.upstream.calls()).toBe(1);
-    });
-
-    test('hands a custom createClients the router context and the signal, without creating the default clients', async () => {
-        const createClients = vi.fn(() => ({ stats: createApiClientStats().stats }) as never);
-
-        await ping({ createClients });
-
-        expect(createApiClients).not.toHaveBeenCalled();
-        expect(createClients).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal));
-    });
-});
-
 describe('upstream call limit', () => {
     const calls = {
         name: 'calls',
@@ -1289,113 +1185,6 @@ describe('upstream call limit', () => {
     });
 });
 
-describe('defaults of createGraphqlServer', () => {
-    const manyCalls: SchemaExtension = {
-        name: 'many-calls',
-        typeDefs: 'extend type Query { manyCalls(n: Int!): Int }',
-        resolvers: {
-            Query: {
-                manyCalls: async (_source: unknown, { n }: { n: number }, { scapi }: { scapi: unknown }) => {
-                    const send = (scapi as { send: (url: string) => Promise<Response> }).send;
-                    for (let i = 0; i < n; i += 1) await send(`https://scapi.example/${i}`);
-                    return n;
-                },
-            },
-        },
-    };
-    const withManyCalls = (options: Parameters<typeof createGraphqlServer>[0]) =>
-        runWithInjectedExtensions([manyCalls], () => createGraphqlServer(options));
-    const createClients = () => sendingClients();
-    const aliases = (count: number) => `{ ${Array.from({ length: count }, (_, i) => `a${i}: _ping`).join(' ')} }`;
-    const withLogger = () => {
-        const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
-        const routerContext = createRouterContext();
-        routerContext.set(loggerContext, logger);
-        return { logger, routerContext };
-    };
-    const send = async (gql: TestGraphql, source: string, routerContext = createRouterContext()) => {
-        const response = await gql.fetch(
-            ENDPOINT,
-            { method: 'POST', headers: { ...JSON_HEADERS }, body: JSON.stringify({ query: source }) },
-            { routerContext }
-        );
-        return (await response.json()) as { data?: unknown; errors?: { extensions?: { code?: string } }[] };
-    };
-
-    beforeEach(() => {
-        vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')));
-    });
-
-    afterEach(() => {
-        vi.unstubAllGlobals();
-    });
-
-    test('limits the query size with the default rules', async () => {
-        const gql = createGraphqlServer({ createClients });
-
-        expect((await send(gql, aliases(100))).errors).toBeUndefined();
-        expect((await send(gql, aliases(101))).errors?.length).toBeGreaterThan(0);
-    });
-
-    test('limits the upstream calls of a request to 25 and logs one line per operation', async () => {
-        const gql = withManyCalls({ createClients });
-        const { logger, routerContext } = withLogger();
-
-        expect((await send(gql, '{ manyCalls(n: 25) }', routerContext)).data).toEqual({ manyCalls: 25 });
-        expect((await send(gql, '{ manyCalls(n: 26) }', routerContext)).errors?.[0]?.extensions?.code).toBe(
-            'TOO_MANY_UPSTREAM_CALLS'
-        );
-        expect(logger.info).toHaveBeenCalledTimes(2);
-        expect(logger.info).toHaveBeenLastCalledWith(expect.stringMatching(/^\[GraphQL\] query \(anonymous\) \d+ms$/), {
-            errors: 1,
-            upstreamCalls: 25,
-        });
-    });
-
-    test('rules: [] removes the default rules, and spreading the default keeps them', async () => {
-        const without = createGraphqlServer({ createClients, rules: [] });
-        const extended = createGraphqlServer({ createClients, rules: [...DEFAULT_GRAPHQL_RULES] });
-
-        expect((await send(without, aliases(101))).errors).toBeUndefined();
-        expect((await send(extended, aliases(101))).errors?.length).toBeGreaterThan(0);
-    });
-
-    test('keeps the default operation middleware when only field middleware is given', async () => {
-        const field = vi.fn((_event: unknown, next: () => unknown) => next());
-        const gql = withManyCalls({ createClients, middleware: { field: [field] } });
-        const { logger, routerContext } = withLogger();
-
-        expect((await send(gql, '{ manyCalls(n: 26) }', routerContext)).errors?.[0]?.extensions?.code).toBe(
-            'TOO_MANY_UPSTREAM_CALLS'
-        );
-        expect(logger.info).toHaveBeenCalledTimes(1);
-        expect(field).toHaveBeenCalled();
-    });
-
-    test('keeps the default operation middleware for an empty middleware option', async () => {
-        const gql = withManyCalls({ createClients, middleware: {} });
-
-        expect((await send(gql, '{ manyCalls(n: 26) }')).errors?.[0]?.extensions?.code).toBe('TOO_MANY_UPSTREAM_CALLS');
-    });
-
-    test('middleware.operation: [] removes the default operation middleware, and spreading the default keeps it', async () => {
-        const without = withManyCalls({ createClients, middleware: { operation: [] } });
-        const extended = withManyCalls({
-            createClients,
-            middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE] },
-        });
-        const plain = withLogger();
-        const kept = withLogger();
-
-        expect((await send(without, '{ manyCalls(n: 26) }', plain.routerContext)).data).toEqual({ manyCalls: 26 });
-        expect(plain.logger.info).not.toHaveBeenCalled();
-        expect((await send(extended, '{ manyCalls(n: 26) }', kept.routerContext)).errors?.[0]?.extensions?.code).toBe(
-            'TOO_MANY_UPSTREAM_CALLS'
-        );
-        expect(kept.logger.info).toHaveBeenCalledTimes(1);
-    });
-});
-
 describe('Yoga settings', () => {
     const rawPost = (gql: TestGraphql, body: string | FormData, headers: Record<string, string> = {}) =>
         gql.fetch(
@@ -1435,192 +1224,6 @@ describe('Yoga settings', () => {
         );
 
         expect(response.status).toBe(415);
-    });
-});
-
-describe('storefront instance', () => {
-    let getGraphqlServer: typeof import('./graphql.server').getGraphqlServer;
-    let freshRouterContext: typeof createRouterContext;
-
-    beforeAll(async () => {
-        vi.resetModules();
-        vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')));
-        vi.doMock('@/lib/api-clients.server', async (importOriginal) => ({
-            ...(await importOriginal<typeof import('@/lib/api-clients.server')>()),
-            // Each product lookup is one upstream call through the clients' statistics, as with the real clients.
-            createApiClients: vi.fn(() => {
-                const { stats, count } = createApiClientStats();
-                const upstreamCall = count(() => Promise.resolve(new Response()));
-                return {
-                    stats,
-                    shopperProducts: {
-                        getProduct: vi.fn(async (options: { params: { path: { id: string } } }) => {
-                            await upstreamCall('https://scapi.example/product');
-                            return { data: { id: options.params.path.id } };
-                        }),
-                    },
-                };
-            }),
-        }));
-        ({ getGraphqlServer } = await import('./graphql.server'));
-        ({ createRouterContext: freshRouterContext } = await import('./__fixtures__/harness'));
-    });
-
-    afterAll(() => {
-        vi.unstubAllGlobals();
-        vi.doUnmock('@/lib/api-clients.server');
-        vi.resetModules();
-    });
-
-    const send = (body: string) =>
-        getGraphqlServer().fetch(
-            'http://localhost/api/graphql',
-            { method: 'POST', headers: { ...JSON_HEADERS }, body },
-            { routerContext: freshRouterContext() }
-        );
-
-    describe('getGraphqlServer defaults', () => {
-        const errorsOf = async (source: string) =>
-            JSON.stringify(await (await send(JSON.stringify({ query: source }))).json());
-
-        test('rejects a query deeper than 20', async () => {
-            expect(await errorsOf(`{ ${'a { '.repeat(21)}x${' }'.repeat(21)} }`)).toMatch(/depth/i);
-        });
-
-        test('accepts a query of depth 20', async () => {
-            expect(await errorsOf(`{ ${'a { '.repeat(19)}x${' }'.repeat(19)} }`)).not.toMatch(/exceeds the limit/i);
-        });
-
-        test('rejects more than 100 aliases', async () => {
-            const aliases = Array.from({ length: 101 }, (_, i) => `a${i}: _ping`).join(' ');
-
-            expect(await errorsOf(`{ ${aliases} }`)).toMatch(/aliases/i);
-        });
-
-        test('rejects more than 1000 selected fields', async () => {
-            expect(await errorsOf(`{ ${'_ping '.repeat(1001)} }`)).toMatch(/1001 fields/i);
-        });
-
-        test('allows 25 SCAPI calls per request and rejects the 26th', async () => {
-            const lookups = Array.from(
-                { length: 26 },
-                (_, i) => `p${i}: product(id: "x", inventoryIds: ["i${i}"]) { id }`
-            );
-
-            const { data, errors } = (await (
-                await send(JSON.stringify({ query: `{ ${lookups.join(' ')} }` }))
-            ).json()) as {
-                data: Record<string, unknown>;
-                errors: { path: string[]; extensions: { code: string } }[];
-            };
-
-            expect(errors).toHaveLength(1);
-            expect(errors[0]).toMatchObject({ path: ['p25'], extensions: { code: 'TOO_MANY_UPSTREAM_CALLS' } });
-            expect(data.p24).toEqual({ id: 'x' });
-        });
-
-        test('enforces no request body cap', async () => {
-            const response = await send(JSON.stringify({ query: `{ _ping } # ${'x'.repeat(101 * 1024)}` }));
-
-            expect(response.status).toBe(200);
-        });
-    });
-
-    describe('getGraphqlServer mutation rules', () => {
-        const run = async (source: string) => {
-            const response = await send(JSON.stringify({ query: source }));
-            return (await response.json()) as { errors?: { message: string; extensions?: { code?: string } }[] };
-        };
-        const REGISTER =
-            'registerCustomer(input: { email: "a@b.co", password: "x", firstName: "A", lastName: "B" }) { customer { customerId } }';
-        const PASSWORD = 'updateCustomerPassword(input: { currentPassword: "x", password: "y" }) { updated }';
-
-        test.each([
-            ['registerCustomer', `mutation { ${REGISTER} removeCustomerAddress(addressId: "x") }`],
-            ['updateCustomerPassword', `mutation { ${PASSWORD} removeCustomerAddress(addressId: "x") }`],
-            [
-                'registerCustomer',
-                `mutation { ...F removeCustomerAddress(addressId: "x") } fragment F on Mutation { ${REGISTER} }`,
-            ],
-        ])('rejects %s next to another root field', async (name, source) => {
-            const { errors } = await run(source);
-
-            expect(errors?.[0]?.message).toBe(`${name} must be the only root field in its operation`);
-            expect(errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
-        });
-
-        test('rejects @defer in a mutation', async () => {
-            const { errors } = await run(
-                'mutation { createCustomerAddress(addressId: "a", input: { firstName: "A", lastName: "B", countryCode: "US" }) { ... @defer { addressId } } }'
-            );
-
-            expect(errors?.[0]?.message).toBe('@defer is not allowed in a mutation');
-        });
-
-        test('leaves @defer in a query alone', async () => {
-            const response = await send(JSON.stringify({ query: '{ _ping ... @defer { __typename } }' }));
-
-            expect(await response.text()).not.toContain('not allowed in a mutation');
-        });
-    });
-
-    describe('getGraphqlServer', () => {
-        test('returns the same instance on every call', () => {
-            expect(getGraphqlServer()).toBe(getGraphqlServer());
-        });
-
-        test('rejects an operation deeper than the storefront limit', () => {
-            const deep = `{ ${'a { '.repeat(20)}x${' }'.repeat(20)} }`;
-
-            const errors = getGraphqlServer().engine.validate(parse(deep));
-
-            expect(errors.map((error) => error.message)).toContain('Operation depth 21 exceeds the limit of 20.');
-        });
-
-        test('rejects an exclusive mutation field next to another root field', () => {
-            const source =
-                'mutation { updateCustomerPassword(input: { currentPassword: "x", password: "y" }) { updated } removeCustomerAddress(addressId: "x") }';
-
-            const errors = getGraphqlServer().engine.validate(parse(source));
-
-            expect(errors.map((error) => error.message)).toContain(
-                'updateCustomerPassword must be the only root field in its operation'
-            );
-        });
-    });
-
-    describe('getGraphqlServer operation logging', () => {
-        const logOf = async (nodeEnv: string) => {
-            vi.resetModules();
-            vi.stubEnv('NODE_ENV', nodeEnv);
-            const { getGraphqlServer: freshGraphql } = await import('./graphql.server');
-            const { loggerContext: freshLoggerContext } = await import('@/lib/logger.server');
-            const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
-            const { createRouterContext: loggingRouterContext } = await import('./__fixtures__/harness');
-            const routerContext = loggingRouterContext();
-            routerContext.set(freshLoggerContext, logger);
-            const response = await freshGraphql().fetch(
-                'http://localhost/api/graphql',
-                {
-                    method: 'POST',
-                    headers: { ...JSON_HEADERS },
-                    body: JSON.stringify({ query: 'query Ping { _ping }' }),
-                },
-                { routerContext }
-            );
-            await response.text();
-            vi.unstubAllEnvs();
-            return logger;
-        };
-
-        test.each(['development', 'production'])('logs each operation when NODE_ENV is %s', async (nodeEnv) => {
-            const logger = await logOf(nodeEnv);
-
-            expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[GraphQL\] query Ping \d+ms$/), {
-                errors: 0,
-                upstreamCalls: 0,
-            });
-        });
     });
 });
 
@@ -1724,7 +1327,7 @@ const storefrontNotInProcess = (
     })
 ).skipped.map(({ name }) => name);
 
-const storefrontEngine = () => getStorefrontServer().engine;
+const storefrontEngine = () => getGraphqlEngine().engine;
 let fixtureEngineInstance: ReturnType<typeof createTestGraphql>['gql']['engine'] | undefined;
 const fixtureEngine = () =>
     (fixtureEngineInstance ??= createTestGraphql({ rules: storefrontEngine().rules }).gql.engine);

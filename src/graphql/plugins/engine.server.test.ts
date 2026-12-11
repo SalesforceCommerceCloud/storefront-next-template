@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /**
- * The engine plugin: the engine's rules (and no introspection in production) at validation, and at execution the end
+ * The engine plugin: the engine's rules (and no introspection unless the plugin is given `introspection: true`) at validation, and at execution the end
  * of an operation when its signal aborts, with errors of later `@defer` / `@stream` parts masked.
  */
 import { GraphQLError, NoSchemaIntrospectionCustomRule } from 'graphql';
@@ -48,7 +48,7 @@ describe('createEnginePlugin', () => {
     test('adds the rules of the engine at validation', () => {
         const addValidationRule = vi.fn();
 
-        createEnginePlugin(engine, { isProd: false }).onValidate?.({ addValidationRule } as never);
+        createEnginePlugin(engine, { introspection: true }).onValidate?.({ addValidationRule } as never);
 
         expect(addValidationRule.mock.calls.map(([rule]) => rule)).toEqual(engine.rules);
     });
@@ -57,7 +57,7 @@ describe('createEnginePlugin', () => {
         const hidden = (message: string) => new GraphQLError('failed', { originalError: new Error(message) });
         const executeWith = (execute: () => Promise<unknown>) => {
             const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
-            void createEnginePlugin({ rules: [], execute } as never, { isProd: false }).onExecute?.({
+            void createEnginePlugin({ rules: [], execute } as never, { introspection: true }).onExecute?.({
                 setExecuteFn: (fn: never) => executeFns.push(fn),
             } as never);
             return (signal = new AbortController().signal) => executeFns[0]({ contextValue: { signal } });
@@ -129,30 +129,34 @@ describe('createEnginePlugin', () => {
         });
     });
 
-    test('adds the rejection of introspection in production only', () => {
-        const dev = vi.fn();
-        const prod = vi.fn();
+    test('adds the rejection of introspection unless introspection is on', () => {
+        const off = vi.fn();
+        const on = vi.fn();
 
-        createEnginePlugin(engine, { isProd: false }).onValidate?.({ addValidationRule: dev } as never);
-        createEnginePlugin(engine, { isProd: true }).onValidate?.({ addValidationRule: prod } as never);
+        createEnginePlugin(engine, { introspection: false }).onValidate?.({ addValidationRule: off } as never);
+        createEnginePlugin(engine, { introspection: true }).onValidate?.({ addValidationRule: on } as never);
 
-        expect(dev).not.toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
-        expect(prod).toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
+        expect(off).toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
+        expect(on).not.toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
     });
 
-    test('rejects introspection in production', async () => {
-        vi.stubEnv('NODE_ENV', 'production');
+    test.each(['test', 'development', 'production'])('rejects __schema and __type when NODE_ENV is %s', async (env) => {
+        vi.stubEnv('NODE_ENV', env);
         try {
-            const blocked = await query(createTestGraphql().gql, introspection);
+            const { gql } = createTestGraphql();
 
-            expect(blocked.errors?.[0]?.message).toContain('introspection');
+            const schema = await query(gql, introspection);
+            const type = await query(gql, '{ __type(name: "Query") { name } }');
+
+            expect(schema.errors?.[0]?.message).toContain('introspection');
+            expect(type.errors?.[0]?.message).toContain('introspection');
         } finally {
             vi.unstubAllEnvs();
         }
     });
 
-    test('allows introspection outside production', async () => {
-        expect((await query(createTestGraphql().gql, introspection)).errors).toBeUndefined();
+    test('allows __typename', async () => {
+        expect((await query(createTestGraphql().gql, '{ __typename }')).errors).toBeUndefined();
     });
 });
 

@@ -18,17 +18,17 @@ For calling the endpoint see [README-GRAPHQL.md](./README-GRAPHQL.md); for headl
 | Call a custom SCAPI API | `src/scapi/custom-clients.ts` (generated) | [Call a custom SCAPI API](#how-do-i-call-a-custom-scapi-api-from-a-resolver) |
 | Change depth, alias, field or upstream-call limits | `DEFAULT_GRAPHQL_RULES` and `DEFAULT_OPERATION_MIDDLEWARE` in `config.server.ts` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Give some operations other depth, alias or field limits | `createLimitsRule` in `DEFAULT_GRAPHQL_RULES` | [Limits per operation](#how-do-i-set-limits-per-operation) |
-| Change the request body size, or add a deadline | `maxRequestBodySize` in the `createYoga` call of `graphql.server.ts`, `createOperationDeadline` in `getGraphqlServer()` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
+| Change the request body size, or add a deadline | `maxRequestBodySize` in `createSharedYogaOptions` of `graphql.server.ts`, `createOperationDeadline` in `getGraphqlEngine()` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Allow another origin to send mutations or read responses | `DEFAULT_MUTATION_ALLOWED_ORIGINS` and `DEFAULT_CORS_ALLOWED_ORIGINS` in `config.server.ts` | [CORS and origins](#how-do-i-allow-another-origin) |
 | Let another request or response header through | `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS` in `config.server.ts` | [Headers](#how-do-i-restrict-headers) |
-| Log, authorize, time or lock operations | `middleware` in `getGraphqlServer()` | [Add middleware](#how-do-i-add-middleware) |
-| Reject operations by their shape | `rules` in `getGraphqlServer()` | [Rules vs middleware](#rules-vs-middleware) |
-| Run only a fixed set of operations over HTTP | `persistedOperations` in `getGraphqlServer()` | [Lock the endpoint](#how-do-i-lock-the-bff-to-my-operations) |
+| Log, authorize, time or lock operations | `middleware` in `getGraphqlEngine()` | [Add middleware](#how-do-i-add-middleware) |
+| Reject operations by their shape | `rules` in `getGraphqlEngine()` | [Rules vs middleware](#rules-vs-middleware) |
+| Run only a fixed set of operations over HTTP | `persistedOperations` in the `createGraphqlServer` call of `routes/api.graphql.ts` | [Lock the endpoint](#how-do-i-lock-the-bff-to-my-operations) |
 | Return `c_` properties | `customAttributes(keys)` (built in) | [Custom attributes](#how-do-i-expose-custom-attributes) |
 | Add a custom scalar | An extension, plus `scalars` in the Vite wrapper | [Custom scalars](#how-do-i-add-a-custom-scalar) |
 | Add another batched loader | `context/loaders.server.ts` and `context/types.ts` | [Add a loader](#how-do-i-add-another-loader) |
 | Replace how SCAPI clients or the session are built | `createClients`, `createSession` | [Override clients and session](#how-do-i-override-the-clients-or-the-session) |
-| Add a Yoga plugin | the `plugins` array in the `createYoga` call of `graphql.server.ts` (the template's own are in `plugins/`) | [Yoga plugins](#how-do-i-add-a-yoga-plugin) |
+| Add a Yoga plugin | the `plugins` array in the `createYoga` call of `createGraphqlServer` in `graphql.server.ts` (`/api/graphql` only), or in `createSharedYogaOptions` (also `/api/graphiql`); the template's own are in `plugins/` | [Yoga plugins](#how-do-i-add-a-yoga-plugin) |
 | Have the compiler check my resolvers | `Resolvers<GraphqlContext>`, `RESOLVER_TYPE_IMPORTS` in `schema/resolver-mappers.ts` | [Type your resolvers](#how-do-i-type-my-resolvers) |
 | Test an extension or middleware | A `*.test.ts` next to it | [Test your changes](#how-do-i-test-an-extension-or-middleware) |
 | Connect Apollo, Hive, Mesh, SOFA (REST) or another GraphQL system | See the status table | [Other GraphQL systems](#how-do-i-connect-other-graphql-systems) |
@@ -39,16 +39,17 @@ File map of `src/graphql`:
 | File or folder | Role |
 |----------------|------|
 | `config.server.ts` | Every storefront default: `DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`, the two header allowlists and the two origin lists. Start here to change a setting |
-| `graphql.server.ts` | The server: `createGraphqlServer(options)` (the HTTP adapter with the full option list; Yoga's own settings are in its `createYoga` call) and `getGraphqlServer()` (the shared instance, where you pass options) |
+| `engine.server.ts` | The engine, independent of any transport: `createGraphqlEngine(options)` (schema, rules, middleware, clients, session; the full option list) and `getGraphqlEngine()` (the shared instance that HTTP, GraphiQL and `execute` run on, where you pass options) |
+| `graphql.server.ts` | The HTTP adapter: `createGraphqlServer(engine, { endpoint, persistedOperations })`; Yoga's own settings are in `createSharedYogaOptions` (every instance over the engine) and in its `createYoga` call (this instance only). `routes/api.graphql.ts` creates the shared instance over `getGraphqlEngine()` |
 | `execute.server.ts` | `execute()` for in-process calls, and the executor behind it |
-| `types.ts` | `GraphqlServerOptions` and the other types of the server and of in-process results |
+| `types.ts` | `GraphqlEngineOptions`, `GraphqlServerOptions` and the other types of the server and of in-process results |
 | `schema/` | Everything the schema is made of: `schema.server.ts` (`createGraphqlSchema`), `types.ts` (`SchemaExtension` and the SCAPI types resolvers work on), `schema-module.server.ts` (the entry the code generator loads to print the schema), `resolver-mappers.ts` (see [Type your resolvers](#how-do-i-type-my-resolvers)) |
 | `schema/extensions/` | The API itself. `index.server.ts` default-exports the one list of extensions, and holds the template's own: `catalog`, `cart`, `coupon`, `customer`, `consent`, `checkout`, `session-tokens`. Edit them like your own and add yours to the list |
 | `context/` | One file per member of the resolver context, and `context.server.ts` puts them together per request (`authentication` is the request's `scapiAuthenticationContext`): `site-context.server.ts`, `session.server.ts` (`GraphqlSession` for cookie and bearer callers), `loaders.server.ts` (per-request product loader), `upstream.server.ts` (`createUpstream`: the view of one operation over its clients' `stats`; it backs `context.upstream`: `calls(scope)` since the operation began, `limit(max, scope)` through a guard that refuses the call over the limit). `types.ts` has `GraphqlContext` and `GraphqlServices` |
 | `scapi/` | How GraphQL maps onto SCAPI: `errors.server.ts` (SCAPI-to-GraphQL error mapping and helpers for resolvers), `expansions.server.ts` (derives the SCAPI `expand` values from the selected fields and their `@expand` directives), `custom-attributes.server.ts` (selection of `c_` properties) |
 | `rules/` | Validation rules, which judge the query text before anything runs: `limits.server.ts`, `mutations.server.ts`. `DEFAULT_GRAPHQL_RULES` is built from them |
 | `middleware/` | Operation and field middleware, which wrap what runs: `limits.server.ts` (`createUpstreamCallLimit`, `createOperationDeadline`), `logging.server.ts` (`createOperationLogging`). `types.ts` has the middleware types |
-| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection, abort, deadlines), `mutation-guard.server.ts`, `cors.server.ts`, and `origins.server.ts` (shared by the guard and CORS) |
+| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, abort, deadlines), `mutation-guard.server.ts`, `cors.server.ts`, and `origins.server.ts` (shared by the guard and CORS) |
 | `generated/` | Output of the generator: `schema.graphql`, `in-process/`, `http/`, `persisted-operations.json`, `resolver-types.ts`. Do not edit |
 | `__fixtures__/` | Test helpers; excluded from operation discovery |
 | `*.test.ts` | One per module, next to it; copy their patterns |
@@ -61,7 +62,7 @@ The route itself is `src/extensions/graphql-transport-http/routes/api.graphql.ts
 
 | Concern | Lives in | Configure through |
 |---------|----------|-------------------|
-| `createEngine`, `createInProcessExecutor`, `composeSchema` (`@salesforce/storefront-next-runtime/graphql`) | Runtime package | `createGraphqlServer` options |
+| `createEngine`, `createInProcessExecutor`, `composeSchema` (`@salesforce/storefront-next-runtime/graphql`) | Runtime package | `createGraphqlEngine` options |
 | `graphqlOperationsPlugin`, `generateGraphqlOperations`, `syncSchemaFile` (`@salesforce/storefront-next-dev/graphql`) | Dev package; `storefrontNext()` registers the plugin | `vite-plugins/graphql-operations.ts` (the `graphql` option of `storefrontNext()`) |
 | Extensions, resolvers, rules, middleware, loaders, error mapping | Your project (`src/graphql`) | Edit the files |
 
@@ -164,7 +165,7 @@ Run `pnpm dev`, `pnpm graphql:generate` or a build and `generated/schema.graphql
 
 An extension is `{ name?, typeDefs, resolvers? }`; `resolvers` may be left out and added later ([Start from your own SDL](#how-do-i-start-from-an-sdl-i-already-have)). Always set `name`: errors cite it, and an unnamed one is reported as `extension #N`, its position in the list. SDL may use `extend type Query`, `extend type Mutation` and `extend type Product`. There is no automatic discovery of `src/extensions/*/graphql`; import each extension into the list by hand.
 
-The list is a module of its own because the server (`getGraphqlServer()`) and the schema module (`schema/schema-module.server.ts`, loaded by the build and `sfnext dev` to print `generated/schema.graphql`) both build the schema from it, so the typed operations always match the running schema.
+The list is a module of its own because the engine (`getGraphqlEngine()`) and the schema module (`schema/schema-module.server.ts`, loaded by the build and `sfnext dev` to print `generated/schema.graphql`) both build the schema from it, so the typed operations always match the running schema.
 
 ### Which context do resolvers get?
 
@@ -415,45 +416,44 @@ The client key and operation names depend on what you generated; check `src/scap
 
 ## How do I change the limits and defaults?
 
-`createGraphqlServer` carries all defaults; `getGraphqlServer()` calls it without options. To change one, edit the constant in `config.server.ts` (`DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`) or pass the option in `getGraphqlServer()`. These apply when the option is not passed:
+`createGraphqlEngine` carries all defaults; `getGraphqlEngine()` calls it without options. To change one, edit the constant in `config.server.ts` (`DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`) or pass the option in `getGraphqlEngine()`. These apply when the option is not passed:
 
 | Option | Default |
 |--------|---------|
 | `rules` | `DEFAULT_GRAPHQL_RULES`: `createLimitsRule({ maxDepth: 20, maxAliasCount: 100, maxFieldCount: 1000 })` and `createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] })` |
 | `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createUpstreamCallLimit(25)` and `createOperationLogging()` |
 
-Introspection and GraphiQL are not options: both are on, and off when `NODE_ENV` is `production`. To change that, edit the `isProd` checks in `createGraphqlServer`.
+Introspection and GraphiQL are not options of this instance: it never serves either. They live on the separate `/api/graphiql` route ([How do I enable GraphiQL or introspection?](#how-do-i-enable-graphiql-or-introspection)).
 
 A list you pass replaces its default. To extend it, spread the constant: `rules: [...DEFAULT_GRAPHQL_RULES, myRule]`, `middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, createOperationDeadline(10_000)] }`. `rules: []` and `middleware: { operation: [] }` remove the defaults. Each `middleware` key defaults on its own: passing only `field` keeps the default `operation` list.
 
-The options of `createGraphqlServer`:
+The options of `createGraphqlEngine`:
 
 | Option | Type | Default | Purpose |
 |--------|------|---------|---------|
 | `rules` | `readonly ValidationRule[]` | `DEFAULT_GRAPHQL_RULES` | Validation rules, for HTTP and in-process alike |
 | `middleware` | `{ operation?, field? }` | `operation`: `DEFAULT_OPERATION_MIDDLEWARE`; `field`: none | Wrap each operation and each field resolver; field middleware adds per-resolver overhead, without it resolvers run untouched |
-| `persistedOperations` | `Readonly<Record<string, string>>` | off | `{ id: documentText }`; only these run over HTTP |
 | `createClients` | function | the storefront's `createApiClients` | SCAPI clients of one operation. A custom one returns clients from `createApiClients(routerContext, { signal })`, created with the operation `signal`, whose `stats` the upstream call limit uses |
 | `createSession` | function | cookie or bearer session | Per-request session |
 
-Yoga's own settings are not options: this file is yours, so change them in the `createYoga` call in `createGraphqlServer`. Examples are `maxRequestBodySize` (Yoga's default is 25 MB), `extraParamNames`, `requestId`, `logging` and `parserAndValidationCache`, see [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). The call fixes `schema`, `context`, `graphqlEndpoint` (`*/api/graphql`), `landingPage: false`, `batching: false`, `maskedErrors: true` and `multipart: false` (the schema has no upload type, and mutations require a JSON body). Leave `fetchAPI` and `healthCheckEndpoint` alone: `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request one), and the health check is unreachable behind the route.
+`createGraphqlServer(engine, { endpoint, persistedOperations })` takes two more, both HTTP-only: the route path it serves, and `persistedOperations` (`{ id: documentText }`; off by default, and only these run over HTTP). Yoga's own settings are not options: `graphql.server.ts` is yours, so change them in `createSharedYogaOptions` to apply to `/api/graphql` and the `/api/graphiql` explorer, or in the `createYoga` call in `createGraphqlServer` for `/api/graphql` only. Examples are `maxRequestBodySize` (Yoga's default is 25 MB), `extraParamNames`, `requestId`, `logging` and `parserAndValidationCache`, see [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). `createSharedYogaOptions` fixes `schema`, `context`, `graphqlEndpoint` (`*` plus the route path), `landingPage: false`, `batching: false`, `maskedErrors: true` and `multipart: false` (the schema has no upload type, and mutations require a JSON body). Leave `fetchAPI` and `healthCheckEndpoint` alone: `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request one), and the health check is unreachable behind the route.
 
-Limits split by when they act: `rules` check a document statically during validation, before it runs (per request, and for in-process `execute()`; the build validates only against the schema), operation `middleware` bounds a running operation, and Yoga's `maxRequestBodySize` bounds the HTTP body. That one is set in the `createYoga` call, 25 MB by default, an HTTP transport limit: it applies before a document exists, so it is neither a rule nor middleware, and in-process `execute()` has no body. There is no default deadline; without `createOperationDeadline` a request runs until it finishes or aborts.
+Limits split by when they act: `rules` check a document statically during validation, before it runs (per request, and for in-process `execute()`; the build validates only against the schema), operation `middleware` bounds a running operation, and Yoga's `maxRequestBodySize` bounds the HTTP body. That one is set in `createSharedYogaOptions`, 25 MB by default, an HTTP transport limit: it applies before a document exists, so it is neither a rule nor middleware, and in-process `execute()` has no body. There is no default deadline; without `createOperationDeadline` a request runs until it finishes or aborts.
 
-To lower the body limit, set it in the `createYoga` call, for example `maxRequestBodySize: 100_000` (bytes). Rules run after the document is parsed, so only this limit bounds the cost of parsing; in one probe a 25 MB document ran Node out of heap while it was parsed. Size it above your largest operation plus its variables; a larger body answers 413.
+To lower the body limit, set it in `createSharedYogaOptions`, for example `maxRequestBodySize: 100_000` (bytes). Rules run after the document is parsed, so only this limit bounds the cost of parsing; in one probe a 25 MB document ran Node out of heap while it was parsed. Size it above your largest operation plus its variables; a larger body answers 413.
 
 Before and after, adding a deadline and production-safe tooling settings:
 
 ```ts
 // before
-export function getGraphqlServer() {
-    instance ??= createGraphqlServer();
+export function getGraphqlEngine() {
+    instance ??= createGraphqlEngine();
     return instance;
 }
 
 // after
-export function getGraphqlServer() {
-    instance ??= createGraphqlServer({
+export function getGraphqlEngine() {
+    instance ??= createGraphqlEngine({
         middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging(), createOperationDeadline(10_000)] },
         rules: [createLimitsRule({ maxDepth: 12 }), ...createMutationRules({ exclusive: [...] })],
     });
@@ -565,7 +565,7 @@ It takes exact origins; `*` throws. With the list empty (the default) no CORS he
 
 ### How do I restrict headers?
 
-The `createYoga` call sets Yoga's `allowedHeaders` to two exported lists in `config.server.ts`, which hold what the endpoint needs itself. Add the names your project needs to them, for example `'accept-language'` and `'user-agent'` to `DEFAULT_ALLOWED_REQUEST_HEADERS`.
+`createSharedYogaOptions` sets Yoga's `allowedHeaders` to two exported lists in `config.server.ts`, which hold what the endpoint needs itself. Add the names your project needs to them, for example `'accept-language'` and `'user-agent'` to `DEFAULT_ALLOWED_REQUEST_HEADERS`.
 
 | List | Behavior |
 |------|----------|
@@ -576,7 +576,7 @@ Names are case-insensitive.
 
 ### How do I add a Yoga plugin?
 
-Append it to the `plugins` array of the `createYoga` call in `createGraphqlServer`; the built-in plugins stand before it.
+Append it to the `plugins` array of the `createYoga` call in `createGraphqlServer`; the built-in plugins stand before it. That reaches `/api/graphql` only; to reach the `/api/graphiql` explorer as well, add it to the plugins of `createSharedYogaOptions`.
 
 ```ts
 plugins: [..., { onResponse: ({ response }) => response.headers.set('x-served-by', 'storefront') }],
@@ -586,11 +586,11 @@ Plugins apply to HTTP only. In-process `execute()` goes through the engine and t
 
 ### How do I enable GraphiQL or introspection?
 
-Both are on outside production and off in production; neither is an option. To change that, edit the `isProd` checks: `graphiql: !isProd` in `createGraphqlServer` and the `NoSchemaIntrospectionCustomRule` rule in `plugins/engine.server.ts`. GraphiQL serves the IDE on a browser GET; the security-headers middleware has a matching check (`isGraphqlRequest`) so the page can load. Introspection is enforced with a validation rule on HTTP; in-process execution is unaffected.
+Use `/api/graphiql`: the dev server always registers it, a production build only with `SFNEXT_GRAPHIQL=true`, and it answers only while `security.graphql.allowGraphiql` is true (the default outside production). `/api/graphql` serves neither GraphiQL nor introspection in any environment, and there is no option to change that. The explorer is `lib/graphiql.server.ts`, a second Yoga over the engine of `getGraphqlEngine()`, so your rules, middleware and schema extensions apply to it as well; it differs in allowing introspection and ignoring `persistedOperations`. Introspection is enforced with a validation rule on HTTP; in-process execution is unaffected. See [GraphiQL](./README-GRAPHQL.md#graphiql) for the gates and the cookie and header behavior.
 
 ## How do I add middleware?
 
-Pass functions in `middleware.operation` and `middleware.field` of `getGraphqlServer()`. Operation and field middleware share one shape, `(event, next)`. Call `next()` to continue, wrap it to observe, skip it to answer yourself, throw to fail. The first entry of a list is the outermost.
+Pass functions in `middleware.operation` and `middleware.field` of `getGraphqlEngine()`. Operation and field middleware share one shape, `(event, next)`. Call `next()` to continue, wrap it to observe, skip it to answer yourself, throw to fail. The first entry of a list is the outermost.
 
 | Level | `event` | `next()` returns |
 |-------|---------|------------------|
@@ -671,7 +671,7 @@ const authorize: GraphqlFieldMiddleware = async ({ coordinate, context }, next) 
     return next();
 };
 
-createGraphqlServer({ middleware: { operation: [logOperation], field: [budget, authorize] } });
+createGraphqlEngine({ middleware: { operation: [logOperation], field: [budget, authorize] } });
 ```
 The `operation` list replaces `DEFAULT_OPERATION_MIDDLEWARE`, including its upstream call limit and logging. Spread the constant to keep them.
 
@@ -745,7 +745,7 @@ export const maxRootSelections = (max: number): ValidationRule => (context) => (
     },
 });
 
-createGraphqlServer({ rules: [...DEFAULT_GRAPHQL_RULES, maxRootSelections(10)] });
+createGraphqlEngine({ rules: [...DEFAULT_GRAPHQL_RULES, maxRootSelections(10)] });
 ```
 
 The rule runs for every operation in the document. Check `node.operation` to limit it to mutations or queries. Test it with `validate(schema, parse(query), [rule])` from `graphql`.
@@ -771,7 +771,7 @@ export const maxRootFieldsForBearer =
         return next();
     };
 
-createGraphqlServer({ middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, maxRootFieldsForBearer(10)] } });
+createGraphqlEngine({ middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, maxRootFieldsForBearer(10)] } });
 ```
 
 The thrown `GraphQLError` becomes the result, with its `extensions.code` kept. Unlike a rule, the check runs per operation at request time, so it does not report together with the rules' violations, and it costs one pass over the document for every request.
@@ -784,10 +784,10 @@ It logs through the `context.logger` method of its `level` (default `info`) with
 
 ## How do I lock the BFF to my operations?
 
-Set `persistedOperations` to `{ [id]: documentText }`. Over HTTP only those documents run; any other request is answered with `errors` and no `data`, with a code such as `PERSISTED_QUERY_NOT_IN_LIST`. In-process `execute()` is not affected.
+Pass `persistedOperations` as `{ [id]: documentText }` in the `createGraphqlServer` call of `routes/api.graphql.ts`. Over HTTP only those documents run; any other request is answered with `errors` and no `data`, with a code such as `PERSISTED_QUERY_NOT_IN_LIST`. In-process `execute()` is not affected.
 
 - A rejection is HTTP 200, not an error status. Monitor the codes `PERSISTED_QUERY_NOT_IN_LIST`, `PERSISTED_QUERY_ID_REQUIRED` and `CANNOT_SEND_PQ_ID_AND_BODY` in the response body.
-- GraphiQL still loads, but every query it sends is rejected, introspection included. List an introspection document in `persistedOperations` to use it.
+- GraphiQL is not affected: `/api/graphiql` ignores `persistedOperations`. Introspection stays rejected on `/api/graphql`.
 - An empty `persistedOperations` rejects every HTTP request.
 
 The generator writes every operation of your app to `generated/persisted-operations.json` as `{ id, name, document }` entries. Each operation is exported from two trees under `generated/` with the same names, so the import path picks the transport:
@@ -916,7 +916,7 @@ A loader that calls SCAPI through `scapi` is covered by the upstream call limit 
 To cap each operation alone, pass `{ scope: 'operation' }`: only the calls of the operation's own clients count, whatever the rest of the request does.
 
 ```ts
-createGraphqlServer({ middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging()] } });
+createGraphqlEngine({ middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging()] } });
 ```
 
 Pass a function to choose the cap per operation from its event: `createUpstreamCallLimit(({ context }) => (context.transport === 'in-process' ? 100 : 25))`. `createOperationDeadline` takes a function the same way. A fixed value is checked when you create the middleware; a function's result is checked when the operation runs, and a value that is not valid fails that operation: over HTTP the client sees a masked error, in-process `execute()` rejects with the `RangeError`.
@@ -982,13 +982,12 @@ Build an instance with fakes for the clients and the session, and call it throug
 
 ```ts
 import { expect, test, vi } from 'vitest';
-import { asApiClients, createRouterContext, ENDPOINT, JSON_HEADERS } from '@/graphql/__fixtures__/harness';
+import { asApiClients, createRouterContext, ENDPOINT, JSON_HEADERS, serveEngine } from '@/graphql/__fixtures__/harness';
 import { fakeSession } from '@/graphql/__fixtures__/session';
-import { createGraphqlServer } from '@/graphql/graphql.server';
 
 test('counts the basket items', async () => {
     const getBasket = vi.fn(async () => ({ data: { productItems: [{ quantity: 2 }, { quantity: 3 }] } }));
-    const gql = createGraphqlServer({
+    const gql = serveEngine({
         createClients: () => asApiClients({ shopperBasketsV2: { getBasket } }),
         createSession: () => fakeSession({ basketId: 'b1' }),
     });
@@ -1036,7 +1035,7 @@ The BFF is a plain GraphQL-over-HTTP server (Yoga) with a printable schema: a so
 - Use bearer mode. Cookie sessions do not pass through a gateway.
 - The gateway forwards no client headers by default. Configure it to forward `Authorization` and the `sfdc_usid`, `sfdc_dw_dnt` and `sfdc_shopper_context` headers (Hive Gateway: `propagateHeaders.fromClientToSubgraphs`).
 - A mutation through a gateway needs the bearer token; without a token and without an `Origin` the BFF answers `MUTATION_ORIGIN_FORBIDDEN`.
-- Introspection is off in production. If the gateway introspects the BFF there, change the `isProd` check in `createGraphqlServer`, or give it the SDL file instead.
+- `/api/graphql` rejects introspection in every environment. Give the gateway the SDL file (`generated/schema.graphql`) instead.
 - `generated/schema.graphql` declares `@defer` and `@stream`. Any tool that executes a schema built from it in process must use graphql's `experimentalExecuteIncrementally` instead of `execute`.
 
 ### Federation
@@ -1102,18 +1101,18 @@ export const federationExtension: SchemaExtension = {
 - Key `Product` and `Category` by `id`. Do not key `Customer` or `Basket` by a client-supplied id: they resolve from the session, and an id-only reference would skip that check.
 - `_entities` takes a list of representations from the caller; cap its length in your resolver.
 - The router's composition tooling (`@apollo/composition`) does not support graphql 17; run composition in the gateway or in CI, not in the storefront.
-- With introspection off in production, `_service { sdl }` stays reachable. Treat the SDL as public.
+- With introspection off on `/api/graphql`, `_service { sdl }` stays reachable. Treat the SDL as public.
 
 ### REST (SOFA)
 
-[SOFA](https://the-guild.dev/graphql/sofa-api) (`sofa-api`) turns the schema into REST routes and an OpenAPI document at `<basePath>/openapi.json`: a query is a `GET` (arguments in the path or query string), a mutation a `POST` (arguments in the JSON body), and the response is the field's value. Verified with `sofa-api` 0.18.10, which declares graphql up to 16 as its peer and works under 17.1.0. Add `sofa-api` to the template's dependencies and a route (`route('/api/rest/*', 'routes/api.rest.ts')` in `routes.ts`):
+[SOFA](https://the-guild.dev/graphql/sofa-api) (`sofa-api`) turns the schema into REST routes and an OpenAPI document at `<basePath>/openapi.json`: a query is a `GET` (arguments in the path or query string), a mutation a `POST` (arguments in the JSON body), and the response is the field's value. Verified with `sofa-api` 0.18.10, which declares graphql up to 16 as its peer and works under 17.1.0. Add `sofa-api` to the template's dependencies and a route (`route('/api/rest/*', 'routes/api.rest.ts')` in `routes.ts`; in the minimal vertical, `extensionRoutes().then((routes) => [...routes, route('/api/rest/*', 'routes/api.rest.ts')])`):
 
 ```ts
 import { createSofa, createSofaRouter } from 'sofa-api';
 import type { Route } from './+types/api.rest';
-import { getGraphqlServer } from '@/graphql/graphql.server';
+import { getGraphqlEngine } from '@/graphql/engine.server';
 
-const gql = getGraphqlServer();
+const gql = getGraphqlEngine();
 
 type Part = {
     data?: Record<string, unknown>;
@@ -1175,7 +1174,7 @@ export const action = handle;
 - `middleware` and `rules`: apply to HTTP and in-process alike.
 - `createClients` and `createSession`: swap how a request reaches SCAPI and who the shopper is.
 - `generated/schema.graphql` and `generated/persisted-operations.json`: build-time inputs for other tooling.
-- `gql.engine` and `createContext` on the instance `createGraphqlServer` returns: the engine the in-process executor uses.
+- `engine` and `createContext` of `getGraphqlEngine()`: the engine the in-process executor and the HTTP server use.
 
 ### Not available
 
@@ -1184,7 +1183,7 @@ export const action = handle;
 
 ## How do I remove the GraphQL feature?
 
-At generation, leave the `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` extension key off. In an existing project, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. The command removes the whole BFF: the HTTP endpoints and the headless session API (`src/extensions/graphql-transport-http/`), the engine (`src/graphql/`) and its tooling, the guides `docs/README-GRAPHQL.md`, `docs/README-GRAPHQL-AUTH.md`, `docs/README-GRAPHQL-CUSTOMIZATION.md` and `docs/README-GRAPHQL-DEPLOYMENT.md`, the `package.json` entries, the ignore and workspace entries, and the `@sfdc-extension-*` blocks in `route-paths.ts`, `root.tsx`, `config.server.ts`, `vite.config.ts`, `vitest.config.ts` and `security-headers.server.ts`. The guides are the extension's `files` in `src/extensions/config.json`; the rules for the rest are in `instructions/uninstall-graphql-transport-http.mjs`, and `--strict` fails on a rule that matches nothing.
+At generation, leave the `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` extension key off. In an existing project, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. The command removes the whole BFF: the HTTP endpoints and the headless session API (`src/extensions/graphql-transport-http/`), the engine (`src/graphql/`) and its tooling, the guides `docs/README-GRAPHQL.md`, `docs/README-GRAPHQL-AUTH.md`, `docs/README-GRAPHQL-CUSTOMIZATION.md` and `docs/README-GRAPHQL-DEPLOYMENT.md`, the `package.json` entries, the ignore and workspace entries, and the `@sfdc-extension-*` blocks in `root.tsx`, `config.server.ts`, `vite.config.ts`, `vitest.config.ts` and `security-headers.server.ts`. The guides are the extension's `files` in `src/extensions/config.json`; the rules for the rest are in `instructions/uninstall-graphql-transport-http.mjs`, and `--strict` fails on a rule that matches nothing.
 
 There is no `sfnext extensions install` path back: the extension has no installation instructions, and `install` copies only `src/extensions/graphql-transport-http/` and the guides, not the engine, the dependencies or the wiring outside it. To get the BFF back, generate a project with the key on or restore the removed files from version control.
 
