@@ -38,7 +38,6 @@ import { routes, resourceRoutes } from '@/route-paths';
 // Third-party libraries
 import { createInstance, type i18n } from 'i18next';
 import { I18nextProvider, useTranslation, initReactI18next } from 'react-i18next';
-import { PageDesignerProvider } from '@salesforce/storefront-next-runtime/design/react/core';
 import { createStorefrontStylesheetLink } from '@salesforce/storefront-next-runtime/design/react/preload';
 import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 import { dataStoreMiddlewareLazy, sitesMiddlewareLazy } from '@salesforce/storefront-next-runtime/data-store';
@@ -136,7 +135,6 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { EngagementConsentObserver } from '@/analytics/engagement-consent-observer';
 import { PageViewTracker } from '@/analytics/page-view-tracker';
 import { buildSeoMetaDescriptors } from '@/utils/seo';
-import { registry } from '@/lib/page-designer/registry';
 
 // Assets
 import favicon from '/favicon.ico';
@@ -145,7 +143,7 @@ import favicon from '/favicon.ico';
 import { primaryFont } from '@/lib/fonts';
 
 // Styles
-import { PageDesignerInit } from '@/page-designer-init';
+import { PageDesignerRoot } from '@/page-designer-init';
 import appStylesHref from '@/theme/index.css?url';
 
 // Extensions
@@ -1011,15 +1009,9 @@ export default function App({
             <BasketHandoffWarning />
             {passkeyEnabled && !assisted && <PasskeyRegistrationTrigger />}
             {hybridEnabled && <BackNavigationRevalidator />}
-            <PageDesignerProvider
-                clientId="storefront-next"
-                targetOrigin="*"
-                usid={clientAuth?.usid}
-                registry={registry}
-                mode={pageDesignerMode}>
-                <PageDesignerInit />
+            <PageDesignerRoot mode={pageDesignerMode}>
                 <Outlet />
-            </PageDesignerProvider>
+            </PageDesignerRoot>
             {!assisted && <TrackingConsentBanner />}
             {!assisted && typeof window !== 'undefined' && <PageViewTracker />}
             {!assisted && typeof window !== 'undefined' && <AttributionCapture />}

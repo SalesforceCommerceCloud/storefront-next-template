@@ -13,9 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect } from 'react';
-import { usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
+import { type PropsWithChildren, useEffect } from 'react';
+import { PageDesignerProvider, usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
 import { useBlocker } from 'react-router';
+import { registry } from '@/lib/page-designer/registry';
+import { useAuth } from '@/providers/auth';
+
+/**
+ * Connects the storefront to Page Designer and passes it the shopper's usid, which Page Designer needs
+ * to apply Preview Settings. Reads the usid from `useAuth()`, not the root loader: with client context
+ * token auth, the loader has no usid and `AuthProvider` resolves it after hydration and can clear it
+ * again later. Kept separate from the app shell so only this component re-renders when the usid changes.
+ */
+export function PageDesignerRoot({ mode, children }: PropsWithChildren<{ mode?: 'EDIT' | 'PREVIEW' }>) {
+    const usid = useAuth()?.usid;
+    return (
+        <PageDesignerProvider clientId="storefront-next" targetOrigin="*" usid={usid} registry={registry} mode={mode}>
+            <PageDesignerInit />
+            {children}
+        </PageDesignerProvider>
+    );
+}
 
 /**
  * Imports the Page Designer styles when in design mode.

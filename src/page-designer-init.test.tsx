@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
-import { PageDesignerInit } from './page-designer-init';
+import { render, screen, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+import { PageDesignerInit, PageDesignerRoot } from './page-designer-init';
 import { usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
 import { useBlocker } from 'react-router';
+import { AuthContext } from '@/providers/auth';
+import type { PublicSessionData } from '@/lib/api/types';
 
 const mockCssImport = vi.fn();
 
@@ -27,9 +30,20 @@ vi.mock(import('@salesforce/storefront-next-runtime/design/styles.css'), () => {
     return { default: {} };
 });
 
+const { providerProps, testRegistry } = vi.hoisted(() => ({
+    providerProps: vi.fn(),
+    testRegistry: { name: 'test-registry' },
+}));
+
 vi.mock('@salesforce/storefront-next-runtime/design/react/core', () => ({
     usePageDesignerMode: vi.fn(() => ({ isDesignMode: true })),
+    PageDesignerProvider: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => {
+        providerProps(props);
+        return <div data-testid="page-designer-provider">{children}</div>;
+    },
 }));
+
+vi.mock('@/lib/page-designer/registry', () => ({ registry: testRegistry }));
 
 vi.mock('react-router', () => ({
     href: (path: string) => path,
@@ -84,6 +98,70 @@ describe('Page Designer Styles Component', () => {
 
             const blockerFunction = (useBlocker as Mock).mock.calls[0][0];
             expect(blockerFunction()).toBe(false);
+        });
+    });
+
+    describe('PageDesignerRoot', () => {
+        const renderWithAuth = (auth: PublicSessionData | undefined, mode?: 'EDIT' | 'PREVIEW') =>
+            render(
+                <AuthContext.Provider value={auth}>
+                    <PageDesignerRoot mode={mode}>
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
+
+        it('passes the usid from auth context, the registry and the mode to PageDesignerProvider', () => {
+            renderWithAuth({ userType: 'guest', usid: 'usid-1' } as PublicSessionData, 'PREVIEW');
+
+            expect(screen.getByText('content')).toBeTruthy();
+            // PageDesignerInit is mounted inside the provider
+            expect(useBlocker).toHaveBeenCalledWith(expect.any(Function));
+            expect(providerProps).toHaveBeenLastCalledWith({
+                clientId: 'storefront-next',
+                targetOrigin: '*',
+                usid: 'usid-1',
+                registry: testRegistry,
+                mode: 'PREVIEW',
+            });
+        });
+
+        it('passes the usid once it is resolved after the first render', () => {
+            const view = renderWithAuth({ userType: 'guest' } as PublicSessionData, 'PREVIEW');
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: undefined }));
+
+            view.rerender(
+                <AuthContext.Provider value={{ userType: 'guest', usid: 'resolved-usid' } as PublicSessionData}>
+                    <PageDesignerRoot mode="PREVIEW">
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
+
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: 'resolved-usid' }));
+        });
+
+        it('passes the usid through when auth clears it again', () => {
+            const renderUsid = (usid?: string) => (
+                <AuthContext.Provider value={{ userType: 'guest', usid } as PublicSessionData}>
+                    <PageDesignerRoot mode="EDIT">
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
+            const view = render(renderUsid('usid-1'));
+
+            view.rerender(renderUsid(undefined));
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: undefined }));
+        });
+
+        it('renders without auth context', () => {
+            renderWithAuth(undefined);
+
+            expect(screen.getByTestId('page-designer-provider')).toBeTruthy();
+            expect(providerProps).toHaveBeenLastCalledWith(
+                expect.objectContaining({ usid: undefined, mode: undefined })
+            );
         });
     });
 });
