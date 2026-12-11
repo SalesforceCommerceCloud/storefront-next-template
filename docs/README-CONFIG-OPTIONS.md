@@ -1894,20 +1894,21 @@ Two env var names are accepted:
 
 When both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. Read the effective value from consumer code via `resolveShopperAgentConfig(config)` from `@/components/cimulate`.
 
-Set as a single JSON string. Defaults in `config.server.ts` are empty or disabled. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the `shopperAgent` naming leaves room for other agent implementations via the `provider` field. See `src/components/cimulate/README.md` for setup.
+Set as a single JSON string. The agent is enabled once the four required fields below are set. Optional keys left unset fall back to `SHOPPER_AGENT_DEFAULTS` in `src/components/cimulate/cimulate.utils.ts` or the `shopperAgent` translations. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the `shopperAgent` naming leaves room for other agent implementations via the `provider` field. See `src/components/cimulate/README.md` for setup.
 
 | Path                            | Type                                        | Description                                                          |
 | ------------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
-| `enabled`                       | `string \| boolean`                         | `true` / `'true'` to enable.                                         |
+| `enabled`                       | `string \| boolean` (optional)              | `false` / `'false'` turns the agent off. Default: `true`.            |
 | `commerceClientScriptSourceUrl` | `string`                                    | Full URL to the Cimulate UMD bundle (must be from a trusted domain). Use widget 1.39.0 or newer for identity linking and logout clearing. |
 | `scrt2Url`                      | `string`                                    | SCRT2 URL for your org.                                              |
 | `salesforceOrgId`               | `string`                                    | Salesforce org ID.                                                   |
 | `esDeveloperName`               | `string`                                    | Embedded Service developer name.                                     |
 | `commerceClientElementId`       | `string` (optional)                         | DOM element ID for widget container.                                 |
 | `commerceClientDisplayMode`     | `'panel' \| 'dialog' \| 'modal'` (optional) | Widget display mode. Default: `'panel'`.                             |
-| `commerceClientPanelWidth`      | `string` (optional)                         | Panel width (e.g. `'420px'`).                                        |
-| `commerceClientLogoUrl`         | `string` (optional)                         | Logo URL for the widget header.                                      |
-| `headerText`                    | `string` (optional)                         | Widget header text.                                                  |
+| `commerceClientPanelWidth`      | `string` (optional)                         | Panel width. Default: `'420px'`.                                     |
+| `commerceClientLogoUrl`         | `string` (optional)                         | Widget header logo. Default: `'/images/shopper-agent-logo.svg'`.     |
+| `headerText`                    | `string` (optional)                         | Widget header text. Default: `shopperAgent.headerText` translation.  |
+| `disclaimerMarkdown`            | `string` (optional)                         | Widget disclaimer. Default: `shopperAgent.disclaimerMarkdown` translation. |
 | `commerceClientTheme`           | `object` (optional)                         | Theme overrides (primaryColor, fontFamily, etc.).                    |
 | `routingAttributes`             | `object` (optional)                         | Routing attributes for agent assignment.                             |
 | `disabledPathPatterns`          | `string[]` (optional)                       | Regex strings. On each navigation the code takes the URL's path (e.g. `/global/en-GB/category/gift-certificates`) and asks each regex "do you match anywhere in this path?" — if any says yes, the widget is hidden. Example: `["/category/gift-certificates(/\|$)"]`. |

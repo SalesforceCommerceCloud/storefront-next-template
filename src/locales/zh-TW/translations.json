@@ -1716,5 +1716,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "無法啟動助理工作階段，請再試一次。",
+        "headerText": "購物助理",
+        "disclaimerMarkdown": "AI 生成的回覆可能不準確，請核實重要資訊。"
     }
 }

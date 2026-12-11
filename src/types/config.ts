@@ -95,20 +95,29 @@ export type SeoFallbackSitePolicy = {
  * `@/components/cimulate` to read the effective value from consumer code.
  */
 export type ShopperAgentConfig = {
-    enabled: string | boolean;
+    /**
+     * Optional on/off switch (`true`/`'true'` or `false`/`'false'`). When unset, falls back to
+     * `SHOPPER_AGENT_DEFAULTS.enabled`. The agent also needs every required connection field.
+     */
+    enabled?: string | boolean;
     /** Messaging bundle URL; theme recipes require widget 1.57.0+ with matching CSS. */
     commerceClientScriptSourceUrl: string;
     scrt2Url: string;
     salesforceOrgId: string;
     esDeveloperName: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientDisplayMode?: 'panel' | 'dialog' | 'modal';
     commerceClientElementId?: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientLogoUrl?: string;
     /** Additional HTTPS image URLs whose origins may be used in agent messages. */
     commerceClientImageSourceUrls?: string[];
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientPanelWidth?: string;
     commerceClientMode?: string;
+    /** Widget header and chat pill text; falls back to the `shopperAgent:headerText` translation. */
     headerText?: string;
+    /** Widget disclaimer; falls back to the `shopperAgent:disclaimerMarkdown` translation. */
     disclaimerMarkdown?: string;
     commerceClientSearchConfig?: {
         placeholder?: string;

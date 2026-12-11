@@ -1768,5 +1768,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "无法启动助手会话，请重试。",
+        "headerText": "购物助手",
+        "disclaimerMarkdown": "AI 生成的回复可能不准确，请核实重要信息。"
     }
 }

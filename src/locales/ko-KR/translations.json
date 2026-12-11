@@ -1711,5 +1711,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "어시스턴트 세션을 시작할 수 없습니다. 다시 시도해 주세요.",
+        "headerText": "쇼핑 어시스턴트",
+        "disclaimerMarkdown": "AI가 생성한 응답은 정확하지 않을 수 있습니다. 중요한 정보는 확인해 주세요."
     }
 }

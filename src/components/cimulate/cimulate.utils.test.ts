@@ -17,13 +17,14 @@ import { afterEach, describe, expect, it, test, vi } from 'vitest';
 import {
     buildMessagingWidgetOptions,
     flushPendingCimulateActions,
+    hasDynamicShopperAgentFields,
     openAgentWidgetAndSendMessage,
     resolveShopperAgentConfig,
+    SHOPPER_AGENT_DEFAULTS,
     type CimulateConfig,
 } from './cimulate.utils';
 
 const populated: CimulateConfig = {
-    enabled: 'true',
     commerceClientScriptSourceUrl: 'https://cdn.example.cimulate.ai/widget.umd.js',
     scrt2Url: 'https://scrt2.example.salesforce.com',
     salesforceOrgId: 'org-A',
@@ -31,7 +32,6 @@ const populated: CimulateConfig = {
 };
 
 const legacy: CimulateConfig = {
-    enabled: 'true',
     commerceClientScriptSourceUrl: 'https://cdn.legacy.cimulate.ai/widget.umd.js',
     scrt2Url: 'https://scrt2.legacy.salesforce.com',
     salesforceOrgId: 'org-B',
@@ -39,7 +39,6 @@ const legacy: CimulateConfig = {
 };
 
 const emptyDefault: CimulateConfig = {
-    enabled: '',
     commerceClientScriptSourceUrl: '',
     scrt2Url: '',
     salesforceOrgId: '',
@@ -93,40 +92,64 @@ describe('openAgentWidgetAndSendMessage', () => {
     });
 });
 
+describe('SHOPPER_AGENT_DEFAULTS', () => {
+    it('defines every static setting in one place', () => {
+        expect(SHOPPER_AGENT_DEFAULTS).toEqual({
+            enabled: true,
+            commerceClientDisplayMode: 'panel',
+            commerceClientPanelWidth: '420px',
+            commerceClientLogoUrl: '/images/shopper-agent-logo.svg',
+        });
+    });
+});
+
+describe('hasDynamicShopperAgentFields', () => {
+    it('is true when every required field is a non-empty string', () => {
+        expect(hasDynamicShopperAgentFields(populated)).toBe(true);
+    });
+
+    it.each([
+        'commerceClientScriptSourceUrl',
+        'scrt2Url',
+        'salesforceOrgId',
+        'esDeveloperName',
+    ] as const)('is false when %s is missing or blank', (key) => {
+        expect(hasDynamicShopperAgentFields({ ...populated, [key]: '' })).toBe(false);
+        expect(hasDynamicShopperAgentFields({ ...populated, [key]: '   ' })).toBe(false);
+        expect(hasDynamicShopperAgentFields({ ...populated, [key]: undefined })).toBe(false);
+    });
+
+    it('is false for a missing config', () => {
+        expect(hasDynamicShopperAgentFields(undefined)).toBe(false);
+        expect(hasDynamicShopperAgentFields(null)).toBe(false);
+    });
+});
+
 describe('resolveShopperAgentConfig', () => {
     it('returns commerce.shopperAgent when it is populated', () => {
         const result = resolveShopperAgentConfig({
             commerce: { shopperAgent: populated },
             cimulateAgent: legacy,
         });
-        expect(result).toBe(populated);
+        expect(result).toEqual({ ...populated, ...SHOPPER_AGENT_DEFAULTS, enabled: true });
     });
 
     it('falls back to legacy cimulateAgent when commerce.shopperAgent is missing', () => {
         const result = resolveShopperAgentConfig({ cimulateAgent: legacy });
-        expect(result).toBe(legacy);
+        expect(result).toEqual({ ...legacy, ...SHOPPER_AGENT_DEFAULTS, enabled: true });
     });
 
     it('falls back to legacy cimulateAgent when commerce.shopperAgent is the empty default', () => {
-        // Shipped default has empty strings for enabled/scriptSourceUrl — the resolver
-        // must not treat that as "user set the new env var" and shadow the legacy value.
+        // The shipped default has an empty scriptSourceUrl. The resolver must not treat that
+        // as "user set the new env var" and shadow the legacy value.
         const result = resolveShopperAgentConfig({
             commerce: { shopperAgent: emptyDefault },
             cimulateAgent: legacy,
         });
-        expect(result).toBe(legacy);
+        expect(result).toEqual({ ...legacy, ...SHOPPER_AGENT_DEFAULTS, enabled: true });
     });
 
-    it('prefers commerce.shopperAgent when enabled is truthy (boolean)', () => {
-        const shopperAgent: CimulateConfig = { ...emptyDefault, enabled: true };
-        const result = resolveShopperAgentConfig({
-            commerce: { shopperAgent },
-            cimulateAgent: legacy,
-        });
-        expect(result).toBe(shopperAgent);
-    });
-
-    it('prefers commerce.shopperAgent when only commerceClientScriptSourceUrl is set (enabled still empty)', () => {
+    it('prefers commerce.shopperAgent when only commerceClientScriptSourceUrl is set, but leaves it disabled', () => {
         const shopperAgent: CimulateConfig = {
             ...emptyDefault,
             commerceClientScriptSourceUrl: 'https://cdn.example.cimulate.ai/widget.umd.js',
@@ -135,7 +158,16 @@ describe('resolveShopperAgentConfig', () => {
             commerce: { shopperAgent },
             cimulateAgent: legacy,
         });
-        expect(result).toBe(shopperAgent);
+        expect(result).toEqual({ ...shopperAgent, ...SHOPPER_AGENT_DEFAULTS, enabled: false });
+    });
+
+    it('keeps an incomplete commerce.shopperAgent selected instead of falling back to a complete legacy config', () => {
+        const shopperAgent: CimulateConfig = { ...populated, commerceClientScriptSourceUrl: '' };
+        const result = resolveShopperAgentConfig({
+            commerce: { shopperAgent },
+            cimulateAgent: legacy,
+        });
+        expect(result).toEqual({ ...shopperAgent, ...SHOPPER_AGENT_DEFAULTS, enabled: false });
     });
 
     it('returns undefined when neither is set', () => {
@@ -146,7 +178,67 @@ describe('resolveShopperAgentConfig', () => {
 
     it('returns commerce.shopperAgent when legacy is absent', () => {
         const result = resolveShopperAgentConfig({ commerce: { shopperAgent: populated } });
-        expect(result).toBe(populated);
+        expect(result).toEqual({ ...populated, ...SHOPPER_AGENT_DEFAULTS, enabled: true });
+    });
+
+    it('enables the agent by default when every required field is set and the env var has no enabled', () => {
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: populated } })?.enabled).toBe(true);
+    });
+
+    it.each([false, 'false'])('keeps the agent off when the env var sets enabled to %j', (enabled) => {
+        const envDisabled: CimulateConfig = { ...populated, enabled };
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: envDisabled } })?.enabled).toBe(false);
+        expect(resolveShopperAgentConfig({ cimulateAgent: { ...legacy, enabled } })?.enabled).toBe(false);
+    });
+
+    it('falls back to the default when the env var sets enabled to an empty string', () => {
+        const envBlank: CimulateConfig = { ...populated, enabled: '' };
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: envBlank } })?.enabled).toBe(true);
+    });
+
+    it('disables the agent when a required field is missing, even if the env var says enabled', () => {
+        const envEnabled: CimulateConfig = { ...populated, enabled: true, esDeveloperName: '' };
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: envEnabled } })?.enabled).toBe(false);
+        const legacyMissing: CimulateConfig = { ...legacy, scrt2Url: '' };
+        expect(resolveShopperAgentConfig({ cimulateAgent: legacyMissing })?.enabled).toBe(false);
+    });
+
+    it('keeps display settings supplied through the env var', () => {
+        const envDisplay: CimulateConfig = {
+            ...populated,
+            commerceClientDisplayMode: 'modal',
+            commerceClientPanelWidth: '999px',
+            commerceClientLogoUrl: 'https://cdn.example.cimulate.ai/env-logo.svg',
+        };
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: envDisplay } })).toMatchObject({
+            commerceClientDisplayMode: 'modal',
+            commerceClientPanelWidth: '999px',
+            commerceClientLogoUrl: 'https://cdn.example.cimulate.ai/env-logo.svg',
+        });
+    });
+
+    it('fills display settings the env var leaves unset or empty from the defaults', () => {
+        const envPartial: CimulateConfig = {
+            ...populated,
+            commerceClientPanelWidth: '',
+            commerceClientDisplayMode: 'dialog',
+        };
+        expect(resolveShopperAgentConfig({ commerce: { shopperAgent: envPartial } })).toMatchObject({
+            commerceClientDisplayMode: 'dialog',
+            commerceClientPanelWidth: SHOPPER_AGENT_DEFAULTS.commerceClientPanelWidth,
+            commerceClientLogoUrl: SHOPPER_AGENT_DEFAULTS.commerceClientLogoUrl,
+        });
+    });
+
+    it('returns a stable object for the same input so memoized consumers do not re-run', () => {
+        const appConfig = { commerce: { shopperAgent: populated } };
+        expect(resolveShopperAgentConfig(appConfig)).toBe(resolveShopperAgentConfig(appConfig));
+    });
+
+    it('does not mutate the input config', () => {
+        const input: CimulateConfig = { ...populated };
+        resolveShopperAgentConfig({ commerce: { shopperAgent: input } });
+        expect(input).not.toHaveProperty('enabled');
     });
 });
 
@@ -344,16 +436,66 @@ describe('buildMessagingWidgetOptions', () => {
         expect(options.messagingConfig.routingAttributes).toEqual({ queue: 'sales' });
     });
 
-    it('passes through headerText, disclaimerMarkdown, logoUrl and searchConfig when set', () => {
-        const options = buildMessagingWidgetOptions({
-            ...populated,
+    it('falls back to the defaults for an unresolved config', () => {
+        const options = buildMessagingWidgetOptions(populated);
+        expect(options).not.toHaveProperty('headerText');
+        expect(options).not.toHaveProperty('disclaimerMarkdown');
+        expect(options.logoUrl).toBe(SHOPPER_AGENT_DEFAULTS.commerceClientLogoUrl);
+        expect(options.componentConfig.type).toBe('dialog');
+        expect(options.componentConfig.options.dialogWidth).toBe(SHOPPER_AGENT_DEFAULTS.commerceClientPanelWidth);
+    });
+
+    it('uses the translated labels passed by the caller', () => {
+        const options = buildMessagingWidgetOptions(populated, {
             headerText: 'Ask us anything',
             disclaimerMarkdown: '_AI generated_',
-            commerceClientLogoUrl: 'https://cdn.example.cimulate.ai/logo.svg',
-            commerceClientSearchConfig: { placeholder: 'Search…' },
         });
         expect(options.headerText).toBe('Ask us anything');
         expect(options.disclaimerMarkdown).toBe('_AI generated_');
+    });
+
+    it('prefers labels set in the env var over the translated labels', () => {
+        const envLabels: CimulateConfig = {
+            ...populated,
+            headerText: 'From env',
+            disclaimerMarkdown: 'Env disclaimer',
+        };
+        const options = buildMessagingWidgetOptions(envLabels, {
+            headerText: 'Ask us anything',
+            disclaimerMarkdown: '_AI generated_',
+        });
+        expect(options.headerText).toBe('From env');
+        expect(options.disclaimerMarkdown).toBe('Env disclaimer');
+    });
+
+    it('prefixes a local logo path with the bundle path on Managed Runtime', () => {
+        const originalDev = import.meta.env.DEV;
+        import.meta.env.DEV = false;
+        (window as { _BUNDLE_ID?: string })._BUNDLE_ID = '60';
+        try {
+            expect(buildMessagingWidgetOptions(populated).logoUrl).toBe(
+                '/mobify/bundle/60/client/images/shopper-agent-logo.svg'
+            );
+            expect(
+                buildMessagingWidgetOptions({ ...populated, commerceClientLogoUrl: 'https://cdn.example.com/logo.svg' })
+                    .logoUrl
+            ).toBe('https://cdn.example.com/logo.svg');
+            const merchantPath = '/on/demandware.static/Sites-RefArch-Site/-/default/logo.svg';
+            expect(buildMessagingWidgetOptions({ ...populated, commerceClientLogoUrl: merchantPath }).logoUrl).toBe(
+                merchantPath
+            );
+        } finally {
+            import.meta.env.DEV = originalDev;
+            delete (window as { _BUNDLE_ID?: string })._BUNDLE_ID;
+        }
+    });
+
+    it('passes through logoUrl and searchConfig when set', () => {
+        const options = buildMessagingWidgetOptions({
+            ...populated,
+            commerceClientLogoUrl: 'https://cdn.example.cimulate.ai/logo.svg',
+            commerceClientSearchConfig: { placeholder: 'Search…' },
+        });
         expect(options.logoUrl).toBe('https://cdn.example.cimulate.ai/logo.svg');
         expect(options.searchConfig).toEqual({ placeholder: 'Search…' });
     });

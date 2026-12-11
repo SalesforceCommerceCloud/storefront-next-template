@@ -1691,5 +1691,10 @@
         "cartWithCount_few": "Cart, {{count}} items",
         "cartWithCount_many": "Cart, {{count}} items",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Nie udało się rozpocząć sesji z asystentem. Spróbuj ponownie.",
+        "headerText": "Asystent zakupów",
+        "disclaimerMarkdown": "Odpowiedzi wygenerowane przez AI mogą być niedokładne. Sprawdź ważne informacje."
     }
 }

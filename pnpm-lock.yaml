@@ -125,7 +125,7 @@ importers:
         version: link:packages/storefront-next-runtime
       '@vercel/react-router':
         specifier: 1.3.7
-        version: 1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+        version: 1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@vis.gl/react-google-maps':
         specifier: 1.7.1
         version: 1.7.1(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -261,13 +261,13 @@ importers:
         version: 0.15.1(bare-buffer@3.7.4)
       '@react-router/dev':
         specifier: 7.18.5
-        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
+        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
       '@react-router/express':
         specifier: 7.18.5
         version: 7.18.5(express@5.3.0)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2)
       '@react-router/fs-routes':
         specifier: 7.18.5
-        version: 7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)
+        version: 7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)
       '@salesforce/b2c-cli':
         specifier: 2.15.0
         version: 2.15.0(@types/node@24.3.0)(bare-buffer@3.7.4)(typescript@5.9.2)
@@ -517,7 +517,7 @@ importers:
         version: 2.5.3
       '@cloudflare/vite-plugin':
         specifier: 1.33.2
-        version: 1.33.2(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(workerd@1.20261207.1)(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))
+        version: 1.33.2(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(workerd@1.20261207.1)(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))
       '@codegenie/serverless-express':
         specifier: 5.0.0
         version: 5.0.0
@@ -580,7 +580,7 @@ importers:
         version: link:../storefront-next-runtime
       '@vercel/react-router':
         specifier: '>=1.3.0'
-        version: 1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+        version: 1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -707,7 +707,7 @@ importers:
         version: 4.2.0(@oclif/core@4.14.0)
       '@react-router/dev':
         specifier: 7.18.5
-        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
+        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
       '@react-router/node':
         specifier: 7.18.5
         version: 7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2)
@@ -909,10 +909,10 @@ importers:
         version: 4.1.1(graphql-yoga@6.1.1(graphql@17.1.0)(pino@10.3.1))(graphql@17.1.0)
       '@react-router/dev':
         specifier: 7.18.5
-        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
+        version: 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
       '@react-router/fs-routes':
         specifier: 7.18.5
-        version: 7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)
+        version: 7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)
       '@testing-library/react':
         specifier: ^16.1.0
         version: 16.3.0(@testing-library/dom@10.4.1)(@types/react-dom@19.1.9(@types/react@19.1.13))(@types/react@19.1.13)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -10137,8 +10137,8 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
-  miniflare@5.20261207.0:
-    resolution: {integrity: sha512-3y9//Uy7zv87kvpmaZ1uenv0lpKrohsoYNYo/yHshHwZcdII359NPcnir+9iKGrEm4/2X5e3Coh8EO4ptweXQQ==}
+  miniflare@5.20261207.1:
+    resolution: {integrity: sha512-GnsYrwst8LwY15YjhY5T0+v/cZeLeSwXqlzqjbjluFjhIhuSFnFggaTEb5xBUX5Oa5zd2GZORSOiro114WRXkA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       kerberos: ^2.0.0
@@ -12791,8 +12791,8 @@ packages:
   workerpool@9.3.4:
     resolution: {integrity: sha512-TmPRQYYSAnnDiEB0P/Ytip7bFGvqnSU6I2BcuSw7Hx+JSg/DsUi5ebYfc8GYaSdpuvOcEs6dXxPurOYpe9QFwg==}
 
-  wrangler@4.172.0:
-    resolution: {integrity: sha512-H6eeAv+fcnzttejkg9Lovm7HyObVH8YDhrDCfFt1zzHHT7tqRMAER1MyV8uqRnTauCpuYuYG4vY1d4i58ongNA==}
+  wrangler@4.172.1:
+    resolution: {integrity: sha512-SbuDOa55HmlQp1f4WhAMYeswaQUcpdonZ7k1QxduwtP6HV/pve56VqodAiPAkbHEVqV9/ZWZbJI1ZN8CEGdWaQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -13903,13 +13903,13 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261207.1
 
-  '@cloudflare/vite-plugin@1.33.2(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(workerd@1.20261207.1)(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))':
+  '@cloudflare/vite-plugin@1.33.2(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(workerd@1.20261207.1)(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))':
     dependencies:
       '@cloudflare/unenv-preset': 2.16.1(unenv@2.0.0-rc.24)(workerd@1.20261207.1)
       miniflare: 4.20260424.0
       unenv: 2.0.0-rc.24
       vite: 7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0)
-      wrangler: 4.172.0(@types/node@24.3.0)(vitest@4.1.11)
+      wrangler: 4.172.1(@types/node@24.3.0)(vitest@4.1.11)
       ws: 8.18.0
     transitivePeerDependencies:
       - bufferutil
@@ -17919,7 +17919,7 @@ snapshots:
       '@types/react': 19.1.13
     optional: true
 
-  '@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)':
+  '@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/generator': 7.28.5
@@ -17953,7 +17953,7 @@ snapshots:
       vite-node: 3.2.4(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0)
     optionalDependencies:
       typescript: 5.9.2
-      wrangler: 4.172.0(@types/node@24.3.0)(vitest@4.1.11)
+      wrangler: 4.172.1(@types/node@24.3.0)(vitest@4.1.11)
     transitivePeerDependencies:
       - '@types/node'
       - babel-plugin-macros
@@ -17977,9 +17977,9 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.2
 
-  '@react-router/fs-routes@7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)':
+  '@react-router/fs-routes@7.18.5(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(typescript@5.9.2)':
     dependencies:
-      '@react-router/dev': 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
+      '@react-router/dev': 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
       minimatch: 10.2.5
     optionalDependencies:
       typescript: 5.9.2
@@ -19174,9 +19174,9 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.13.0':
     optional: true
 
-  '@vercel/react-router@1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
+  '@vercel/react-router@1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)':
     dependencies:
-      '@react-router/dev': 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
+      '@react-router/dev': 7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.15)(typescript@5.9.2)(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))(wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0)
       '@react-router/node': 7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2)
       '@vercel/static-config': 3.4.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)
       isbot: 5.1.31
@@ -23881,7 +23881,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  miniflare@5.20261207.0(@types/node@24.3.0):
+  miniflare@5.20261207.1(@types/node@24.3.0):
     dependencies:
       '@cloudflare/workers-types': 5.20261207.1
       '@cspotcode/source-map-support': 0.8.1
@@ -26782,7 +26782,7 @@ snapshots:
 
   workerpool@9.3.4: {}
 
-  wrangler@4.172.0(@types/node@24.3.0)(vitest@4.1.11):
+  wrangler@4.172.1(@types/node@24.3.0)(vitest@4.1.11):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261207.1)
@@ -26793,7 +26793,7 @@ snapshots:
       cloudflare: 5.2.0
       devtools-protocol: 0.0.1182435
       esbuild: 0.28.1
-      miniflare: 5.20261207.0(@types/node@24.3.0)
+      miniflare: 5.20261207.1(@types/node@24.3.0)
       path-to-regexp: 6.3.0
       undici: 7.30.2
       unenv: 2.0.0-rc.24

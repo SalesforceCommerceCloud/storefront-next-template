@@ -97,8 +97,8 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 | `PUBLIC__app__features__googleCloudAPI__apiKey` | — | Google Address Autocomplete |
 | `PUBLIC__app__security__turnstile__enabled` | `false` | Turnstile bot protection |
 | `PUBLIC__app__security__turnstile__sites` | — | Turnstile per-site configuration |
-| `PUBLIC__app__commerce__shopperAgent` | disabled | Shopper Agent (Commerce Client messaging widget) config (JSON string). Preferred over the legacy `PUBLIC__app__cimulateAgent`; when both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. |
-| `PUBLIC__app__cimulateAgent` | disabled | **Deprecated.** Legacy alias for the Shopper Agent widget config. Kept for backward compatibility — new deployments should use `PUBLIC__app__commerce__shopperAgent`. |
+| `PUBLIC__app__commerce__shopperAgent` | off until the 4 required fields are set | Shopper Agent (Commerce Client messaging widget) config (JSON string). Preferred over the legacy `PUBLIC__app__cimulateAgent`; when both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. |
+| `PUBLIC__app__cimulateAgent` | off until the 4 required fields are set | **Deprecated.** Legacy alias for the Shopper Agent widget config. Kept for backward compatibility — new deployments should use `PUBLIC__app__commerce__shopperAgent`. |
 
 ### Optional non-`PUBLIC__` runtime/deploy variables
 
@@ -675,17 +675,17 @@ See [README-TURNSTILE.md](./README-TURNSTILE.md) and `e2e/feature-specs/checkout
 
 ```bash
 # Preferred (new)
-# PUBLIC__app__commerce__shopperAgent='{"enabled":true,"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
+# PUBLIC__app__commerce__shopperAgent='{"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
 
 # Legacy (deprecated) — still supported for backward compatibility.
 # When both are set, PUBLIC__app__commerce__shopperAgent wins and PUBLIC__app__cimulateAgent is ignored.
-# PUBLIC__app__cimulateAgent='{"enabled":true,"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
+# PUBLIC__app__cimulateAgent='{"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
 
 # AGENT_MYDOMAIN=example.internal.salesforce.com
 # AGENT_MYDOMAIN_ALLOWED_HOST=example.internal.salesforce.com
 ```
 
-Set as a single JSON string. Required fields: `enabled`, `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName`. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the top-level naming leaves room for other agent implementations in the future. Optional `cc_`-prefixed keys (e.g. `cc_widgetPosition`, `cc_isOpen`, `cc_capabilitiesVersion`, `cc_enableDownloadTranscript`, `cc_progressStepsLimit`) tune the widget; some have defaults and the rest fall back to the widget's own default. See `src/components/cimulate/README.md` for the full list and setup.
+Set as a single JSON string. Required fields: `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName` — the agent is enabled once all four are set (set `"enabled": false` to turn it off). Header text, disclaimer, display mode, panel width, and logo fall back to `SHOPPER_AGENT_DEFAULTS` and the `shopperAgent` translations when not set in the env var. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the top-level naming leaves room for other agent implementations in the future. Optional `cc_`-prefixed keys (e.g. `cc_widgetPosition`, `cc_isOpen`, `cc_capabilitiesVersion`, `cc_enableDownloadTranscript`, `cc_progressStepsLimit`) tune the widget; some have defaults and the rest fall back to the widget's own default. See `src/components/cimulate/README.md` for the full list and setup.
 The identity lifecycle requires Commerce Client widget 1.39.0 or newer and the server-only `AGENT_MYDOMAIN`. The browser sends only a single-use AuthLink key to the storefront; SLAS tokens remain in server auth context. See `src/components/cimulate/README.md` for setup.
 
 

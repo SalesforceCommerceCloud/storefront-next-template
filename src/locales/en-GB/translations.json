@@ -2220,7 +2220,9 @@
         "empty": "No past purchases found."
     },
     "shopperAgent": {
-        "sessionError": "We couldn't start your assistant session. Please try again."
+        "sessionError": "We couldn't start your assistant session. Please try again.",
+        "headerText": "Shopping Assistant",
+        "disclaimerMarkdown": "AI-generated responses may be inaccurate. Please verify important details."
     },
     "recipes": {
         "pageTitle": "Recipes",

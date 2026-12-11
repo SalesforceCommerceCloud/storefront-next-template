@@ -255,7 +255,12 @@ export default defineConfig<Config>(
                 // "Config path does not exist in config.server.ts" warning and merchants
                 // see the widget disabled. Override via PUBLIC__app__commerce__shopperAgent
                 // (single JSON string; see src/components/cimulate/README.md). When set, it
-                // takes precedence over the legacy top-level `cimulateAgent`.
+                // takes precedence over the legacy top-level `cimulateAgent`. Display settings
+                // (mode, panel width, logo) and labels left unset fall back to SHOPPER_AGENT_DEFAULTS
+                // in src/components/cimulate/cimulate.utils.ts and the shopperAgent translations;
+                // the agent is enabled once the connection fields below are set. Keep every
+                // key below (even empty) so per-key overrides such as
+                // PUBLIC__app__commerce__shopperAgent__enabled=false still apply.
                 shopperAgent: {
                     enabled: '',
                     commerceClientScriptSourceUrl: '',

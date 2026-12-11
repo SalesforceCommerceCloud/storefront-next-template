@@ -1651,5 +1651,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Wir konnten Ihre Assistentensitzung nicht starten. Bitte versuchen Sie es erneut.",
+        "headerText": "Einkaufsassistent",
+        "disclaimerMarkdown": "KI-generierte Antworten können ungenau sein. Bitte überprüfen Sie wichtige Angaben."
     }
 }

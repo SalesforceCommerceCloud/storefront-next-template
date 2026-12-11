@@ -15,6 +15,7 @@
  */
 
 import { createLogger } from '@/lib/logger';
+import { resolveAssetUrl } from '@/lib/utils';
 import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 
 const logger = createLogger();
@@ -29,20 +30,55 @@ let pendingMessage: string | null = null;
 /** Trusted domains for the Commerce Client (Cimulate) messaging bundle. */
 const TRUSTED_CIMULATE_DOMAINS = ['cimulate.ai', 'sfcc-store-internal.net'];
 
+/** Fallbacks for shopper agent settings the env var leaves unset. A value set in the env var always wins. */
+export interface ShopperAgentStaticDefaults {
+    /**
+     * Used when the env var has no `enabled`. Either way, the agent also needs every dynamic
+     * connection field (see `hasDynamicShopperAgentFields`).
+     */
+    enabled: boolean;
+    commerceClientDisplayMode: 'panel' | 'dialog' | 'modal';
+    commerceClientPanelWidth: string;
+    commerceClientLogoUrl: string;
+}
+
+/**
+ * Shopper agent defaults. `resolveShopperAgentConfig` fills in each key the env var
+ * (`PUBLIC__app__commerce__shopperAgent` or legacy `PUBLIC__app__cimulateAgent`) leaves unset or
+ * empty; a value set in the env var wins. Default label text lives in the `shopperAgent`
+ * namespace of `src/locales/<locale>/translations.json`.
+ */
+export const SHOPPER_AGENT_DEFAULTS = {
+    enabled: true,
+    commerceClientDisplayMode: 'panel',
+    commerceClientPanelWidth: '420px',
+    commerceClientLogoUrl: '/images/shopper-agent-logo.svg',
+} as const satisfies ShopperAgentStaticDefaults;
+
 export interface CimulateConfig {
-    enabled: string | boolean;
+    /**
+     * Optional on/off switch from the env var (`true`/`'true'` or `false`/`'false'`); falls back to
+     * `SHOPPER_AGENT_DEFAULTS.enabled`. `resolveShopperAgentConfig` returns it as a boolean that is
+     * also `false` unless every required connection field is set.
+     */
+    enabled?: string | boolean;
     /** Messaging bundle URL; theme recipes require widget 1.57.0+ with matching CSS. */
     commerceClientScriptSourceUrl: string;
     scrt2Url: string;
     salesforceOrgId: string;
     esDeveloperName: string;
-    headerText?: string;
-    disclaimerMarkdown?: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientDisplayMode?: 'panel' | 'dialog' | 'modal';
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientPanelWidth?: string;
     commerceClientMode?: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientLogoUrl?: string;
     commerceClientElementId?: string;
+    /** Widget header and chat pill text; falls back to the `shopperAgent:headerText` translation. */
+    headerText?: string;
+    /** Widget disclaimer; falls back to the `shopperAgent:disclaimerMarkdown` translation. */
+    disclaimerMarkdown?: string;
     commerceClientSearchConfig?: {
         placeholder?: string;
         buttonLabel?: string;
@@ -78,7 +114,6 @@ export interface CimulateConfig {
 }
 
 const DEFAULT_ELEMENT_ID = 'cimulate-messaging-container';
-const DEFAULT_PANEL_WIDTH = '420px';
 const GLOBAL_CLASS = 'commerce-client-shopper-agent';
 const DEFAULT_CAPABILITIES_VERSION = '65';
 /** Coerces a string/boolean config value to a boolean; `undefined` when unset so callers can omit it. */
@@ -160,19 +195,25 @@ export interface MessagingWidgetOptions {
  * so it can be unit-tested without a DOM. Connection fields map to `messagingConfig`; the
  * `cc_` knobs map to the widget's option names — some with defaults, the rest forwarded only
  * when set (so the widget's own default otherwise applies). Theme recipes are resolved by the widget.
+ *
+ * `labels` is the translated `shopperAgent:headerText` / `shopperAgent:disclaimerMarkdown` text,
+ * used only when the config (env var) doesn't set `headerText` / `disclaimerMarkdown`.
  */
-export function buildMessagingWidgetOptions(config: CimulateConfig): MessagingWidgetOptions {
+export function buildMessagingWidgetOptions(
+    config: CimulateConfig,
+    labels: { headerText?: string; disclaimerMarkdown?: string } = {}
+): MessagingWidgetOptions {
+    const headerText = config.headerText || labels.headerText;
+    const disclaimerMarkdown = config.disclaimerMarkdown || labels.disclaimerMarkdown;
     const {
         scrt2Url,
         salesforceOrgId,
         esDeveloperName,
         commerceClientMode = 'messaging',
-        commerceClientLogoUrl,
-        headerText,
-        disclaimerMarkdown,
+        commerceClientLogoUrl = SHOPPER_AGENT_DEFAULTS.commerceClientLogoUrl,
         commerceClientElementId = DEFAULT_ELEMENT_ID,
-        commerceClientDisplayMode = 'panel',
-        commerceClientPanelWidth = DEFAULT_PANEL_WIDTH,
+        commerceClientDisplayMode = SHOPPER_AGENT_DEFAULTS.commerceClientDisplayMode,
+        commerceClientPanelWidth = SHOPPER_AGENT_DEFAULTS.commerceClientPanelWidth,
         commerceClientSearchConfig,
         commerceClientTheme,
         routingAttributes,
@@ -244,7 +285,15 @@ export function buildMessagingWidgetOptions(config: CimulateConfig): MessagingWi
         elementId: commerceClientElementId,
         ...(commerceClientMode ? { mode: commerceClientMode } : {}),
         messagingConfig,
-        ...(commerceClientLogoUrl ? { logoUrl: commerceClientLogoUrl } : {}),
+        // Only the bundled default logo needs the Managed Runtime bundle prefix; merchant URLs pass through as supplied.
+        ...(commerceClientLogoUrl
+            ? {
+                  logoUrl:
+                      commerceClientLogoUrl === SHOPPER_AGENT_DEFAULTS.commerceClientLogoUrl
+                          ? resolveAssetUrl(commerceClientLogoUrl)
+                          : commerceClientLogoUrl,
+              }
+            : {}),
         ...(headerText ? { headerText } : {}),
         ...(disclaimerMarkdown ? { disclaimerMarkdown } : {}),
         ...(commerceClientSearchConfig ? { searchConfig: commerceClientSearchConfig } : {}),
@@ -325,17 +374,71 @@ export function isCimulateEnabled(enabled: string | boolean | undefined): boolea
     return enabled === 'true' || enabled === true;
 }
 
+/** Per-org connection fields (set via the env var) that must all be non-empty strings for the shopper agent to be enabled. */
+const DYNAMIC_SHOPPER_AGENT_FIELDS = [
+    'commerceClientScriptSourceUrl',
+    'scrt2Url',
+    'salesforceOrgId',
+    'esDeveloperName',
+] as const satisfies ReadonlyArray<keyof CimulateConfig>;
+
+/** True when every dynamic connection field is a non-empty string. */
+export function hasDynamicShopperAgentFields(config: Partial<CimulateConfig> | undefined | null): boolean {
+    if (!config) return false;
+    return DYNAMIC_SHOPPER_AGENT_FIELDS.every((key) => {
+        const value = config[key];
+        return typeof value === 'string' && value.trim() !== '';
+    });
+}
+
+// Cache per input object so the resolved config keeps a stable identity across renders.
+const resolvedConfigCache = new WeakMap<CimulateConfig, CimulateConfig>();
+
+/** Returns the env-var value when it is set (not `undefined`, `null`, or `''`), else the fallback. */
+function orDefault<T>(value: T | undefined | null, fallback: T): T {
+    return value === undefined || value === null || value === '' ? fallback : value;
+}
+
+/**
+ * Fills each `SHOPPER_AGENT_DEFAULTS` key the env-var config leaves unset, then derives `enabled`:
+ * the env value when set, else the default — and `false` unless every connection field is set.
+ */
+function withShopperAgentDefaults(config: CimulateConfig): CimulateConfig {
+    const cached = resolvedConfigCache.get(config);
+    if (cached) return cached;
+    const resolved: CimulateConfig = {
+        ...config,
+        enabled:
+            isCimulateEnabled(orDefault(config.enabled, SHOPPER_AGENT_DEFAULTS.enabled)) &&
+            hasDynamicShopperAgentFields(config),
+        commerceClientDisplayMode: orDefault(
+            config.commerceClientDisplayMode,
+            SHOPPER_AGENT_DEFAULTS.commerceClientDisplayMode
+        ),
+        commerceClientPanelWidth: orDefault(
+            config.commerceClientPanelWidth,
+            SHOPPER_AGENT_DEFAULTS.commerceClientPanelWidth
+        ),
+        commerceClientLogoUrl: orDefault(config.commerceClientLogoUrl, SHOPPER_AGENT_DEFAULTS.commerceClientLogoUrl),
+    };
+    resolvedConfigCache.set(config, resolved);
+    return resolved;
+}
+
 /**
  * Resolves the effective Shopper Agent configuration from the app config, preferring
  * the new `commerce.shopperAgent` (`PUBLIC__app__commerce__shopperAgent`) over the
  * legacy top-level `cimulateAgent` (`PUBLIC__app__cimulateAgent`).
  *
  * Precedence:
- *   1. `commerce.shopperAgent` when it is "populated" — i.e. has a truthy `enabled`
- *      value or a non-empty `commerceClientScriptSourceUrl`. This is the signal that
- *      the merchant set `PUBLIC__app__commerce__shopperAgent`; the shipped default
- *      leaves both fields empty.
+ *   1. `commerce.shopperAgent` when any required connection field is set. The shipped
+ *      default leaves them all empty. A partial config stays selected (and disabled)
+ *      rather than falling back to a complete legacy config.
  *   2. Otherwise the legacy top-level `cimulateAgent`, if any.
+ *
+ * The returned config fills unset display settings from `SHOPPER_AGENT_DEFAULTS` (env-var values
+ * win) and carries a boolean `enabled`: the env-var `enabled` when set, else
+ * `SHOPPER_AGENT_DEFAULTS.enabled` — and `false` unless every required connection field is set.
  *
  * Returning `undefined` means neither key is configured.
  */
@@ -347,15 +450,16 @@ export function resolveShopperAgentConfig<
 >(appConfig: T | undefined | null): CimulateConfig | undefined {
     if (!appConfig) return undefined;
     const preferred = appConfig.commerce?.shopperAgent;
-    if (preferred && isShopperAgentPopulated(preferred)) {
-        return preferred;
-    }
-    return appConfig.cimulateAgent;
+    const selected = preferred && isShopperAgentPopulated(preferred) ? preferred : appConfig.cimulateAgent;
+    return selected ? withShopperAgentDefaults(selected) : undefined;
 }
 
+/** True when any connection field is set, i.e. the merchant chose the new env var. */
 function isShopperAgentPopulated(cfg: CimulateConfig): boolean {
-    if (cfg.enabled === true || cfg.enabled === 'true') return true;
-    return typeof cfg.commerceClientScriptSourceUrl === 'string' && cfg.commerceClientScriptSourceUrl !== '';
+    return DYNAMIC_SHOPPER_AGENT_FIELDS.some((key) => {
+        const value = cfg[key];
+        return typeof value === 'string' && value.trim() !== '';
+    });
 }
 
 /**

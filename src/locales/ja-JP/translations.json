@@ -1715,5 +1715,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "アシスタントセッションを開始できませんでした。もう一度お試しください。",
+        "headerText": "ショッピングアシスタント",
+        "disclaimerMarkdown": "AI が生成した回答は不正確な場合があります。重要な情報はご確認ください。"
     }
 }

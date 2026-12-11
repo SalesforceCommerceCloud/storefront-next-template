@@ -1651,5 +1651,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Vi kunne ikke starte assistentøkten din. Prøv igjen.",
+        "headerText": "Shoppingassistent",
+        "disclaimerMarkdown": "AI-genererte svar kan være unøyaktige. Bekreft viktige opplysninger."
     }
 }

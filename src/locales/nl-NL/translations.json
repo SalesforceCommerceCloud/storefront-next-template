@@ -1652,5 +1652,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "We konden je assistentsessie niet starten. Probeer het opnieuw.",
+        "headerText": "Winkelassistent",
+        "disclaimerMarkdown": "Door AI gegenereerde antwoorden kunnen onjuist zijn. Controleer belangrijke gegevens."
     }
 }

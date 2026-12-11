@@ -27,7 +27,7 @@ const meta: Meta<typeof ChatPill> = {
         docs: {
             description: {
                 component:
-                    'Header button that opens the shopper agent, styled like the other header icons: a filled sparkle plus the agent name (`headerText`, else "Open chat"). Below `lg` only the sparkle shows.',
+                    'Header button that opens the shopper agent, styled like the other header icons: a filled sparkle plus the agent name (translated `shopperAgent:headerText`, else "Open chat"). Below `lg` only the sparkle shows.',
             },
         },
     },

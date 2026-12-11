@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { endCimulateConversation, linkCimulateIdentity } from './cimulate-identity-link';
 import { waitForRotatedConversationToken, type CimulateIdentitySnapshot } from './cimulate-conversation';
+import enGB from '@/locales/en-GB/translations.json';
 
 const mockLogger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
 
@@ -85,6 +86,27 @@ describe('CimulateWindow identity linking', () => {
         expect(document.head.querySelector('style[data-cimulate-buttons]')).toBeNull();
     });
 
+    it('resolves the header text and disclaimer through the shopperAgent translation keys', async () => {
+        const { CimulateWindow } = await loadWindow();
+        render(<CimulateWindow config={config} />);
+        await waitFor(() => expect(injectMessagingWidget).toHaveBeenCalledOnce());
+        const options = injectMessagingWidget.mock.calls[0][0];
+        expect(options.headerText).toBe(enGB.shopperAgent.headerText);
+        expect(options.disclaimerMarkdown).toBe(enGB.shopperAgent.disclaimerMarkdown);
+        expect(options.logoUrl).toBe('/images/shopper-agent-logo.svg');
+    });
+
+    it('uses the header text and disclaimer from the env var when set', async () => {
+        const { CimulateWindow } = await loadWindow();
+        render(
+            <CimulateWindow config={{ ...config, headerText: 'Env header', disclaimerMarkdown: 'Env disclaimer' }} />
+        );
+        await waitFor(() => expect(injectMessagingWidget).toHaveBeenCalledOnce());
+        const options = injectMessagingWidget.mock.calls[0][0];
+        expect(options.headerText).toBe('Env header');
+        expect(options.disclaimerMarkdown).toBe('Env disclaimer');
+    });
+
     it('labels the launcher from the theme and cleans up on unmount', async () => {
         const button = document.createElement('button');
         button.className = 'cim-widget-minimized-button';
@@ -95,7 +117,6 @@ describe('CimulateWindow identity linking', () => {
                 <CimulateWindow
                     config={{
                         ...config,
-                        headerText: 'Header',
                         commerceClientTheme: { preset: 'commerce', fabIconLabel: 'Ask AI' },
                     }}
                 />
@@ -269,7 +290,7 @@ describe('CimulateWindow identity linking', () => {
         const { rerender } = render(<CimulateWindow config={config} />);
         await waitFor(() => expect(injectMessagingWidget).toHaveBeenCalledOnce());
 
-        rerender(<CimulateWindow config={{ ...config, headerText: 'Updated' }} />);
+        rerender(<CimulateWindow config={{ ...config, cc_messageAlignment: 'left' }} />);
         window.dispatchEvent(new CustomEvent('onCimulateWidgetReady'));
 
         await waitFor(() => expect(mockLinkIdentity).toHaveBeenCalledOnce());

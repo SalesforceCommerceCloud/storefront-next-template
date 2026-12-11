@@ -1660,5 +1660,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Avustajaistuntoa ei voitu aloittaa. Yritä uudelleen.",
+        "headerText": "Ostosavustaja",
+        "disclaimerMarkdown": "Tekoälyn luomat vastaukset voivat olla epätarkkoja. Tarkista tärkeät tiedot."
     }
 }

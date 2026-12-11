@@ -20,9 +20,9 @@ Set one environment variable with the full config as a JSON string:
 
 Cimulate Agent is an internal name for today's implementation of the Shopper Agent capability. The `shopperAgent` naming and the `provider` field leave room for other agent implementations in the future.
 
-**Value:** Minified JSON object with keys: `enabled`, `provider` (currently `"commerce-client"`), `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName`.
+**Value:** Minified JSON object. Required keys: `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName`. The agent is enabled once all four are set. Also set `provider` (currently `"commerce-client"`).
 
-Optional keys: `headerText`, `disclaimerMarkdown`, `commerceClientDisplayMode` (`panel`/`dialog`/`modal`), `commerceClientPanelWidth`, `commerceClientMode`, `commerceClientLogoUrl`, `commerceClientSearchConfig`, `commerceClientTheme`, `routingAttributes`, `isDevelopment`, `disabledPathPatterns` (see [Hiding the agent on specific pages](#hiding-the-agent-on-specific-pages)).
+Optional keys: `enabled`, `commerceClientDisplayMode`, `commerceClientPanelWidth`, `commerceClientLogoUrl`, `headerText`, `disclaimerMarkdown` (see [Defaults](#defaults)), `commerceClientMode`, `commerceClientSearchConfig`, `commerceClientTheme`, `routingAttributes`, `isDevelopment`, `disabledPathPatterns` (see [Hiding the agent on specific pages](#hiding-the-agent-on-specific-pages)).
 
 Optional `cc_`-prefixed widget options. The `cc_` prefix is stripped when the config is mapped to the widget's option names.
 
@@ -33,24 +33,42 @@ Optional `cc_`-prefixed widget options. The `cc_` prefix is stripped when the co
 
 ```json
 {
-  "enabled": "true",
   "provider": "commerce-client",
   "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.39.0/messaging.umd.js",
   "scrt2Url": "https://your-org.salesforce-scrt.com",
   "salesforceOrgId": "00Dxx0000000001",
   "esDeveloperName": "My_Embedded_Service",
-  "headerText": "Commerce Assistant",
-  "disclaimerMarkdown": "This is AI and can make mistakes.",
-  "commerceClientDisplayMode": "panel",
-  "commerceClientPanelWidth": "420px",
   "commerceClientMode": "messaging",
-  "commerceClientLogoUrl": "https://cimulate.ai/logo.png",
   "cc_widgetPosition": "bottom-right",
   "cc_isOpen": "false",
   "cc_showProductDescription": "true",
   "cc_progressStepsLimit": "4"
 }
 ```
+
+### Defaults
+
+A value set in the env var always wins. When a key is missing or empty, `resolveShopperAgentConfig` uses the default:
+
+| Key | Default when unset |
+| --- | --- |
+| `enabled` | `true` (`SHOPPER_AGENT_DEFAULTS`). The agent still needs all four required fields. |
+| `commerceClientDisplayMode` | `panel` (`SHOPPER_AGENT_DEFAULTS`) |
+| `commerceClientPanelWidth` | `420px` (`SHOPPER_AGENT_DEFAULTS`) |
+| `commerceClientLogoUrl` | `/images/shopper-agent-logo.svg` (`SHOPPER_AGENT_DEFAULTS`) |
+| `headerText` | `shopperAgent.headerText` translation |
+| `disclaimerMarkdown` | `shopperAgent.disclaimerMarkdown` translation |
+
+`SHOPPER_AGENT_DEFAULTS` is at the top of `cimulate.utils.ts`; translations are in `src/locales/<locale>/translations.json`. Prefer the translations for labels — an env-var `headerText` or `disclaimerMarkdown` is the same in every locale. A cross-origin logo URL is added to the CSP `img-src` automatically.
+
+### Upgrading
+
+Two changes need no action unless you want the old behavior:
+
+| Change | To keep the old behavior |
+| --- | --- |
+| The agent turns on once the four required fields are set; `enabled` is no longer required. | Set `"enabled": false` in the JSON, or `PUBLIC__app__commerce__shopperAgent__enabled=false` (`PUBLIC__app__cimulateAgent__enabled=false` for the legacy variable). |
+| Unset header text, disclaimer, and logo now use the template defaults (see [Defaults](#defaults)) instead of the widget's built-in ones. | Set `headerText`, `disclaimerMarkdown`, or `commerceClientLogoUrl` in the env var, or edit the translations and `SHOPPER_AGENT_DEFAULTS`. |
 
 ### Finding `esDeveloperName`, `scrt2Url`, and `salesforceOrgId`
 
@@ -68,7 +86,7 @@ in the JSON value for `PUBLIC__app__commerce__shopperAgent` (or the legacy `PUBL
 
 **Local development** — In the root directory of the storefront, find the `.env` file. Set `PUBLIC__app__commerce__shopperAgent` (or the legacy `PUBLIC__app__cimulateAgent`) to the minified JSON string.
 
-**Disable** — Omit the variable or set `enabled` to `"false"`.
+**Disable** — Set `"enabled": false` in the env var, omit the variable, or leave any required field empty. To make the agent off by default, set `SHOPPER_AGENT_DEFAULTS.enabled` to `false` in code; `"enabled": true` in the env var still turns it on.
 
 ## Hiding the agent on specific pages
 
@@ -78,7 +96,6 @@ Add `disabledPathPatterns` to the shopper-agent JSON to hide the widget on selec
 
 ```json
 {
-  "enabled": "true",
   "provider": "commerce-client",
   "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.39.0/messaging.umd.js",
   "scrt2Url": "https://your-org.salesforce-scrt.com",
@@ -108,7 +125,7 @@ Controlled environments that use a non-public Core domain can also set `AGENT_MY
 
 ## Usage
 
-- **Root layout** — `<CimulateAgent />` mounts when the resolved shopper-agent config's `enabled` is truthy. The resolver `resolveShopperAgentConfig(appConfig)` from `@/components/cimulate` returns `config.commerce.shopperAgent` when populated, else the legacy `config.cimulateAgent`. No extra wiring needed.
+- **Root layout** — `<CimulateAgent />` mounts when the resolved shopper-agent config's `enabled` is `true`. The resolver uses the env-var `enabled` (else `SHOPPER_AGENT_DEFAULTS.enabled`) and requires the four required fields. The resolver `resolveShopperAgentConfig(appConfig)` from `@/components/cimulate` returns `config.commerce.shopperAgent` when any required field is set (an incomplete one stays selected and disabled), else the legacy `config.cimulateAgent`. No extra wiring needed.
 - **Open widget programmatically** — `openCimulateWidget()`, provider-aware `openAgentWidget()`, or `openAgentWidgetAndSendMessage()` from `@/components/cimulate`.
 - **Identity linking** — On the widget-ready event (or on mount for a resumed conversation), `linkCimulateIdentity()` obtains a single-use AuthLink key from the widget SDK, then sends only that key to the same-origin Token Bridge route. The route reads SLAS tokens from the server auth context and forwards them to Core. One retryable failure gets a bounded full-flow retry with a newly minted key. A final failure shows a toast (`shopperAgent.sessionError`) and logs only the stable error code — never raw SDK/network bodies.
 - **Product links** — The backend sends each product link as a legacy SFRA `.html` URL on the backend origin, which the widget's same-origin `onNavigate` never handles. `CimulateUI` fixes the product links in the carousel card, product detail card and comparison view (`cimulate-product-links.ts`): it reads the product id from the URL (the `pid` parameter, or the last path segment minus `.html` when it has no `-`), rewrites the link's `href` to the storefront product address (site and locale prefix included), and opens the page through the storefront router on a plain click. Because the `href` itself is rewritten, hover, copy-link, Ctrl/Cmd-click and new-tab links use the storefront address too. When the id is not certain from the URL (the segment has a `-`, so it may be a `<slug>-<id>` or an id like `t-shirt-123`), it is looked up through Shopper SEO `getUrlMapping` (`/resource/product-url-mapping`); if that finds no product, the link keeps its backend URL rather than pointing at a storefront 404. Links in the agent's message text and card descriptions keep their URL. Product slots are matched by the widget's `cim-widget-*` CSS classes; if a widget release renames them, links fall back to the backend URL.

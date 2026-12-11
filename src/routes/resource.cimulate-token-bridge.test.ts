@@ -49,12 +49,19 @@ async function json(response: Response) {
     return response.json();
 }
 
+const agentConfig = {
+    commerceClientScriptSourceUrl: 'https://cdn.search.cimulate.ai/copilot-widget/1.57.0/messaging.umd.js',
+    scrt2Url: 'https://example.salesforce-scrt.com',
+    salesforceOrgId: '00D000000000001',
+    esDeveloperName: 'Commerce_Agent',
+};
+
 describe('resource.cimulate-token-bridge', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.stubEnv('AGENT_MYDOMAIN', 'acme.my.salesforce.com');
         vi.stubEnv('AGENT_MYDOMAIN_ALLOWED_HOST', '');
-        mockGetConfig.mockReturnValue({ cimulateAgent: { enabled: true } } as never);
+        mockGetConfig.mockReturnValue({ cimulateAgent: agentConfig } as never);
         mockGetAuth.mockReturnValue({
             accessToken: 'access',
             refreshToken: 'refresh',
@@ -111,19 +118,20 @@ describe('resource.cimulate-token-bridge', () => {
         expect(response.status).toBe(200);
     });
 
-    it('rejects a disabled feature', async () => {
-        mockGetConfig.mockReturnValue({ cimulateAgent: { enabled: false } } as never);
+    it('rejects the feature when a required connection field is missing', async () => {
+        mockGetConfig.mockReturnValue({ cimulateAgent: { ...agentConfig, enabled: true, scrt2Url: '' } } as never);
         const { action } = await import('./resource.cimulate-token-bridge');
         const response = await action(args('{"auth_link_key":"key"}'));
         expect(response.status).toBe(404);
         expect(await json(response)).toEqual({ success: false, error: { code: 'FEATURE_DISABLED' } });
     });
 
-    it('does not treat the string false as enabled', async () => {
-        mockGetConfig.mockReturnValue({ cimulateAgent: { enabled: 'false' } } as never);
+    it.each([false, 'false'])('rejects the feature when the env var sets enabled to %j', async (enabled) => {
+        mockGetConfig.mockReturnValue({ cimulateAgent: { ...agentConfig, enabled } } as never);
         const { action } = await import('./resource.cimulate-token-bridge');
         const response = await action(args('{"auth_link_key":"key"}'));
         expect(response.status).toBe(404);
+        expect(await json(response)).toEqual({ success: false, error: { code: 'FEATURE_DISABLED' } });
     });
 
     it.each([

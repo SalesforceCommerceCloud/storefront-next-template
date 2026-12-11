@@ -67,6 +67,7 @@ export default function Header({
     variant = 'full',
 }: HeaderProps): ReactElement {
     const { t } = useTranslation('header');
+    const { t: tShopperAgent } = useTranslation('shopperAgent');
     const headerRef = useRef<HTMLElement>(null);
     const config = useConfig();
     const shopperAgent = resolveShopperAgentConfig(config);
@@ -161,7 +162,7 @@ export default function Header({
                             <UITarget targetId="sfcc.header.before.cart" />
                             {showChat && (
                                 <ChatPill
-                                    label={shopperAgent?.headerText}
+                                    label={shopperAgent?.headerText || tShopperAgent('headerText')}
                                     className="w-9 justify-center lg:px-0 [&_span]:hidden"
                                 />
                             )}

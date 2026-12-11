@@ -18,7 +18,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { endCimulateConversation, linkCimulateIdentity } from './cimulate-identity-link';
-import { buildMessagingWidgetOptions, flushPendingCimulateActions, type CimulateConfig } from './cimulate.utils';
+import {
+    buildMessagingWidgetOptions,
+    flushPendingCimulateActions,
+    SHOPPER_AGENT_DEFAULTS,
+    type CimulateConfig,
+} from './cimulate.utils';
 import { startSparklesFab } from './cimulate-fab';
 import { startSearchOverlay } from './cimulate-layout';
 import { startPagePush } from './cimulate-page-push';
@@ -89,8 +94,14 @@ export function CimulateWindow({ config, identity }: CimulateWindowProps) {
 
     const { commerceClientScriptSourceUrl, salesforceOrgId, esDeveloperName } = config;
 
+    const headerText = t('headerText');
+    const disclaimerMarkdown = t('disclaimerMarkdown');
+
     // Config → widget-option mapping lives in buildMessagingWidgetOptions (unit-testable, no DOM).
-    const widgetOptions = useMemo(() => buildMessagingWidgetOptions(config), [config]);
+    const widgetOptions = useMemo(
+        () => buildMessagingWidgetOptions(config, { headerText, disclaimerMarkdown }),
+        [config, headerText, disclaimerMarkdown]
+    );
 
     const storageKeys = useMemo(
         () => buildConversationStorageKeys(salesforceOrgId, esDeveloperName),
@@ -350,7 +361,7 @@ export function CimulateWindow({ config, identity }: CimulateWindowProps) {
     }, [scriptLoaded, widgetOptions, config.commerceClientTheme]);
 
     const fabLabel = widgetOptions.theme.fabIconLabel;
-    const { commerceClientDisplayMode = 'panel' } = config;
+    const { commerceClientDisplayMode = SHOPPER_AGENT_DEFAULTS.commerceClientDisplayMode } = config;
     const { isOpen, options: componentOptions } = widgetOptions.componentConfig;
     const dialogPosition = String(componentOptions.dialogPosition);
     const panelWidth = String(componentOptions.dialogWidth ?? '');

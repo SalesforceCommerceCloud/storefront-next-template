@@ -1665,5 +1665,10 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "No hemos podido iniciar tu sesión con el asistente. Inténtalo de nuevo.",
+        "headerText": "Asistente de compras",
+        "disclaimerMarkdown": "Las respuestas generadas por IA pueden ser inexactas. Verifica los datos importantes."
     }
 }
