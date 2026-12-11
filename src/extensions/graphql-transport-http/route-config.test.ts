@@ -20,8 +20,8 @@ const load = async () => {
     return (await import('./route-config')).default;
 };
 
-const setEnv = (nodeEnv: string, graphiql: string | undefined) => {
-    vi.stubEnv('NODE_ENV', nodeEnv);
+const setEnv = (nodeEnv: string | undefined, graphiql: string | undefined) => {
+    vi.stubEnv('NODE_ENV', nodeEnv as never);
     vi.stubEnv('SFNEXT_GRAPHIQL', graphiql as never);
 };
 
@@ -31,13 +31,26 @@ describe('route-config', () => {
     });
 
     it.each([
-        ['development', undefined],
-        ['development', 'false'],
-        ['test', undefined],
-    ])('registers the GraphiQL route outside production (NODE_ENV=%s, SFNEXT_GRAPHIQL=%s)', async (nodeEnv, value) => {
-        setEnv(nodeEnv, value);
+        undefined,
+        'false',
+        'true',
+    ])('registers the GraphiQL route in the dev server whatever SFNEXT_GRAPHIQL is (%j)', async (value) => {
+        setEnv('development', value);
 
         expect((await load()).ignoredRouteFiles).toEqual([]);
+    });
+
+    it.each([
+        'production',
+        'staging',
+        'test',
+        'develpment',
+        '',
+        undefined,
+    ])('leaves the GraphiQL route out when NODE_ENV is %j and SFNEXT_GRAPHIQL is unset', async (nodeEnv) => {
+        setEnv(nodeEnv, undefined);
+
+        expect((await load()).ignoredRouteFiles).toEqual(['**/api.graphiql.ts']);
     });
 
     it.each([
@@ -46,14 +59,18 @@ describe('route-config', () => {
         'TRUE',
         '1',
         '',
-    ])('leaves the GraphiQL route out of a production build when SFNEXT_GRAPHIQL is %j', async (value) => {
+    ])('leaves the GraphiQL route out of a build when SFNEXT_GRAPHIQL is %j', async (value) => {
         setEnv('production', value);
 
         expect((await load()).ignoredRouteFiles).toEqual(['**/api.graphiql.ts']);
     });
 
-    it('keeps the GraphiQL route in a production build when SFNEXT_GRAPHIQL is true', async () => {
-        setEnv('production', 'true');
+    it.each([
+        'production',
+        'staging',
+        undefined,
+    ])('keeps the GraphiQL route in a build with NODE_ENV %j when SFNEXT_GRAPHIQL is true', async (nodeEnv) => {
+        setEnv(nodeEnv, 'true');
 
         expect((await load()).ignoredRouteFiles).toEqual([]);
     });

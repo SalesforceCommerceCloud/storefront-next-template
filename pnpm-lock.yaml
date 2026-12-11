@@ -333,7 +333,7 @@ importers:
         version: 4.1.11(vitest@4.1.11)
       chromatic:
         specifier: ^18.0.1
-        version: 18.18.0
+        version: 18.18.1
       compression:
         specifier: 1.8.2
         version: 1.8.2
@@ -7250,8 +7250,8 @@ packages:
       '@chromatic-com/playwright':
         optional: true
 
-  chromatic@18.18.0:
-    resolution: {integrity: sha512-JeeOxJLOuEtK0yW+JZe+srbD3/pBfzXt+/XfrliYicpse2GK08tej8RckhIklGrRDFyS9sDv6wOpyBjS6elG/A==}
+  chromatic@18.18.1:
+    resolution: {integrity: sha512-9ZWOFZS9+09ZRRVPJjUZMYczK8ca+XZQgPqmE9vGSteg1O4nGmrYM3GAw5KrLYEqR3dYvG0UjdbNL7p8Xma61Q==}
     engines: {node: '>=22.0.0'}
     hasBin: true
     peerDependencies:
@@ -10359,8 +10359,8 @@ packages:
     resolution: {integrity: sha512-RM5oyBy45cLEoHqCeh+MNuFAxO0vTFBLskvQbOKnEE7YTTSN4tbN8QWDIPQ6L+WvKsB/qLEGpYe2ZZ9d4W9OIQ==}
     engines: {node: '>=8'}
 
-  node-releases@2.0.67:
-    resolution: {integrity: sha512-qgSZT38oj+YV4qyFmdPQEGRFQRP1l8a0wccOECrcrdGl9KldZlCXrEz7uOviThiOWR1KyqiQYeLrf7M9xRi1bg==}
+  node-releases@2.0.68:
+    resolution: {integrity: sha512-lZJDB8ekFEoJtlzAyNZnUXcMYT+bXeLvC4IwVJf4J1rCUfDlMPphEVPzj9b7ysEJqIglwP5qS92CXFqDCg5VxA==}
     engines: {node: '>=18'}
 
   nopt@7.2.1:
@@ -19971,7 +19971,7 @@ snapshots:
       baseline-browser-mapping: 2.11.43
       caniuse-lite: 1.0.30001832
       electron-to-chromium: 1.5.504
-      node-releases: 2.0.67
+      node-releases: 2.0.68
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
 
   bs-logger@0.2.6:
@@ -20204,7 +20204,7 @@ snapshots:
 
   chromatic@12.2.0: {}
 
-  chromatic@18.18.0:
+  chromatic@18.18.1:
     dependencies:
       semver: 7.8.6
 
@@ -24149,7 +24149,7 @@ snapshots:
     dependencies:
       process-on-spawn: 1.1.0
 
-  node-releases@2.0.67: {}
+  node-releases@2.0.68: {}
 
   nopt@7.2.1:
     dependencies:

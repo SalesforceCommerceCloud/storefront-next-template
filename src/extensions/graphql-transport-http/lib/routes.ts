@@ -22,7 +22,7 @@
 export default {
     graphql: '/api/graphql',
     /**
-     * The GraphiQL explorer; the dev server always registers the route, a production build only with
+     * The GraphiQL explorer; the dev server always registers the route, a build only with
      * `SFNEXT_GRAPHIQL=true` (see `route-config.ts`).
      */
     graphiql: '/api/graphiql',

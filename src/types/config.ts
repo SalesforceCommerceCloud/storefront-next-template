@@ -724,8 +724,8 @@ export type AppConfig = {
             allowCookieSessions?: boolean;
             /**
              * Whether `/api/graphiql`, the GraphiQL explorer, answers; otherwise it is 404. The dev server always has the
-             * route; a production build has it only when made with `SFNEXT_GRAPHIQL=true`, so both are needed in production.
-             * Default: `true` unless `NODE_ENV` is `production`.
+             * route; a build has it only when made with `SFNEXT_GRAPHIQL=true`, so both are needed outside the dev server.
+             * Default: `true` only when `NODE_ENV` is `development` (the dev server); any other value, or none, is `false`.
              * Set it in `config.server.ts`: the path is protected, so a
              * `PUBLIC__app__security__graphql__allowGraphiql` environment variable fails startup.
              */

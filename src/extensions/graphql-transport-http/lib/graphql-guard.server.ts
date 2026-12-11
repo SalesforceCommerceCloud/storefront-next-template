@@ -59,10 +59,11 @@ import type { AppConfig } from '@/types/config';
  * prefix is configured or `url.excludeRoutes` keeps the route out of it.
  *
  * `/api/graphql` accepts cookie sessions only when `security.graphql.allowCookieSessions` is true (unset: false).
- * `/api/graphiql` answers only when `security.graphql.allowGraphiql` is true (unset: true outside production). If the
- * config cannot be read, cookie sessions on `/api/graphql` and the explorer count as not allowed.
+ * `/api/graphiql` answers only when `security.graphql.allowGraphiql` is true (unset: true only when `NODE_ENV` is
+ * `development`). If the config cannot be read, cookie sessions on `/api/graphql` and the explorer count as not allowed.
  *
- * @environment NODE_ENV - Optional; `production` turns the explorer off unless the config sets `allowGraphiql`.
+ * @environment NODE_ENV - Optional; any value but `development` (unset included) keeps the explorer off unless the
+ *   config sets `allowGraphiql`. Example: `development`.
  * @environment MRT_ENV_BASE_PATH - Optional deployment basename, e.g. `/site-a`; stripped before the route is matched.
  */
 const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
@@ -164,7 +165,7 @@ function readSettings(context: Readonly<RouterContextProvider>): {
                     ? prefixDepthRange(config.url.prefix)
                     : { min: 0, max: 0 },
             cookieSessionsAllowed: config.security?.graphql?.allowCookieSessions ?? false,
-            graphiqlAllowed: config.security?.graphql?.allowGraphiql ?? process.env.NODE_ENV !== 'production',
+            graphiqlAllowed: config.security?.graphql?.allowGraphiql ?? process.env.NODE_ENV === 'development',
             configReadable: true,
         };
     } catch {
@@ -257,8 +258,8 @@ export const isGraphiqlPageRequest = ({ method, url }: Request): boolean =>
     method === 'GET' && !new URL(url).searchParams.has('query');
 
 /**
- * Whether the explorer answers: `security.graphql.allowGraphiql`, which is true outside production when unset. False
- * when the config cannot be read.
+ * Whether the explorer answers: `security.graphql.allowGraphiql`, which is true only when `NODE_ENV` is `development`
+ * when unset. False when the config cannot be read.
  */
 export const isGraphiqlAllowed = (context: Readonly<RouterContextProvider>): boolean =>
     readSettings(context).graphiqlAllowed;

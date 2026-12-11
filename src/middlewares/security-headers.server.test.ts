@@ -153,8 +153,11 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         it.each([
             ['production', undefined, false],
             ['development', undefined, true],
-            ['test', undefined, true],
+            ['test', undefined, false],
+            ['staging', undefined, false],
+            [undefined, undefined, false],
             ['production', true, true],
+            ['staging', true, true],
             ['development', false, false],
         ])('with NODE_ENV %s and allowGraphiql %s, skips the headers on /api/graphiql: %s', async (env, allow, skipped) => {
             vi.stubEnv('NODE_ENV', env);

@@ -590,7 +590,7 @@ Plugins apply to HTTP only. In-process `execute()` goes through the engine and t
 
 ### How do I enable GraphiQL or introspection?
 
-Use `/api/graphiql`: the dev server always registers it, a production build only with `SFNEXT_GRAPHIQL=true`, and it answers only while `security.graphql.allowGraphiql` is true (the default outside production). `/api/graphql` serves neither GraphiQL nor introspection in any environment, and there is no option to change that. The explorer is `lib/graphiql.server.ts`, a second Yoga over the engine of `getGraphqlEngine()`, so your rules, middleware and schema extensions apply to it as well; it differs in allowing introspection and ignoring `persistedOperations`. Introspection is enforced with a validation rule on HTTP; in-process execution is unaffected. See [GraphiQL](./README-GRAPHQL.md#graphiql) for the gates and the cookie and header behavior.
+Use `/api/graphiql`: the dev server always registers it, a build only with `SFNEXT_GRAPHIQL=true`, and it answers only while `security.graphql.allowGraphiql` is true (the default is true only when `NODE_ENV` is `development`). `/api/graphql` serves neither GraphiQL nor introspection in any environment, and there is no option to change that. The explorer is `lib/graphiql.server.ts`, a second Yoga over the engine of `getGraphqlEngine()`, so your rules, middleware and schema extensions apply to it as well; it differs in allowing introspection and ignoring `persistedOperations`. Introspection is enforced with a validation rule on HTTP; in-process execution is unaffected. See [GraphiQL](./README-GRAPHQL.md#graphiql) for the gates and the cookie and header behavior.
 
 ## How do I add middleware?
 

@@ -48,7 +48,7 @@ let middleware: MiddlewareFunction<Response> | null = null;
  *
  * @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  * The GraphiQL IDE page (a GET of `/api/graphiql` without a `query` parameter) gets no security headers while
- * `security.graphql.allowGraphiql` is true (default: outside production), so it can load. Operations sent to
+ * `security.graphql.allowGraphiql` is true (default: only when `NODE_ENV` is `development`), so it can load. Operations sent to
  * `/api/graphiql` and everything on `/api/graphql` always get them.
  * @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
  */

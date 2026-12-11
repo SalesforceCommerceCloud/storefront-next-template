@@ -21,12 +21,12 @@ import type { ExtensionRouteConfig } from '@salesforce/storefront-next-runtime/r
  *
  * Environment variables:
  * - `NODE_ENV` (set by the tooling: `development` for the dev server, `production` for a build): the dev server always
- *   registers the `/api/graphiql` explorer route.
- * - `SFNEXT_GRAPHIQL` (optional, e.g. `true`): read only in a production build. `true` registers the route there;
- *   without it a production build leaves the route out. Even when registered, it answers only while
- *   `security.graphql.allowGraphiql` is true (default: outside production).
+ *   registers the `/api/graphiql` explorer route. Any other value, or none, counts as a build.
+ * - `SFNEXT_GRAPHIQL` (optional, e.g. `true`): read only outside the dev server. `true` registers the route in a
+ *   build; without it a build leaves the route out. Even when registered, it answers only while
+ *   `security.graphql.allowGraphiql` is true (default: only when `NODE_ENV` is `development`).
  */
 export default {
     ignoredRouteFiles:
-        process.env.NODE_ENV !== 'production' || process.env.SFNEXT_GRAPHIQL === 'true' ? [] : ['**/api.graphiql.ts'],
+        process.env.NODE_ENV === 'development' || process.env.SFNEXT_GRAPHIQL === 'true' ? [] : ['**/api.graphiql.ts'],
 } satisfies ExtensionRouteConfig;

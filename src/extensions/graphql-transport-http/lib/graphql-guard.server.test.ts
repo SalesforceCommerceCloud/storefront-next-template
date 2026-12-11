@@ -1185,9 +1185,12 @@ describe('graphiql route', () => {
 
     describe('when security.graphql.allowGraphiql is unset', () => {
         test.each([
-            ['production', 404],
             ['development', 200],
-            ['test', 200],
+            ['production', 404],
+            ['staging', 404],
+            ['test', 404],
+            ['develpment', 404],
+            [undefined, 404],
         ])('NODE_ENV=%s answers a cookie session with %i', async (nodeEnv, status) => {
             vi.stubEnv('NODE_ENV', nodeEnv);
 
@@ -1196,8 +1199,8 @@ describe('graphiql route', () => {
             expect(response.status).toBe(status);
         });
 
-        test('an explicit true wins over production', async () => {
-            vi.stubEnv('NODE_ENV', 'production');
+        test.each(['production', 'staging', undefined])('an explicit true wins over NODE_ENV=%s', async (nodeEnv) => {
+            vi.stubEnv('NODE_ENV', nodeEnv);
 
             const { response } = await run(GRAPHIQL, COOKIE_POST, { graphql: enabled });
 
@@ -1334,12 +1337,32 @@ describe('isGraphiqlAllowed', () => {
     });
 
     test.each([
-        ['production', false],
         ['development', true],
-        ['test', true],
+        ['production', false],
+        ['staging', false],
+        ['test', false],
+        ['Development', false],
+        ['develpment', false],
+        ['', false],
+        [undefined, false],
     ])('defaults by NODE_ENV=%s to %s', (nodeEnv, expected) => {
         vi.stubEnv('NODE_ENV', nodeEnv);
         expect(isGraphiqlAllowed(contextWith())).toBe(expected);
+        vi.unstubAllEnvs();
+    });
+
+    test.each(['staging', undefined])('an explicit allowGraphiql: true answers under NODE_ENV=%s', (nodeEnv) => {
+        vi.stubEnv('NODE_ENV', nodeEnv);
+        expect(isGraphiqlAllowed(contextWith({ allowGraphiql: true }))).toBe(true);
+        vi.unstubAllEnvs();
+    });
+
+    test.each([
+        'development',
+        undefined,
+    ])('an explicit allowGraphiql: false stays closed under NODE_ENV=%s', (nodeEnv) => {
+        vi.stubEnv('NODE_ENV', nodeEnv);
+        expect(isGraphiqlAllowed(contextWith({ allowGraphiql: false }))).toBe(false);
         vi.unstubAllEnvs();
     });
 

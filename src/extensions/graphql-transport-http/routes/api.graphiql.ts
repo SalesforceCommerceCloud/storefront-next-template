@@ -24,7 +24,7 @@ import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server
  * header says, so a CDN or proxy that drops or rewrites `Accept` cannot break the page. Any other request (POST, or a
  * GET carrying a `query`) runs operations, and schema introspection is allowed. The dev server always registers the
  * route; a build registers it only with `SFNEXT_GRAPHIQL=true` (see `route-config.ts` of this extension). It answers
- * only while `security.graphql.allowGraphiql` is true (default: outside production); otherwise it is a 404.
+ * only while `security.graphql.allowGraphiql` is true (default: only when `NODE_ENV` is `development`); otherwise it is a 404.
  *
  * The route is absent from the route config in a normal production build, so React Router generates no `+types`
  * module for it; the argument types come from `react-router`.

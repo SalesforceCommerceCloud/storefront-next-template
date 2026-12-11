@@ -160,8 +160,8 @@ GraphiQL is a separate route, `/api/graphiql`, and `/api/graphql` never serves i
 
 | Gate | Opens when |
 |---|---|
-| Build | The dev server always registers the route. A production build registers it only when it is made with `SFNEXT_GRAPHIQL=true`; the variable has no effect on the dev server. |
-| Runtime | `security.graphql.allowGraphiql` is true (default: `NODE_ENV` is not `production`). Otherwise the route answers `404`. The path is protected: an environment variable for it fails startup. |
+| Build | The dev server always registers the route. A build registers it only when it is made with `SFNEXT_GRAPHIQL=true`, whatever its `NODE_ENV`; the variable has no effect on the dev server. |
+| Runtime | `security.graphql.allowGraphiql` is true (default: true only when `NODE_ENV` is exactly `development`; unset, `staging`, a typo or `production` keep it off). Otherwise the route answers `404`. The path is protected: an environment variable for it fails startup. |
 
 `/api/graphiql` runs the same engine as `/api/graphql`: limits, mutation guard, deadlines, error masking and `no-store` apply. It differs in three ways: it allows schema introspection (`/api/graphql` rejects `__schema` and `__type` in every environment; `__typename` stays allowed), it ignores the persisted-operations allowlist, and it skips the security headers on the page itself while `security.graphql.allowGraphiql` is true, because GraphiQL's inline scripts cannot carry the CSP nonce. Its introspection has a budget of its own: see [Defaults and limits](#defaults-and-limits).
 
@@ -894,7 +894,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 | "Source contains more than N UTF-16 code units" | `DEFAULT_MAX_SOURCE_LENGTH` (10,000) | Shorten the document (a long `GET` query is the usual cause; send a `POST` or a persisted operation id), or raise the limit in `config.server.ts` |
 | "Operation has N introspection roots" or "Introspection depth / selects N …" on `/api/graphiql` | The introspection budget of `createLimitsRule`: one `__schema` / `__type` root per operation, bounded depth and fields | Send the standard introspection query (GraphiQL does), or raise the budget ([Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)) |
 | Introspection query rejected on `/api/graphql` | `/api/graphql` rejects `__schema` and `__type` in every environment | Expected; use the committed `schema.graphql`, or run the introspection against `/api/graphiql` ([GraphiQL](#graphiql)) |
-| `/api/graphiql` answers `404` | The route is not built in (a production build made without `SFNEXT_GRAPHIQL=true`), or `security.graphql.allowGraphiql` is false (default in production) | The dev server needs nothing. In a production build, set `SFNEXT_GRAPHIQL=true` at build time and `allowGraphiql: true` in `config.server.ts` deliberately |
+| `/api/graphiql` answers `404` | The route is not built in (a build made without `SFNEXT_GRAPHIQL=true`), or `security.graphql.allowGraphiql` is false (default whenever `NODE_ENV` is not `development`) | The dev server needs nothing. In any other build or deployment, set `SFNEXT_GRAPHIQL=true` at build time and `allowGraphiql: true` in `config.server.ts` deliberately |
 | `500` with `Unexpected error.` on every operation of a site or locale | `defaultCurrency` of the site in `app.commerce.sites` is blank or missing, and the request has no currency cookie and its locale has no supported `preferredCurrency`, so the site context resolves to no currency and the BFF refuses the request | Set `defaultCurrency` on the site |
 | Browser call from another origin is blocked | The preflight response has no CORS headers | List the exact origin in `DEFAULT_CORS_ALLOWED_ORIGINS` (no `*`, no trailing slash); send a bearer token, not cookies |
 | Bearer request: `basket` is `null` or a mutation creates a new basket each time | Bearer sessions track no basket | Pass the `basketId` that `addToCart` returned |
@@ -919,7 +919,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 ## Before you ship
 
 - Decide where the HTTP endpoints run: a BFF-only deployment for apps and other clients, or nowhere ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md)). Serving them from the storefront is possible and discouraged.
-- The production build is made without `SFNEXT_GRAPHIQL=true`, so `/api/graphiql` does not exist, or you decided otherwise on purpose.
+- The build is made without `SFNEXT_GRAPHIQL=true`, so `/api/graphiql` does not exist, or you decided otherwise on purpose.
 - Cookie sessions on `/api/graphql` are refused (the default), unless you allow client-side GraphQL clients on purpose.
 - Decide on persisted operations: if only your own clients call the BFF, [lock it](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations).
 - `DEFAULT_CORS_ALLOWED_ORIGINS` lists exact origins you control; no wildcard.
