@@ -79,7 +79,8 @@
                 "docs/README-GRAPHQL.md",
                 "docs/README-GRAPHQL-CUSTOMIZATION.md",
                 "docs/README-GRAPHQL-DEPLOYMENT.md",
-                "docs/README-GRAPHQL-AUTH.md"
+                "docs/README-GRAPHQL-AUTH.md",
+                "docs/README-GRAPHQL-SECURITY.md"
             ],
             "defaultOn": false
         }

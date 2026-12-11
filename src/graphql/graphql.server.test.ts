@@ -36,7 +36,11 @@ import { createUpstreamCallLimit } from './middleware/limits.server';
 import { createLimitsRule } from './rules/limits.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
 import { getGraphqlEngine } from './engine.server';
-import { DEFAULT_CORS_ALLOWED_ORIGINS, DEFAULT_MUTATION_ALLOWED_ORIGINS } from './config.server';
+import {
+    DEFAULT_CORS_ALLOWED_ORIGINS,
+    DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MUTATION_ALLOWED_ORIGINS,
+} from './config.server';
 import {
     DeferStreamFetch,
     type DeferStreamQuery as HttpDeferStreamQuery,
@@ -471,7 +475,9 @@ describe('optional rules', () => {
     });
 
     test('reject a document deeper than maxDepth, including through fragments', async () => {
-        const { gql } = createTestGraphql({ rules: [createLimitsRule({ maxDepth: 1, maxAliasCount: 10 })] });
+        const { gql } = createTestGraphql({
+            rules: [createLimitsRule({ operation: { maxDepth: 1, maxAliasCount: 10 } })],
+        });
 
         expect((await query(gql, deep)).errors?.[0]?.message).toMatch(/depth 2/i);
         expect(
@@ -481,14 +487,20 @@ describe('optional rules', () => {
     });
 
     test('reject a document with more aliases than maxAliasCount', async () => {
-        const { gql } = createTestGraphql({ rules: [createLimitsRule({ maxDepth: 10, maxAliasCount: 2 })] });
+        const { gql } = createTestGraphql({
+            rules: [createLimitsRule({ operation: { maxDepth: 10, maxAliasCount: 2 } })],
+        });
 
         expect((await query(gql, aliased)).errors?.[0]?.message).toMatch(/3 aliases/i);
     });
 
     test('choose a limit per operation, and a cached validation result keeps its limit', async () => {
         const { gql } = createTestGraphql({
-            rules: [createLimitsRule({ maxDepth: (operation) => (operation.name?.value === 'Navigation' ? 2 : 1) })],
+            rules: [
+                createLimitsRule({
+                    operation: { maxDepth: (operation) => (operation.name?.value === 'Navigation' ? 2 : 1) },
+                }),
+            ],
         });
         const named = (name: string) => `query ${name} { alphaItem { id } }`;
 
@@ -499,7 +511,7 @@ describe('optional rules', () => {
     });
 
     test('mask the error of a limit function that returns an invalid number', async () => {
-        const { gql } = createTestGraphql({ rules: [createLimitsRule({ maxDepth: () => -1 })] });
+        const { gql } = createTestGraphql({ rules: [createLimitsRule({ operation: { maxDepth: () => -1 } })] });
 
         const response = await post(gql, deep);
         const body = (await response.json()) as Awaited<ReturnType<typeof query>>;
@@ -879,9 +891,9 @@ describe('endpoint URL', () => {
 });
 
 describe('safe defaults', () => {
-    test("rejects a request body over Yoga's 25 MB limit with 413, declared or chunked", async () => {
+    test('rejects a request body over DEFAULT_MAX_REQUEST_BODY_BYTES with 413, declared or chunked', async () => {
         const { gql } = createTestGraphql();
-        const limit = 25_000_000;
+        const limit = DEFAULT_MAX_REQUEST_BODY_BYTES;
 
         const declared = await gql.fetch(
             ENDPOINT,
@@ -892,7 +904,7 @@ describe('safe defaults', () => {
             },
             { routerContext: createRouterContext() }
         );
-        const chunk = new Uint8Array(1_000_000).fill(32);
+        const chunk = new Uint8Array(1_000).fill(32);
         let sent = 0;
         const chunked = await gql.fetch(
             ENDPOINT,
@@ -1210,6 +1222,48 @@ describe('Yoga settings', () => {
 
         expect(batch.status).toBeGreaterThanOrEqual(400);
         expect(landing.status).toBe(404);
+    });
+
+    describe('request body limit', () => {
+        /** A request body of exactly `bytes` bytes: a valid query padded with spaces. */
+        const bodyOf = (bytes: number) =>
+            `{ "query": "{ _ping }"${' '.repeat(bytes - '{ "query": "{ _ping }" }'.length)} }`;
+
+        test('answers a body of exactly the limit', async () => {
+            const response = await rawPost(createTestGraphql().gql, bodyOf(DEFAULT_MAX_REQUEST_BODY_BYTES));
+
+            expect(response.status).toBe(200);
+        });
+
+        test('answers 413 for a larger body, before any SCAPI client is created, and keeps serving', async () => {
+            const { gql, createClients } = createTestGraphql();
+
+            const rejected = await rawPost(gql, bodyOf(DEFAULT_MAX_REQUEST_BODY_BYTES + 1));
+            const clientsAfterRejection = createClients.mock.calls.length;
+            const after = await rawPost(gql, bodyOf(DEFAULT_MAX_REQUEST_BODY_BYTES));
+
+            expect(rejected.status).toBe(413);
+            expect(clientsAfterRejection).toBe(0);
+            expect(after.status).toBe(200);
+        });
+
+        test('answers 413 for a larger body that has no Content-Length', async () => {
+            const chunk = new TextEncoder().encode(bodyOf(DEFAULT_MAX_REQUEST_BODY_BYTES + 1));
+            const stream = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(chunk);
+                    controller.close();
+                },
+            });
+
+            const response = await createTestGraphql().gql.fetch(
+                ENDPOINT,
+                { method: 'POST', headers: JSON_HEADERS, body: stream, duplex: 'half' } as RequestInit,
+                { routerContext: createRouterContext() }
+            );
+
+            expect(response.status).toBe(413);
+        });
     });
 
     test('rejects a multipart request', async () => {

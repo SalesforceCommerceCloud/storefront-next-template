@@ -18,7 +18,7 @@ For calling the endpoint see [README-GRAPHQL.md](./README-GRAPHQL.md); for headl
 | Call a custom SCAPI API | `src/scapi/custom-clients.ts` (generated) | [Call a custom SCAPI API](#how-do-i-call-a-custom-scapi-api-from-a-resolver) |
 | Change depth, alias, field or upstream-call limits | `DEFAULT_GRAPHQL_RULES` and `DEFAULT_OPERATION_MIDDLEWARE` in `config.server.ts` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Give some operations other depth, alias or field limits | `createLimitsRule` in `DEFAULT_GRAPHQL_RULES` | [Limits per operation](#how-do-i-set-limits-per-operation) |
-| Change the request body size, or add a deadline | `maxRequestBodySize` in `createSharedYogaOptions` of `graphql.server.ts`, `createOperationDeadline` in `getGraphqlEngine()` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
+| Change the request body size or the document token or length limit, or add a deadline | `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS` and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts`, `createOperationDeadline` in `getGraphqlEngine()` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Allow another origin to send mutations or read responses | `DEFAULT_MUTATION_ALLOWED_ORIGINS` and `DEFAULT_CORS_ALLOWED_ORIGINS` in `config.server.ts` | [CORS and origins](#how-do-i-allow-another-origin) |
 | Let another request or response header through | `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS` in `config.server.ts` | [Headers](#how-do-i-restrict-headers) |
 | Log, authorize, time or lock operations | `middleware` in `getGraphqlEngine()` | [Add middleware](#how-do-i-add-middleware) |
@@ -49,7 +49,7 @@ File map of `src/graphql`:
 | `scapi/` | How GraphQL maps onto SCAPI: `errors.server.ts` (SCAPI-to-GraphQL error mapping and helpers for resolvers), `expansions.server.ts` (derives the SCAPI `expand` values from the selected fields and their `@expand` directives), `custom-attributes.server.ts` (selection of `c_` properties) |
 | `rules/` | Validation rules, which judge the query text before anything runs: `limits.server.ts`, `mutations.server.ts`. `DEFAULT_GRAPHQL_RULES` is built from them |
 | `middleware/` | Operation and field middleware, which wrap what runs: `limits.server.ts` (`createUpstreamCallLimit`, `createOperationDeadline`), `logging.server.ts` (`createOperationLogging`). `types.ts` has the middleware types |
-| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, abort, deadlines), `mutation-guard.server.ts`, `cors.server.ts`, and `origins.server.ts` (shared by the guard and CORS) |
+| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, parser token cap, abort, deadlines), `mutation-guard.server.ts`, `cors.server.ts`, and `origins.server.ts` (shared by the guard and CORS) |
 | `generated/` | Output of the generator: `schema.graphql`, `in-process/`, `http/`, `persisted-operations.json`, `resolver-types.ts`. Do not edit |
 | `__fixtures__/` | Test helpers; excluded from operation discovery |
 | `*.test.ts` | One per module, next to it; copy their patterns |
@@ -420,7 +420,7 @@ The client key and operation names depend on what you generated; check `src/scap
 
 | Option | Default |
 |--------|---------|
-| `rules` | `DEFAULT_GRAPHQL_RULES`: `createLimitsRule({ maxDepth: 20, maxAliasCount: 100, maxFieldCount: 1000 })` and `createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] })` |
+| `rules` | `DEFAULT_GRAPHQL_RULES`: `createLimitsRule({ operation: { maxDepth: 20, maxAliasCount: 100, maxFieldCount: 1000 }, introspection: { maxDepth: 16, maxFieldCount: 250, maxRootCount: 1 } })` and `createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] })` |
 | `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createUpstreamCallLimit(25)` and `createOperationLogging()` |
 
 Introspection and GraphiQL are not options of this instance: it never serves either. They live on the separate `/api/graphiql` route ([How do I enable GraphiQL or introspection?](#how-do-i-enable-graphiql-or-introspection)).
@@ -436,11 +436,13 @@ The options of `createGraphqlEngine`:
 | `createClients` | function | the storefront's `createApiClients` | SCAPI clients of one operation. A custom one returns clients from `createApiClients(routerContext, { signal })`, created with the operation `signal`, whose `stats` the upstream call limit uses |
 | `createSession` | function | cookie or bearer session | Per-request session |
 
-`createGraphqlServer(engine, { endpoint, persistedOperations })` takes two more, both HTTP-only: the route path it serves, and `persistedOperations` (`{ id: documentText }`; off by default, and only these run over HTTP). Yoga's own settings are not options: `graphql.server.ts` is yours, so change them in `createSharedYogaOptions` to apply to `/api/graphql` and the `/api/graphiql` explorer, or in the `createYoga` call in `createGraphqlServer` for `/api/graphql` only. Examples are `maxRequestBodySize` (Yoga's default is 25 MB), `extraParamNames`, `requestId`, `logging` and `parserAndValidationCache`, see [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). `createSharedYogaOptions` fixes `schema`, `context`, `graphqlEndpoint` (`*` plus the route path), `landingPage: false`, `batching: false`, `maskedErrors: true` and `multipart: false` (the schema has no upload type, and mutations require a JSON body). Leave `fetchAPI` and `healthCheckEndpoint` alone: `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request one), and the health check is unreachable behind the route.
+`createGraphqlServer(engine, { endpoint, persistedOperations })` takes two more, both HTTP-only: the route path it serves, and `persistedOperations` (`{ id: documentText }`; off by default, and only these run over HTTP). Yoga's own settings are not options: `graphql.server.ts` is yours, so change them in `createSharedYogaOptions` to apply to `/api/graphql` and the `/api/graphiql` explorer, or in the `createYoga` call in `createGraphqlServer` for `/api/graphql` only. Examples are `extraParamNames`, `requestId`, `logging` and `parserAndValidationCache`, see [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). `createSharedYogaOptions` fixes `schema`, `context`, `graphqlEndpoint` (`*` plus the route path), `landingPage: false`, `batching: false`, `maskedErrors: true` and `multipart: false` (the schema has no upload type, and mutations require a JSON body). Leave `fetchAPI` and `healthCheckEndpoint` alone: `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request one), and the health check is unreachable behind the route.
 
-Limits split by when they act: `rules` check a document statically during validation, before it runs (per request, and for in-process `execute()`; the build validates only against the schema), operation `middleware` bounds a running operation, and Yoga's `maxRequestBodySize` bounds the HTTP body. That one is set in `createSharedYogaOptions`, 25 MB by default, an HTTP transport limit: it applies before a document exists, so it is neither a rule nor middleware, and in-process `execute()` has no body. There is no default deadline; without `createOperationDeadline` a request runs until it finishes or aborts.
+Limits split by when they act (the whole pipeline is mapped in [README-GRAPHQL-SECURITY.md](./README-GRAPHQL-SECURITY.md)): `rules` check a document statically during validation, before it runs (per request, and for in-process `execute()`; the build validates only against the schema), operation `middleware` bounds a running operation, and three limits act before a document exists, so they are neither rules nor middleware: `DEFAULT_MAX_REQUEST_BODY_BYTES` bounds the body (Yoga's `maxRequestBodySize`) `DEFAULT_MAX_PARSE_TOKENS` bounds the tokens the parser reads from one document (`maxLexicalTokens` of graphql-js) and `DEFAULT_MAX_SOURCE_LENGTH` its characters (`maxSourceLength`). In-process `execute()` has no body and runs documents built at build time. There is no default deadline; without `createOperationDeadline` a request runs until it finishes or aborts.
 
-To lower the body limit, set it in `createSharedYogaOptions`, for example `maxRequestBodySize: 100_000` (bytes). Rules run after the document is parsed, so only this limit bounds the cost of parsing; in one probe a 25 MB document ran Node out of heap while it was parsed. Size it above your largest operation plus its variables; a larger body answers 413.
+These limits live in `config.server.ts` and apply to `/api/graphql` and `/api/graphiql`: `DEFAULT_MAX_REQUEST_BODY_BYTES` is 10,000 bytes and a larger body answers 413 (up front when its `Content-Length` says so, otherwise once the body passes the limit); `DEFAULT_MAX_PARSE_TOKENS` is 2,000 and a document with more tokens fails with a syntax error before validation; `DEFAULT_MAX_SOURCE_LENGTH` is 10,000 characters, which bounds a `GET` document and a document padded with comments. Rules run after parsing, so only these bound its cost: without them a single request of a few MB can exhaust the memory of a server. Size the body limit above your largest operation plus its variables, and the token and length limits above your largest operation; [scale them together with the field limit](./README-GRAPHQL-SECURITY.md#how-the-numbers-fit-together).
+
+Production setups that only serve your own clients should also [lock the BFF to persisted operations](#how-do-i-lock-the-bff-to-my-operations): documents then come from the server's allowlist and an arbitrary document is rejected; the limits above still apply to the documents you list.
 
 Before and after, adding a deadline and production-safe tooling settings:
 
@@ -455,7 +457,7 @@ export function getGraphqlEngine() {
 export function getGraphqlEngine() {
     instance ??= createGraphqlEngine({
         middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging(), createOperationDeadline(10_000)] },
-        rules: [createLimitsRule({ maxDepth: 12 }), ...createMutationRules({ exclusive: [...] })],
+        rules: [createLimitsRule({ operation: { maxDepth: 12 } }), ...createMutationRules({ exclusive: [...] })],
     });
     return instance;
 }
@@ -465,7 +467,7 @@ The rules and middleware factories:
 
 | Factory | Signature | Notes |
 |---------|-----------|-------|
-| `createLimitsRule` | `({ maxDepth?, maxAliasCount?, maxFieldCount? })` | Each limit is a number, or a function of the operation (see [Limits per operation](#how-do-i-set-limits-per-operation)). Only the limits you give are enforced. Fragments count where they are spread, so a fragment spread twice counts twice; a fragment that spreads itself is counted once. Introspection selections are bounded by the schema and not counted by depth. A violation is a GraphQL error without an `extensions.code`, such as `Operation depth 21 exceeds the limit of 20.` |
+| `createLimitsRule` | `({ operation?: { maxDepth?, maxAliasCount?, maxFieldCount? }, introspection?: { maxDepth?, maxFieldCount?, maxRootCount? } })` | Each limit is a number, or a function of the operation (see [Limits per operation](#how-do-i-set-limits-per-operation)). Only the limits you give are enforced. Fragments count where they are spread, so a fragment spread twice counts twice; a fragment that spreads itself is counted once. Without `introspection`, `__schema` and `__type` count under the `operation` limits like any other selection. With it, their inside counts only against `introspection` (depth counts from the root; the standard introspection query is 15 deep with 220 fields), and the root itself still counts once under `operation`. Aliases inside a root count only against `introspection.maxFieldCount`, not `operation.maxAliasCount`. An option other than `operation`, `introspection` or their limits throws a `RangeError`. `maxRootCount` caps the roots per operation: each root is answered in full, so aliasing it 100 times multiplies a 100 KB response. A violation is a GraphQL error without an `extensions.code`, such as `Operation depth 21 exceeds the limit of 20.` or `Operation has 2 introspection roots, the limit is 1.` |
 | `createMutationRules` | `({ exclusive?, allowIncremental? })` | `exclusive`: `Mutation.<field>` coordinates that must be the only root field of their operation; root fields are collected through inline fragments and fragment spreads, and an alias does not hide the field. `allowIncremental` (default `false`) allows `@defer` and `@stream` in mutations; when it is off, a directive in a fragment the mutation spreads is rejected too. Queries are never affected. Violations carry `BAD_USER_INPUT` |
 | `createUpstreamCallLimit` | `(max, { scope? })` | Caps the upstream calls of one request at `max` (a non-negative integer, or a function of the operation event that returns one); `{ scope: 'operation' }` counts only the operation's own calls. The call over it fails with `TOO_MANY_UPSTREAM_CALLS`. See [Cap upstream calls](#how-do-i-cap-upstream-calls-per-request) |
 | `createOperationDeadline` | `(ms)` | Aborts the operation after `ms` milliseconds (a positive integer, or a function of the operation event that returns one), measured from when execution starts. The request ends with `DEADLINE_EXCEEDED` (HTTP 504), even when a resolver ignores the signal. Not registered by default |
@@ -506,9 +508,11 @@ function rootFields(set: SelectionSetNode, context: ValidationContext, seen = ne
 }
 
 createLimitsRule({
-    maxDepth: (operation, context) => (rootFields(operation.selectionSet, context).has('productSearch') ? 8 : 5),
-    // A mutation may not be batched with aliases: every alias is another write.
-    maxAliasCount: (operation) => (operation.operation === 'mutation' ? 0 : 100),
+    operation: {
+        maxDepth: (operation, context) => (rootFields(operation.selectionSet, context).has('productSearch') ? 8 : 5),
+        // A mutation may not be batched with aliases: every alias is another write.
+        maxAliasCount: (operation) => (operation.operation === 'mutation' ? 0 : 100),
+    },
 });
 ```
 

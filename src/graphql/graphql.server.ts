@@ -17,22 +17,24 @@
  * The Yoga HTTP adapter over the GraphQL engine (`createGraphqlServer`; the engine is `engine.server.ts`). A route
  * serves it with `yoga.fetch(request, { routerContext: context })`, over the instance of `getGraphqlEngine()` that the
  * in-process `execute` (see `execute.server.ts`) shares. Defaults of the HTTP layer live in `config.server.ts`:
- * the header allowlists, the mutation origins and the CORS origins. Customize the instance by passing options to
- * `createGraphqlServer` where the route creates it, e.g. `persistedOperations`.
+ * the header allowlists, the mutation origins, the CORS origins and the request size limits. Customize the instance by
+ * passing options to `createGraphqlServer` where the route creates it, e.g. `persistedOperations`.
  *
- * Yoga's own settings (request body limit, extra request params, request id, logging, ...) are not options; change them
+ * Yoga's own settings (extra request params, request id, logging, ...) are not options; change them
  * in `createSharedYogaOptions` to apply to every instance over the engine (the GraphiQL explorer included), or in the
  * `createYoga` call of `createGraphqlServer` for this instance only. Multipart request parsing is off. Defer/stream
- * transport and error masking are always on; GraphiQL and schema introspection are always off on this instance (the explorer is a separate, build-gated route, see
- * `extensions/graphql-transport-http/lib/graphiql.server.ts`). CORS is off until `DEFAULT_CORS_ALLOWED_ORIGINS`
- * lists origins. Request and response headers are allowlisted by `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS`.
- * Mutations run only from an allowed origin (the request's own origin plus `DEFAULT_MUTATION_ALLOWED_ORIGINS`) or with a bearer token, and with a JSON body.
- * Persisted operations are absent unless their option is given. The GraphQL guard only decodes a bearer token and rejects
- * malformed or expired ones; it does not verify the signature. SCAPI verifies it on every call, so a resolver must not
- * authorize anything from the session's claims without a SCAPI round trip.
+ * transport and error masking are always on; GraphiQL and schema introspection are always off on this instance (the
+ * explorer is a separate, build-gated route, see `extensions/graphql-transport-http/lib/graphiql.server.ts`). CORS
+ * is off until `DEFAULT_CORS_ALLOWED_ORIGINS` lists origins. Request and response headers are allowlisted by
+ * `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS`. Mutations run only from an allowed origin
+ * (the request's own origin plus `DEFAULT_MUTATION_ALLOWED_ORIGINS`) or with a bearer token, and with a JSON body.
+ * Persisted operations are absent unless their option is given. The GraphQL guard only decodes a bearer token and
+ * rejects malformed or expired ones; it does not verify the signature. SCAPI verifies it on every call, so a resolver
+ * must not authorize anything from the session's claims without a SCAPI round trip.
  *
- * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`; what it removes and the general-purpose hooks
- * it leaves in the core are listed in docs/README-GRAPHQL-CUSTOMIZATION.md ("How do I remove the GraphQL feature?").
+ * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`; what it removes and the
+ * general-purpose hooks it leaves in the core are listed in docs/README-GRAPHQL-CUSTOMIZATION.md ("How do I remove
+ * the GraphQL feature?").
  */
 import { usePersistedOperations as persistedOperationsPlugin } from '@graphql-yoga/plugin-persisted-operations';
 import { createYoga, type YogaServerOptions } from 'graphql-yoga';
@@ -40,6 +42,9 @@ import {
     DEFAULT_ALLOWED_REQUEST_HEADERS,
     DEFAULT_ALLOWED_RESPONSE_HEADERS,
     DEFAULT_CORS_ALLOWED_ORIGINS,
+    DEFAULT_MAX_PARSE_TOKENS,
+    DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MAX_SOURCE_LENGTH,
     DEFAULT_MUTATION_ALLOWED_ORIGINS,
 } from './config.server';
 import { createCors } from './plugins/cors.server';
@@ -50,8 +55,9 @@ import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from '
 /**
  * The Yoga settings every instance over the engine shares: the header allowlists, no multipart, landing page or
  * batching, error masking, the resolver context, CORS (exact origins from `DEFAULT_CORS_ALLOWED_ORIGINS`, never
- * credentials), and the engine and mutation-guard plugins. The caller adds any further plugins and its own `createYoga` options.
- * `introspection` allows `__schema` and `__type`; `endpoint` is the route path the instance serves.
+ * credentials), the request body limit and the parser's token limit, and the engine and mutation-guard plugins. The
+ * caller adds any further plugins and its own `createYoga` options. `introspection` allows `__schema` and `__type`;
+ * `endpoint` is the route path the instance serves.
  */
 export function createSharedYogaOptions(
     { engine, createContext }: GraphqlEngine,
@@ -74,9 +80,15 @@ export function createSharedYogaOptions(
         landingPage: false,
         batching: false,
         maskedErrors: true,
+        // Validation runs after parsing, so the body is bounded here and the document's tokens by the engine plugin.
+        maxRequestBodySize: DEFAULT_MAX_REQUEST_BODY_BYTES,
         context: ({ request, routerContext }) => createContext(routerContext, request, 'http'),
         plugins: [
-            createEnginePlugin(engine, { introspection }),
+            createEnginePlugin(engine, {
+                introspection,
+                maxLexicalTokens: DEFAULT_MAX_PARSE_TOKENS,
+                maxSourceLength: DEFAULT_MAX_SOURCE_LENGTH,
+            }),
             createMutationGuard(DEFAULT_MUTATION_ALLOWED_ORIGINS),
             ...corsSetup.plugins,
         ],
@@ -84,9 +96,9 @@ export function createSharedYogaOptions(
 }
 
 /**
- * Creates the Yoga instance over `gql`, the engine and context factory (`getGraphqlEngine()` for the storefront). Serve it from a
- * route with `yoga.fetch(request, { routerContext: context })`. The instance carries its `engine` and `createContext`
- * so a test can run operations through the same schema, rules and context.
+ * Creates the Yoga instance over `gql`, the engine and context factory (`getGraphqlEngine()` for the storefront).
+ * Serve it from a route with `yoga.fetch(request, { routerContext: context })`. The instance carries its `engine`
+ * and `createContext` so a test can run operations through the same schema, rules and context.
  */
 export function createGraphqlServer(gql: GraphqlEngine, { endpoint, persistedOperations }: GraphqlServerOptions) {
     const shared = createSharedYogaOptions(gql, { introspection: false, endpoint });

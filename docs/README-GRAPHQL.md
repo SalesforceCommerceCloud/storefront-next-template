@@ -163,7 +163,7 @@ GraphiQL is a separate route, `/api/graphiql`, and `/api/graphql` never serves i
 | Build | The dev server always registers the route. A production build registers it only when it is made with `SFNEXT_GRAPHIQL=true`; the variable has no effect on the dev server. |
 | Runtime | `security.graphql.allowGraphiql` is true (default: `NODE_ENV` is not `production`). Otherwise the route answers `404`. The path is protected: an environment variable for it fails startup. |
 
-`/api/graphiql` runs the same engine as `/api/graphql`: limits, mutation guard, deadlines, error masking and `no-store` apply. It differs in three ways: it allows schema introspection (`/api/graphql` rejects `__schema` and `__type` in every environment; `__typename` stays allowed), it ignores the persisted-operations allowlist, and it skips the security headers on the page itself while `security.graphql.allowGraphiql` is true, because GraphiQL's inline scripts cannot carry the CSP nonce.
+`/api/graphiql` runs the same engine as `/api/graphql`: limits, mutation guard, deadlines, error masking and `no-store` apply. It differs in three ways: it allows schema introspection (`/api/graphql` rejects `__schema` and `__type` in every environment; `__typename` stays allowed), it ignores the persisted-operations allowlist, and it skips the security headers on the page itself while `security.graphql.allowGraphiql` is true, because GraphiQL's inline scripts cannot carry the CSP nonce. Its introspection has a budget of its own: see [Defaults and limits](#defaults-and-limits).
 
 It authenticates with a cookie session or with `Authorization: Bearer` in GraphiQL's headers pane. The BFF never creates a cookie session, and a BFF-only deployment has no pages that do, so there you send the bearer token. On a storefront with the HTTP transport on, load any storefront page once so your browser holds a session cookie, then start the dev server with `pnpm dev`, open `http://localhost:5173/api/graphiql` (the default site and locale; the site cookie of your page visit selects the site) and run `{ __typename _ping }`.
 
@@ -735,13 +735,16 @@ Make Codegen part of the scripts, so a build never runs against stale generated 
 
 ## Defaults and limits
 
+How the protections fit together, and what they do not cover: [README-GRAPHQL-SECURITY.md](./README-GRAPHQL-SECURITY.md).
+
 | Protection | Default | Change it with |
 |------------|---------|----------------|
-| Query depth / aliases / fields | 20 / 100 / 1000 | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createLimitsRule` in `DEFAULT_GRAPHQL_RULES`; the inside of `__schema` / `__type` is exempt) |
+| Query depth / aliases / fields | 20 / 100 / 1000, and for `__schema` / `__type`: 1 root, depth 16, 250 fields (the standard query is depth 15 and 220 fields) | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createLimitsRule` in `DEFAULT_GRAPHQL_RULES`) |
 | Upstream calls per request | 25 (every call of the request's SCAPI clients that reaches the network counts, from where the operation began; `createUpstreamCallLimit(max, { scope: 'operation' })` counts only the operation's own) | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createUpstreamCallLimit` in `DEFAULT_OPERATION_MIDDLEWARE`) |
 | Session-changing mutations | `registerCustomer` and `updateCustomerPassword` must be the only root field of their operation | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`exclusive` in `createMutationRules`) |
 | `@defer` / `@stream` in mutations | Rejected, fragments a mutation spreads included; queries are unaffected | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`allowIncremental: true`) |
-| Request body | 25 MB (Yoga's default); a larger one answers 413 | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (Yoga's `maxRequestBodySize`, set in `createSharedYogaOptions`) |
+| Request body | 10 kB; a larger one answers 413 | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_REQUEST_BODY_BYTES` in `config.server.ts`) |
+| Document size | 2,000 tokens and 10,000 characters; a larger document fails with a syntax error before validation | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_PARSE_TOKENS` and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts`) |
 | Request deadline | None | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createOperationDeadline`) |
 | Cookie sessions on `/api/graphql` | Refused in every environment; bearer requests and preflights always pass | `security.graphql.allowCookieSessions` in `config.server.ts` ([Who is the caller](#who-is-the-caller)) |
 | Introspection and GraphiQL | Off on `/api/graphql` in every environment; on at `/api/graphiql` in the dev server, or in a build made with `SFNEXT_GRAPHIQL=true`, and only while `security.graphql.allowGraphiql` is true at runtime | [GraphiQL](#graphiql) |
@@ -886,7 +889,10 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 | `BAD_USER_INPUT` on a mutation with `@defer` / `@stream` | `createMutationRules` options | Remove the directive, or set `allowIncremental` |
 | `BAD_USER_INPUT` on `registerCustomer` / `updateCustomerPassword` | They must be the only root field | Send them alone |
 | "Operation depth N exceeds the limit of 20." (or aliases, fields) | `createLimitsRule` in `DEFAULT_GRAPHQL_RULES` | Simplify the query, or raise the limit |
-| `413` | Yoga's `maxRequestBodySize` (25 MB) | Shrink the body, or raise the limit in `createSharedYogaOptions` |
+| `413` | `DEFAULT_MAX_REQUEST_BODY_BYTES` (10 kB) | Shrink the body (a persisted operation id is smaller than its document), or raise the limit in `config.server.ts` |
+| "Document contains more than N tokens" | `DEFAULT_MAX_PARSE_TOKENS` (2,000) | Shorten the document, or raise the limit in `config.server.ts` |
+| "Source contains more than N UTF-16 code units" | `DEFAULT_MAX_SOURCE_LENGTH` (10,000) | Shorten the document (a long `GET` query is the usual cause; send a `POST` or a persisted operation id), or raise the limit in `config.server.ts` |
+| "Operation has N introspection roots" or "Introspection depth / selects N …" on `/api/graphiql` | The introspection budget of `createLimitsRule`: one `__schema` / `__type` root per operation, bounded depth and fields | Send the standard introspection query (GraphiQL does), or raise the budget ([Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)) |
 | Introspection query rejected on `/api/graphql` | `/api/graphql` rejects `__schema` and `__type` in every environment | Expected; use the committed `schema.graphql`, or run the introspection against `/api/graphiql` ([GraphiQL](#graphiql)) |
 | `/api/graphiql` answers `404` | The route is not built in (a production build made without `SFNEXT_GRAPHIQL=true`), or `security.graphql.allowGraphiql` is false (default in production) | The dev server needs nothing. In a production build, set `SFNEXT_GRAPHIQL=true` at build time and `allowGraphiql: true` in `config.server.ts` deliberately |
 | `500` with `Unexpected error.` on every operation of a site or locale | `defaultCurrency` of the site in `app.commerce.sites` is blank or missing, and the request has no currency cookie and its locale has no supported `preferredCurrency`, so the site context resolves to no currency and the BFF refuses the request | Set `defaultCurrency` on the site |
@@ -920,7 +926,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 - `DEFAULT_MUTATION_ALLOWED_ORIGINS` lists your public origin if a proxy changes the origin the server sees; otherwise browser mutations answer `MUTATION_ORIGIN_FORBIDDEN`.
 - Review the [limits](#defaults-and-limits) for your catalog and traffic.
 - Add `createOperationDeadline` to the operation middleware; it is off by default.
-- Set Yoga's `maxRequestBodySize` in `createSharedYogaOptions` to what your operations need; its default is 25 MB.
+- Set `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS` and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts` to what your operations need; the defaults are 10 kB, 2,000 tokens and 10,000 characters. They bound the cost of parsing, which runs before every validation rule.
 - Operation logging is on in production too; it logs names, durations and counts, never variables or documents. Remove `createOperationLogging()` to turn it off.
 - Native clients keep the access and refresh tokens in the platform's secure storage, and nothing logs bearer tokens or the `session` result of `updateCustomerPassword`.
 - Generated artifacts (`src/graphql/generated/**`) are committed, except `schema.draft.graphql` and `schema.exceptions.json`; the diff of `schema.graphql` is reviewed as the API change.
@@ -933,6 +939,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 - [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md): storefront BFF or BFF-only deployment, MRT and Cloudflare
 - [README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md): tokens for clients without a cookie jar
 - [README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md): fields, middleware, limits, extensions, removal
+- [README-GRAPHQL-SECURITY.md](./README-GRAPHQL-SECURITY.md): which protection acts where, the threats they answer, what the defaults leave to you
 - [README-DATA.md](./README-DATA.md): loaders, actions and fetchers
 - [README-SUSPENSE.md](./README-SUSPENSE.md): streaming deferred data to the page
 - [README-SCAPI.md](./README-SCAPI.md): SCAPI clients and overrides

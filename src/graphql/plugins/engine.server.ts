@@ -101,15 +101,27 @@ async function* maskLaterParts(
     }
 }
 
+/** Options of `createEnginePlugin`. */
+interface EnginePluginOptions {
+    /** Allow `__schema` and `__type`; when false, validation rejects them (`__typename` stays allowed). */
+    introspection: boolean;
+    /** The most tokens the parser reads from one document; a larger document fails with a syntax error before validation. */
+    maxLexicalTokens: number;
+    /** The most characters (UTF-16 code units) the parser reads from one document; a longer document fails with a syntax error before validation. */
+    maxSourceLength: number;
+}
+
 /**
  * @param engine - the engine whose rules and `execute` the plugin applies
- * @param options.introspection - allow `__schema` and `__type`; when false, validation rejects them (`__typename` stays allowed)
+ * @param options - introspection and the parser limits
  */
-export function createEnginePlugin(
-    engine: Engine<GraphqlServices>,
-    { introspection }: { introspection: boolean }
-): Plugin {
+export function createEnginePlugin(engine: Engine<GraphqlServices>, options: EnginePluginOptions): Plugin {
+    const { introspection, maxLexicalTokens, maxSourceLength } = options;
     return {
+        onParse: ({ parseFn, setParseFn }) =>
+            setParseFn((source, parseOptions) =>
+                parseFn(source, { ...parseOptions, maxLexicalTokens, maxSourceLength })
+            ),
         onValidate: ({ addValidationRule }) => {
             engine.rules.forEach(addValidationRule);
             if (!introspection) addValidationRule(NoSchemaIntrospectionCustomRule);

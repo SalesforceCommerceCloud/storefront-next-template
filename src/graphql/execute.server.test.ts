@@ -131,7 +131,9 @@ describe('createExecutor', () => {
     });
 
     test('throws GraphQL errors by default and applies the configured rules', async () => {
-        const execute = createExecutor(createTestGraphql({ rules: [createLimitsRule({ maxDepth: 1 })] }).gql);
+        const execute = createExecutor(
+            createTestGraphql({ rules: [createLimitsRule({ operation: { maxDepth: 1 } })] }).gql
+        );
 
         await expect(execute(args(), { query: itemQuery })).rejects.toThrow(/depth/i);
     });
@@ -139,7 +141,11 @@ describe('createExecutor', () => {
     test('applies a limit that is a function of the operation', async () => {
         const execute = createExecutor(
             createTestGraphql({
-                rules: [createLimitsRule({ maxDepth: (definition) => (definition.name?.value === 'Big' ? 2 : 1) })],
+                rules: [
+                    createLimitsRule({
+                        operation: { maxDepth: (definition) => (definition.name?.value === 'Big' ? 2 : 1) },
+                    }),
+                ],
             }).gql
         );
         const named = (name: string) => operation<ItemData>(`query ${name} { alphaItem { id } }`);
@@ -149,7 +155,9 @@ describe('createExecutor', () => {
     });
 
     test('rejects with a RangeError when a limit function returns an invalid number', async () => {
-        const execute = createExecutor(createTestGraphql({ rules: [createLimitsRule({ maxDepth: () => 1.5 })] }).gql);
+        const execute = createExecutor(
+            createTestGraphql({ rules: [createLimitsRule({ operation: { maxDepth: () => 1.5 } })] }).gql
+        );
 
         await expect(execute(args(), { query: itemQuery })).rejects.toThrow(RangeError);
     });

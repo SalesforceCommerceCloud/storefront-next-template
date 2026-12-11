@@ -316,6 +316,7 @@ The docs below are where architectural detail lives — consult them for tasks i
 - [docs/README-GRAPHQL-CUSTOMIZATION.md](./docs/README-GRAPHQL-CUSTOMIZATION.md) — GraphQL customization how-tos: extending the schema, resolvers, limits, middleware, persisted operations, integrations, removal
 - [docs/README-GRAPHQL-AUTH.md](./docs/README-GRAPHQL-AUTH.md) — Headless session API (`/api/v1/sessions`): SLAS tokens as JSON for non-browser clients, refresh handling
 - [docs/README-GRAPHQL-DEPLOYMENT.md](./docs/README-GRAPHQL-DEPLOYMENT.md) — BFF deployment models: storefront BFF (in-process) vs BFF-only, calling a BFF-only deployment on MRT and Cloudflare, extension key, capabilities
+- [docs/README-GRAPHQL-SECURITY.md](./docs/README-GRAPHQL-SECURITY.md) — GraphQL security map: which protection acts at which stage of a request, which threat each answers, how the limits fit together, and what the defaults leave to you
 - [docs/README-CONFIG.md](./docs/README-CONFIG.md) — Configuration system (including `PUBLIC__` prefix behavior)
 - [docs/README-CONFIG-OPTIONS.md](./docs/README-CONFIG-OPTIONS.md) — Configuration options reference
 - [docs/README-AUTH.md](./docs/README-AUTH.md) — Authentication patterns

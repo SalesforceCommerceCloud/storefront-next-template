@@ -26,13 +26,38 @@ import type { OperationDefinitionNode, ValidationContext } from 'graphql';
  */
 export type Limit = number | ((operation: OperationDefinitionNode, context: ValidationContext) => number | undefined);
 
-export interface LimitsOptions {
+/**
+ * A budget for the schema introspection of an operation: the selections below `__schema` and `__type`, fragments
+ * included. A limit left out is not enforced.
+ */
+export interface IntrospectionLimitsOptions {
+    /** Maximum nesting depth of an introspection selection, counted from and including its `__schema` or `__type` field. */
+    maxDepth?: Limit;
+    /** Maximum total number of fields selected by the introspection of an operation, the `__schema` and `__type` fields included. */
+    maxFieldCount?: Limit;
+    /** Maximum number of `__schema` and `__type` selections in an operation, aliased copies included. */
+    maxRootCount?: Limit;
+}
+
+/** Limits on the size of an operation. A limit left out is not enforced. */
+export interface OperationLimitsOptions {
     /** Maximum field nesting depth of an operation, fragments included. */
     maxDepth?: Limit;
     /** Maximum number of aliased fields in an operation, fragments included. */
     maxAliasCount?: Limit;
     /** Maximum total number of selected fields in an operation. A fragment counts once per spread. */
     maxFieldCount?: Limit;
+}
+
+export interface LimitsOptions {
+    /** Limits on every operation. Without `introspection`, they apply to `__schema` and `__type` selections too. */
+    operation?: OperationLimitsOptions;
+    /**
+     * A budget of their own for `__schema` and `__type`. With it, the selections below them count only against this
+     * budget, so the `operation` limits can stay tight for storefront queries; the `__schema` and `__type` fields
+     * themselves still count as one field, one level of depth and, when aliased, one alias there.
+     */
+    introspection?: IntrospectionLimitsOptions;
 }
 
 export interface MutationRulesOptions {

@@ -27,7 +27,7 @@ import type { SchemaExtension } from './schema/types';
 import { createGraphqlEngine, getGraphqlEngine } from './engine.server';
 import { createGraphqlServer } from './graphql.server';
 import type { GraphqlEngineOptions } from './types';
-import { DEFAULT_GRAPHQL_RULES, DEFAULT_OPERATION_MIDDLEWARE } from './config.server';
+import { DEFAULT_GRAPHQL_RULES, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_OPERATION_MIDDLEWARE } from './config.server';
 import { runWithInjectedExtensions } from './__fixtures__/schema-extensions';
 import {
     bearerRouterContext,
@@ -417,10 +417,14 @@ describe('storefront instance', () => {
             expect(data.p24).toEqual({ id: 'x' });
         });
 
-        test('enforces no request body cap', async () => {
-            const response = await send(JSON.stringify({ query: `{ _ping } # ${'x'.repeat(101 * 1024)}` }));
+        test('answers a body over the default size limit with 413', async () => {
+            expect((await send(JSON.stringify({ query: '{ _ping }' }))).status).toBe(200);
 
-            expect(response.status).toBe(200);
+            const response = await send(
+                JSON.stringify({ query: `{ _ping } # ${'x'.repeat(DEFAULT_MAX_REQUEST_BODY_BYTES)}` })
+            );
+
+            expect(response.status).toBe(413);
         });
     });
 

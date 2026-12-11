@@ -17,7 +17,7 @@
  * The GraphiQL explorer server: a second Yoga over the engine of the storefront GraphQL server, with schema introspection
  * on, without persisted operations, and with the same limits, mutation guard and CORS. The IDE page is the route's.
  */
-import { GraphQLError, type ValidationRule } from 'graphql';
+import { getIntrospectionQuery, GraphQLError, type ValidationRule } from 'graphql';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     createRouterContext,
@@ -26,7 +26,12 @@ import {
     JSON_HEADERS,
     type TestGraphql,
 } from '@/graphql/__fixtures__/harness';
-import { DEFAULT_CORS_ALLOWED_ORIGINS } from '@/graphql/config.server';
+import {
+    DEFAULT_CORS_ALLOWED_ORIGINS,
+    DEFAULT_GRAPHQL_RULES,
+    DEFAULT_MAX_PARSE_TOKENS,
+    DEFAULT_MAX_REQUEST_BODY_BYTES,
+} from '@/graphql/config.server';
 import { createGraphiqlServer, getGraphiqlServer } from './graphiql.server';
 
 const shared = vi.hoisted(() => ({ gql: undefined as unknown }));
@@ -104,6 +109,81 @@ describe('createGraphiqlServer', () => {
         expect(explored.errors).toBeUndefined();
         expect(explored.data.__schema.queryType.name).toBe('Query');
         expect(refused.errors[0].message).toContain('introspection');
+    });
+
+    describe('introspection budget', () => {
+        const twoRoots = '{ a: __schema { queryType { name } } b: __schema { queryType { name } } }';
+        const deepType = `{ __type(name: "Query") { fields { type { ${'ofType { '.repeat(14)}name${' }'.repeat(14)} } } } }`;
+        const messagesOf = async (response: Response) =>
+            ((await response.json()).errors as { message: string }[]).map((error) => error.message);
+
+        test('answers the standard introspection query', async () => {
+            const { explorer } = setup({ rules: DEFAULT_GRAPHQL_RULES });
+
+            const body = await (await send(explorer, GRAPHIQL_ENDPOINT, getIntrospectionQuery())).json();
+
+            expect(body.errors).toBeUndefined();
+            expect(body.data.__schema.types.length).toBeGreaterThan(0);
+        });
+
+        test('rejects more than one introspection root', async () => {
+            const { explorer } = setup({ rules: DEFAULT_GRAPHQL_RULES });
+
+            expect(await messagesOf(await send(explorer, GRAPHIQL_ENDPOINT, twoRoots))).toContain(
+                'Operation has 2 introspection roots, the limit is 1.'
+            );
+        });
+
+        test('rejects an introspection selection that nests types beyond the budget', async () => {
+            const { explorer } = setup({ rules: DEFAULT_GRAPHQL_RULES });
+            expect(await messagesOf(await send(explorer, GRAPHIQL_ENDPOINT, deepType))).toContain(
+                'Introspection depth 18 exceeds the limit of 16.'
+            );
+        });
+
+        test('applies on the storefront endpoint too, next to its rejection of introspection', async () => {
+            const { gql } = setup({ rules: DEFAULT_GRAPHQL_RULES });
+
+            const messages = await messagesOf(await send(gql, ENDPOINT, twoRoots));
+
+            expect(messages).toContain(
+                'GraphQL introspection has been disabled, but the requested query contained the field "__schema".'
+            );
+            expect(messages).toContain('Operation has 2 introspection roots, the limit is 1.');
+        });
+    });
+
+    describe('request size limits', () => {
+        const tooManyTokens = `{ ${'a '.repeat(DEFAULT_MAX_PARSE_TOKENS)}}`;
+        const oversized = JSON.stringify({
+            query: '{ __typename }',
+            padding: ' '.repeat(DEFAULT_MAX_REQUEST_BODY_BYTES),
+        });
+
+        test('the explorer answers a body over the limit with 413 and keeps serving', async () => {
+            const { explorer } = setup();
+            const sendRaw = (body: string) =>
+                explorer.fetch(
+                    GRAPHIQL_ENDPOINT,
+                    { method: 'POST', headers: JSON_HEADERS, body },
+                    { routerContext: createRouterContext() }
+                );
+
+            const before = await sendRaw('{ "query": "{ __typename }" }');
+            const rejected = await sendRaw(oversized);
+            const after = await sendRaw('{ "query": "{ __typename }" }');
+
+            expect([before.status, rejected.status, after.status]).toEqual([200, 413, 200]);
+        });
+
+        test('the explorer rejects a document over the token limit at parsing', async () => {
+            const { explorer } = setup({ rules: DEFAULT_GRAPHQL_RULES });
+
+            const body = await (await send(explorer, GRAPHIQL_ENDPOINT, tooManyTokens)).json();
+
+            expect(body.data).toBeUndefined();
+            expect(body.errors[0].message).toContain(`more than ${DEFAULT_MAX_PARSE_TOKENS} tokens`);
+        });
     });
 
     test('runs operations through the engine of the storefront server, with its context', async () => {

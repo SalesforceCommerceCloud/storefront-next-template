@@ -15,7 +15,8 @@
  */
 /**
  * Limits rule tests: each limit is optional; depth, alias and field counting through inline fragments, fragment
- * spreads and fragment cycles; introspection is exempt; a limit may be a function of the operation.
+ * spreads and fragment cycles; introspection counts under the regular limits unless it has a budget of its own; a
+ * limit may be a function of the operation.
  */
 import {
     buildSchema,
@@ -62,50 +63,233 @@ describe('createLimitsRule', () => {
     });
 
     test('rejects an operation deeper than maxDepth only', () => {
-        expect(messages('{ a { b { c } } }', { maxDepth: 2 })).toEqual(['Operation depth 3 exceeds the limit of 2.']);
-        expect(messages('{ a { b { c } } }', { maxDepth: 3 })).toEqual([]);
+        expect(messages('{ a { b { c } } }', { operation: { maxDepth: 2 } })).toEqual([
+            'Operation depth 3 exceeds the limit of 2.',
+        ]);
+        expect(messages('{ a { b { c } } }', { operation: { maxDepth: 3 } })).toEqual([]);
     });
 
     test('counts aliases through inline fragments and spreads', () => {
         const source = '{ x: b ... { y: b } ...F } fragment F on Query { z: b }';
 
-        expect(messages(source, { maxAliasCount: 2 })).toEqual(['Operation has 3 aliases, the limit is 2.']);
-        expect(messages(source, { maxAliasCount: 3 })).toEqual([]);
+        expect(messages(source, { operation: { maxAliasCount: 2 } })).toEqual([
+            'Operation has 3 aliases, the limit is 2.',
+        ]);
+        expect(messages(source, { operation: { maxAliasCount: 3 } })).toEqual([]);
     });
 
     test('counts fields once per spread', () => {
         const source = '{ ...F ...F } fragment F on Query { b a { n } }';
 
-        expect(messages(source, { maxFieldCount: 5 })).toEqual(['Operation selects 6 fields, the limit is 5.']);
-        expect(messages(source, { maxFieldCount: 6 })).toEqual([]);
+        expect(messages(source, { operation: { maxFieldCount: 5 } })).toEqual([
+            'Operation selects 6 fields, the limit is 5.',
+        ]);
+        expect(messages(source, { operation: { maxFieldCount: 6 } })).toEqual([]);
     });
 
     test('reports each exceeded limit', () => {
-        expect(messages('{ x: a { b { c } } }', { maxDepth: 1, maxAliasCount: 0, maxFieldCount: 1 })).toHaveLength(3);
+        expect(
+            messages('{ x: a { b { c } } }', { operation: { maxDepth: 1, maxAliasCount: 0, maxFieldCount: 1 } })
+        ).toHaveLength(3);
     });
 
     test('terminates on fragment cycles', () => {
         const source = '{ a { ...F } } fragment F on A { b { c } ...G } fragment G on A { ...F }';
 
-        expect(messages(source, { maxDepth: 9 }).filter((message) => message.startsWith('Operation'))).toEqual([]);
+        expect(
+            messages(source, { operation: { maxDepth: 9 } }).filter((message) => message.startsWith('Operation'))
+        ).toEqual([]);
     });
 
-    test('counts an aliased introspection root as an alias and a field', () => {
-        const source = '{ s: __schema { queryType { name } } }';
+    describe('introspection', () => {
+        const introspectionSchema = buildSchema('type Query { a: Int }');
+        const standard = getIntrospectionQuery();
+        // The standard query: depth 15 and 220 fields, counted from and including `__schema`.
+        const budget = { maxDepth: 15, maxFieldCount: 220, maxRootCount: 1 };
+        const introspectionMessages = (source: string, limits: LimitsOptions) =>
+            validate(introspectionSchema, parse(source), [...specifiedRules, createLimitsRule(limits)]).map(
+                (error) => error.message
+            );
 
-        expect(messages(source, { maxAliasCount: 0 })).toEqual(['Operation has 1 aliases, the limit is 0.']);
-        expect(messages(source, { maxFieldCount: 0 })).toEqual(['Operation selects 1 fields, the limit is 0.']);
-        expect(messages(source, { maxAliasCount: 1, maxFieldCount: 1, maxDepth: 1 })).toEqual([]);
+        test('counts under the regular limits when it has no budget of its own', () => {
+            expect(introspectionMessages(standard, { operation: { maxDepth: 2, maxFieldCount: 3 } })).toEqual([
+                'Operation depth 15 exceeds the limit of 2.',
+                'Operation selects 220 fields, the limit is 3.',
+            ]);
+            expect(introspectionMessages(standard, { operation: { maxDepth: 15, maxFieldCount: 220 } })).toEqual([]);
+        });
+
+        test('leaves the regular limits alone once it has a budget', () => {
+            const limits = { operation: { maxDepth: 2, maxAliasCount: 1, maxFieldCount: 3 }, introspection: budget };
+
+            expect(introspectionMessages(standard, limits)).toEqual([]);
+        });
+
+        test('still counts the root as a field, an alias and one level of depth', () => {
+            const source = '{ s: __schema { queryType { name } } }';
+
+            expect(introspectionMessages(source, { operation: { maxAliasCount: 0 }, introspection: budget })).toEqual([
+                'Operation has 1 aliases, the limit is 0.',
+            ]);
+            expect(introspectionMessages(source, { operation: { maxFieldCount: 0 }, introspection: budget })).toEqual([
+                'Operation selects 1 fields, the limit is 0.',
+            ]);
+            expect(introspectionMessages(source, { operation: { maxDepth: 1 }, introspection: budget })).toEqual([]);
+        });
+
+        test('leaves the aliases inside a root to the introspection field budget', () => {
+            const source = '{ __schema { x: types { name } } }';
+
+            expect(introspectionMessages(source, { operation: { maxAliasCount: 0 }, introspection: budget })).toEqual(
+                []
+            );
+            expect(introspectionMessages(source, { introspection: { maxFieldCount: 2 } })).toEqual([
+                'Introspection selects 3 fields, the limit is 2.',
+            ]);
+        });
+
+        test('rejects an introspection selection deeper than its maxDepth', () => {
+            expect(introspectionMessages(standard, { introspection: { maxDepth: 14 } })).toEqual([
+                'Introspection depth 15 exceeds the limit of 14.',
+            ]);
+            expect(introspectionMessages(standard, { introspection: { maxDepth: 15 } })).toEqual([]);
+        });
+
+        test('rejects an introspection selection with more fields than its maxFieldCount', () => {
+            expect(introspectionMessages(standard, { introspection: { maxFieldCount: 219 } })).toEqual([
+                'Introspection selects 220 fields, the limit is 219.',
+            ]);
+            expect(introspectionMessages(standard, { introspection: { maxFieldCount: 220 } })).toEqual([]);
+        });
+
+        test('rejects more introspection roots than maxRootCount, aliases included', () => {
+            const source =
+                '{ a: __schema { queryType { name } } b: __schema { queryType { name } } t: __type(name: "Query") { name } }';
+
+            expect(introspectionMessages(source, { introspection: { maxRootCount: 2 } })).toEqual([
+                'Operation has 3 introspection roots, the limit is 2.',
+            ]);
+            expect(introspectionMessages(source, { introspection: { maxRootCount: 3 } })).toEqual([]);
+        });
+
+        test('sums the fields of all roots and takes the deepest root for the depth', () => {
+            const source = '{ a: __schema { queryType { name } } t: __type(name: "Query") { fields { name } } }';
+
+            expect(introspectionMessages(source, { introspection: { maxDepth: 2, maxFieldCount: 5 } })).toEqual([
+                'Introspection depth 3 exceeds the limit of 2.',
+                'Introspection selects 6 fields, the limit is 5.',
+            ]);
+        });
+
+        test('counts a root inside a fragment where the fragment is spread', () => {
+            const source = '{ ...F ...F } fragment F on Query { __schema { types { name } } }';
+
+            expect(introspectionMessages(source, { introspection: { maxRootCount: 1 } })).toEqual([
+                'Operation has 2 introspection roots, the limit is 1.',
+            ]);
+            expect(introspectionMessages(source, { introspection: { maxFieldCount: 5 } })).toEqual([
+                'Introspection selects 6 fields, the limit is 5.',
+            ]);
+            expect(introspectionMessages(source, { introspection: { maxDepth: 2 } })).toEqual([
+                'Introspection depth 3 exceeds the limit of 2.',
+            ]);
+        });
+
+        test('counts a root inside an inline fragment toward the depth and the fields', () => {
+            const source = '{ ... on Query { __schema { types { name } } } }';
+
+            expect(introspectionMessages(source, { introspection: { maxDepth: 2 } })).toEqual([
+                'Introspection depth 3 exceeds the limit of 2.',
+            ]);
+            expect(introspectionMessages(source, { introspection: { maxDepth: 3, maxFieldCount: 3 } })).toEqual([]);
+            expect(introspectionMessages(source, { introspection: { maxFieldCount: 2 } })).toEqual([
+                'Introspection selects 3 fields, the limit is 2.',
+            ]);
+        });
+
+        test('bounds a fragment that fans out inside introspection', () => {
+            const levels = 12;
+            const fragments = Array.from({ length: levels }, (_, level) =>
+                level < levels - 1
+                    ? `fragment F${level} on __Type { name fields { type { ...F${level + 1} ofType { ...F${level + 1} } } } }`
+                    : `fragment F${level} on __Type { name }`
+            ).join('\n');
+            const source = `{ __schema { types { ...F0 } } }\n${fragments}`;
+
+            const ours = introspectionMessages(source, { introspection: budget }).filter((message) =>
+                message.startsWith('Introspection')
+            );
+
+            expect(ours).toEqual([
+                'Introspection depth 36 exceeds the limit of 15.',
+                expect.stringMatching(/^Introspection selects \d+ fields, the limit is 220\.$/),
+            ]);
+        });
+
+        test('leaves operations without introspection roots alone', () => {
+            const tight = { maxDepth: 0, maxFieldCount: 0, maxRootCount: 0 };
+
+            expect(introspectionMessages('{ __typename }', { introspection: tight })).toEqual([]);
+            expect(messages('{ a { b { c } } }', { introspection: tight })).toEqual([]);
+        });
+
+        test('takes each limit as a function of the operation, like the regular limits', () => {
+            const limits: LimitsOptions = {
+                introspection: {
+                    maxDepth: (operation) => (operation.name?.value === 'Explorer' ? 15 : 1),
+                    maxFieldCount: () => undefined,
+                    maxRootCount: () => Infinity,
+                },
+            };
+
+            expect(introspectionMessages(standard.replace('IntrospectionQuery', 'Explorer'), limits)).toEqual([]);
+            expect(introspectionMessages(standard, limits)).toEqual(['Introspection depth 15 exceeds the limit of 1.']);
+        });
+
+        test.each([
+            ['a negative number', -1],
+            ['a fraction', 1.5],
+            ['NaN', Number.NaN],
+            ['a string', '3'],
+            ['null', null],
+        ])('throws a RangeError for %s, as a fixed number or as a function result', (_label, value) => {
+            for (const name of ['maxDepth', 'maxFieldCount', 'maxRootCount'] as const) {
+                const fixed = { introspection: { [name]: value } } as unknown as LimitsOptions;
+                const computed = { introspection: { [name]: () => value } } as unknown as LimitsOptions;
+
+                expect(() => createLimitsRule(fixed)).toThrow(
+                    new RegExp(`createLimitsRule: introspection.${name} must be`)
+                );
+                expect(() => introspectionMessages(standard, computed)).toThrow(
+                    new RegExp(`createLimitsRule: introspection.${name} must return`)
+                );
+            }
+        });
+
+        test('treats Infinity and undefined as no limit', () => {
+            const limits = { introspection: { maxDepth: Infinity, maxFieldCount: undefined, maxRootCount: Infinity } };
+
+            expect(introspectionMessages(standard, limits)).toEqual([]);
+        });
     });
 
-    test('exempts the inside of introspection', () => {
-        const introspection = buildSchema('type Query { a: Int }');
-        const errors = validate(introspection, parse(getIntrospectionQuery()), [
-            ...specifiedRules,
-            createLimitsRule({ maxDepth: 2, maxAliasCount: 1, maxFieldCount: 3 }),
-        ]);
+    describe('with an option it does not know', () => {
+        test.each([
+            ['at the top level, such as a limit outside operation', { maxDepth: 5 }, 'maxDepth'],
+            ['in operation', { operation: { maxDeph: 5 } }, 'operation.maxDeph'],
+            ['in introspection', { introspection: { maxDepth: 5, maxRoots: 1 } }, 'introspection.maxRoots'],
+        ])('throws a RangeError for one %s', (_label, options, name) => {
+            expect(() => createLimitsRule(options as unknown as LimitsOptions)).toThrow(RangeError);
+            expect(() => createLimitsRule(options as unknown as LimitsOptions)).toThrow(
+                `createLimitsRule: unknown option ${name}; limits go in operation: { maxDepth, maxAliasCount, maxFieldCount } or introspection: { maxDepth, maxFieldCount, maxRootCount }`
+            );
+        });
 
-        expect(errors).toEqual([]);
+        test('accepts the known options', () => {
+            expect(() =>
+                createLimitsRule({ operation: { maxDepth: 1 }, introspection: { maxRootCount: 1 } })
+            ).not.toThrow();
+        });
     });
 
     describe('with a fixed number as limit', () => {
@@ -118,27 +302,31 @@ describe('createLimitsRule', () => {
             ['null', null],
         ])('throws a RangeError when creating the rule with %s', (_label, value) => {
             for (const name of ['maxDepth', 'maxAliasCount', 'maxFieldCount'] as const) {
-                const limits = { [name]: value } as unknown as LimitsOptions;
+                const limits = { operation: { [name]: value } } as unknown as LimitsOptions;
 
                 expect(() => createLimitsRule(limits)).toThrow(RangeError);
-                expect(() => createLimitsRule(limits)).toThrow(new RegExp(`createLimitsRule: ${name} must be`));
+                expect(() => createLimitsRule(limits)).toThrow(
+                    new RegExp(`createLimitsRule: operation.${name} must be`)
+                );
             }
         });
 
         test('treats Infinity as no limit', () => {
             const many = '{ a { b { c } } x: b y: b z: b }';
 
-            expect(messages(many, { maxDepth: Infinity, maxAliasCount: Infinity, maxFieldCount: Infinity })).toEqual(
-                []
-            );
-            expect(messages(many, { maxDepth: Infinity, maxAliasCount: 2 })).toEqual([
+            expect(
+                messages(many, { operation: { maxDepth: Infinity, maxAliasCount: Infinity, maxFieldCount: Infinity } })
+            ).toEqual([]);
+            expect(messages(many, { operation: { maxDepth: Infinity, maxAliasCount: 2 } })).toEqual([
                 'Operation has 3 aliases, the limit is 2.',
             ]);
         });
 
         test('accepts zero and leaves an omitted limit alone', () => {
-            expect(messages('{ b }', { maxDepth: 0 })).toEqual(['Operation depth 1 exceeds the limit of 0.']);
-            expect(() => createLimitsRule({ maxDepth: undefined })).not.toThrow();
+            expect(messages('{ b }', { operation: { maxDepth: 0 } })).toEqual([
+                'Operation depth 1 exceeds the limit of 0.',
+            ]);
+            expect(() => createLimitsRule({ operation: { maxDepth: undefined } })).not.toThrow();
         });
     });
 
@@ -146,7 +334,9 @@ describe('createLimitsRule', () => {
         const deepQuery = (name: string) => `query ${name} { a { b { c } } }`;
 
         test('chooses the limit by operation name', () => {
-            const limits: LimitsOptions = { maxDepth: (operation) => (operation.name?.value === 'Navigation' ? 3 : 2) };
+            const limits: LimitsOptions = {
+                operation: { maxDepth: (operation) => (operation.name?.value === 'Navigation' ? 3 : 2) },
+            };
 
             expect(messages(deepQuery('Navigation'), limits)).toEqual([]);
             expect(messages(deepQuery('Menu'), limits)).toEqual(['Operation depth 3 exceeds the limit of 2.']);
@@ -154,7 +344,9 @@ describe('createLimitsRule', () => {
 
         test('chooses the limit by operation type', () => {
             const limits: LimitsOptions = {
-                maxFieldCount: (operation) => (operation.operation === 'mutation' ? 1 : 3),
+                operation: {
+                    maxFieldCount: (operation) => (operation.operation === 'mutation' ? 1 : 3),
+                },
             };
 
             expect(messages('mutation { m { n } }', limits)).toEqual(['Operation selects 2 fields, the limit is 1.']);
@@ -163,7 +355,9 @@ describe('createLimitsRule', () => {
 
         test('chooses the alias limit by operation type', () => {
             const limits: LimitsOptions = {
-                maxAliasCount: (operation) => (operation.operation === 'mutation' ? 0 : 1),
+                operation: {
+                    maxAliasCount: (operation) => (operation.operation === 'mutation' ? 0 : 1),
+                },
             };
 
             expect(messages('mutation { x: m { n } }', limits)).toEqual(['Operation has 1 aliases, the limit is 0.']);
@@ -172,7 +366,9 @@ describe('createLimitsRule', () => {
 
         test('treats undefined as no limit for that operation', () => {
             const limits: LimitsOptions = {
-                maxDepth: (operation) => (operation.name?.value === 'Trusted' ? undefined : 1),
+                operation: {
+                    maxDepth: (operation) => (operation.name?.value === 'Trusted' ? undefined : 1),
+                },
             };
 
             expect(messages(deepQuery('Trusted'), limits)).toEqual([]);
@@ -181,7 +377,9 @@ describe('createLimitsRule', () => {
 
         test('applies to every operation of a document, each with its own limit', () => {
             const source = `${deepQuery('Trusted')} ${deepQuery('Plain')}`;
-            const limits: LimitsOptions = { maxDepth: (operation) => (operation.name?.value === 'Trusted' ? 3 : 1) };
+            const limits: LimitsOptions = {
+                operation: { maxDepth: (operation) => (operation.name?.value === 'Trusted' ? 3 : 1) },
+            };
 
             expect(messages(source, limits)).toEqual(['Operation depth 3 exceeds the limit of 1.']);
         });
@@ -189,9 +387,11 @@ describe('createLimitsRule', () => {
         test('passes an anonymous operation with an undefined name', () => {
             const names: (string | undefined)[] = [];
             messages('{ b }', {
-                maxDepth: (operation) => {
-                    names.push(operation.name?.value);
-                    return 5;
+                operation: {
+                    maxDepth: (operation) => {
+                        names.push(operation.name?.value);
+                        return 5;
+                    },
                 },
             });
 
@@ -200,7 +400,9 @@ describe('createLimitsRule', () => {
 
         test('chooses the limit by the root fields, resolving fragments through the context', () => {
             const limits: LimitsOptions = {
-                maxDepth: (operation, context) => (rootFields(operation.selectionSet, context).has('a') ? 3 : 1),
+                operation: {
+                    maxDepth: (operation, context) => (rootFields(operation.selectionSet, context).has('a') ? 3 : 1),
+                },
             };
 
             expect(messages('{ a { b { c } } }', limits)).toEqual([]);
@@ -214,14 +416,16 @@ describe('createLimitsRule', () => {
         test('lets a root field helper terminate on fragment cycles', () => {
             const source = '{ ...F } fragment F on Query { ...G } fragment G on Query { ...F }';
             const limits: LimitsOptions = {
-                maxDepth: (operation, context) => rootFields(operation.selectionSet, context).size,
+                operation: {
+                    maxDepth: (operation, context) => rootFields(operation.selectionSet, context).size,
+                },
             };
 
             expect(messages(source, limits).filter((message) => message.startsWith('Operation'))).toEqual([]);
         });
 
         test('mixes fixed numbers and functions', () => {
-            const limits: LimitsOptions = { maxDepth: 1, maxFieldCount: () => 1 };
+            const limits: LimitsOptions = { operation: { maxDepth: 1, maxFieldCount: () => 1 } };
 
             expect(messages('{ a { b { c } } }', limits)).toEqual([
                 'Operation depth 3 exceeds the limit of 1.',
@@ -238,10 +442,10 @@ describe('createLimitsRule', () => {
             ['null', null],
         ])('throws a RangeError when the function returns %s', (_label, value) => {
             for (const name of ['maxDepth', 'maxAliasCount', 'maxFieldCount'] as const) {
-                const limits = { [name]: () => value } as unknown as LimitsOptions;
+                const limits = { operation: { [name]: () => value } } as unknown as LimitsOptions;
 
                 expect(() => messages('{ b }', limits)).toThrow(RangeError);
-                expect(() => messages('{ b }', limits)).toThrow(new RegExp(`createLimitsRule: ${name} must`));
+                expect(() => messages('{ b }', limits)).toThrow(new RegExp(`createLimitsRule: operation.${name} must`));
             }
         });
 
@@ -250,15 +454,19 @@ describe('createLimitsRule', () => {
 
             expect(
                 messages('query Free { a { b { c } } } query Capped { a { b { c } } }', {
-                    maxDepth: limit,
-                    maxAliasCount: Infinity,
-                    maxFieldCount: () => Infinity,
+                    operation: {
+                        maxDepth: limit,
+                        maxAliasCount: Infinity,
+                        maxFieldCount: () => Infinity,
+                    },
                 })
             ).toEqual(['Operation depth 3 exceeds the limit of 1.']);
         });
 
         test('accepts zero', () => {
-            expect(messages('{ b }', { maxDepth: () => 0 })).toEqual(['Operation depth 1 exceeds the limit of 0.']);
+            expect(messages('{ b }', { operation: { maxDepth: () => 0 } })).toEqual([
+                'Operation depth 1 exceeds the limit of 0.',
+            ]);
         });
     });
 });

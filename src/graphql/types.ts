@@ -69,7 +69,7 @@ export interface GraphqlEngineOptions {
 }
 
 /**
- * The options of `createGraphqlServer`. Yoga's own settings (`maxRequestBodySize`, `extraParamNames`, `requestId`,
+ * The options of `createGraphqlServer`. Yoga's own settings (`extraParamNames`, `requestId`,
  * `logging`, ...) are not options: `graphql.server.ts` is yours, so change them in `createSharedYogaOptions` (every instance
  * over the engine) or in the `createYoga` call of `createGraphqlServer` (this instance only).
  */

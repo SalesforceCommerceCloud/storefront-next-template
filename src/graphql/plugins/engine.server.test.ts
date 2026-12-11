@@ -17,7 +17,7 @@
  * The engine plugin: the engine's rules (and no introspection unless the plugin is given `introspection: true`) at validation, and at execution the end
  * of an operation when its signal aborts, with errors of later `@defer` / `@stream` parts masked.
  */
-import { GraphQLError, NoSchemaIntrospectionCustomRule } from 'graphql';
+import { GraphQLError, NoSchemaIntrospectionCustomRule, parse, type DocumentNode, type ParseOptions } from 'graphql';
 import { describe, expect, test, vi } from 'vitest';
 import {
     asApiClients,
@@ -29,6 +29,7 @@ import {
     query,
     sseParts,
 } from '@/graphql/__fixtures__/harness';
+import { DEFAULT_MAX_PARSE_TOKENS, DEFAULT_MAX_SOURCE_LENGTH } from '@/graphql/config.server';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { createOperationDeadline, deadlineExceededError } from '@/graphql/middleware/limits.server';
 import type { GraphqlOperationMiddleware } from '@/graphql/middleware/types';
@@ -48,7 +49,13 @@ describe('createEnginePlugin', () => {
     test('adds the rules of the engine at validation', () => {
         const addValidationRule = vi.fn();
 
-        createEnginePlugin(engine, { introspection: true }).onValidate?.({ addValidationRule } as never);
+        createEnginePlugin(engine, {
+            introspection: true,
+            maxLexicalTokens: 1000,
+            maxSourceLength: 10_000,
+        }).onValidate?.({
+            addValidationRule,
+        } as never);
 
         expect(addValidationRule.mock.calls.map(([rule]) => rule)).toEqual(engine.rules);
     });
@@ -57,7 +64,11 @@ describe('createEnginePlugin', () => {
         const hidden = (message: string) => new GraphQLError('failed', { originalError: new Error(message) });
         const executeWith = (execute: () => Promise<unknown>) => {
             const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
-            void createEnginePlugin({ rules: [], execute } as never, { introspection: true }).onExecute?.({
+            void createEnginePlugin({ rules: [], execute } as never, {
+                introspection: true,
+                maxLexicalTokens: 1000,
+                maxSourceLength: 10_000,
+            }).onExecute?.({
                 setExecuteFn: (fn: never) => executeFns.push(fn),
             } as never);
             return (signal = new AbortController().signal) => executeFns[0]({ contextValue: { signal } });
@@ -133,8 +144,20 @@ describe('createEnginePlugin', () => {
         const off = vi.fn();
         const on = vi.fn();
 
-        createEnginePlugin(engine, { introspection: false }).onValidate?.({ addValidationRule: off } as never);
-        createEnginePlugin(engine, { introspection: true }).onValidate?.({ addValidationRule: on } as never);
+        createEnginePlugin(engine, {
+            introspection: false,
+            maxLexicalTokens: 1000,
+            maxSourceLength: 10_000,
+        }).onValidate?.({
+            addValidationRule: off,
+        } as never);
+        createEnginePlugin(engine, {
+            introspection: true,
+            maxLexicalTokens: 1000,
+            maxSourceLength: 10_000,
+        }).onValidate?.({
+            addValidationRule: on,
+        } as never);
 
         expect(off).toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
         expect(on).not.toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
@@ -157,6 +180,83 @@ describe('createEnginePlugin', () => {
 
     test('allows __typename', async () => {
         expect((await query(createTestGraphql().gql, '{ __typename }')).errors).toBeUndefined();
+    });
+
+    describe('onParse', () => {
+        /** The parse function the plugin installs around graphql-js `parse`. */
+        const installedParse = (maxLexicalTokens: number, maxSourceLength = 10_000) => {
+            let installed: ((source: string, options?: ParseOptions) => DocumentNode) | undefined;
+            createEnginePlugin(engine, { introspection: true, maxLexicalTokens, maxSourceLength }).onParse?.({
+                parseFn: parse,
+                setParseFn: (fn: never) => (installed = fn),
+            } as never);
+            if (!installed) throw new Error('onParse did not install a parse function');
+            return installed;
+        };
+
+        test('stops a document over the token limit and keeps the options of the caller', () => {
+            const parseWithLimit = installedParse(3);
+
+            expect(() => parseWithLimit('{ a b c }')).toThrow('more than 3 tokens');
+            expect(parseWithLimit('{ a }', { noLocation: true }).loc).toBeUndefined();
+            expect(parseWithLimit('{ a }').loc).toBeDefined();
+        });
+
+        test('stops a document over the source length limit although comments cost no tokens', () => {
+            const parseWithLimit = installedParse(1000, 20);
+
+            expect(() => parseWithLimit(`{ a } # ${'x'.repeat(20)}`)).toThrow('more than 20 UTF-16 code units');
+            expect(parseWithLimit(`{ a } # ${'x'.repeat(12)}`).kind).toBe('Document');
+        });
+    });
+
+    describe('source length limit', () => {
+        /** A document of `length` characters whose tail is a comment, so it costs two tokens whatever its length. */
+        const padded = (length: number) => `{ _ping }${' #'.repeat(length)}`.slice(0, length);
+        const get = (gql: ReturnType<typeof createTestGraphql>['gql'], source: string) =>
+            gql.fetch(`${ENDPOINT}?query=${encodeURIComponent(source)}`, {}, { routerContext: createRouterContext() });
+
+        test('answers a GET query of exactly the limit', async () => {
+            const response = await get(createTestGraphql().gql, padded(DEFAULT_MAX_SOURCE_LENGTH));
+
+            expect(((await response.json()) as { errors?: unknown }).errors).toBeUndefined();
+        });
+
+        test('rejects a GET query over the limit at parsing, before any SCAPI client is created', async () => {
+            const { gql, createClients } = createTestGraphql();
+
+            const response = await get(gql, padded(DEFAULT_MAX_SOURCE_LENGTH + 1));
+
+            const { errors } = (await response.json()) as { errors?: { message: string }[] };
+            expect(errors?.[0]?.message).toContain(`more than ${DEFAULT_MAX_SOURCE_LENGTH} UTF-16 code units`);
+            expect(createClients).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('token limit', () => {
+        /** A document of `count` tokens: the two braces, aliased fields of three tokens each, and up to two plain ones. */
+        const tokens = (count: number) => {
+            const aliased = Math.floor((count - 2) / 3);
+            const fields = Array.from({ length: aliased }, (_, index) => `a${index}: _ping`);
+            return `{ ${fields.join(' ')}${' _ping'.repeat((count - 2) % 3)} }`;
+        };
+
+        test('answers a document of exactly the limit', async () => {
+            const result = await query(createTestGraphql().gql, tokens(DEFAULT_MAX_PARSE_TOKENS));
+
+            expect(result.errors).toBeUndefined();
+            expect(result.data).toHaveProperty('a0');
+        });
+
+        test('rejects a document over the limit at parsing, before any SCAPI client is created', async () => {
+            const { gql, createClients } = createTestGraphql();
+
+            const result = await query(gql, tokens(DEFAULT_MAX_PARSE_TOKENS + 1));
+
+            expect(result.data).toBeUndefined();
+            expect(result.errors?.[0]?.message).toContain(`more than ${DEFAULT_MAX_PARSE_TOKENS} tokens`);
+            expect(createClients).not.toHaveBeenCalled();
+        });
     });
 });
 
