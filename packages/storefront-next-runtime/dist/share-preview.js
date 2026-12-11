@@ -9,7 +9,7 @@ function hasPreviewContext(request) {
 }
 function createSharePreviewMiddleware(options) {
 	return async ({ request, context }, next) => {
-		if (process.env.DEPLOY_TARGET === "production") return next();
+		if (!(typeof options.enabled === "function" ? options.enabled(context) : options.enabled ?? true)) return next();
 		const url = new URL(request.url);
 		const token = url.searchParams.get(SHARE_PREVIEW_QUERY_PARAM);
 		if (!token) {

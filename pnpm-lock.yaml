@@ -861,7 +861,7 @@ importers:
         version: 0.24.0(graphql@17.1.0)(pino@10.3.1)
       '@graphql-hive/gateway-runtime':
         specifier: 3.0.0
-        version: 3.0.0(graphql@17.1.0)(pino@10.3.1)(ws@8.23.1)
+        version: 3.0.0(graphql@17.1.0)(pino@10.3.1)(ws@8.23.2)
       '@graphql-hive/logger':
         specifier: 1.2.0
         version: 1.2.0(pino@10.3.1)
@@ -12877,6 +12877,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@0.1.0:
     resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
     engines: {node: '>=18'}
@@ -14497,7 +14509,7 @@ snapshots:
       - pino
       - winston
 
-  '@graphql-hive/gateway-runtime@3.0.0(graphql@17.1.0)(pino@10.3.1)(ws@8.23.1)':
+  '@graphql-hive/gateway-runtime@3.0.0(graphql@17.1.0)(pino@10.3.1)(ws@8.23.2)':
     dependencies:
       '@envelop/core': 6.0.2
       '@envelop/disable-introspection': 10.0.2(@envelop/core@6.0.2)(graphql@17.1.0)
@@ -14536,7 +14548,7 @@ snapshots:
       '@whatwg-node/server': 0.13.3
       '@whatwg-node/server-plugin-cookies': 2.0.1(@whatwg-node/server@0.13.3)
       graphql: 17.1.0
-      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.1)
+      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.2)
       graphql-yoga: 6.1.1(graphql@17.1.0)(pino@10.3.1)
       tslib: 2.9.1
     transitivePeerDependencies:
@@ -14998,23 +15010,23 @@ snapshots:
       '@graphql-tools/utils': 12.1.0(graphql@17.1.0)
       '@whatwg-node/disposablestack': 0.0.6
       graphql: 17.1.0
-      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.1)
-      isows: 1.0.8(ws@8.23.1)
+      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.2)
+      isows: 1.0.8(ws@8.23.2)
       tslib: 2.9.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - '@fastify/websocket'
       - bufferutil
       - crossws
       - utf-8-validate
 
-  '@graphql-tools/executor-graphql-ws@4.0.2(graphql@17.1.0)(ws@8.23.1)':
+  '@graphql-tools/executor-graphql-ws@4.0.2(graphql@17.1.0)(ws@8.23.2)':
     dependencies:
       '@graphql-tools/executor-common': 2.0.1(graphql@17.1.0)
       '@graphql-tools/utils': 13.2.3(graphql@17.1.0)
       '@whatwg-node/disposablestack': 0.1.0
       graphql: 17.1.0
-      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.1)
+      graphql-ws: 6.5.0(graphql@17.1.0)(ws@8.23.2)
       tslib: 2.9.1
     transitivePeerDependencies:
       - '@fastify/websocket'
@@ -15073,9 +15085,9 @@ snapshots:
       '@graphql-tools/utils': 12.1.0(graphql@17.1.0)
       '@types/ws': 8.18.2
       graphql: 17.1.0
-      isomorphic-ws: 5.0.0(ws@8.23.1)
+      isomorphic-ws: 5.0.0(ws@8.23.2)
       tslib: 2.9.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -15085,9 +15097,9 @@ snapshots:
       '@graphql-tools/utils': 13.2.3(graphql@17.1.0)
       '@types/ws': 8.18.2
       graphql: 17.1.0
-      isomorphic-ws: 5.0.0(ws@8.23.1)
+      isomorphic-ws: 5.0.0(ws@8.23.2)
       tslib: 2.9.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -15323,7 +15335,7 @@ snapshots:
 
   '@graphql-tools/url-loader@10.0.10(@types/node@24.3.0)(graphql@17.1.0)':
     dependencies:
-      '@graphql-tools/executor-graphql-ws': 4.0.2(graphql@17.1.0)(ws@8.23.1)
+      '@graphql-tools/executor-graphql-ws': 4.0.2(graphql@17.1.0)(ws@8.23.2)
       '@graphql-tools/executor-http': 4.0.3(@types/node@24.3.0)(graphql@17.1.0)
       '@graphql-tools/executor-legacy-ws': 2.0.10(graphql@17.1.0)
       '@graphql-tools/utils': 13.2.3(graphql@17.1.0)
@@ -15332,10 +15344,10 @@ snapshots:
       '@whatwg-node/fetch': 0.12.1
       '@whatwg-node/promise-helpers': 2.0.2
       graphql: 17.1.0
-      isomorphic-ws: 5.0.0(ws@8.23.1)
+      isomorphic-ws: 5.0.0(ws@8.23.2)
       sync-fetch: 0.7.1
       tslib: 2.9.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - '@fastify/websocket'
       - '@types/node'
@@ -15354,10 +15366,10 @@ snapshots:
       '@whatwg-node/fetch': 0.12.1
       '@whatwg-node/promise-helpers': 2.0.2
       graphql: 17.1.0
-      isomorphic-ws: 5.0.0(ws@8.23.1)
+      isomorphic-ws: 5.0.0(ws@8.23.2)
       sync-fetch: 0.7.1
       tslib: 2.9.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - '@fastify/websocket'
       - '@types/node'
@@ -19226,7 +19238,7 @@ snapshots:
       sirv: 3.0.2
       tinyrainbow: 3.2.1
       vitest: 4.1.11(@opentelemetry/api@1.10.0)(@types/node@24.3.0)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@27.4.0)(msw@2.11.3(@types/node@24.3.0)(typescript@5.9.2))(vite@7.3.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -21833,11 +21845,11 @@ snapshots:
       graphql: 17.1.0
       tslib: 2.9.1
 
-  graphql-ws@6.5.0(graphql@17.1.0)(ws@8.23.1):
+  graphql-ws@6.5.0(graphql@17.1.0)(ws@8.23.2):
     dependencies:
       graphql: 17.1.0
     optionalDependencies:
-      ws: 8.23.1
+      ws: 8.23.2
 
   graphql-yoga@5.24.6(graphql@17.1.0):
     dependencies:
@@ -21898,7 +21910,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -22306,13 +22318,13 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  isomorphic-ws@5.0.0(ws@8.23.1):
+  isomorphic-ws@5.0.0(ws@8.23.2):
     dependencies:
-      ws: 8.23.1
+      ws: 8.23.2
 
-  isows@1.0.8(ws@8.23.1):
+  isows@1.0.8(ws@8.23.2):
     dependencies:
-      ws: 8.23.1
+      ws: 8.23.2
 
   istanbul-lib-coverage@3.2.2: {}
 
@@ -23168,7 +23180,7 @@ snapshots:
       webidl-conversions: 8.0.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 15.1.0
-      ws: 8.23.1
+      ws: 8.23.2
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -24873,7 +24885,7 @@ snapshots:
       devtools-protocol: 0.0.1608973
       typed-query-selector: 2.12.4
       webdriver-bidi-protocol: 0.4.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -24889,7 +24901,7 @@ snapshots:
       devtools-protocol: 0.0.1704951
       typed-query-selector: 2.12.4
       webdriver-bidi-protocol: 1.0.1
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - proxy-agent
@@ -25834,7 +25846,7 @@ snapshots:
       recast: 0.23.21
       semver: 7.8.6
       use-sync-external-store: 1.7.0(react@19.2.3)
-      ws: 8.23.1
+      ws: 8.23.2
     optionalDependencies:
       '@types/react': 19.1.13
       prettier: 3.10.2
@@ -26866,6 +26878,8 @@ snapshots:
   ws@8.18.0: {}
 
   ws@8.23.1: {}
+
+  ws@8.23.2: {}
 
   wsl-utils@0.1.0:
     dependencies:

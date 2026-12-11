@@ -23,6 +23,7 @@ export interface SharePreviewLogger {
 }
 
 export interface SharePreviewMiddlewareOptions {
+    enabled?: boolean | ((context: Readonly<RouterContextProvider>) => boolean);
     applyPreviewContext: (context: Readonly<RouterContextProvider>, token: string) => Promise<void>;
     getLogger?: (context: Readonly<RouterContextProvider>) => SharePreviewLogger;
 }
@@ -40,8 +41,8 @@ export function hasPreviewContext(request: Request): boolean {
 
 export function createSharePreviewMiddleware(options: SharePreviewMiddlewareOptions): MiddlewareFunction<Response> {
     return async ({ request, context }, next) => {
-        // DEPLOY_TARGET is set by MRT at deploy time; 'production' is convention, not a validated enum.
-        if (process.env.DEPLOY_TARGET === 'production') {
+        const isEnabled = typeof options.enabled === 'function' ? options.enabled(context) : (options.enabled ?? true);
+        if (!isEnabled) {
             return next();
         }
 

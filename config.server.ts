@@ -391,6 +391,9 @@ export default defineConfig<Config>(
                 googleCloudAPI: {
                     apiKey: '',
                 },
+                sharePreview: {
+                    enabled: true,
+                },
                 mrtBasedPageDesignerResolution: false,
                 /**
                  * @env PUBLIC__app__features__appointment__enabled - Optional. Default `false`.

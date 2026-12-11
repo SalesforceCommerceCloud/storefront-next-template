@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 import { createSharePreviewMiddleware } from '@salesforce/storefront-next-runtime/share-preview';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getLogger } from '@/lib/logger.server';
 
 export const sharePreviewMiddleware = createSharePreviewMiddleware({
+    enabled: (context) => getConfig(context).features.sharePreview.enabled,
     applyPreviewContext: async (context, token) => {
         const clients = createApiClients(context);
         await clients.shopperExperience.applyPreviewContext({

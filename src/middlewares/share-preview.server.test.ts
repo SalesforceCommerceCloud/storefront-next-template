@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, test, vi, beforeEach } from 'vitest';
 import type { MiddlewareFunction, RouterContextProvider } from 'react-router';
 import shopperContextMiddleware from './shopper-context.server';
 import { createTestContext } from '@/lib/test-utils';
@@ -61,6 +61,9 @@ const defaultMockConfig = {
     },
     features: {
         shopperContext: {
+            enabled: true,
+        },
+        sharePreview: {
             enabled: true,
         },
     },
@@ -123,22 +126,12 @@ describe('share-preview template wiring', () => {
 describe('shopper context middleware processes normally after share preview redirect', () => {
     let mockContext: RouterContextProvider;
     let mockNext: MiddlewareNext;
-    const originalDeployTarget = process.env.DEPLOY_TARGET;
 
     beforeEach(() => {
         vi.clearAllMocks();
-        delete process.env.DEPLOY_TARGET;
         mockContext = createTestContext({ authSession: { usid: 'test-usid' } }) as RouterContextProvider;
         mockNext = vi.fn().mockImplementation(() => Promise.resolve(new Response('test'))) as MiddlewareNext;
         vi.mocked(getAuth).mockReturnValue({ usid: 'test-usid', accessToken: 'test-access-token' } as any);
-    });
-
-    afterEach(() => {
-        if (originalDeployTarget === undefined) {
-            delete process.env.DEPLOY_TARGET;
-        } else {
-            process.env.DEPLOY_TARGET = originalDeployTarget;
-        }
     });
 
     test('should process shopper context when sharePreviewApplied is not set', async () => {

@@ -369,6 +369,9 @@ export type AppConfig = {
         googleCloudAPI: {
             apiKey: string;
         };
+        sharePreview: {
+            enabled: boolean;
+        };
         mrtBasedPageDesignerResolution: boolean;
         // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
         appointment: {

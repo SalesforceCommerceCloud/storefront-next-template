@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { RouterContextProvider } from 'react-router';
 import { createSharePreviewMiddleware, hasPreviewContext, SHARE_PREVIEW_QUERY_PARAM } from './middleware';
 
@@ -34,7 +34,6 @@ describe('createSharePreviewMiddleware', () => {
     const mockApplyPreviewContext = vi.fn();
     let mockNext: MiddlewareNext;
     let mockContext: RouterContextProvider;
-    const originalDeployTarget = process.env.DEPLOY_TARGET;
 
     const middleware = createSharePreviewMiddleware({
         applyPreviewContext: mockApplyPreviewContext,
@@ -43,26 +42,36 @@ describe('createSharePreviewMiddleware', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        delete process.env.DEPLOY_TARGET;
         mockNext = vi.fn().mockResolvedValue(new Response('test')) as MiddlewareNext;
         mockContext = createMockContext();
         mockApplyPreviewContext.mockResolvedValue(undefined);
     });
 
-    afterEach(() => {
-        if (originalDeployTarget === undefined) {
-            delete process.env.DEPLOY_TARGET;
-        } else {
-            process.env.DEPLOY_TARGET = originalDeployTarget;
-        }
-    });
-
     describe('guards', () => {
-        test('should call next() in production without calling apply', async () => {
-            process.env.DEPLOY_TARGET = 'production';
+        test('should call next() when enabled is false', async () => {
+            const disabledMiddleware = createSharePreviewMiddleware({
+                enabled: false,
+                applyPreviewContext: mockApplyPreviewContext,
+                getLogger: () => mockLogger,
+            });
             const url = `https://example.com/?${SHARE_PREVIEW_QUERY_PARAM}=${JWT_TOKEN}`;
 
-            const result = await middleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
+            const result = await disabledMiddleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
+
+            expect(mockNext).toHaveBeenCalledOnce();
+            expect(mockApplyPreviewContext).not.toHaveBeenCalled();
+            expect((result as Response).status).toBe(200);
+        });
+
+        test('should call next() when enabled function returns false', async () => {
+            const disabledMiddleware = createSharePreviewMiddleware({
+                enabled: () => false,
+                applyPreviewContext: mockApplyPreviewContext,
+                getLogger: () => mockLogger,
+            });
+            const url = `https://example.com/?${SHARE_PREVIEW_QUERY_PARAM}=${JWT_TOKEN}`;
+
+            const result = await disabledMiddleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
             expect(mockApplyPreviewContext).not.toHaveBeenCalled();

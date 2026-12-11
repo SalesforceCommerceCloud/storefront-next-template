@@ -8,6 +8,7 @@ interface SharePreviewLogger {
   warn(message: string, meta?: Record<string, unknown>): void;
 }
 interface SharePreviewMiddlewareOptions {
+  enabled?: boolean | ((context: Readonly<RouterContextProvider>) => boolean);
   applyPreviewContext: (context: Readonly<RouterContextProvider>, token: string) => Promise<void>;
   getLogger?: (context: Readonly<RouterContextProvider>) => SharePreviewLogger;
 }

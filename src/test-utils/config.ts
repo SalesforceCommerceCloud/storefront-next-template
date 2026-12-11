@@ -137,6 +137,9 @@ export const mockBuildConfig: Config = {
             shopperContext: {
                 enabled: false,
             },
+            sharePreview: {
+                enabled: true,
+            },
             mrtBasedPageDesignerResolution: false,
             appointment: {
                 enabled: true,
