@@ -23,6 +23,7 @@ import enGB from '@/locales/en-GB/translations.json';
 
 const mockLogger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
 
+vi.mock('./cimulate-cart', () => ({ CimulateCart: () => null }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => mockLogger }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('./cimulate-identity-link', () => ({
@@ -75,6 +76,36 @@ describe('CimulateWindow identity linking', () => {
     afterEach(() => {
         cleanup();
         delete window.CimulateMessaging;
+    });
+
+    it('supplies the current storefront USID synchronously when a new conversation starts', async () => {
+        const { CimulateWindow } = await loadWindow();
+        const identity = { siteId: 'RefArch', userType: 'guest' as const, usid: 'first' };
+        const setHiddenPrechatFields = vi.fn();
+        const ready = () =>
+            window.dispatchEvent(new CustomEvent('onCimulateWidgetReady', { detail: { setHiddenPrechatFields } }));
+        injectMessagingWidget.mockImplementationOnce(ready);
+        const view = render(<CimulateWindow config={config} identity={identity} />);
+        await waitFor(() => expect(setHiddenPrechatFields).toHaveBeenCalledWith({ UsId: 'first' }));
+        view.rerender(<CimulateWindow config={config} identity={{ ...identity, usid: 'second' }} />);
+        act(() => {
+            ready();
+        });
+        expect(setHiddenPrechatFields).toHaveBeenLastCalledWith({ UsId: 'second' });
+    });
+
+    it('links the shopper when the ready event supplies a non-callable prechat field setter', async () => {
+        const { CimulateWindow } = await loadWindow();
+        const identity = { siteId: 'RefArch', userType: 'guest' as const, usid: 'guest' };
+        render(<CimulateWindow config={config} identity={identity} />);
+        await waitFor(() => expect(injectMessagingWidget).toHaveBeenCalledOnce());
+        expect(mockLinkIdentity).not.toHaveBeenCalled();
+        act(() => {
+            window.dispatchEvent(
+                new CustomEvent('onCimulateWidgetReady', { detail: { setHiddenPrechatFields: true } })
+            );
+        });
+        await waitFor(() => expect(mockLinkIdentity).toHaveBeenCalledOnce());
     });
 
     it('injects the Commerce recipe without host styles overriding the widget theme', async () => {

@@ -30,6 +30,7 @@ export type BasketSnapshot = {
 // Shared between the basket middleware (server) and BasketProvider (client).
 // Kept in a neutral module to avoid a server → client import cycle.
 export const BASKET_COOKIE_NAME = '__sfdc_basket';
+export const BASKET_COOKIE_RESPONSE_HEADER = 'X-Storefront-Basket-Cookie';
 
 /** Identify responses that mean an existing basket snapshot is no longer usable. */
 export function isMissingBasketStatus(status: number | undefined): boolean {

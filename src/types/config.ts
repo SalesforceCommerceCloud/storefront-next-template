@@ -146,6 +146,10 @@ export type ShopperAgentConfig = {
     cc_overridesUrl?: string;
     cc_overrides?: Record<string, unknown>;
     cc_progressStepsLimit?: string | number;
+    /** Cart buttons use the agent by default. Direct mode requires widget 1.58.1+. */
+    cc_cartTransport?: 'agent' | 'direct';
+    /** Optional root-relative path or HTTPS URL for a merchant cart iframe in direct mode. */
+    cc_storefrontCartPageUrl?: string;
     /** Optional provider identifier. Currently only `commerce-client` (Cimulate) is supported. */
     provider?: string;
     /**

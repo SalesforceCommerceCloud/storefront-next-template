@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 import { type MiddlewareFunction } from 'react-router';
-import { createSecurityHeadersMiddleware } from '@salesforce/storefront-next-runtime/security';
+import { createSecurityHeadersMiddleware, defaultCspDirectives } from '@salesforce/storefront-next-runtime/security';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
-import { resolveShopperAgentConfig } from '@/components/cimulate';
+import { isCimulateEnabled, resolveCartPageUrl, resolveShopperAgentConfig } from '@/components/cimulate/cimulate.utils';
 import { createCimulateCspContributor } from './csp-contributors/cimulate.js';
 import { createEmbeddedAgentCspContributor } from './csp-contributors/embedded-agent.js';
 import { createData360CspContributor } from './csp-contributors/data360.js';
@@ -65,8 +65,9 @@ export const securityHeadersMiddleware: MiddlewareFunction<Response> = async (ar
     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     if (!middleware) {
         const config = getConfig(args.context);
+        const shopperAgent = resolveShopperAgentConfig(config);
         const contributors = [
-            createCimulateCspContributor(resolveShopperAgentConfig(config)),
+            createCimulateCspContributor(shopperAgent),
             createEmbeddedAgentCspContributor(config.commerce?.embeddedAgent),
             createData360CspContributor(config.engagement?.adapters?.data360),
             createTikTokAdsCspContributor(config.engagement?.adapters?.tiktokAds),
@@ -75,7 +76,25 @@ export const securityHeadersMiddleware: MiddlewareFunction<Response> = async (ar
                 getScapiBaseUrl(config.commerce.api.shortCode)
             ),
         ];
-        const headers = mergeExtensionServerCsp(config.security?.headers ?? {}, config.serverExtension);
+        let headers = mergeExtensionServerCsp(config.security?.headers ?? {}, config.serverExtension);
+        if (
+            headers.csp !== false &&
+            isCimulateEnabled(shopperAgent?.enabled) &&
+            resolveCartPageUrl(shopperAgent)?.startsWith('/')
+        ) {
+            // Contributors accept HTTPS origins. A relative cart page needs the base policy's 'self' source.
+            const frameSrc = headers.csp?.directives?.['frame-src'] ?? defaultCspDirectives['frame-src'] ?? [];
+            headers = {
+                ...headers,
+                csp: {
+                    ...headers.csp,
+                    directives: {
+                        ...headers.csp?.directives,
+                        'frame-src': Array.from(new Set([...frameSrc, "'self'"])),
+                    },
+                },
+            };
+        }
         middleware = createSecurityHeadersMiddleware(headers, contributors);
     }
     return middleware(args, next);

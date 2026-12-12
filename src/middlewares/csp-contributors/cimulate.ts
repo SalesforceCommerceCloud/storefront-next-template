@@ -15,7 +15,7 @@
  */
 
 import type { CspContributor, CspContribution } from '@salesforce/storefront-next-runtime/security';
-import { resolveCimulateOverrideOptions } from '@/components/cimulate/cimulate.utils';
+import { resolveCartPageUrl, resolveCimulateOverrideOptions } from '@/components/cimulate/cimulate.utils';
 import type { AppConfig } from '@/types/config';
 import { toCspOrigin } from './to-csp-origin.js';
 
@@ -58,7 +58,7 @@ export function createCimulateCspContributor(config: ShopperAgentCspConfig): Csp
             const imgSrc = origins(config?.commerceClientLogoUrl, config?.commerceClientScriptSourceUrl, ...imageUrls);
             const styleSrc = widgetOrigin;
             const fontSrc = widgetOrigin;
-            const frameSrc = origins(config?.scrt2Url);
+            const frameSrc = origins(config?.scrt2Url, resolveCartPageUrl(config));
 
             const out: CspContribution = {};
             if (scriptSrc.length) out['script-src'] = scriptSrc;

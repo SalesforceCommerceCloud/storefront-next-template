@@ -24,11 +24,17 @@ import { invalidateAuthenticatedCommerce } from '@/lib/auth/commerce-context.ser
 import { createApiClients } from '@/lib/api-clients.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getCookieConfig } from '@/lib/cookie-utils.server';
-import { validateBasketSnapshot, type BasketSnapshot } from '@/lib/basket/cookie';
+import {
+    BASKET_COOKIE_RESPONSE_HEADER,
+    parseBasketCookie,
+    validateBasketSnapshot,
+    type BasketSnapshot,
+} from '@/lib/basket/cookie';
 import createBasketMiddleware, {
     basketMetadataContext,
     basketResourceContext,
     defaultCreateSnapshot,
+    deferBasketCookieContext,
     destroyBasket,
     getBasket,
     getBasketSnapshot,
@@ -401,6 +407,20 @@ describe('basket.server middleware', () => {
         const basketResource = await getBasket(mockContext);
         expect(basketResource.current).toEqual(basket);
         expect(response.headers.get('Set-Cookie')).toContain('__sfdc_basket=');
+    });
+
+    test('defers the basket cookie until the client verifies the response still belongs to its shopper', async () => {
+        const middleware = createBasketMiddleware();
+        const response = await middleware(createArgs(mockRequest, mockContext), () => {
+            mockContext.set(deferBasketCookieContext, true);
+            updateBasketResource(mockContext, { basketId: 'basket', productItems: [{ quantity: 2 }] });
+            return Promise.resolve(new Response('ok'));
+        });
+        expect(response?.headers.get('Set-Cookie')).toBeNull();
+        expect(parseBasketCookie(response?.headers.get(BASKET_COOKIE_RESPONSE_HEADER) ?? '')).toMatchObject({
+            basketId: 'basket',
+            totalItemCount: 2,
+        });
     });
 
     describe('basket cookie expiration', () => {

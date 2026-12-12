@@ -17,6 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { CimulateCart } from './cimulate-cart';
 import { endCimulateConversation, linkCimulateIdentity } from './cimulate-identity-link';
 import {
     buildMessagingWidgetOptions,
@@ -248,8 +249,18 @@ export function CimulateWindow({ config, identity }: CimulateWindowProps) {
             if (scheduledToken !== undefined) setLastAttemptedCimulateToken(scheduledToken);
         };
 
-        const handleWidgetReady = (): void => {
+        const handleWidgetReady = (event: Event): void => {
             if (logoutQuarantined) return;
+            const detail = 'detail' in event ? event.detail : undefined;
+            if (
+                identity?.usid &&
+                detail &&
+                typeof detail === 'object' &&
+                'setHiddenPrechatFields' in detail &&
+                typeof detail.setHiddenPrechatFields === 'function'
+            ) {
+                detail.setHiddenPrechatFields({ UsId: identity.usid });
+            }
             const generation = nextCimulateLinkGeneration();
             const excludedToken = getExcludedCimulateToken() ?? getPendingCimulateTokenRotation()?.excludedToken;
             requireCimulateTokenRotation(excludedToken, true);
@@ -400,11 +411,16 @@ export function CimulateWindow({ config, identity }: CimulateWindowProps) {
     }, [scriptLoaded, quarantined, fabLabel, isOpen]);
 
     return (
-        <div
-            id={widgetOptions.elementId}
-            data-testid="cimulate-agent-widget"
-            hidden={quarantined}
-            inert={quarantined}
-        />
+        <>
+            {scriptLoaded && !quarantined && (
+                <CimulateCart identity={identity} direct={widgetOptions.messagingConfig.cartTransport === 'direct'} />
+            )}
+            <div
+                id={widgetOptions.elementId}
+                data-testid="cimulate-agent-widget"
+                hidden={quarantined}
+                inert={quarantined}
+            />
+        </>
     );
 }

@@ -208,6 +208,33 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         expect(res.headers.get('content-security-policy-report-only')).not.toBeNull();
     });
 
+    it('allows a configured storefront cart iframe in the parent CSP', async () => {
+        vi.doMock('@salesforce/storefront-next-runtime/config', () => ({
+            getConfig: () => ({
+                cimulateAgent: {
+                    enabled: true,
+                    commerceClientScriptSourceUrl:
+                        'https://cdn.search.cimulate.ai/copilot-widget/1.69.0/messaging.umd.js',
+                    scrt2Url: 'https://example.salesforce-scrt.com',
+                    salesforceOrgId: '00D000000000001',
+                    esDeveloperName: 'Commerce_Agent',
+                    cc_cartTransport: 'direct',
+                    cc_storefrontCartPageUrl: '/embedded-cart',
+                },
+                security: { headers: { csp: { directives: { 'frame-src': ['https://frames.example.com'] } } } },
+            }),
+        }));
+        const { securityHeadersMiddleware: mw } = await import('./security-headers.server');
+        const { args } = makeArgs();
+        const res = await run(mw, args, () => Promise.resolve(new Response('ok')));
+        const frameSrc = res.headers
+            .get('content-security-policy')
+            ?.split(';')
+            .find((directive) => directive.trim().startsWith('frame-src'));
+        expect(frameSrc).toContain("'self'");
+        expect(frameSrc).toContain('https://frames.example.com');
+    });
+
     it('config.server.ts ships populated security.headers so PUBLIC__ env-var overrides validate (regression: empty headers: {} bug)', async () => {
         // This guards against a regression where config.server.ts ships
         // `headers: {}` instead of the populated default shape. With an empty

@@ -76,3 +76,21 @@ describe('shopper agent welcome image origins', () => {
         ]);
     });
 });
+
+describe('shopper agent cart iframe', () => {
+    it('adds the exact cart origin to frame-src only in direct mode', () => {
+        const cc_storefrontCartPageUrl = 'https://cart.example.com/embed';
+        const contributor = createCimulateCspContributor({
+            ...config,
+            cc_cartTransport: 'direct',
+            cc_storefrontCartPageUrl,
+        });
+        const result = contributor.contribute(ctx);
+        expect(result['frame-src']).toEqual(['https://messaging.example.com', 'https://cart.example.com']);
+        expect(result['script-src']).not.toContain('https://cart.example.com');
+        expect(() => validateContributors([contributor], {})).not.toThrow();
+        expect(
+            createCimulateCspContributor({ ...config, cc_storefrontCartPageUrl }).contribute(ctx)['frame-src']
+        ).toEqual(['https://messaging.example.com']);
+    });
+});

@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockLogger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
 
+vi.mock('./cimulate-cart', () => ({ CimulateCart: () => null }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => mockLogger }));
 
 const config = {

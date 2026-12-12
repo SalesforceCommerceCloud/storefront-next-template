@@ -144,6 +144,33 @@ Controlled environments that use a non-public Core domain can also set `AGENT_MY
 - **Remounts** — Generation, queue, dedup, last-attempted token and identity baseline are module-level, so remounting `<CimulateWindow>` neither re-arms the resume link nor loses the baseline.
 - **Site switch alone** (same `userType`/`usid`/`customerId`) is not treated as an identity change.
 
+### Direct cart buttons
+
+Use Commerce Client 1.69.0 for the full cart and coupon behavior described here. Direct cart buttons were introduced in 1.58.1. Add `"cc_cartTransport": "direct"` to the existing Shopper Agent config and set `commerceClientScriptSourceUrl` to a supported widget bundle. Reload open tabs after changing the config. The default is `agent`. Typed cart requests continue through the agent in either mode.
+
+| Button | Storefront behavior |
+| --- | --- |
+| View Cart | Reads the active shopper's basket without creating one |
+| Add to Cart | Adds the selected variant and quantity and creates a basket if needed |
+| Update quantity or remove | Checks that the line still belongs to the selected product in the active basket |
+| Apply coupon | Checks for duplicates and confirms the submitted code applied to the updated basket |
+
+A new conversation receives the current storefront shopper ID. The storefront and widget share the same basket. Storefront edits and confirmed agent edits trigger a fresh read. Cart totals and controls are available while product images and variants load. Item, order, shipping, and coupon discounts are shown separately. The built-in cart links to standard storefront checkout. Product sets, configurable bundles, and bonus product selection use their storefront flows.
+
+Each widget action has eight seconds from the click, including time spent waiting for earlier actions. A queued edit that expires before the request is sent can be retried immediately. If a sent write times out or its result cannot be confirmed, open **View Cart** after the request settles before making another change. The storefront never retries the edit automatically. This check follows the shopper across locale and currency changes in the same tab. If tab storage is unavailable, open **View Cart** before the first edit after a page reload.
+
+#### Merchant cart iframe
+
+Set `cc_storefrontCartPageUrl` to a root-relative path or HTTPS URL in direct mode. The widget uses a Cart component override first, then the configured iframe, then the built-in cart. Serve an embeddable page and configure its framing headers for the storefront origin. Use `disabledPathPatterns` to keep the Shopper Agent from loading again inside a storefront-hosted cart page.
+
+After a same-origin embedded cart changes the basket successfully, it can notify the parent to refresh:
+
+```js
+window.parent.dispatchEvent(new window.parent.CustomEvent('commerceclient:cart-changed'));
+```
+
+Cross-origin cart pages need a merchant-provided message bridge and shopper-session integration.
+
 ## Security
 
 The script URL is validated against trusted domains (`*.cimulate.ai`, `*.sfcc-store-internal.net`). CSP origins are contributed dynamically via `src/middlewares/csp-contributors/cimulate.ts`. SLAS access and refresh tokens remain server-only and are never accepted from the browser by the Token Bridge route.

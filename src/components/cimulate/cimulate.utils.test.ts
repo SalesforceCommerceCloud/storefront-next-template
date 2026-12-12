@@ -243,6 +243,49 @@ describe('resolveShopperAgentConfig', () => {
 });
 
 describe('buildMessagingWidgetOptions', () => {
+    it.each([' Direct ', 'DIRECT'])('enables the widget and iframe for %s', (cc_cartTransport) => {
+        const options = buildMessagingWidgetOptions({
+            ...populated,
+            cc_cartTransport: cc_cartTransport as 'direct',
+            cc_storefrontCartPageUrl: '/embedded-cart',
+        });
+        expect(options.messagingConfig).toMatchObject({
+            cartTransport: 'direct',
+            storefrontCartPageUrl: '/embedded-cart',
+        });
+    });
+
+    it('only forwards the cart iframe option when direct cart is enabled', () => {
+        const cc_storefrontCartPageUrl = '/embedded-cart';
+        expect(
+            buildMessagingWidgetOptions({ ...populated, cc_storefrontCartPageUrl }).messagingConfig
+        ).not.toHaveProperty('cartTransport');
+        expect(
+            buildMessagingWidgetOptions({ ...populated, cc_storefrontCartPageUrl }).messagingConfig
+        ).not.toHaveProperty('storefrontCartPageUrl');
+        expect(
+            buildMessagingWidgetOptions({
+                ...populated,
+                cc_cartTransport: 'direct',
+                cc_storefrontCartPageUrl,
+            }).messagingConfig
+        ).toMatchObject({ cartTransport: 'direct', storefrontCartPageUrl: '/embedded-cart' });
+    });
+
+    it.each([
+        '//example.com/cart',
+        '/\\example.com/cart',
+        'http://example.com/cart',
+        'https://user@example.com/cart',
+    ])('ignores unsafe cart iframe URL %s', (cc_storefrontCartPageUrl) => {
+        expect(
+            buildMessagingWidgetOptions({
+                ...populated,
+                cc_cartTransport: 'direct',
+                cc_storefrontCartPageUrl,
+            }).messagingConfig
+        ).not.toHaveProperty('storefrontCartPageUrl');
+    });
     it('applies default options when no cc_ keys are set', () => {
         const options = buildMessagingWidgetOptions(populated);
 

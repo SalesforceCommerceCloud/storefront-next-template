@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getProductIdBatches } from './product-batches';
+export { SCAPI_GET_PRODUCTS_MAX_IDS } from './product-batches';
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperProducts } from '@/scapi';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
@@ -28,13 +30,6 @@ export type ProductExpand = NonNullable<GetProductsQuery['expand']>[number];
 
 export type FetchProductsByIdsOptions = Partial<Omit<GetProductsQuery, 'ids' | 'siteId'>>;
 export type FetchProductByIdOptions = Partial<Omit<GetProductQuery, 'siteId'>>;
-
-/**
- * SCAPI's `shopperProducts.getProducts` caps the `ids` query parameter at 24 IDs. Requests with
- * more are rejected with `'ids' violates the value constraint. The expected value is between '(0..24)'`.
- * Larger ID lists (e.g. a cart with 25+ distinct products) must be split into chunks of this size.
- */
-export const SCAPI_GET_PRODUCTS_MAX_IDS = 24;
 
 /**
  * Expansions SCAPI applies when `expand` is omitted. Use this helper when adding an expansion to a
@@ -101,14 +96,9 @@ export async function fetchProductsByIds(
 
     // Split into SCAPI-sized batches. A single chunk (the common case) issues exactly one request,
     // preserving prior behavior; larger lists fan out and merge.
-    const idChunks: string[][] = [];
-    for (let i = 0; i < normalizedIds.length; i += SCAPI_GET_PRODUCTS_MAX_IDS) {
-        idChunks.push(normalizedIds.slice(i, i + SCAPI_GET_PRODUCTS_MAX_IDS));
-    }
-
     try {
         const responses = await Promise.all(
-            idChunks.map((chunk) =>
+            getProductIdBatches(normalizedIds).map((chunk) =>
                 clients.shopperProducts.getProducts({
                     params: {
                         query: {

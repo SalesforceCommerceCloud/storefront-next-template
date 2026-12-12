@@ -19,6 +19,7 @@ import { onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import {
     BASKET_COOKIE_NAME,
+    BASKET_COOKIE_RESPONSE_HEADER,
     isMissingBasketStatus,
     validateBasketSnapshot,
     type BasketSnapshot,
@@ -109,6 +110,8 @@ const DEFAULT_BASKET_MIDDLEWARE_CONFIG: Required<
 export const basketResourceContext = createContext<BasketResource | undefined>();
 export const basketMetadataContext = createContext<BasketMetadata | undefined>();
 export const basketHandoffWarningContext = createContext(false);
+/** Let a client resource apply the readable basket cookie only while its request still belongs to the active shopper. */
+export const deferBasketCookieContext = createContext(false);
 
 // Thrown when basket context is accessed without the middleware initializing it.
 export class BasketContextError extends Error {
@@ -448,6 +451,7 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
 
         // Update basket reference as it could have been created/modified in other middleware or actions/loaders.
         basket = (await getBasket(context, { ensureBasket: false })).current ?? undefined;
+        const snapshotHeader = context.get(deferBasketCookieContext) ? BASKET_COOKIE_RESPONSE_HEADER : 'Set-Cookie';
 
         // If we have a basket loaded, update the cookie.
         const metadata = context.get(basketMetadataContext);
@@ -456,7 +460,7 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
                 { basketId: '', totalItemCount: 0, uniqueProductCount: 0, lastModified: '' },
                 { expires: new Date(0) }
             );
-            response.headers.append('Set-Cookie', expired);
+            response.headers.append(snapshotHeader, expired);
             return response;
         }
 
@@ -481,7 +485,10 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
             const basketSnapshotCookieValue = createSnapshot(basket, { calculateSnapshot: calculateBasketSnapshot });
             if (assisted && auth?.authGeneration) basketSnapshotCookieValue.authContextVersion = auth.authGeneration;
 
-            response.headers.append('Set-Cookie', await basketCookie.serialize(basketSnapshotCookieValue, { expires }));
+            response.headers.append(
+                snapshotHeader,
+                await basketCookie.serialize(basketSnapshotCookieValue, { expires })
+            );
         }
 
         return response;

@@ -15,6 +15,7 @@
  */
 
 import { createLogger } from '@/lib/logger';
+import type { WidgetCart } from '@/lib/cimulate/cart';
 import { resolveAssetUrl } from '@/lib/utils';
 import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 
@@ -111,6 +112,8 @@ export interface CimulateConfig {
     cc_overridesUrl?: string;
     cc_overrides?: Record<string, unknown>;
     cc_progressStepsLimit?: string | number;
+    cc_cartTransport?: 'agent' | 'direct';
+    cc_storefrontCartPageUrl?: string;
 }
 
 const DEFAULT_ELEMENT_ID = 'cimulate-messaging-container';
@@ -158,6 +161,30 @@ export function resolveCimulateOverrideOptions(
         return { overridesUrl };
     }
     return {};
+}
+
+export function isDirectCartTransport(value: unknown): boolean {
+    return typeof value === 'string' && value.trim().toLowerCase() === 'direct';
+}
+
+export function resolveCartPageUrl(config?: {
+    cc_cartTransport?: string;
+    cc_storefrontCartPageUrl?: string;
+}): string | undefined {
+    if (!isDirectCartTransport(config?.cc_cartTransport) || typeof config?.cc_storefrontCartPageUrl !== 'string')
+        return;
+    const url = config.cc_storefrontCartPageUrl.trim();
+    if (!url || /[\\\s]/u.test(url) || [...url].some((character) => character.charCodeAt(0) < 32)) return;
+    if (url.startsWith('/') && !url.startsWith('//')) return url;
+
+    try {
+        const parsed = new URL(url);
+        if (/^https:\/\/[^/]/iu.test(url) && !parsed.username && !parsed.password && !parsed.hostname.includes('*')) {
+            return url;
+        }
+    } catch {
+        // A malformed merchant URL leaves the built-in cart available.
+    }
 }
 
 /** Shape of the options object passed to `window.CimulateMessaging.injectMessagingWidget`. */
@@ -254,6 +281,11 @@ export function buildMessagingWidgetOptions(
     const showProductCaptions = toWidgetBoolean(cc_showProductCaptions);
     if (showProductCaptions !== undefined) {
         messagingConfig.showProductCaptions = showProductCaptions;
+    }
+    if (isDirectCartTransport(config.cc_cartTransport)) {
+        messagingConfig.cartTransport = 'direct';
+        const cartPageUrl = resolveCartPageUrl(config);
+        if (cartPageUrl) messagingConfig.storefrontCartPageUrl = cartPageUrl;
     }
 
     // 'panel' renders as a full-height dialog; other modes keep their own type. A closed widget starts
@@ -546,6 +578,9 @@ declare global {
             injectMessagingWidget: (options: Record<string, unknown>) => void;
             getAuthLinkKey?: () => Promise<string>;
             eventHandlers?: {
+                cart?: {
+                    update?: (cart: WidgetCart) => void;
+                };
                 session?: {
                     /** Widget 1.39.0+. Ends the conversation and clears the transcript without starting a new one. */
                     endConversation?: () => Promise<void> | void;
