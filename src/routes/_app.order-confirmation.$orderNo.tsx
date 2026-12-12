@@ -317,6 +317,8 @@ function OrderConfirmationContent({
         // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
         clearPreSelectedSlot();
         clearPreConfirmedCache();
+        // Notify header components (e.g. GrocerySlotPill) to clear the booked slot label.
+        window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-cleared'));
         // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         resetBasket();
     }, [resetBasket]);

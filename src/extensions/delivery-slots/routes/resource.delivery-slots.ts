@@ -93,7 +93,12 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 
     try {
         const provider = getDeliverySlotProvider(appConfig, context);
-        const result = await provider.getAvailability({ territoryId, workTypeGroupId, postalCode });
+        const result = await provider.getAvailability({
+            territoryId,
+            workTypeGroupId,
+            postalCode,
+            includeFullSlots: appConfig.deliverySlots?.includeFullSlots,
+        });
 
         if (result.success) {
             return data<DeliverySlotAvailabilityResult>({

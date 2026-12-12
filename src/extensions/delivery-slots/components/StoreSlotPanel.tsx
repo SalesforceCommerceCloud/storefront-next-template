@@ -51,6 +51,25 @@ interface StoreSlotPanelProps {
      * (e.g. 'home-delivery-slots-usd') or the basket's current tier method ID.
      */
     shippingMethodId?: string;
+    /** Override the sheet title shown in the slot-picking step. Defaults to the selected store name. */
+    slotStepTitle?: string;
+    /**
+     * Suppress the automatic `openLocator()` call when entering the stores step.
+     * Set this when a vertical provides its own UITarget store picker and the BOPIS
+     * StoreLocatorSheet should never be shown (e.g. grocery delivery slots).
+     */
+    suppressAutoOpenLocator?: boolean;
+    /**
+     * Render a custom store picker in the stores step instead of the UITarget injection.
+     * Use this when UITarget build-time injection is not available for the vertical.
+     */
+    renderStorePicker?: () => ReactElement | null;
+    /**
+     * Pre-selected slot from a prior booking (e.g. opened from a header pill that already
+     * shows a booked slot). Forwarded to DeliverySlotSheet so the calendar opens at the
+     * right date and the slot row is pre-highlighted.
+     */
+    initialSlot?: { startTime: string; endTime: string } | null;
 }
 
 /**
@@ -70,6 +89,10 @@ export default function StoreSlotPanel({
     variant = 'sheet',
     onBooked: onBookedProp,
     shippingMethodId,
+    slotStepTitle,
+    suppressAutoOpenLocator = false,
+    renderStorePicker,
+    initialSlot,
 }: StoreSlotPanelProps): ReactElement {
     const { t } = useTranslation('extDeliverySlots');
     const [step, setStep] = useState<'stores' | 'slots'>('stores');
@@ -109,20 +132,20 @@ export default function StoreSlotPanel({
     // Effect 2 below will advance directly to the calendar — opening the locator here too
     // would cause a double-panel animation race.
     useEffect(() => {
-        if (open && step === 'stores' && !localStore && !selectedStoreInfo) openLocator();
+        if (open && step === 'stores' && !localStore && !selectedStoreInfo && !suppressAutoOpenLocator) openLocator();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, step, selectedStoreInfo]);
 
-    // Advance to step 2 when a boutique is selected via the StoreLocatorSheet.
-    // slotCtx.onStoreSelected is not reliably available inside Radix portals, so we
-    // watch the global store-locator selection instead.
+    // Advance to step 2 when a store is selected via the StoreLocatorSheet, or when the panel
+    // reopens with a store already in Zustand (preferred store / prior booking).
+    // `open` in deps so the effect re-fires on each open even when selectedStoreInfo is unchanged.
     useEffect(() => {
-        if (step !== 'stores' || !selectedStoreInfo || localStore) return;
+        if (!open || step !== 'stores' || !selectedStoreInfo || localStore) return;
         setLocalStore(selectedStoreInfo);
         setStep('slots');
         closeLocator(locatorSession);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedStoreInfo]);
+    }, [selectedStoreInfo, open]);
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     const handleBooked = useCallback(
@@ -145,7 +168,7 @@ export default function StoreSlotPanel({
 
     const titleText =
         step === 'slots' && localStore
-            ? (localStore.name ?? localStore.id)
+            ? (slotStepTitle ?? localStore.name ?? localStore.id)
             : t('deliverySlots.chooseStore', 'Choose a store');
 
     // Shared two-step content — used by both sheet and inline variants.
@@ -173,56 +196,48 @@ export default function StoreSlotPanel({
                             },
                         }}>
                         {/* Default: button to open the store-locator (BoutiqueDirectory) */}
+                        {/* Hidden when renderStorePicker is provided — custom picker handles store selection */}
                         {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                        <button
-                            type="button"
-                            className="w-full rounded-md border border-border p-4 text-sm text-left hover:bg-muted/50"
-                            onClick={() => {
-                                openLocator();
-                            }}>
-                            {t('deliverySlots.chooseBoutique', 'Choose boutique')}
-                        </button>
-                        {isLocatorOpen && (
-                            <Suspense fallback={null}>
-                                <StoreLocatorSheet
-                                    key={locatorSession}
-                                    open
-                                    onOpenChange={(o: boolean) => {
-                                        if (!o) closeLocator(locatorSession);
-                                    }}
-                                />
-                            </Suspense>
+                        {!renderStorePicker && (
+                            <>
+                                <button
+                                    type="button"
+                                    className="w-full rounded-md border border-border p-4 text-sm text-left hover:bg-muted/50"
+                                    onClick={() => {
+                                        openLocator();
+                                    }}>
+                                    {t('deliverySlots.chooseStore', 'Choose a store')}
+                                </button>
+                                {isLocatorOpen && (
+                                    <Suspense fallback={null}>
+                                        <StoreLocatorSheet
+                                            key={locatorSession}
+                                            open
+                                            onOpenChange={(o: boolean) => {
+                                                if (!o) closeLocator(locatorSession);
+                                            }}
+                                        />
+                                    </Suspense>
+                                )}
+                            </>
                         )}
                         {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
                         {/* Vertical override: register branded store picker (sheet variant only) */}
                         {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                        {variant !== 'inline' && <UITarget targetId="sfcc.delivery-slots.store-picker" />}
+                        {renderStorePicker ? (
+                            renderStorePicker()
+                        ) : (
+                            <UITarget targetId="sfcc.delivery-slots.store-picker" />
+                        )}
                         {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
                     </StoreSlotContext.Provider>
                 )}
 
                 {step === 'slots' && (
-                    // overflow-x-hidden + grid override: SchedulerDateSlotPicker uses
-                    // lg:grid-cols-[minmax(26rem,36rem)_...] which overflows a narrow panel.
+                    // grid override: SchedulerDateSlotPicker uses lg:grid-cols-[...] which overflows a narrow panel.
                     // Force single-column so the calendar fits within the sheet width.
-                    <div className="min-w-0 overflow-x-hidden [&_.grid:not(.grid-cols-7)]:!grid-cols-1">
-                        {/* Change CTA only — SheetTitle already shows the boutique name */}
-                        <div className="mb-3 flex justify-end">
-                            <button
-                                type="button"
-                                className="text-sm underline hover:no-underline"
-                                onClick={() => {
-                                    // Clear Zustand so Effect 2 (selectedStoreInfo watcher)
-                                    // doesn't skip the store picker on the next open.
-                                    setSelectedStoreInfo(null);
-                                    setStep('stores');
-                                    setLocalStore(null);
-                                    openLocator();
-                                }}>
-                                {t('deliverySlots.changeStore', 'Change')}
-                            </button>
-                        </div>
-
+                    // Note: overflow-x removed to allow position:sticky on the slot panel footer.
+                    <div className="min-w-0 flex flex-col flex-1 min-h-0 [&_.grid:not(.grid-cols-7)]:!grid-cols-1">
                         {/* Slot calendar — always rendered; DeliverySlotSheet disables the
                             Deliver tab internally when postal code is missing or not in boutique
                             coverage. Collect mode never requires a home shipping address
@@ -236,6 +251,16 @@ export default function StoreSlotPanel({
                             storeOverride={localStore}
                             onBooked={handleBooked}
                             shippingMethodId={shippingMethodId}
+                            initialSlot={initialSlot}
+                            onChangeStore={() => {
+                                // Clear Zustand so Effect 2 (selectedStoreInfo watcher)
+                                // doesn't skip the store picker on the next open.
+                                setSelectedStoreInfo(null);
+                                setStep('stores');
+                                setLocalStore(null);
+                                // Always open the locator on explicit user action — suppressAutoOpenLocator only gates the mount effect.
+                                openLocator();
+                            }}
                         />
                         {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
                     </div>

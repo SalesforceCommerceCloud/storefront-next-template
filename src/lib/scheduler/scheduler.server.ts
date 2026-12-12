@@ -1029,16 +1029,141 @@ export async function resolveWorkTypeGroupIdByName(
  * Finds a WorkType with SN_ShippingMethodId__c matching the given ID and returns its group.
  * Used by the delivery slot coverage route so no WorkTypeGroup names are needed in source code.
  */
+/**
+ * Returns all slot WorkTypes for a territory, with their WorkTypeGroupIds.
+ *
+ * Two-step approach matching how Core is provisioned:
+ *   Step 1 — Territory's STWT anchor records declare which WorkTypeGroups the store participates in.
+ *             Each territory has one anchor per WorkTypeGroup (not one per individual WorkType).
+ *   Step 2 — Fetch all WorkTypes with slot times from those WorkTypeGroups.
+ *
+ * This scopes WorkTypeGroup resolution to this specific territory without cross-vertical ambiguity,
+ * and returns the full slot schedule (all windows) rather than just the anchor WorkTypes.
+ */
+export async function getWorkTypeGroupsForTerritory(
+    core: ResolvedSchedulerConfig,
+    territoryId: string,
+    options: SchedulerOptions = {}
+): Promise<
+    Array<{
+        workTypeGroupId: string;
+        workTypeId: string;
+        name: string;
+        shippingMethodId: string;
+        slotStart?: string;
+        slotEnd?: string;
+        maxDeliveries?: number;
+        externalId?: string;
+    }>
+> {
+    const { logger } = options;
+    try {
+        const origin = resolveCoreOrigin(core);
+        if (!origin) return [];
+
+        // Step 1: Get the WorkTypeGroup IDs this territory participates in via its STWT anchors.
+        // The subquery SELECT WorkTypeId FROM ServiceTerritoryWorkType WHERE ServiceTerritoryId = '...'
+        // uses only direct fields — valid in Salesforce SOQL subqueries.
+        const groupSoql =
+            `SELECT WorkTypeGroupId FROM WorkTypeGroupMember ` +
+            `WHERE WorkTypeId IN (SELECT WorkTypeId FROM ServiceTerritoryWorkType WHERE ServiceTerritoryId = '${escapeSoql(territoryId)}')`;
+        const groupResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(groupSoql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!groupResp.ok) {
+            logger?.warn('Scheduler: getWorkTypeGroupsForTerritory step 1 failed', {
+                status: groupResp.status,
+                territoryId,
+            });
+            return [];
+        }
+        const groupJson = (await groupResp.json()) as { records?: Array<{ WorkTypeGroupId?: string }> };
+        const groupIds = [
+            ...new Set((groupJson.records ?? []).map((r) => r.WorkTypeGroupId).filter(Boolean) as string[]),
+        ];
+        if (groupIds.length === 0) return [];
+
+        // Step 2: Get all WorkTypes from those WorkTypeGroups.
+        // Cross-object custom TIME field filtering (SN_SlotStartTime__c != null) is not reliably
+        // supported in Salesforce SOQL WHERE clauses. Fetch all and filter in TypeScript instead.
+        const inClause = groupIds.map((id) => `'${escapeSoql(id)}'`).join(',');
+        const wtSoql =
+            `SELECT WorkTypeGroupId, WorkTypeId, WorkType.Name, WorkType.SN_SlotStartTime__c, ` +
+            `WorkType.SN_SlotEndTime__c, WorkType.SN_MaxDeliveries__c, WorkType.SN_ShippingMethodId__c, WorkType.ExternalId__c ` +
+            `FROM WorkTypeGroupMember ` +
+            `WHERE WorkTypeGroupId IN (${inClause})`;
+        const wtResp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(wtSoql)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!wtResp.ok) {
+            logger?.warn('Scheduler: getWorkTypeGroupsForTerritory step 2 failed', {
+                status: wtResp.status,
+                territoryId,
+            });
+            return [];
+        }
+        const wtJson = (await wtResp.json()) as {
+            records?: Array<{
+                WorkTypeGroupId?: string;
+                WorkTypeId?: string;
+                WorkType?: {
+                    Name?: string;
+                    SN_SlotStartTime__c?: string;
+                    SN_SlotEndTime__c?: string;
+                    SN_MaxDeliveries__c?: number;
+                    SN_ShippingMethodId__c?: string;
+                    ExternalId__c?: string;
+                };
+            }>;
+        };
+        return (
+            (wtJson.records ?? [])
+                // Filter: only WorkTypes that are actual slot WorkTypes (have a slot start time and shipping method).
+                // Gateway routing anchors (no slot times) are excluded here rather than in SOQL.
+                .filter(
+                    (r) => r.WorkTypeGroupId && r.WorkType?.SN_ShippingMethodId__c && r.WorkType?.SN_SlotStartTime__c
+                )
+                .map((r) => ({
+                    workTypeGroupId: r.WorkTypeGroupId ?? '',
+                    workTypeId: r.WorkTypeId ?? '',
+                    name: r.WorkType?.Name ?? '',
+                    shippingMethodId: r.WorkType?.SN_ShippingMethodId__c ?? '',
+                    slotStart: r.WorkType?.SN_SlotStartTime__c ?? '',
+                    ...(r.WorkType?.SN_SlotEndTime__c ? { slotEnd: r.WorkType.SN_SlotEndTime__c } : {}),
+                    ...(r.WorkType?.SN_MaxDeliveries__c != null
+                        ? { maxDeliveries: r.WorkType.SN_MaxDeliveries__c }
+                        : {}),
+                    ...(r.WorkType?.ExternalId__c ? { externalId: r.WorkType.ExternalId__c } : {}),
+                }))
+                .sort((a, b) => a.slotStart.localeCompare(b.slotStart))
+        );
+    } catch (error) {
+        logger?.warn('Scheduler: getWorkTypeGroupsForTerritory failed', { territoryId, error });
+        return [];
+    }
+}
+
 export async function resolveWorkTypeGroupIdByShippingMethodId(
     core: ResolvedSchedulerConfig,
     shippingMethodId: string,
-    options: SchedulerOptions = {}
+    options: SchedulerOptions = {},
+    siteId?: string
 ): Promise<string | null> {
     const { logger } = options;
     try {
         const origin = resolveCoreOrigin(core);
         if (!origin) return null;
-        const soql = `SELECT WorkTypeGroupMember.WorkTypeGroupId FROM WorkTypeGroupMember WHERE WorkType.SN_ShippingMethodId__c = '${escapeSoql(shippingMethodId)}' LIMIT 1`;
+        // siteId filter disambiguates when multiple verticals share the same gateway method ID
+        const siteIdFilter = siteId
+            ? ` AND WorkTypeId IN (SELECT WorkTypeId FROM ServiceTerritoryWorkType WHERE ServiceTerritory.SN_SiteId__c = '${escapeSoql(siteId)}')`
+            : '';
+        const soql = `SELECT WorkTypeGroupMember.WorkTypeGroupId FROM WorkTypeGroupMember WHERE WorkType.SN_ShippingMethodId__c = '${escapeSoql(shippingMethodId)}'${siteIdFilter} LIMIT 1`;
         const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
             fetch(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
                 headers: { Authorization: `Bearer ${token}` },
@@ -1151,6 +1276,8 @@ export async function getDeliverySlotAvailability(
         workTypeGroupId: string;
         territoryId: string;
         horizonDays?: number;
+        /** When true, include capacity-0 slots so callers can render "is full" indicators. */
+        includeFullSlots?: boolean;
     },
     options: SchedulerOptions = {}
 ): Promise<SchedulerResult<AvailabilityData & { deliverySlots?: DeliverySlotWindow[] }>> {
@@ -1272,18 +1399,20 @@ export async function getDeliverySlotAvailability(
         for (const dateStr of deliveryDays) {
             for (const win of windowDefs) {
                 const existing = bookingCounts[win.workTypeId]?.[dateStr] ?? 0;
-                if (existing >= win.maxDeliveries) continue;
+                const availableCapacity = win.maxDeliveries - existing;
+                // Skip fully booked slots unless caller opts in to show "is full" indicators.
+                if (availableCapacity <= 0 && !input.includeFullSlots) continue;
                 // Convert merchant-local HH:MM to UTC using the territory timezone so that
                 // "10:00" means 10 AM local year-round (DST-aware), not 10 AM UTC.
                 const startISO = localHHMMtoUTC(dateStr, win.startTime, timezone);
                 const endISO = localHHMMtoUTC(dateStr, win.endTime, timezone);
-                availableSlots.push({ startTime: startISO, endTime: endISO });
+                if (availableCapacity > 0) availableSlots.push({ startTime: startISO, endTime: endISO });
                 deliverySlots.push({
                     workTypeId: win.workTypeId,
                     workTypeName: win.name,
                     startTime: startISO,
                     endTime: endISO,
-                    availableCapacity: win.maxDeliveries - existing,
+                    availableCapacity: Math.max(0, availableCapacity),
                     maxDeliveries: win.maxDeliveries,
                     shippingMethodId: win.shippingMethodId,
                 });
@@ -1425,9 +1554,52 @@ export async function confirmDeliverySlot(
 }
 
 /**
+ * Read-only lookup: verify slot ownership and return the WorkType's authoritative shipping method.
+ * Called from action.delivery-slot-confirm before writing to the SFCC basket — no status change.
+ */
+export async function getSlotOwnerAndShippingMethod(
+    core: SchedulerCoreConfig,
+    serviceAppointmentId: string,
+    shopperCustomerId: string,
+    options: SchedulerOptions = {}
+): Promise<{ owned: boolean; shippingMethodId: string | null }> {
+    const { fetchImpl = fetch, logger, correlationId } = options;
+    const origin = resolveCoreOrigin(core);
+    if (!origin) return { owned: false, shippingMethodId: null };
+    try {
+        const soql = `SELECT b2cCustomerId__c, WorkType.SN_ShippingMethodId__c FROM ServiceAppointment WHERE Id = '${escapeSoql(serviceAppointmentId)}' LIMIT 1`;
+        const resp = await withAuthRetry(origin, core.clientId, options, (token) =>
+            fetchImpl(`${origin}/services/data/${core.apiVersion}/query?q=${encodeURIComponent(soql)}`, {
+                headers: { Authorization: `Bearer ${token}`, ...correlationHeaders(correlationId) },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            })
+        );
+        if (!resp.ok) {
+            logger?.warn('Scheduler: getSlotOwnerAndShippingMethod query failed', {
+                serviceAppointmentId,
+                status: resp.status,
+            });
+            return { owned: false, shippingMethodId: null };
+        }
+        const json = (await resp.json()) as {
+            records?: Array<{ b2cCustomerId__c?: string; WorkType?: { SN_ShippingMethodId__c?: string } }>;
+        };
+        const record = json.records?.[0];
+        return {
+            owned: !!record && record.b2cCustomerId__c === shopperCustomerId,
+            shippingMethodId: record?.WorkType?.SN_ShippingMethodId__c ?? null,
+        };
+    } catch (err) {
+        logger?.warn('Scheduler: getSlotOwnerAndShippingMethod threw', { serviceAppointmentId, error: err });
+        return { owned: false, shippingMethodId: null };
+    }
+}
+
+/**
  * Cancels a ServiceAppointment (delivery hold or confirmed booking).
  * Called on re-selection, timer expiry, or navigation away.
  */
+
 /**
  * Verify that a ServiceAppointment belongs to the requesting shopper (via b2cCustomerId__c).
  * Call before any mutating operation (cancel, confirm) to prevent cross-shopper tampering.

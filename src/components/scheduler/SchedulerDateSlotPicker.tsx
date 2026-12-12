@@ -28,6 +28,8 @@ export interface SchedulerSlot {
     priceSuffix?: string;
     /** Opaque provider id (e.g. "startTime:endTime:workTypeId") preserved for the parent. */
     id?: string;
+    /** Remaining capacity (0 = sold out). Undefined = unknown, treated as available. */
+    availableCapacity?: number;
 }
 
 export interface SchedulerDateSlotPickerProps {
@@ -51,6 +53,10 @@ export interface SchedulerDateSlotPickerProps {
     selectedDate?: string;
     /** Called when the user picks a date. Required when selectedDate is provided. */
     onDateSelect?: (iso: string) => void;
+    /** Delivery mode — passed through from DeliverySlotSheet for vertical overlays that need it. */
+    mode?: 'deliver' | 'collect';
+    /** Pre-selected slot from a prior booking — forwarded to vertical overlays that pre-highlight it. */
+    initialSlot?: { startTime: string; endTime: string } | null;
 }
 
 // ─── Calendar helpers (extracted from AppointmentWizard.tsx, unchanged) ───────
@@ -172,7 +178,7 @@ function MonthCalendar({
     const canNext = cursorMonth < maxDate.slice(0, 7);
 
     return (
-        <div role="group" aria-label={title}>
+        <div role="group" aria-label={title} className="overflow-x-hidden">
             <div className="flex items-center justify-between gap-3">
                 <p className="font-serif text-3xl">{title}</p>
                 <div className="flex gap-1">

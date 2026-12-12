@@ -104,13 +104,15 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // median. Home: fashion 432069, footwear 438800, grocery 458419, luxury 441725. PDP: foundations 509517,
 // luxury 513004, furniture 525604, grocery 527359, footwear 527746. On merge with main we keep the larger
 // ceiling per tier (cosmetic/furniture take main's 438100). Cart, document and score limits are unchanged.
+// W-25126602 grocery delivery-slots overlays (store-locator badge, home-store-prompt, StoreLocator)
+// add extra code to the grocery home bundle. CI median: grocery 461989 B. Tier raised to ~1.5 KB headroom.
 const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 443300
         : vertical === 'footwear'
           ? 440400
           : vertical === 'grocery'
-            ? 460000
+            ? 463500
             : vertical === 'cosmetic' || vertical === 'furniture'
               ? 438100
               : 433600;
@@ -158,6 +160,7 @@ const homeScriptSizeLimit =
 // home and PDP. CI, failing tiers only: home fashion/foundations default 432131, footwear 438886, grocery 458489,
 // luxury 441790; PDP footwear 527837, luxury 513092, furniture 525747, grocery 527401, foundations 509523. Each failing
 // tier is raised to ~1.5 KB above its measurement; cosmetic and the cart/document limits are unchanged.
+// W-25126602 grocery delivery-slots overlays add extra PDP code. CI median: grocery 535188 B after main merge. Tier raised to ~1.5 KB headroom.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 529400
@@ -168,7 +171,7 @@ const productScriptSizeLimit =
             : vertical === 'cosmetic'
               ? 512200
               : vertical === 'grocery'
-                ? 532800
+                ? 536700
                 : vertical === 'foundations'
                   ? 511100
                   : 507900;

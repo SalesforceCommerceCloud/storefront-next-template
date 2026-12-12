@@ -24,8 +24,7 @@ import { correlationContext } from '@/lib/correlation';
 import {
     resolveSchedulerCoreConfig,
     getServiceTerritories as schedulerGetServiceTerritories,
-    getWorkTypes as schedulerGetWorkTypes,
-    resolveWorkTypeGroupIdByShippingMethodId,
+    getWorkTypeGroupsForTerritory,
 } from '@/lib/scheduler/scheduler.server';
 import type { AppConfig } from '@/types/config';
 
@@ -42,6 +41,17 @@ export interface DeliveryCoverageTerritory {
     allItemsInStock: boolean | null;
     /** Product IDs that are out of stock at this territory, when allItemsInStock is false. */
     outOfStockProductIds?: string[];
+    /** Store location fields from Core ServiceTerritory and SCAPI — used by store locator overlays for map display. */
+    latitude?: number;
+    longitude?: number;
+    address1?: string;
+    city?: string;
+    countryCode?: string;
+    postalCode?: string;
+    phone?: string;
+    timezone?: string;
+    /** Store image URL from SCAPI `Store.image` — rendered by StoreMapImage in the canonical store locator. */
+    image?: string;
 }
 
 export interface DeliveryCoverageWorkType {
@@ -96,17 +106,20 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     const basketId = url.searchParams.get('basketId');
     // 'collect' skips postal-code gating — shopper picks up at any boutique.
     const mode = url.searchParams.get('mode') ?? 'deliver';
-    // Resolve WorkTypeGroup purely via SN_ShippingMethodId__c on WorkType — no name-based fallback.
-    // Every currency's gateway method must have a matching routing-anchor WorkType in Core:
-    //   USD deliver: home-delivery-slots-usd  → Home Delivery Gateway  → Boutique Delivery Slots
-    //   GBP deliver: home-delivery-slots-gbp  → Home Delivery Gateway GBP → Standard Home Delivery
-    //   USD collect: collect-in-store-usd     → Collect Morning (anchor)  → Boutique Collect Slots
-    // Collect mode defaults to 'collect-in-store-usd' when no shippingMethodId is provided.
+    // storeId scopes WorkType resolution to this specific territory — each store is provisioned
+    // independently via ServiceTerritoryWorkType records. When present (slot-calendar flow),
+    // WorkTypes and WorkTypeGroupIds are derived from the territory, not from a gateway anchor.
+    const storeId = url.searchParams.get('storeId');
+    // shippingMethodId still accepted for backward compat (cache-busting) but no longer used
+    // for WorkTypeGroup routing — the territory's own STWT records are authoritative.
     const shippingMethodId = url.searchParams.get('shippingMethodId');
-    const resolveMethodId = mode === 'collect' ? (shippingMethodId ?? 'collect-in-store-usd') : shippingMethodId;
+    const resolveMethodId = shippingMethodId ?? undefined;
 
-    if (!postalCode && mode !== 'collect') {
-        return data<DeliveryCoverageResult>({ success: false, error: 'postalCode is required' }, { status: 400 });
+    if (!postalCode && mode !== 'collect' && !storeId) {
+        return data<DeliveryCoverageResult>(
+            { success: false, error: 'postalCode or storeId is required' },
+            { status: 400 }
+        );
     }
 
     const core = resolveSchedulerCoreConfig(appConfig);
@@ -117,21 +130,124 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     const correlationId = context.get(correlationContext);
     const options = { logger, correlationId };
 
-    // Resolve WorkTypeGroup Id via SN_ShippingMethodId__c match only.
-    // Returns empty coverage (no territories) if no matching WorkType found — the caller
-    // (DeliverySlotSheet) treats this as "deliver not supported" and disables the Deliver tab.
-    const workTypeGroupId = resolveMethodId
-        ? await resolveWorkTypeGroupIdByShippingMethodId(core, resolveMethodId, options)
-        : null;
-    if (!workTypeGroupId) {
-        return data<DeliveryCoverageResult>({ success: true, territories: [], workTypes: [] });
+    // No shippingMethodId: return all territories for the siteId — used by store pickers
+    // that need the full store list before mode/WorkType is known. Callers that need
+    // WorkType-filtered coverage (DeliverySlotSheet, slot availability) always pass a
+    // shippingMethodId, so this path only triggers for the store-picker use case.
+    if (!resolveMethodId) {
+        try {
+            const allTerrResult = await schedulerGetServiceTerritories(
+                core,
+                { siteId: appConfig.deliverySlots?.siteId, serviceType: 'delivery' },
+                options
+            );
+            if (!allTerrResult.success) {
+                return data<DeliveryCoverageResult>({ success: true, territories: [], workTypes: [] });
+            }
+            const clients = createApiClients(context);
+            const storeIds = allTerrResult.territories
+                .map((t) => t.externalId ?? t.id)
+                .filter(Boolean)
+                .join(',');
+            type AllStoreData = {
+                inventoryId: string | null;
+                image?: string;
+                latitude?: number;
+                longitude?: number;
+                address1?: string;
+                city?: string;
+                countryCode?: string;
+                postalCode?: string;
+                phone?: string;
+            };
+            const allStoreMap: Record<string, AllStoreData> = {};
+            try {
+                const { data: storesResult } = await clients.shopperStores.getStores({
+                    params: { query: { ids: storeIds } },
+                });
+                const stores =
+                    (
+                        storesResult as {
+                            data?: Array<{
+                                id?: string;
+                                inventoryId?: string;
+                                image?: string;
+                                latitude?: number;
+                                longitude?: number;
+                                address1?: string;
+                                city?: string;
+                                countryCode?: string;
+                                postalCode?: string;
+                                phone?: string;
+                            }>;
+                        }
+                    ).data ?? [];
+                for (const store of stores) {
+                    if (store.id) {
+                        allStoreMap[store.id] = {
+                            inventoryId: store.inventoryId ?? null,
+                            ...(store.image ? { image: store.image } : {}),
+                            ...(store.latitude != null ? { latitude: store.latitude } : {}),
+                            ...(store.longitude != null ? { longitude: store.longitude } : {}),
+                            ...(store.address1 ? { address1: store.address1 } : {}),
+                            ...(store.city ? { city: store.city } : {}),
+                            ...(store.countryCode ? { countryCode: store.countryCode } : {}),
+                            ...(store.postalCode ? { postalCode: store.postalCode } : {}),
+                            ...(store.phone ? { phone: store.phone } : {}),
+                        };
+                    }
+                }
+            } catch (err) {
+                logger.warn('DeliverySlotsCoverage: getStores failed in all-stores path', { err });
+            }
+            // Filter by postal code coverage when postalCode is provided (zip-based store filtering).
+            const baseTerritoriesForAll = postalCode
+                ? (() => {
+                      const normalizedPostal = postalCode.replace(/\s+/g, '').toUpperCase();
+                      return allTerrResult.territories.filter((t) => {
+                          const coveragePostalCodes = (t as typeof t & { coveragePostalCodes?: string })
+                              .coveragePostalCodes;
+                          if (!coveragePostalCodes) return false;
+                          return coveragePostalCodes
+                              .split(',')
+                              .map((p) => p.trim().replace(/\s+/g, '').toUpperCase())
+                              .includes(normalizedPostal);
+                      });
+                  })()
+                : allTerrResult.territories;
+
+            const territories: DeliveryCoverageTerritory[] = baseTerritoriesForAll.map((t) => {
+                const sfId = (t as typeof t & { sfId?: string }).sfId ?? t.id;
+                const sfccStoreId = t.externalId ?? t.id;
+                const sd = allStoreMap[sfccStoreId];
+                return {
+                    id: sfId,
+                    name: t.name,
+                    storeId: sfccStoreId,
+                    inventoryId: sd?.inventoryId ?? null,
+                    allItemsInStock: null,
+                    ...(sd?.image ? { image: sd.image } : {}),
+                    ...(sd?.latitude != null ? { latitude: sd.latitude } : {}),
+                    ...(sd?.longitude != null ? { longitude: sd.longitude } : {}),
+                    ...(sd?.address1 ? { address1: sd.address1 } : {}),
+                    ...(sd?.city ? { city: sd.city } : {}),
+                    ...(sd?.countryCode ? { countryCode: sd.countryCode } : {}),
+                    ...(sd?.postalCode ? { postalCode: sd.postalCode } : {}),
+                    ...(sd?.phone ? { phone: sd.phone } : {}),
+                };
+            });
+            return data<DeliveryCoverageResult>({ success: true, territories, workTypes: [] });
+        } catch (error) {
+            logger.error('DeliverySlotsCoverage: all-stores fetch failed', { error });
+            return data<DeliveryCoverageResult>({ success: true, territories: [], workTypes: [] });
+        }
     }
 
     try {
         // Fetch delivery territories from Core, filtered by SN_SupportsDelivery__c.
         const territoriesResult = await schedulerGetServiceTerritories(
             core,
-            { siteId: appConfig.scheduler?.siteId, serviceType: 'delivery' },
+            { siteId: appConfig.deliverySlots?.siteId, serviceType: 'delivery' },
             options
         );
 
@@ -173,19 +289,58 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 
         // Fetch store inventory IDs and basket product IDs concurrently — these are independent requests.
         const clients = createApiClients(context);
-        const [inventoryMap, basketProductIds] = await Promise.all([
-            (async (): Promise<Record<string, string | null>> => {
-                const map: Record<string, string | null> = {};
+        type StoreLocationData = {
+            inventoryId: string | null;
+            image?: string;
+            latitude?: number;
+            longitude?: number;
+            address1?: string;
+            city?: string;
+            countryCode?: string;
+            postalCode?: string;
+            phone?: string;
+        };
+        const [storeLocationMap, basketProductIds] = await Promise.all([
+            (async (): Promise<Record<string, StoreLocationData>> => {
+                const map: Record<string, StoreLocationData> = {};
                 try {
                     const { data: storesResult } = await clients.shopperStores.getStores({
                         params: { query: { ids: storeIds } },
                     });
-                    const stores = (storesResult as { data?: Array<{ id?: string; inventoryId?: string }> }).data ?? [];
+                    const stores =
+                        (
+                            storesResult as {
+                                data?: Array<{
+                                    id?: string;
+                                    inventoryId?: string;
+                                    image?: string;
+                                    latitude?: number;
+                                    longitude?: number;
+                                    address1?: string;
+                                    city?: string;
+                                    countryCode?: string;
+                                    postalCode?: string;
+                                    phone?: string;
+                                }>;
+                            }
+                        ).data ?? [];
                     for (const store of stores) {
-                        if (store.id) map[store.id] = store.inventoryId ?? null;
+                        if (store.id) {
+                            map[store.id] = {
+                                inventoryId: store.inventoryId ?? null,
+                                ...(store.image ? { image: store.image } : {}),
+                                ...(store.latitude != null ? { latitude: store.latitude } : {}),
+                                ...(store.longitude != null ? { longitude: store.longitude } : {}),
+                                ...(store.address1 ? { address1: store.address1 } : {}),
+                                ...(store.city ? { city: store.city } : {}),
+                                ...(store.countryCode ? { countryCode: store.countryCode } : {}),
+                                ...(store.postalCode ? { postalCode: store.postalCode } : {}),
+                                ...(store.phone ? { phone: store.phone } : {}),
+                            };
+                        }
                     }
                 } catch (err) {
-                    logger.warn('DeliverySlotsCoverage: getStores failed, proceeding without inventoryId', { err });
+                    logger.warn('DeliverySlotsCoverage: getStores failed, proceeding without store data', { err });
                 }
                 return map;
             })(),
@@ -209,7 +364,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
         const territoryInventoryStatus: Record<string, { allInStock: boolean; outOfStock: string[] }> = {};
         if (basketProductIds.length > 0) {
             await Promise.all(
-                Object.entries(inventoryMap).map(async ([storeId, inventoryId]) => {
+                Object.entries(storeLocationMap).map(async ([sfccStoreId, { inventoryId }]) => {
                     if (!inventoryId) return;
                     try {
                         const inventoryClients = createApiClients(context);
@@ -226,7 +381,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
                         const outOfStock = records
                             .filter((r) => r.id && r.orderable === false)
                             .map((r) => r.id as string);
-                        territoryInventoryStatus[storeId] = {
+                        territoryInventoryStatus[sfccStoreId] = {
                             allInStock: outOfStock.length === 0,
                             outOfStock,
                         };
@@ -241,37 +396,83 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
             // sfId is the Salesforce record ID — required for Core Data API calls (ServiceTerritoryId).
             // t.id is ExternalId__c (links to B2C store) — used for store/inventory lookup only.
             const sfId = (t as typeof t & { sfId?: string }).sfId ?? t.id;
-            const storeId = t.externalId ?? t.id;
-            const inventoryId = inventoryMap[storeId] ?? null;
-            const invStatus = inventoryId ? territoryInventoryStatus[storeId] : undefined;
+            const sfccStoreId = t.externalId ?? t.id;
+            const storeData = storeLocationMap[sfccStoreId];
+            const inventoryId = storeData?.inventoryId ?? null;
+            const invStatus = inventoryId ? territoryInventoryStatus[sfccStoreId] : undefined;
+            const loc = t as typeof t & {
+                latitude?: number;
+                longitude?: number;
+                address1?: string;
+                city?: string;
+                countryCode?: string;
+                postalCode?: string;
+                phone?: string;
+                timezone?: string;
+            };
             return {
                 id: sfId,
                 name: t.name,
-                storeId,
+                storeId: sfccStoreId,
                 inventoryId,
+                ...(storeData?.image ? { image: storeData.image } : {}),
+                // Prefer SCAPI coordinates (from BM stores.xml) over Core territory fields.
+                ...(storeData?.latitude != null
+                    ? { latitude: storeData.latitude }
+                    : loc.latitude != null
+                      ? { latitude: loc.latitude }
+                      : {}),
+                ...(storeData?.longitude != null
+                    ? { longitude: storeData.longitude }
+                    : loc.longitude != null
+                      ? { longitude: loc.longitude }
+                      : {}),
+                ...(storeData?.address1
+                    ? { address1: storeData.address1 }
+                    : loc.address1
+                      ? { address1: loc.address1 }
+                      : {}),
+                ...(storeData?.city ? { city: storeData.city } : loc.city ? { city: loc.city } : {}),
+                ...(storeData?.countryCode
+                    ? { countryCode: storeData.countryCode }
+                    : loc.countryCode
+                      ? { countryCode: loc.countryCode }
+                      : {}),
+                ...(storeData?.postalCode
+                    ? { postalCode: storeData.postalCode }
+                    : loc.postalCode
+                      ? { postalCode: loc.postalCode }
+                      : {}),
+                ...(storeData?.phone ? { phone: storeData.phone } : loc.phone ? { phone: loc.phone } : {}),
                 allItemsInStock: invStatus !== undefined ? invStatus.allInStock : null,
                 ...(invStatus && !invStatus.allInStock ? { outOfStockProductIds: invStatus.outOfStock } : {}),
+                ...(loc.timezone ? { timezone: loc.timezone } : {}),
             };
         });
 
-        // Fetch WorkTypes for the requested group to get shippingMethodId per WorkType.
+        // Derive WorkTypes from the territory's ServiceTerritoryWorkType records — the territory
+        // determines which WorkTypes (and thus WorkTypeGroups + shippingMethodIds) are available.
+        // This scopes WorkTypeGroup resolution to this specific store, eliminating cross-vertical
+        // ambiguity without needing any gateway-method routing anchors.
         let workTypes: DeliveryCoverageWorkType[] = [];
-        try {
-            // Pass workTypeGroupId directly — avoids territory-based resolution which finds appointment groups.
-            const wtInput = workTypeGroupId ? { workTypeGroupId } : { territoryId: territories[0]?.id };
-            const wtResult = await schedulerGetWorkTypes(core, wtInput, options);
-            if (wtResult.success) {
-                workTypes = wtResult.workTypes
-                    .filter((wt) => wt.workTypeGroupId === workTypeGroupId)
-                    .map((wt) => ({
-                        id: wt.id,
-                        name: wt.name,
-                        workTypeGroupId: wt.workTypeGroupId,
-                        shippingMethodId: (wt as typeof wt & { shippingMethodId?: string }).shippingMethodId ?? '',
-                    }));
+        // Prefer the territory matching the requested storeId — avoids using an arbitrary
+        // territory when multiple stores cover the same postal code.
+        const targetTerritory = storeId
+            ? (territories.find((t) => t.storeId === storeId) ?? territories[0])
+            : territories[0];
+        const targetTerritoryId = targetTerritory?.id;
+        if (targetTerritoryId) {
+            try {
+                const wtGroups = await getWorkTypeGroupsForTerritory(core, targetTerritoryId, options);
+                workTypes = wtGroups.map((wt) => ({
+                    id: wt.workTypeId,
+                    name: wt.name,
+                    workTypeGroupId: wt.workTypeGroupId,
+                    shippingMethodId: wt.shippingMethodId,
+                }));
+            } catch (err) {
+                logger.warn('DeliverySlotsCoverage: getWorkTypeGroupsForTerritory failed', { err });
             }
-        } catch (err) {
-            logger.warn('DeliverySlotsCoverage: getWorkTypes failed', { err });
         }
 
         return data<DeliveryCoverageResult>({ success: true, territories, workTypes });

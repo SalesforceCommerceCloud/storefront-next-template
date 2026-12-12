@@ -113,7 +113,7 @@ describe('createBffDeliverySlotProvider', () => {
                 data: { deliverySlots: [], timezone: 'America/New_York' },
             } as never);
             const provider = createBffDeliverySlotProvider(mockContext);
-            const result = await provider.getAvailability({ postalCode: '10001' });
+            const result = await provider.getAvailability({ postalCode: '10001', workTypeGroupId: '0VSSB000mock' });
             expect(result.success).toBe(true);
             expect(getServiceTerritories).toHaveBeenCalled();
         });

@@ -16,6 +16,7 @@
 /** @sfdc-extension-file SFDC_EXT_DELIVERY_SLOTS */
 import { data, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from 'react-router';
 import { getAuth as getAuthServer } from '@/middlewares/auth.server';
+import { basketResourceContext } from '@/middlewares/basket.server';
 import { isSameOrigin } from '@/lib/origin';
 import { createApiClients } from '@/lib/api-clients.server';
 
@@ -46,7 +47,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     }
 
     const url = new URL(request.url);
-    const basketId = url.searchParams.get('basketId');
+    // Explicit basketId wins (quick-buy ad-hoc basket). Session basket is the automatic fallback
+    // so pricing works even when the slot picker is opened from the header pill with an empty cart.
+    const basketId = url.searchParams.get('basketId') ?? context.get(basketResourceContext)?.snapshot?.basketId;
     const shipmentId = url.searchParams.get('shipmentId') ?? 'me';
 
     if (!basketId) {

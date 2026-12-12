@@ -469,6 +469,12 @@ export type AppConfig = {
         maxBookingsPerCustomer: number;
         /** 'address' = coverage check from shipping address (default); 'store' = shopper selects store first */
         mode?: 'address' | 'store';
+        /** When true, include capacity-0 (fully booked) slots in results so the UI can show "is full" labels. Default false. */
+        includeFullSlots?: boolean;
+        /** SFCC shipping method ID for the collect-in-store tier method (used for WorkTypeGroup resolution). */
+        collectShippingMethodId?: string;
+        /** Core org SN_SiteId__c value scoping ServiceTerritories to this vertical (e.g. 'grocery'). */
+        siteId?: string;
     };
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     global: {

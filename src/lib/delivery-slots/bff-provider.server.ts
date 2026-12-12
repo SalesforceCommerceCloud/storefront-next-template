@@ -77,20 +77,6 @@ export function createBffDeliverySlotProvider(
 
             const options = { logger: getLogger(context), correlationId: context.get(correlationContext) };
 
-            // Resolve WorkTypeGroup Id by name — no hardcoded Salesforce IDs in config.
-            let workTypeGroupId = input.workTypeGroupId;
-            if (!workTypeGroupId) {
-                const groupName = appConfig.deliverySlots?.standardWorkTypeGroupName ?? 'Standard Home Delivery';
-                workTypeGroupId = (await resolveWorkTypeGroupIdByName(core, groupName, options)) ?? undefined;
-            }
-
-            if (!workTypeGroupId) {
-                return {
-                    success: false,
-                    error: { code: 'NOT_CONFIGURED', status: 503, message: 'Delivery WorkTypeGroup not found' },
-                };
-            }
-
             // Resolve territory: use provided Id or find by postal code coverage.
             let resolvedTerritoryId = input.territoryId;
             if (!resolvedTerritoryId && input.postalCode) {
@@ -130,6 +116,21 @@ export function createBffDeliverySlotProvider(
                 };
             }
 
+            // workTypeGroupId must be resolved by the coverage BFF (territory-first STWT lookup).
+            // No name-based fallback — it would non-deterministically pick the wrong group when
+            // multiple verticals share the same gateway method on a shared Core org.
+            const workTypeGroupId = input.workTypeGroupId;
+            if (!workTypeGroupId) {
+                return {
+                    success: false,
+                    error: {
+                        code: 'NOT_CONFIGURED',
+                        status: 503,
+                        message: 'Delivery WorkTypeGroup not found — workTypeGroupId required',
+                    },
+                };
+            }
+
             // Use merchant-defined slot generation — does NOT call Connect REST availability API.
             // Appointment scheduling uses getAvailability (Connect REST) — this is delivery-only.
             const result = await getDeliverySlotAvailability(
@@ -138,6 +139,7 @@ export function createBffDeliverySlotProvider(
                     workTypeGroupId,
                     territoryId: resolvedTerritoryId,
                     horizonDays: appConfig.deliverySlots?.horizonDays ?? 14,
+                    includeFullSlots: input.includeFullSlots,
                 },
                 options
             );

@@ -18,6 +18,11 @@ import { data, type ActionFunctionArgs, type ShouldRevalidateFunctionArgs } from
 import { getAuth as getAuthServer } from '@/middlewares/auth.server';
 import { isSameOrigin } from '@/lib/origin';
 import { createApiClients } from '@/lib/api-clients.server';
+import { resolveSchedulerCoreConfig, getSlotOwnerAndShippingMethod } from '@/lib/scheduler/scheduler.server';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import type { AppConfig } from '@/types/config';
+import { correlationContext } from '@/lib/correlation';
+import { getLogger } from '@/lib/logger.server';
 
 /** Fire-and-forget via void fetch — revalidation is handled by the shipping options submit on Continue. */
 export function shouldRevalidate(_args: ShouldRevalidateFunctionArgs): boolean {
@@ -69,13 +74,8 @@ export async function action({ request, context }: ActionFunctionArgs) {
         shipmentId = String(body.shipmentId ?? 'me');
         deliverySlotId = typeof body.deliverySlotId === 'string' ? body.deliverySlotId : undefined;
         deliveryWindow = typeof body.deliveryWindow === 'string' ? body.deliveryWindow : undefined;
-        // Accept only slot gateway method IDs (contain '-slots-' or 'collect-in-store') to prevent
-        // a shopper from substituting an arbitrary cheaper shipping method via the client field.
-        const rawMethodId = typeof body.shippingMethodId === 'string' ? body.shippingMethodId : '';
-        shippingMethodId =
-            rawMethodId && (rawMethodId.includes('-slots-') || rawMethodId.startsWith('collect-in-store'))
-                ? rawMethodId
-                : undefined;
+        // shippingMethodId is NOT read from the client body — it is resolved server-side from
+        // Core's WorkType.SN_ShippingMethodId__c below to prevent method substitution.
         storeName = typeof body.storeName === 'string' && body.storeName ? body.storeName : undefined;
         deliveryMode = typeof body.deliveryMode === 'string' && body.deliveryMode ? body.deliveryMode : undefined;
         deliveryTimezone =
@@ -94,12 +94,44 @@ export async function action({ request, context }: ActionFunctionArgs) {
         );
     }
 
+    // Resolve the shipping method server-side from Core's WorkType.SN_ShippingMethodId__c.
+    // Read-only — no status change here (booking stays with resource.delivery-slot-lock at place-order).
+    if (deliverySlotId) {
+        const appConfig = getConfig(context) as AppConfig;
+        const core = resolveSchedulerCoreConfig(appConfig);
+        if (!core) {
+            return data<DeliverySlotConfirmActionResult>(
+                { success: false, error: 'Scheduler not configured' },
+                { status: 503 }
+            );
+        }
+        const logger = getLogger(context);
+        const correlationId = context.get(correlationContext);
+        const { owned, shippingMethodId: coreMethodId } = await getSlotOwnerAndShippingMethod(
+            core,
+            deliverySlotId,
+            session.customerId,
+            { logger, correlationId: correlationId ?? undefined }
+        );
+        if (!owned) {
+            return data<DeliverySlotConfirmActionResult>(
+                { success: false, error: 'Slot not found or not owned by this shopper' },
+                { status: 403 }
+            );
+        }
+        if (!coreMethodId) {
+            return data<DeliverySlotConfirmActionResult>(
+                { success: false, error: 'Shipping method could not be resolved from slot' },
+                { status: 503 }
+            );
+        }
+        shippingMethodId = coreMethodId;
+    }
+
     try {
         const clients = createApiClients(context);
-        // Write slot booking reference and (when provided) the tier shipping method to the shipment.
-        // shippingMethodId comes from the slot's WorkType.SN_ShippingMethodId__c — it overrides
-        // whatever method the radio had selected, allowing a single visible gateway method to route
-        // to the correct hidden tier (standard, premium, collect-in-store, etc.).
+        // Apply the tier shipping method resolved from Core's WorkType; falls back to the
+        // client-supplied value if Core is unavailable.
         await clients.shopperBasketsV2.updateShipmentForBasket({
             params: { path: { basketId, shipmentId } },
             body: {

@@ -36,7 +36,7 @@
         "checkoutSectionTitle": "Store Delivery or Collection",
         "slotBooked": "Slot booked",
         "changeStore": "Change",
-        "chooseBoutique": "Choose boutique",
+        "chooseStore": "Choose a store",
         "collectNotAvailable": "Collect slot booking is not available from this store.",
         "switchToCollect": "Collect at a Store",
         "noAddressForSlot": "Please add a shipping address at checkout before booking a delivery slot from this boutique.",

@@ -23,7 +23,7 @@ import { Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
-import { readPreSelectedSlot, clearPreSelectedSlot } from '../lib/pre-selected-slot-cookie';
+import { readPreSelectedSlot, clearPreSelectedSlot, getPreConfirmedCache } from '../lib/pre-selected-slot-cookie';
 import { useBasket } from '@/providers/basket';
 import type { AppConfig } from '@/types/config';
 
@@ -55,9 +55,23 @@ export default function CartDeliverySlot(): ReactElement | null {
     const [panelOpen, setPanelOpen] = useState(false);
 
     // On mount: pick up cookies if a slot was booked before this render (e.g. page refresh).
+    // Falls back to module-level cache when checkout has already consumed the cookies
+    // (checkout pre-select calls clearPreSelectedSlot() after setPreConfirmedCache()).
     useEffect(() => {
         const pre = readPreSelectedSlot();
-        if (!pre) return;
+        if (!pre) {
+            const confirmed = getPreConfirmedCache();
+            if (confirmed) {
+                setBookedSlot({
+                    window: confirmed.window,
+                    storeId: confirmed.storeId,
+                    storeName: confirmed.storeName,
+                    mode: confirmed.mode,
+                    timezone: confirmed.timezone,
+                });
+            }
+            return;
+        }
         if (pre.holdExpiresAt && new Date(pre.holdExpiresAt) < new Date()) {
             clearPreSelectedSlot();
             return;

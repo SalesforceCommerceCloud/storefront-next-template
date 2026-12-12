@@ -800,7 +800,16 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
         const shippingDefaultSetState = { value: Promise.resolve(undefined) };
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         let storesByStoreId: Map<string, ShopperStores.schemas['Store']> | undefined;
-        const pickupShipment = getPickupShipment(basket);
+        // Always call getPickupShipment so the BOPIS flow works in stripped builds.
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // When delivery slots are enabled, suppress BOPIS pickup to avoid shipping method conflict.
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        let pickupShipment = getPickupShipment(basket);
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        if ((getConfig(context) as AppConfig).deliverySlots?.enabled) {
+            pickupShipment = undefined;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         if (pickupShipment) {
             storesByStoreId = await fetchStoresForBasket(context, basket);
             const store = storesByStoreId?.get(pickupShipment.c_fromStoreId as string);
@@ -813,10 +822,20 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
                         basket?.basketId,
                         store,
                         pickupShipment.shipmentId
-                    ).then((updatedBasket) => {
-                        updateBasketResource(context, updatedBasket);
-                        return Promise.resolve(undefined);
-                    });
+                    )
+                        .then((updatedBasket) => {
+                            updateBasketResource(context, updatedBasket);
+                            return Promise.resolve(undefined);
+                        })
+                        .catch((err) => {
+                            logger.warn(
+                                'Checkout: setAddressAndMethodForPickup failed, continuing without BOPIS prefill',
+                                {
+                                    error: err,
+                                }
+                            );
+                            return Promise.resolve(undefined);
+                        });
                 }
             }
         }

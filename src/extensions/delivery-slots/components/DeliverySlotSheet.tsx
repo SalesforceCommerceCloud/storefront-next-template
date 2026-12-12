@@ -19,8 +19,12 @@
 import { type ReactElement, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useTranslation } from 'react-i18next';
+import { Store } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import type { AppConfig } from '@/types/config';
 import { formatCurrency } from '@/lib/currency';
 import { UITarget } from '@/targets/ui-target';
 import SchedulerDateSlotPicker, { type SchedulerSlot } from '@/components/scheduler/SchedulerDateSlotPicker';
@@ -52,6 +56,11 @@ interface DeliverySlotSheetProps {
      * standardWorkTypeGroupName config fallback. Pass the checkout gateway radio method ID.
      */
     shippingMethodId?: string;
+    /**
+     * Pre-selected slot from a prior booking. When provided, the calendar opens at the
+     * slot's date and the matching slot row is pre-highlighted.
+     */
+    initialSlot?: { startTime: string; endTime: string } | null;
 }
 
 /**
@@ -72,9 +81,11 @@ export default function DeliverySlotSheet({
     onChangeStore,
     storeOverride,
     shippingMethodId,
+    initialSlot,
 }: DeliverySlotSheetProps): ReactElement | null {
     const { t, i18n } = useTranslation('extDeliverySlots');
     const { currency } = useSite();
+    const appConfig = useConfig() as AppConfig;
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     const storeLocatorInfo = useStoreLocator((s) => s.selectedStoreInfo);
     const selectedStoreInfo = storeOverride !== undefined ? storeOverride : storeLocatorInfo;
@@ -83,7 +94,8 @@ export default function DeliverySlotSheet({
     const [coverageChecked, setCoverageChecked] = useState(false);
     const [deliverySupported, setDeliverySupported] = useState(false);
     const [selectedSlot, setSelectedSlot] = useState<SchedulerSlot | null>(null);
-    const [selectedDate, setSelectedDate] = useState('');
+    // Seed the date from initialSlot (prior booking) so the picker opens at the right day.
+    const [selectedDate, setSelectedDate] = useState(() => initialSlot?.startTime?.slice(0, 10) ?? '');
     const [bookingError, setBookingError] = useState<string | null>(null);
     const [booked, setBooked] = useState(false);
 
@@ -99,8 +111,13 @@ export default function DeliverySlotSheet({
 
     // ── SFCC pricing (shipping method prices from basket) ─────────────────────
     useEffect(() => {
-        if (!basketId || pricingFetcher.state !== 'idle' || pricingFetcher.data) return;
-        void pricingFetcher.load(`/resource/delivery-slot-pricing?basketId=${basketId}`);
+        if (pricingFetcher.state !== 'idle' || pricingFetcher.data?.success) return;
+        // basketId is optional — the server falls back to the session basket from basketResourceContext.
+        // This means prices load even when the slot picker is opened from the header pill on an empty cart.
+        const url = basketId
+            ? `/resource/delivery-slot-pricing?basketId=${basketId}`
+            : '/resource/delivery-slot-pricing';
+        void pricingFetcher.load(url);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [basketId]);
 
@@ -136,6 +153,9 @@ export default function DeliverySlotSheet({
         if (basketId) params.set('basketId', basketId);
         params.set('mode', 'collect');
         params.set('storeId', selectedStoreInfo.id);
+        // Pass collectShippingMethodId so the coverage BFF resolves the correct collect WorkTypeGroup.
+        const collectMethodId = appConfig.deliverySlots?.collectShippingMethodId;
+        if (collectMethodId) params.set('shippingMethodId', collectMethodId);
         void collectCoverageFetcher.load(`/resource/delivery-slots-coverage?${params}`);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [postalCode, selectedStoreInfo?.id]);
@@ -158,7 +178,21 @@ export default function DeliverySlotSheet({
     const territory = selectedStoreInfo?.id
         ? allTerritories.find((terr) => terr.storeId === selectedStoreInfo.id)
         : allTerritories[0];
-    const workTypeGroupId = coverageFetcher.data?.workTypes?.[0]?.workTypeGroupId;
+    // Find the deliver WorkType group — exclude ALL collect WorkTypes across currencies,
+    // then prefer the WorkType whose shippingMethodId ends with the basket currency suffix
+    // so that when a territory has both USD and GBP delivery WorkTypes the correct group
+    // is used for slot availability and pricing. Falls back to any non-collect WorkType.
+    const collectMethodId = appConfig.deliverySlots?.collectShippingMethodId ?? '';
+    const currencySuffix = currency.toLowerCase(); // 'usd' or 'gbp'
+    const deliverWorkTypes = (coverageFetcher.data?.workTypes ?? []).filter(
+        (wt) =>
+            (!collectMethodId || wt.shippingMethodId !== collectMethodId) &&
+            !wt.shippingMethodId.toLowerCase().includes('collect')
+    );
+    const deliverWorkType =
+        deliverWorkTypes.find((wt) => wt.shippingMethodId.toLowerCase().endsWith(currencySuffix)) ??
+        deliverWorkTypes[0];
+    const workTypeGroupId = deliverWorkType?.workTypeGroupId;
 
     useEffect(() => {
         if (mode !== 'deliver' || !territory) return;
@@ -210,6 +244,7 @@ export default function DeliverySlotSheet({
                 selectedStoreInfo?.name ?? undefined,
                 activeTimezone ?? undefined
             );
+            window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-booked'));
             setBooked(true);
             onBooked?.(saId);
         } else if (!result.success) {
@@ -228,14 +263,22 @@ export default function DeliverySlotSheet({
         (slot: SchedulerSlot) => {
             setSelectedSlot(slot);
             setBookingError(null);
-            if (!territory) return;
+            // Collect mode uses collectTerritory — deliver territory may be undefined when no postal
+            // code has been entered (collect skips postal-code gating).
+            const activeTerritory = mode === 'collect' ? collectTerritory : territory;
+            if (!activeTerritory) return;
             const workTypeId = slot.id?.split(':').at(-1) ?? '';
             void reserveFetcher.submit(
-                { schedStartTime: slot.startTime, schedEndTime: slot.endTime, territoryId: territory.id, workTypeId },
+                {
+                    schedStartTime: slot.startTime,
+                    schedEndTime: slot.endTime,
+                    territoryId: activeTerritory.id,
+                    workTypeId,
+                },
                 { method: 'POST', action: '/resource/delivery-slots', encType: 'application/json' }
             );
         },
-        [territory, reserveFetcher]
+        [territory, collectTerritory, mode, reserveFetcher]
     );
 
     // ── Mode tab switch ───────────────────────────────────────────────────────
@@ -292,6 +335,7 @@ export default function DeliverySlotSheet({
                 startTime: s.startTime,
                 endTime: s.endTime,
                 id: s.id,
+                availableCapacity: s.availableCapacity,
                 priceSuffix:
                     price === 0
                         ? t('deliverySlots.freeDelivery', 'Free')
@@ -310,15 +354,75 @@ export default function DeliverySlotSheet({
         mode === 'deliver' ? availabilityFetcher.data?.timezone : collectAvailabilityFetcher.data?.timezone;
 
     return (
-        <div className={className}>
-            {/* Store header */}
-            <div className="mb-3 flex items-center justify-between">
-                <span className="text-sm font-medium">{selectedStoreInfo.name ?? selectedStoreInfo.id}</span>
+        <div className={cn('flex flex-col flex-1 min-h-0', className)}>
+            {/* Delivery / Collect mode tabs — always rendered to avoid layout shift.
+                Deliver tab is disabled while coverage is pending (deliverySupported is falsy). */}
+            <div className="mb-4 flex flex-col gap-1.5">
+                <div
+                    role="tablist"
+                    aria-label={t('deliverySlots.checkoutSectionTitle', 'Delivery mode')}
+                    className="flex gap-1 w-full">
+                    {/* Deliver tab — always shown; disabled when postal code not covered */}
+                    <button
+                        role="tab"
+                        type="button"
+                        aria-selected={mode === 'deliver'}
+                        disabled={!deliverySupported}
+                        onClick={() => {
+                            if (deliverySupported) handleModeSwitch('deliver');
+                        }}
+                        className={cn(
+                            'flex-1 text-center rounded-full px-4 py-1.5 text-sm font-medium transition-colors',
+                            mode === 'deliver' && deliverySupported
+                                ? 'bg-foreground text-background'
+                                : 'border border-border text-muted-foreground hover:border-foreground',
+                            !deliverySupported && 'opacity-40 cursor-not-allowed hover:border-border'
+                        )}>
+                        {t('deliverySlots.modeDeliver', 'Deliver')}
+                    </button>
+                    <button
+                        role="tab"
+                        type="button"
+                        aria-selected={mode === 'collect'}
+                        onClick={() => {
+                            handleModeSwitch('collect');
+                        }}
+                        className={cn(
+                            'flex-1 text-center rounded-full px-4 py-1.5 text-sm font-medium transition-colors',
+                            mode === 'collect'
+                                ? 'bg-foreground text-background'
+                                : 'border border-border text-muted-foreground hover:border-foreground'
+                        )}>
+                        {t('deliverySlots.modeCollect', 'Collect')}
+                    </button>
+                </div>
+                {/* Not-covered message — only after coverage check AND fetcher is idle to avoid premature flash */}
+                {!deliverySupported && coverageChecked && coverageFetcher.state === 'idle' && (
+                    <p className="text-xs text-muted-foreground">
+                        {t('deliverySlots.deliveryNotAvailable', 'Delivery not available for your address')}
+                    </p>
+                )}
+            </div>
+
+            {/* Store card — below mode tabs */}
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-ui border border-border bg-muted/20 px-3 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                    {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
+                    <Store className="size-4 shrink-0 text-tertiary" aria-hidden />
+                    <div className="min-w-0">
+                        <p className="mb-0.5 text-xs leading-none text-muted-foreground">
+                            {t('deliverySlots.storeLabel', 'Store')}
+                        </p>
+                        <p className="truncate text-sm font-semibold">
+                            {selectedStoreInfo.name ?? selectedStoreInfo.id}
+                        </p>
+                    </div>
+                </div>
                 {onChangeStore ? (
                     <button
                         type="button"
                         onClick={onChangeStore}
-                        className="text-sm underline text-muted-foreground hover:text-foreground">
+                        className="shrink-0 rounded-full border border-border px-3 py-1.5 text-sm transition-colors hover:bg-muted">
                         {t('deliverySlots.changeStore', 'Change')}
                     </button>
                 ) : (
@@ -326,60 +430,24 @@ export default function DeliverySlotSheet({
                     <UITarget targetId="sfcc.delivery-slots.store-picker" />
                 )}
             </div>
-
-            {/* Delivery / Collect mode tabs */}
-            {coverageChecked && (
-                <div className="mb-4 flex flex-col gap-1.5">
-                    <div
-                        role="tablist"
-                        aria-label={t('deliverySlots.checkoutSectionTitle', 'Delivery mode')}
-                        className="flex gap-2">
-                        {/* Deliver tab — always shown; disabled when postal code not covered */}
-                        <button
-                            role="tab"
-                            type="button"
-                            aria-selected={mode === 'deliver'}
-                            disabled={!deliverySupported}
-                            onClick={() => {
-                                if (deliverySupported) handleModeSwitch('deliver');
-                            }}
-                            className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
-                                mode === 'deliver' && deliverySupported
-                                    ? 'bg-foreground text-background'
-                                    : 'border border-border text-muted-foreground hover:border-foreground'
-                            } disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border`}>
-                            {t('deliverySlots.modeDeliver', 'Deliver')}
-                        </button>
-                        <button
-                            role="tab"
-                            type="button"
-                            aria-selected={mode === 'collect'}
-                            onClick={() => {
-                                handleModeSwitch('collect');
-                            }}
-                            className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
-                                mode === 'collect'
-                                    ? 'bg-foreground text-background'
-                                    : 'border border-border text-muted-foreground hover:border-foreground'
-                            }`}>
-                            {t('deliverySlots.modeCollect', 'Collect')}
-                        </button>
-                    </div>
-                    {/* Not-covered message below tabs when delivery unavailable */}
-                    {!deliverySupported && (
-                        <p className="text-xs text-muted-foreground">
-                            {t('deliverySlots.deliveryNotAvailable', 'Delivery not available for your address')}
-                        </p>
-                    )}
-                </div>
+            {/* Optional store-change notice — empty by default, overridden per vertical */}
+            {t('deliverySlots.changeStoreNotice', '') && (
+                <p className="mb-3 text-xs text-muted-foreground">{t('deliverySlots.changeStoreNotice', '')}</p>
             )}
 
             {/* Collect: no collect WorkTypeGroup found in coverage response */}
-            {mode === 'collect' && !collectWorkTypeGroupId && !isLoadingCollectSlots && coverageChecked && (
-                <p className="rounded-md border border-border p-4 text-sm text-muted-foreground">
-                    {t('deliverySlots.collectNotAvailable', 'Collect slot booking is not available from this store.')}
-                </p>
-            )}
+            {mode === 'collect' &&
+                !collectWorkTypeGroupId &&
+                !isLoadingCollectSlots &&
+                coverageChecked &&
+                collectCoverageFetcher.state === 'idle' && (
+                    <p className="rounded-md border border-border p-4 text-sm text-muted-foreground">
+                        {t(
+                            'deliverySlots.collectNotAvailable',
+                            'Collect slot booking is not available from this store.'
+                        )}
+                    </p>
+                )}
 
             {/* Slot calendar — shared for deliver and collect */}
             {(mode === 'deliver' || (mode === 'collect' && collectWorkTypeGroupId)) && (
@@ -401,6 +469,8 @@ export default function DeliverySlotSheet({
                             noSlotsLabel={t('deliverySlots.noSlots')}
                             selectedDate={selectedDate}
                             onDateSelect={setSelectedDate}
+                            mode={mode}
+                            initialSlot={initialSlot}
                         />
                     )}
                 </>

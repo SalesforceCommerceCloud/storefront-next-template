@@ -48,6 +48,14 @@ interface CheckoutStoreSlotCardProps {
     isEditing?: boolean;
     isCompleted?: boolean;
     onEdit?: () => void;
+    /**
+     * Delivery gateway shipping method ID for coverage resolution.
+     * When provided, overrides the basket's current shipping method ID for the delivery
+     * coverage check. Pass this when the basket method is a collect tier method (not the
+     * delivery gateway) so the deliver tab is correctly enabled at checkout.
+     * Example: 'home-delivery-slots-gbp' or 'home-delivery-slots-usd'.
+     */
+    deliveryGatewayMethodId?: string;
 }
 
 export default function CheckoutStoreSlotCard({
@@ -55,6 +63,7 @@ export default function CheckoutStoreSlotCard({
     isEditing = true,
     isCompleted = false,
     onEdit,
+    deliveryGatewayMethodId,
 }: CheckoutStoreSlotCardProps = {}): ReactElement | null {
     const { t } = useTranslation('extDeliverySlots');
     const basket = useBasket();
@@ -141,9 +150,15 @@ export default function CheckoutStoreSlotCard({
 
     const postalCode = basket?.shipments?.[0]?.shippingAddress?.postalCode;
     const basketId = basket?.basketId ?? undefined;
-    // Pass the basket's current shipping method ID so the coverage fetch can resolve
-    // the correct WorkTypeGroup via the gateway anchor rather than a name fallback.
     const basketShippingMethodId = basket?.shipments?.[0]?.shippingMethod?.id ?? undefined;
+    // For coverage: prefer deliveryGatewayMethodId when provided (avoids collect tier method
+    // resolving the wrong WorkTypeGroup and disabling the deliver tab).
+    const coverageMethodId = deliveryGatewayMethodId ?? basketShippingMethodId;
+    // Pre-highlight the already-booked slot in the calendar so the shopper sees their
+    // current selection immediately without having to scroll to find it.
+    const initialSlot = confirmedSlot?.window
+        ? { startTime: confirmedSlot.window.split('--')[0] ?? '', endTime: confirmedSlot.window.split('--')[1] ?? '' }
+        : undefined;
 
     // Format "2026-12-01T10:00:00Z--2026-12-01T13:00:00Z" → "Mon 1 Dec · 10:00–13:00"
     const slotDisplay = confirmedSlot?.window
@@ -198,11 +213,13 @@ export default function CheckoutStoreSlotCard({
                                 /* no-op for inline variant */
                             }}
                             variant="inline"
-                            initialMode="deliver"
+                            initialMode={confirmedSlot?.mode ?? 'deliver'}
                             postalCode={postalCode}
                             basketId={basketId}
                             onBooked={handleBooked}
-                            shippingMethodId={basketShippingMethodId}
+                            shippingMethodId={coverageMethodId}
+                            initialSlot={initialSlot}
+                            suppressAutoOpenLocator
                         />
                     </Suspense>
 

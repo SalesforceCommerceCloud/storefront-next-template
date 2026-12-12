@@ -80,6 +80,8 @@ export interface DeliveryAvailabilityInput {
     territoryId?: string;
     workTypeGroupId?: string;
     postalCode?: string;
+    /** When true, include capacity-0 (fully booked) slots so the UI can show "is full" indicators. */
+    includeFullSlots?: boolean;
 }
 
 /** Input for reserving a delivery slot. */

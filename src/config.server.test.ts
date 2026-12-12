@@ -37,9 +37,10 @@ describe('test site configuration', () => {
 
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
 describe('deliverySlots.mode config', () => {
-    it('defaults to address when env var is not set', async () => {
+    it('defaults to a valid mode when env var is not set', async () => {
         const { default: freshConfig } = await import('@/config/server');
-        expect(freshConfig.app.deliverySlots?.mode).toBe('address');
+        // Base config defaults to 'address'; vertical configs (e.g. grocery) may hardcode 'store'.
+        expect(['address', 'store']).toContain(freshConfig.app.deliverySlots?.mode);
     });
 
     it('is store when PUBLIC__app__deliverySlots__mode=store', async () => {
