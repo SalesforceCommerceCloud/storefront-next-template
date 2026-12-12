@@ -17,12 +17,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { resourceRoutes } from '@/route-paths';
 import { bufferToBase64Url } from '@/lib/auth/webauthn';
-import type { ShopperLogin } from '@/scapi';
 import { useAuth } from '@/providers/auth';
 import { bindAuthContext } from '@/lib/auth/context-binding';
 
 export interface PasskeyLoginSuccess {
-    tokenResponse: ShopperLogin.schemas['TokenResponse'];
     wishlistMerge?: 'success' | 'partial';
 }
 
@@ -203,11 +201,10 @@ export function usePasskeyLogin(onSuccess?: (result: PasskeyLoginSuccess) => voi
             );
             const finishData = (await finishRes.json()) as {
                 success: boolean;
-                tokenResponse?: ShopperLogin.schemas['TokenResponse'];
                 wishlistMerge?: 'success' | 'partial';
             };
 
-            if (!finishRes.ok || !finishData.success || !finishData.tokenResponse) {
+            if (!finishRes.ok || !finishData.success) {
                 // The shopper committed a gesture and picked a passkey, but the server could not
                 // complete the login. Unlike the passive pre-gesture paths, this is a visible
                 // failure worth surfacing so the caller can show an error rather than leaving the
@@ -217,7 +214,6 @@ export function usePasskeyLogin(onSuccess?: (result: PasskeyLoginSuccess) => voi
             }
 
             onSuccessRef.current?.({
-                tokenResponse: finishData.tokenResponse,
                 wishlistMerge: finishData.wishlistMerge,
             });
         } catch (err) {

@@ -398,6 +398,14 @@ type ServerLoaderData = Awaited<ReturnType<typeof loader>>;
 type LoaderData = ServerLoaderData;
 
 export function Layout({ children }: PropsWithChildren) {
+    useEffect(() => {
+        // Remove the value written by older checkout registrations after an upgrade.
+        try {
+            sessionStorage.removeItem('checkoutRegistrationTokens');
+        } catch {
+            // Storage can be unavailable in restricted browser contexts.
+        }
+    }, []);
     const data = useRouteLoaderData<LoaderData>('root');
     // The root loader already strips server-only namespaces (app.serverExtension) from
     // `appConfig` before returning it, so window.__APP_CONFIG__ inherits the same clean

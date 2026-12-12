@@ -66,6 +66,18 @@ describe('OtpModal', () => {
         } as any);
     });
 
+    it('forwards wishlist merge status after successful verification', () => {
+        vi.mocked(ReactRouter.useFetcher).mockReturnValue({
+            submit: mockSubmit,
+            state: 'idle',
+            data: { success: true, wishlistMerge: 'partial' },
+        } as any);
+        const onSuccess = vi.fn();
+        renderModal({ onSuccess });
+
+        expect(onSuccess).toHaveBeenCalledWith({ wishlistMerge: 'partial' });
+    });
+
     describe('visibility', () => {
         it('renders dialog when isOpen is true', () => {
             renderModal();

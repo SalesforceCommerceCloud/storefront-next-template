@@ -219,7 +219,6 @@ describe('action.verify-passwordless-otp', () => {
         expect(result.data).toEqual({
             success: true,
             message: 'Login successful',
-            tokenResponse: mockTokenResponse,
         });
     });
 

@@ -210,7 +210,6 @@ describe('action.passkey-finish-authentication', () => {
         expect(result.data).toEqual({
             success: true,
             message: 'Login successful',
-            tokenResponse: mockTokenResponse,
         });
     });
 

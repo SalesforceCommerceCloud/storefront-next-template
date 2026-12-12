@@ -820,7 +820,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     window.location.reload();
                 }}
                 email={otpEmail || ''}
-                onSuccess={(_tokenResponse, meta) => {
+                onSuccess={(meta) => {
                     // Redirect to return URL or home after successful login.
                     // Forward the wishlist merge flag so the destination route can render a toast.
                     const target = returnUrl || routes.home;

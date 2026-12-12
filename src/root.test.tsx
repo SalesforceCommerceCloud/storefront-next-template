@@ -321,6 +321,27 @@ describe('root.tsx', () => {
     });
 
     describe('Layout Component', () => {
+        it('removes the old checkout registration token without changing other session storage', () => {
+            sessionStorage.setItem('checkoutRegistrationTokens', 'stale-token');
+            sessionStorage.setItem('unrelated', 'keep');
+            const Stub = createRoutesStub([{ path: '/', Component: LayoutComponent }]);
+
+            render(<Stub initialEntries={['/']} />);
+
+            expect(sessionStorage.getItem('checkoutRegistrationTokens')).toBeNull();
+            expect(sessionStorage.getItem('unrelated')).toBe('keep');
+            sessionStorage.removeItem('unrelated');
+        });
+
+        it('renders when session storage is unavailable', () => {
+            vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+                throw new DOMException('Storage unavailable', 'SecurityError');
+            });
+            const Stub = createRoutesStub([{ path: '/', Component: LayoutComponent }]);
+
+            expect(render(<Stub initialEntries={['/']} />).getByTestId('content')).toBeInTheDocument();
+        });
+
         it('should render html structure with meta tags', () => {
             const Stub = createRoutesStub([
                 {

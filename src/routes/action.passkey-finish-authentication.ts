@@ -16,7 +16,6 @@
 import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import type { Route } from './+types/action.passkey-finish-authentication';
-import type { ShopperLogin } from '@/scapi';
 import { data } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { createApiClients } from '@/lib/api-clients.server';
@@ -36,7 +35,6 @@ export type PasskeyFinishAuthenticationResponse = {
     code?: string;
     error?: ActionError;
     message?: string;
-    tokenResponse?: ShopperLogin.schemas['TokenResponse'];
     /** `'success'` when items merged with no failures, `'partial'` when some items failed, otherwise omitted. */
     wishlistMerge?: 'success' | 'partial';
 };
@@ -87,9 +85,7 @@ export async function action({
         // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.
         const guestWishlistSnapshot = await captureGuestWishlistSnapshot(context);
 
-        const tokenResponse = await completeRegisteredLogin(context, () =>
-            finishPasskeyAuthentication(context, { credential })
-        );
+        await completeRegisteredLogin(context, () => finishPasskeyAuthentication(context, { credential }));
 
         let mergedBasket: Awaited<ReturnType<typeof mergeBasket>> | undefined;
         try {
@@ -169,7 +165,6 @@ export async function action({
         return data({
             success: true,
             message: 'Login successful',
-            tokenResponse,
             ...(wishlistMerge ? { wishlistMerge } : {}),
         });
     } catch (error: unknown) {

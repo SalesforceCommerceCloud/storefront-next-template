@@ -16,7 +16,6 @@
 import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import type { Route } from './+types/action.verify-passwordless-otp';
-import type { ShopperLogin } from '@/scapi';
 import { data } from 'react-router';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getAuth } from '@/middlewares/auth.server';
@@ -37,7 +36,6 @@ export type VerifyPasswordlessOtpResponse = {
     code?: string;
     error?: ActionError;
     message?: string;
-    tokenResponse?: ShopperLogin.schemas['TokenResponse'];
     /** `'success'` when items merged with no failures, `'partial'` when some items failed, otherwise omitted. */
     wishlistMerge?: 'success' | 'partial';
 };
@@ -89,7 +87,7 @@ export async function action({
             dnt = trackingConsentToBoolean(session.trackingConsent);
         }
 
-        const tokenResponse = await completeRegisteredLogin(context, () =>
+        await completeRegisteredLogin(context, () =>
             clients.auth.passwordless.exchangeToken({
                 pwdlessLoginToken: otpCode,
                 loginId: email.trim(),
@@ -179,7 +177,6 @@ export async function action({
         return data({
             success: true,
             message: 'Login successful',
-            tokenResponse,
             ...(wishlistMerge ? { wishlistMerge } : {}),
         });
     } catch (error: unknown) {
