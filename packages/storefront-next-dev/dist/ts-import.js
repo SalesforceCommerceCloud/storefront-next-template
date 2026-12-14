@@ -1,3 +1,4 @@
+import { importWithExtensionStates } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -46,11 +47,11 @@ async function importTypescript(filePath, options) {
 	const { projectDirectory, tsconfigPath = resolve(projectDirectory, "tsconfig.json") } = options;
 	const { createJiti } = await import("jiti");
 	const alias = parseTsconfigPaths(tsconfigPath, projectDirectory);
-	return createJiti(import.meta.url, {
+	return importWithExtensionStates(createJiti(import.meta.url, {
 		fsCache: false,
 		interopDefault: true,
 		alias
-	}).import(filePath);
+	}), filePath, projectDirectory);
 }
 
 //#endregion

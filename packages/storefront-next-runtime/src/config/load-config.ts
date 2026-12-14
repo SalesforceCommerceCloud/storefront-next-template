@@ -15,6 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { importWithExtensionStates } from '../extensions/import-with-extension-states';
 import type { BaseConfig } from './schema';
 
 /**
@@ -54,7 +55,7 @@ export async function loadConfig<T extends BaseConfig = BaseConfig>(): Promise<T
             interopDefault: true,
         });
 
-        const mod = await jiti.import(configPath);
+        const mod = await importWithExtensionStates(jiti, configPath, process.cwd());
         const config = (mod as Record<string, unknown>).default ?? mod;
         return config as T;
     } catch (error) {

@@ -1,24 +1,27 @@
 import { t as logger } from "./chunks/logger.js";
+import { n as loadGraphqlOperationsPlugin } from "./chunks/graphqlOperationsLoader.js";
 import { createRequire, findPackageJSON } from "node:module";
-import path, { isAbsolute, relative, resolve } from "node:path";
+import path, { isAbsolute, join, relative, resolve } from "node:path";
 import fs from "fs-extra";
 import { createRequire as createRequire$1 } from "module";
 import path$1, { basename as basename$1, dirname as dirname$1, join as join$1, relative as relative$1, resolve as resolve$1 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
+import { EXTENSION_MARKER, getEnabledExtensionKeys, getExtensionRegistryFiles, importWithExtensionStates, isExtensionEnabled, isExtensionFolderEnabled, readExtensionRegistry, readExtensionRegistrySync, resolveExtensionStates, trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import { generate } from "@babel/generator";
-import _traverse from "@babel/traverse";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import traverseModule from "@babel/traverse";
+import { mkdir, readFile, readdir, writeFile } from "fs/promises";
+import fs$1, { existsSync, readFileSync } from "node:fs";
+import { existsSync as existsSync$1, mkdirSync as mkdirSync$1, readFileSync as readFileSync$1, unlinkSync, writeFileSync as writeFileSync$1 } from "fs";
 import { glob } from "glob";
 import { Node, Project, ts } from "ts-morph";
 import { spawnSync } from "child_process";
-import fs$1, { existsSync as existsSync$1, readFileSync as readFileSync$1 } from "node:fs";
 import { Runtime } from "@salesforce/storefront-next-runtime/runtime";
 import { deadCodeElimination, findReferencedIdentifiers } from "babel-dead-code-elimination";
 import { fileURLToPath as fileURLToPath$1, pathToFileURL as pathToFileURL$1 } from "node:url";
 import { normalizePath } from "vite";
-import { readFile } from "node:fs/promises";
+import { readFile as readFile$1 } from "node:fs/promises";
 import process$1 from "node:process";
 import httpProxy from "http-proxy";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "zlib";
@@ -315,7 +318,7 @@ const patchReactRouterPlugin = () => {
 
 //#endregion
 //#region src/extensibility/target-utils.ts
-const traverse$1 = _traverse.default || _traverse;
+const traverse$1 = traverseModule.default || traverseModule;
 const TARGET_COMPONENT_TAG = "UITarget";
 const TARGET_PROVIDERS_TAG = "UITargetProviders";
 const TARGET_ID_ATTRIBUTE = "targetId";
@@ -470,6 +473,7 @@ function buildTargetRegistry(rootDir, options = {}) {
 	const actionHookRegistry = {};
 	const extensionDirPath = path$1.join(rootDir, "extensions");
 	const extensionDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+	const registry = readExtensionRegistrySync(extensionDirPath);
 	const getNamespaceAndComponentName = (dir, filePath) => {
 		const namespace = dir.name.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join("");
 		return {
@@ -478,7 +482,7 @@ function buildTargetRegistry(rootDir, options = {}) {
 		};
 	};
 	const TARGET_CONFIG_FILENAME = "target-config.json";
-	for (const dir of extensionDirs) if (dir.isDirectory()) {
+	for (const dir of extensionDirs) if (dir.isDirectory() && isExtensionFolderEnabled(registry, dir.name)) {
 		const configPath = path$1.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
 		if (fs.existsSync(configPath)) {
 			const extensionConfig = fs.readJsonSync(configPath);
@@ -747,6 +751,655 @@ const watchConfigFilesPlugin = () => {
 		}
 	};
 };
+
+//#endregion
+//#region src/extensibility/constants.ts
+/**
+* Copyright 2026 Salesforce, Inc.
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
+/**
+* Names of the generated barrel directories under `src/extensions/`. Each aggregator writes
+* into one (`locales/`, `config/`) and both must skip both during discovery, so neither
+* treats the other's output — or its own — as an extension. Shared here so the skip lists in
+* the locale and config aggregators can't drift apart.
+*/
+const GENERATED_EXTENSION_DIRS = {
+	locales: "locales",
+	config: "config"
+};
+
+//#endregion
+//#region src/config/aggregate-extension-config.ts
+/** Apache License 2.0 header text for generated files. Inlined to avoid path resolution issues in standalone projects. */
+const APACHE_LICENSE_HEADER$1 = [
+	`Copyright ${(/* @__PURE__ */ new Date()).getFullYear()} Salesforce, Inc.`,
+	"",
+	"Licensed under the Apache License, Version 2.0 (the \"License\");",
+	"you may not use this file except in compliance with the License.",
+	"You may obtain a copy of the License at",
+	"",
+	"    http://www.apache.org/licenses/LICENSE-2.0",
+	"",
+	"Unless required by applicable law or agreed to in writing, software",
+	"distributed under the License is distributed on an \"AS IS\" BASIS,",
+	"WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.",
+	"See the License for the specific language governing permissions and",
+	"limitations under the License."
+].join("\n");
+const OUTPUT_DIR_NAME = GENERATED_EXTENSION_DIRS.config;
+const LOCALES_DIR_NAME = GENERATED_EXTENSION_DIRS.locales;
+/**
+* A camelCased folder name is only usable as a config key if it is also a plain JS identifier:
+* a leading letter followed by letters or digits. Folder names that camelCase to anything else
+* (a dot, a leading digit, an empty string) would emit a barrel that fails to parse.
+*/
+const VALID_CONFIG_KEY = /^[a-zA-Z][a-zA-Z0-9]*$/;
+const CLIENT_MODE = {
+	sourceFileName: "config.ts",
+	outputFileName: "index.ts",
+	barrelFooterComment: [
+		"// Each extension's config.ts default export is namespaced by the camelCase of its folder",
+		"// name (e.g. loqate-address-verification -> loqateAddressVerification), making it available",
+		"// at config.app.extension.<key> and overridable via PUBLIC__app__extension__<key>__<setting>."
+	].join("\n")
+};
+const SERVER_MODE = {
+	sourceFileName: "server-config.ts",
+	outputFileName: "server.ts",
+	barrelFooterComment: [
+		"// Each extension's server-config.ts default export is namespaced by the camelCase of its",
+		"// folder name (e.g. loqate-address-verification -> loqateAddressVerification), making it",
+		"// available at config.app.serverExtension.<key> on the server only. Values never reach the",
+		"// browser: the client extractor strips app.serverExtension before window.__APP_CONFIG__,",
+		"// and a Vite plugin fails the build if any client chunk imports this barrel. There is no",
+		"// PUBLIC__ override path by design — the AST validator forbids process.env, so server-only",
+		"// secrets must be read from process.env in a route handler instead."
+	].join("\n")
+};
+function getDefaultDirs$1(projectDirectory) {
+	const extensionsDir = join(projectDirectory, "src", "extensions");
+	return {
+		EXTENSIONS_DIR: extensionsDir,
+		OUTPUT_DIR: join(extensionsDir, OUTPUT_DIR_NAME)
+	};
+}
+/** Convert kebab-case to PascalCase (e.g. `store-locator` → `StoreLocator`). */
+function toPascalCase$1(str) {
+	return str.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+}
+/**
+* Convert a kebab-case extension folder name to the camelCase key it occupies under
+* `app.extension` (e.g. `loqate-address-verification` → `loqateAddressVerification`). This
+* is the key merchants reference as `PUBLIC__app__extension__<key>__<setting>`.
+*/
+function toCamelCase$1(str) {
+	const pascal = toPascalCase$1(str);
+	return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+/** Value node types allowed inside a config object: static data only, no computed expressions. */
+const STATIC_VALUE_TYPES = new Set([
+	"StringLiteral",
+	"NumericLiteral",
+	"BooleanLiteral",
+	"NullLiteral",
+	"ArrayExpression",
+	"ObjectExpression",
+	"TSAsExpression"
+]);
+/**
+* Assert an extension's config module is a static, default-exported object literal — and nothing
+* more. Generated barrels import each module as a live ES module, evaluated at build, typegen,
+* `pnpm dev`, and server startup; since extensions are third-party and distributable, any
+* top-level statement (an import, a `fetch`, a `process.env` read) would run arbitrary vendor
+* code in those contexts and could leak secrets into the client bundle. Validating the shape
+* at discovery time turns that supply-chain risk into a clear build-time error. The same rule
+* applies to both client `config.ts` and server `server-config.ts` — the server barrel is
+* structurally fenced from the client, but a vendor calling out to a network or reading env
+* at module-eval time is still a build-time hazard we don't want to inherit.
+*/
+function assertStaticConfigModule(filePath, source$1) {
+	const reject = (reason) => {
+		throw new Error(`Extension config "${filePath}" must default-export a plain object of static values. ${reason} Config files are imported as live modules at build and server startup, so they may not import, call functions, or read process.env. Move dynamic/server-only values to a route handler.`);
+	};
+	const ast = parse(source$1, {
+		sourceType: "module",
+		plugins: ["typescript"]
+	});
+	let declaration;
+	for (const node of ast.program.body) if (node.type === "ExportDefaultDeclaration") declaration = node.declaration;
+	else if (node.type !== "EmptyStatement") reject(`Found a top-level \`${node.type}\` (only \`export default { … }\` is allowed).`);
+	if (!declaration) {
+		reject("No default export found.");
+		return;
+	}
+	const unwrap = (n) => n.type === "TSAsExpression" && n.expression ? n.expression : n;
+	const assertStaticValue = (node) => {
+		const v = unwrap(node);
+		if (!STATIC_VALUE_TYPES.has(v.type)) reject(`Found a non-static \`${v.type}\` value.`);
+		if (v.type === "ObjectExpression") for (const prop of v.properties ?? []) {
+			if (prop.type !== "ObjectProperty") reject(`Found a \`${prop.type}\` (spreads and methods are not allowed).`);
+			if (prop.value) assertStaticValue(prop.value);
+		}
+		else if (v.type === "ArrayExpression") {
+			for (const el of v.elements ?? []) if (el) assertStaticValue(el);
+		}
+	};
+	assertStaticValue(unwrap(declaration));
+}
+/**
+* Find every extension folder that ships the mode's source file. The output `config/`
+* directory and the locale aggregator's `locales/` directory are siblings of real
+* extensions, so both are skipped. Each discovered file is validated as a static object
+* literal before it joins the list (see `assertStaticConfigModule`). Results are sorted
+* by folder name for stable output.
+*
+* Imports in the generated barrel target the source file's basename without extension —
+* `../<ext>/config` for client, `../<ext>/server-config` for server. The server barrel
+* sits alongside the client barrel in `src/extensions/config/`, so both barrels resolve
+* extension paths through the same `../` parent.
+*/
+async function findExtensionsWithConfigByMode(extensionsDir, mode) {
+	const extensions = [];
+	const importBasename = mode.sourceFileName.replace(/\.ts$/, "");
+	try {
+		const registry = await readExtensionRegistry(extensionsDir);
+		const entries = await readdir(extensionsDir, { withFileTypes: true });
+		for (const entry of entries) {
+			if (!entry.isDirectory() || entry.name === OUTPUT_DIR_NAME || entry.name === LOCALES_DIR_NAME) continue;
+			if (!isExtensionFolderEnabled(registry, entry.name)) continue;
+			const sourcePath = join(extensionsDir, entry.name, mode.sourceFileName);
+			if (existsSync(sourcePath)) {
+				assertStaticConfigModule(`${entry.name}/${mode.sourceFileName}`, await readFile(sourcePath, "utf8"));
+				extensions.push({
+					name: entry.name,
+					path: `../${entry.name}/${importBasename}`
+				});
+			}
+		}
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+	return extensions.sort((a, b) => a.name.localeCompare(b.name));
+}
+/**
+* Build the barrel that re-exports each extension's config default under its camelCase key.
+* Imports are widened (no `as const`) so the merged `app.extension` / `app.serverExtension`
+* type stays mutable and a value like `apiKey: ''` types as `string`, not the literal `''`.
+*
+* Throws if two folders collapse to the same camelCase key — config feeds runtime values
+* like API keys, so a silent last-wins could route a setting to the wrong extension.
+*/
+function generateBarrelByMode(extensions, mode) {
+	const header = `${`/**\n${APACHE_LICENSE_HEADER$1.split("\n").map((line) => line ? ` * ${line}` : " *").join("\n")}\n */`}
+
+// NOTE: This file is auto-generated. Do not edit manually.
+// Run 'pnpm config:aggregate-extensions' to regenerate this file.
+
+`;
+	if (extensions.length === 0) return `${header}// No extension config files found\nexport default {};\n`;
+	const keyByExtension = /* @__PURE__ */ new Map();
+	for (const ext of extensions) {
+		const key = toCamelCase$1(ext.name);
+		if (ext.name.includes("_")) throw new Error(`Extension folder "${ext.name}" uses underscores. Use hyphens so the name camelCases to the expected config key (e.g. "store-locator" → "storeLocator", not "store_locator").`);
+		if (!VALID_CONFIG_KEY.test(key)) throw new Error(`Extension folder "${ext.name}" maps to an invalid config key "${key}". Use a folder name of letters, digits, and hyphens that starts with a letter (e.g. "loqate-address-verification" → "loqateAddressVerification").`);
+		const existing = keyByExtension.get(key);
+		if (existing) throw new Error(`Extension config key collision: "${existing}" and "${ext.name}" both map to "${key}". Rename one extension folder so each resolves to a distinct config namespace.`);
+		keyByExtension.set(key, ext.name);
+	}
+	const imports = extensions.map((ext) => `import ${toCamelCase$1(ext.name)}Config from '${ext.path}';`).join("\n");
+	const exports = extensions.map((ext) => {
+		const key = toCamelCase$1(ext.name);
+		return `    ${key}: ${key}Config,`;
+	}).join("\n");
+	return `${header}${imports}
+
+${mode.barrelFooterComment}
+export default {
+${exports}
+};
+`;
+}
+/**
+* Discover every extension's source file under the given mode and write the matching barrel
+* if its content has changed. Skipping the write when content is unchanged keeps the Vite
+* watcher quiet — a no-op rewrite would touch the file's mtime and trigger a self-induced
+* reload loop on every `pnpm dev` prestep.
+*/
+async function aggregateByMode(options, mode) {
+	const { projectDirectory = process.cwd(), silent = false } = options;
+	const { OUTPUT_DIR, EXTENSIONS_DIR } = options.dirs ?? getDefaultDirs$1(projectDirectory);
+	const log = (message, ...args) => {
+		if (!silent) logger.debug(message, ...args);
+	};
+	try {
+		log(`🔍 Scanning for extension ${mode.sourceFileName} files...`);
+		const extensions = await findExtensionsWithConfigByMode(EXTENSIONS_DIR, mode);
+		const content = generateBarrelByMode(extensions, mode);
+		await mkdir(OUTPUT_DIR, { recursive: true });
+		const filePath = join(OUTPUT_DIR, mode.outputFileName);
+		if (await readFile(filePath, "utf8").catch(() => null) !== content) await writeFile(filePath, content, "utf8");
+		log(`✅ Generated: src/extensions/config/${mode.outputFileName} (${extensions.length} extension(s))`);
+		return {
+			extensions: extensions.map((ext) => toCamelCase$1(ext.name)),
+			filePath
+		};
+	} catch (error) {
+		if (!silent) logger.error(`❌ Error generating extension ${mode.outputFileName}: ${String(error)}`);
+		throw error;
+	}
+}
+/**
+* Discover every extension's `config.ts` AND `server-config.ts` and regenerate both barrels:
+* `src/extensions/config/index.ts` (merged into `app.extension`, reaches the client) and
+* `src/extensions/config/server.ts` (merged into `app.serverExtension`, server-only — the
+* loader strips it before React Router serializes the hydration payload, and a Vite plugin
+* fails the build if any client chunk imports the server barrel).
+*
+* Runs both modes in parallel: the source files are distinct (`config.ts` vs
+* `server-config.ts`), the output files are distinct (`index.ts` vs `server.ts`), and each
+* mode does its own mtime-aware write — there's no shared state between them. Folding both
+* into one CLI invocation closes a class of footgun where a contributor regenerates one
+* barrel but not the other and ships an inconsistent `app.extension` / `app.serverExtension`
+* pair (see PR #1964 review).
+*
+* Used as the `sfnext config aggregate-extensions` build prestep (mirrors `sfnext locales
+* aggregate-extensions`).
+*/
+async function aggregateExtensionConfig(options = {}) {
+	const [client, server] = await Promise.all([aggregateByMode(options, CLIENT_MODE), aggregateByMode(options, SERVER_MODE)]);
+	return {
+		client,
+		server
+	};
+}
+
+//#endregion
+//#region src/i18n/aggregate-extension-locales.ts
+/** Apache License 2.0 header text for generated files. Inlined to avoid path resolution issues in standalone projects. */
+const APACHE_LICENSE_HEADER = [
+	`Copyright ${(/* @__PURE__ */ new Date()).getFullYear()} Salesforce, Inc.`,
+	"",
+	"Licensed under the Apache License, Version 2.0 (the \"License\");",
+	"you may not use this file except in compliance with the License.",
+	"You may obtain a copy of the License at",
+	"",
+	"    http://www.apache.org/licenses/LICENSE-2.0",
+	"",
+	"Unless required by applicable law or agreed to in writing, software",
+	"distributed under the License is distributed on an \"AS IS\" BASIS,",
+	"WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.",
+	"See the License for the specific language governing permissions and",
+	"limitations under the License."
+].join("\n");
+function getDefaultDirs(projectDirectory) {
+	const srcDir = join(projectDirectory, "src");
+	return {
+		SRC_DIR: srcDir,
+		EXTENSIONS_DIR: join(srcDir, "extensions"),
+		OUTPUT_DIR: join(srcDir, "extensions", "locales")
+	};
+}
+/** Convert kebab-case to PascalCase (e.g. `store-locator` → `StoreLocator`). */
+function toPascalCase(str) {
+	return str.split("-").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+}
+/** Convert kebab-case to camelCase for variable names (e.g. `store-locator` → `storeLocator`). */
+function toCamelCase(str) {
+	const pascal = toPascalCase(str);
+	return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+/**
+* The `selectedExtensions` and `extensionKeys` options for a project's extension registry: the folders of the
+* registered extensions, and the registry key each belongs to (the key is what the `@sfdc-extension-line` markers
+* name, so a later trim can remove the lines of a deselected extension). Without a registry nothing is selected, so
+* every extension folder counts.
+*
+* Extensions that are disabled are left out.
+*
+* @param registry - The project's registry
+*/
+function selectExtensions(registry) {
+	if (!registry) return {};
+	const selected = Object.entries(registry.extensions).filter(([, extension]) => extension.folder && isExtensionEnabled(extension));
+	return {
+		selectedExtensions: Object.fromEntries(selected.map(([, extension]) => [extension.folder, true])),
+		extensionKeys: Object.fromEntries(selected.map(([key, extension]) => [extension.folder, key]))
+	};
+}
+/** Scan main app and extension directories to find all available locale codes. */
+async function discoverLocales(dirs) {
+	const { SRC_DIR, EXTENSIONS_DIR } = dirs;
+	const locales = /* @__PURE__ */ new Set();
+	const mainLocalesPath = join(SRC_DIR, "locales");
+	if (existsSync(mainLocalesPath)) try {
+		const mainLocaleEntries = await readdir(mainLocalesPath, { withFileTypes: true });
+		for (const entry of mainLocaleEntries) if (entry.isDirectory()) locales.add(entry.name);
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+	try {
+		const extensions = await readdir(EXTENSIONS_DIR, { withFileTypes: true });
+		for (const extension of extensions) {
+			if (!extension.isDirectory() || extension.name === GENERATED_EXTENSION_DIRS.locales || extension.name === GENERATED_EXTENSION_DIRS.config) continue;
+			const localesPath = join(EXTENSIONS_DIR, extension.name, "locales");
+			if (!existsSync(localesPath)) continue;
+			const localeEntries = await readdir(localesPath, { withFileTypes: true });
+			for (const localeEntry of localeEntries) if (localeEntry.isDirectory()) locales.add(localeEntry.name);
+		}
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+	return locales;
+}
+/** Find all extensions (NOT main app) that have a `translations.json` for the given locale. */
+async function findExtensionsWithLocale(locale, extensionsDir, selectedExtensions) {
+	const extensions = [];
+	try {
+		const extensionEntries = await readdir(extensionsDir, { withFileTypes: true });
+		for (const entry of extensionEntries) {
+			if (!entry.isDirectory() || entry.name === GENERATED_EXTENSION_DIRS.locales || entry.name === GENERATED_EXTENSION_DIRS.config) continue;
+			if (selectedExtensions && selectedExtensions[entry.name] !== true) continue;
+			if (existsSync(join(extensionsDir, entry.name, "locales", locale, "translations.json"))) extensions.push({
+				name: entry.name,
+				path: `@/extensions/${entry.name}/locales/${locale}/translations.json`
+			});
+		}
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+	return extensions.sort((a, b) => a.name.localeCompare(b.name));
+}
+/** Generate the locale index file content that re-exports extension translations under `extPascalCase` namespaces. */
+function generateLocaleFile(extensions, extensionKeys) {
+	const header = `${`/**\n${APACHE_LICENSE_HEADER.split("\n").map((line) => line ? ` * ${line}` : " *").join("\n")}\n */`}
+
+// NOTE: This file is auto-generated. Do not edit manually.
+// Run 'pnpm locales:aggregate-extensions' to regenerate this file.
+
+`;
+	if (extensions.length === 0) return `${header}// No extension translations found for this locale\nexport default {};\n`;
+	return `${header}${extensions.map((ext) => {
+		const varName = `${toCamelCase(ext.name)}Translations`;
+		return `${extensionKeys?.[ext.name] ? `// @sfdc-extension-line ${extensionKeys[ext.name]}\n` : ""}import ${varName} from '${ext.path}';`;
+	}).join("\n")}
+
+// Namespace is based on the following convention: extPascalCase, and it's the pascal case of the folder name (e.g. store-locator -> extStoreLocator)
+export default {
+${extensions.map((ext) => {
+		const namespace = `ext${toPascalCase(ext.name)}`;
+		const varName = `${toCamelCase(ext.name)}Translations`;
+		return `${extensionKeys?.[ext.name] ? `    // @sfdc-extension-line ${extensionKeys[ext.name]}\n` : ""}    ${namespace}: ${varName},`;
+	}).join("\n")}
+};
+`;
+}
+/**
+* Generate aggregation files for extension translations only.
+* Main app translations in `/src/locales/` are NOT aggregated — only per-extension `translations.json` files.
+*/
+async function aggregateExtensionLocales(options = {}) {
+	const { projectDirectory = process.cwd(), silent = false, selectedExtensions, extensionKeys } = options;
+	const dirs = options.dirs ?? getDefaultDirs(projectDirectory);
+	const { OUTPUT_DIR, EXTENSIONS_DIR } = dirs;
+	const log = (message, ...args) => {
+		if (!silent) logger.debug(message, ...args);
+	};
+	try {
+		log("🔍 Scanning for extension translation files...");
+		const locales = await discoverLocales(dirs);
+		if (locales.size === 0) {
+			log("📝 No locales found in extensions. Nothing to generate.");
+			return {
+				generated: 0,
+				locales: []
+			};
+		}
+		log(`📝 Found ${locales.size} locale(s): ${Array.from(locales).join(", ")}`);
+		await mkdir(OUTPUT_DIR, { recursive: true });
+		const results = [];
+		for (const locale of locales) {
+			const extensions = await findExtensionsWithLocale(locale, EXTENSIONS_DIR, selectedExtensions);
+			const content = generateLocaleFile(extensions, extensionKeys);
+			const outputPath = join(OUTPUT_DIR, locale);
+			await mkdir(outputPath, { recursive: true });
+			const filePath = join(outputPath, "index.ts");
+			await writeFile(filePath, content, "utf8");
+			log(`✅ Generated: src/extensions/locales/${locale}/index.ts (${extensions.length} extension(s))`);
+			results.push({
+				locale,
+				extensionCount: extensions.length,
+				filePath
+			});
+		}
+		log("✨ Extension locale generation complete!");
+		return {
+			generated: results.length,
+			locales: results
+		};
+	} catch (error) {
+		if (!silent) logger.error(`❌ Error generating extension locales: ${String(error)}`);
+		throw error;
+	}
+}
+/**
+* Aggregates the translations of the extensions the registry of a project (`src/extensions/config.json`) enables. In
+* the monorepo source tree the flags of the vertical named by `VERTICAL` apply (see `readExtensionRegistry`).
+*
+* Environment variables:
+* - `VERTICAL` (optional, e.g. `grocery`): read in the monorepo source tree only.
+*
+* @param options.projectDirectory - Project root that holds `src/`.
+* @param options.silent - Suppress output.
+*/
+async function aggregateProjectExtensionLocales({ projectDirectory, silent = false }) {
+	const { selectedExtensions, extensionKeys } = selectExtensions(await readExtensionRegistry(join(projectDirectory, "src", "extensions")));
+	return aggregateExtensionLocales({
+		projectDirectory,
+		selectedExtensions,
+		extensionKeys,
+		silent
+	});
+}
+
+//#endregion
+//#region src/extensibility/dependency-utils.ts
+/**
+* Resolve full transitive dependency chain in topological order (dependencies first).
+* Example: resolveDependencies('BOPIS', config) → ['Store Locator', 'BOPIS']
+*
+* @param extensionKey - The extension key to resolve dependencies for
+* @param config - The extension configuration
+* @returns Array of extension keys in topological order (dependencies first, then the extension itself)
+*/
+function resolveDependencies(extensionKey, config) {
+	const visited = /* @__PURE__ */ new Set();
+	const result = [];
+	function visit(key) {
+		if (visited.has(key)) return;
+		visited.add(key);
+		const extension = config.extensions[key];
+		if (!extension) return;
+		const dependencies = extension.dependencies || [];
+		for (const dep of dependencies) visit(dep);
+		result.push(key);
+	}
+	visit(extensionKey);
+	return result;
+}
+/**
+* Reject registries where one extension key contains another. The trimmer matches markers by
+* substring, so a marker for `SFDC_EXT_STORE_LOCATOR` would also match a key `SFDC_EXT_STORE`.
+*
+* @param config - The extension configuration to validate
+* @throws Error naming the first pair of overlapping keys
+*/
+function validateNoOverlappingKeys(config) {
+	const keys = Object.keys(config.extensions);
+	for (const key of keys) {
+		const other = keys.find((candidate) => candidate !== key && candidate.includes(key));
+		if (other) throw new Error(`Extension key ${key} is contained in ${other}; markers are matched by substring, so keys must not overlap`);
+	}
+}
+
+//#endregion
+//#region src/extensibility/required-extensions.ts
+/**
+* Throw when the selection does not meet the registry's `required` field. Every entry point that changes the
+* selection (project creation, trimming, uninstalling) calls this before it changes anything, so a project can never
+* reach a state that violates it.
+*
+* - A number is the fewest extensions that may stay enabled.
+* - A list holds the keys of extensions that must stay enabled; any selection that leaves one out is refused.
+*
+* @param selected - Keys of the extensions that stay enabled
+* @param required - Registry field `required`; `undefined` means nothing is required
+*/
+function assertRequiredExtensions(selected, required) {
+	if (required === void 0) return;
+	if (Array.isArray(required)) {
+		if (!required.every((key) => typeof key === "string" && key !== "")) throw new Error(`Invalid required in the extension registry: ${JSON.stringify(required)}`);
+		const missing = required.filter((key) => !selected.includes(key));
+		if (missing.length > 0) {
+			const noun = missing.length === 1 ? "extension" : "extensions";
+			throw new Error(`This project requires the ${noun} ${missing.join(", ")}, which cannot be removed or left out.`);
+		}
+		return;
+	}
+	if (typeof required !== "number" || !Number.isInteger(required) || required < 0) throw new Error(`Invalid required in the extension registry: ${String(required)}`);
+	if (selected.length < required) {
+		const noun = required === 1 ? "extension" : "extensions";
+		throw new Error(`This project requires at least ${required} ${noun}, but ${selected.length} selected. Select at least ${required} ${noun}.`);
+	}
+}
+
+//#endregion
+//#region src/extensibility/extension-states.ts
+/**
+* Throw when the enabled/disabled states of a registry contradict each other: an enabled extension that needs a
+* disabled one, or a selection that misses the registry's `required` field. Also throws when one extension key is
+* contained in another, because markers are matched by substring and would take the state of the wrong extension. A build that runs with such states would
+* bundle code whose dependency is missing, so it fails up front and names the extensions involved.
+*
+* @param config - The extension registry (`src/extensions/config.json`)
+*/
+function assertConsistentExtensionStates(config) {
+	validateNoOverlappingKeys(config);
+	const states = resolveExtensionStates(config);
+	for (const key of getEnabledExtensionKeys(states)) {
+		const disabled = resolveDependencies(key, config).find((dependency) => states[dependency] === false);
+		if (disabled) throw new Error(`Extension ${key} is enabled, but needs ${disabled}, which is disabled.`);
+	}
+	assertRequiredExtensions(getEnabledExtensionKeys(states), config.required);
+}
+
+//#endregion
+//#region src/plugins/extensionGate.ts
+/**
+* Keeps disabled extensions out of the build. The registry (`src/extensions/config.json`) says which extensions are
+* enabled; for a disabled one the plugin applies the same marker rules `sfnext create-storefront` applies when it
+* trims a project (`@sfdc-extension-line`, `-block-start`/`-end`, `-file`), but to each module as the bundler loads
+* it, so a clone of the template needs no trim step. It fails the build when the enabled/disabled states contradict
+* each other (an enabled extension that needs a disabled one, or too few enabled extensions for the registry's
+* `required` field), and when a module carrying an `@sfdc-extension-file` marker of a disabled extension is still imported.
+*
+* Inactive when the project has no registry or every extension is enabled.
+*
+* Environment variables (read by `readExtensionRegistrySync`, which supplies the registry):
+* - `VERTICAL` (optional, e.g. `grocery`): in the monorepo source tree, the vertical whose registry flags apply; the dev
+*   server watches that vertical's registry as well.
+* - `VITEST` (set by Vitest, `true`): every extension reads as enabled, so no module is trimmed in a test run.
+*/
+function extensionGatePlugin() {
+	let projectDirectory = "";
+	let extensionsDirectory = "";
+	let states = {};
+	let hasDisabled = false;
+	return {
+		name: "storefront-next:extension-gate",
+		enforce: "pre",
+		configResolved(config) {
+			projectDirectory = config.root;
+			const sourceDirectory = config.resolve.alias.find((alias) => alias.find === "@")?.replacement || path.resolve(config.root, "src");
+			extensionsDirectory = path.join(sourceDirectory, "extensions");
+		},
+		buildStart() {
+			const registry = readExtensionRegistrySync(extensionsDirectory);
+			states = {};
+			hasDisabled = false;
+			if (!registry) return;
+			assertConsistentExtensionStates(registry);
+			states = resolveExtensionStates(registry);
+			hasDisabled = Object.values(states).some((enabled) => !enabled);
+			if (hasDisabled) {
+				const disabled = Object.keys(states).filter((key) => !states[key]);
+				logger.debug(`Extensions kept out of the build: ${disabled.join(", ")}`);
+			}
+		},
+		configureServer(server) {
+			const registryFiles = getExtensionRegistryFiles(extensionsDirectory);
+			server.watcher.add(registryFiles);
+			let running;
+			let changedSinceStart = false;
+			const regenerate = async () => {
+				const results = await Promise.allSettled([aggregateProjectExtensionLocales({
+					projectDirectory,
+					silent: true
+				}), aggregateExtensionConfig({
+					projectDirectory,
+					silent: true
+				})]);
+				for (const result of results) if (result.status === "rejected") {
+					const { reason } = result;
+					logger.warn(`Could not regenerate the extension locale and config barrels: ${reason instanceof Error ? reason.message : String(reason)}`);
+				}
+			};
+			const regenerateAndRestart = async () => {
+				do {
+					changedSinceStart = false;
+					await regenerate();
+				} while (changedSinceStart);
+				await server.restart();
+			};
+			const onChange = (file) => {
+				if (!registryFiles.includes(path.resolve(file))) return;
+				logger.debug(`🔁 Extension registry changed: ${file}`);
+				changedSinceStart = true;
+				running ??= regenerateAndRestart().finally(() => {
+					running = void 0;
+				});
+			};
+			server.watcher.on("add", onChange);
+			server.watcher.on("change", onChange);
+			server.watcher.on("unlink", onChange);
+		},
+		transform(code, id) {
+			if (!hasDisabled || id.startsWith("\0") || id.includes("/node_modules/")) return null;
+			if (!code.includes(EXTENSION_MARKER)) return null;
+			const file = id.split("?")[0];
+			const trimmed = trimSource(code, states, file, {
+				preserveLines: true,
+				warn: (message) => logger.warn(message)
+			});
+			if (trimmed.removed) this.error(`${file} belongs to the disabled extension ${trimmed.extension}, but the build still imports it. Guard the import with an @sfdc-extension marker, or enable ${trimmed.extension} in src/extensions/config.json.`);
+			return trimmed.source === code ? null : {
+				code: trimmed.source,
+				map: null
+			};
+		}
+	};
+}
 
 //#endregion
 //#region src/utils/format-with-project-biome.ts
@@ -1029,7 +1682,7 @@ async function scanComponents(project, projectRoot, componentPath, registryPath)
 	const components = [];
 	const registryDir = dirname$1(resolve$1(projectRoot, registryPath));
 	for (const filePath of componentFiles) try {
-		const content = readFileSync(filePath, "utf-8");
+		const content = readFileSync$1(filePath, "utf-8");
 		const sourceFile = project.createSourceFile(filePath, content, { overwrite: true });
 		const classes = sourceFile.getClasses();
 		for (const classDeclaration of classes) {
@@ -1113,7 +1766,7 @@ ${registrations}
 */
 function updateRegistryFile(registryFilePath, generatedCode) {
 	let existingContent;
-	if (!existsSync(registryFilePath)) {
+	if (!existsSync$1(registryFilePath)) {
 		logger.debug("📝 Creating new registry file...");
 		const basicRegistryContent = `import { ComponentRegistry } from '@/lib/component-registry';
 
@@ -1124,10 +1777,10 @@ export const registry = new ComponentRegistry();
 // Generated content will be inserted here by the static registry plugin
 // STATIC_REGISTRY_END
 `;
-		writeFileSync(registryFilePath, basicRegistryContent, "utf-8");
+		writeFileSync$1(registryFilePath, basicRegistryContent, "utf-8");
 		existingContent = basicRegistryContent;
 	} else try {
-		existingContent = readFileSync(registryFilePath, "utf-8");
+		existingContent = readFileSync$1(registryFilePath, "utf-8");
 	} catch (error) {
 		throw new Error(`Failed to read registry file: ${error.message}`);
 	}
@@ -1142,7 +1795,7 @@ export const registry = new ComponentRegistry();
 		return false;
 	}
 	try {
-		writeFileSync(registryFilePath, updatedContent, "utf-8");
+		writeFileSync$1(registryFilePath, updatedContent, "utf-8");
 		logger.debug(`💾 Updated registry file: ${registryFilePath}`);
 		return true;
 	} catch (error) {
@@ -1237,13 +1890,13 @@ const staticRegistryPlugin = (config = {}) => {
 			embeddedManifest = buildPageDesignerPreloadManifest(components, viteManifest, bundle, projectRoot, normalizedPreloadConfig, (message) => this.warn(message));
 			validateEmbeddedPageDesignerPreloadManifest(embeddedManifest);
 			intermediateManifestPath = resolve$1(options.dir ?? resolve$1(projectRoot, "dist"), normalizedPreloadConfig.path);
-			mkdirSync(dirname$1(intermediateManifestPath), { recursive: true });
-			writeFileSync(intermediateManifestPath, `${JSON.stringify(embeddedManifest, null, 2)}\n`, "utf8");
+			mkdirSync$1(dirname$1(intermediateManifestPath), { recursive: true });
+			writeFileSync$1(intermediateManifestPath, `${JSON.stringify(embeddedManifest, null, 2)}\n`, "utf8");
 		},
 		buildApp: normalizedPreloadConfig ? {
 			order: "post",
 			handler() {
-				if (intermediateManifestPath && existsSync(intermediateManifestPath)) unlinkSync(intermediateManifestPath);
+				if (intermediateManifestPath && existsSync$1(intermediateManifestPath)) unlinkSync(intermediateManifestPath);
 				return Promise.resolve();
 			}
 		} : void 0,
@@ -1283,9 +1936,9 @@ const staticRegistryPlugin = (config = {}) => {
 */
 function parseTsconfigPaths(tsconfigPath, projectDirectory) {
 	const alias = {};
-	if (!existsSync$1(tsconfigPath)) return alias;
+	if (!existsSync(tsconfigPath)) return alias;
 	try {
-		const tsconfigContent = readFileSync$1(tsconfigPath, "utf-8");
+		const tsconfigContent = readFileSync(tsconfigPath, "utf-8");
 		const tsconfig = JSON.parse(tsconfigContent);
 		const paths = tsconfig.compilerOptions?.paths;
 		const baseUrl = tsconfig.compilerOptions?.baseUrl || ".";
@@ -1314,11 +1967,11 @@ async function importTypescript(filePath, options) {
 	const { projectDirectory, tsconfigPath = resolve(projectDirectory, "tsconfig.json") } = options;
 	const { createJiti } = await import("jiti");
 	const alias = parseTsconfigPaths(tsconfigPath, projectDirectory);
-	return createJiti(import.meta.url, {
+	return importWithExtensionStates(createJiti(import.meta.url, {
 		fsCache: false,
 		interopDefault: true,
 		alias
-	}).import(filePath);
+	}), filePath, projectDirectory);
 }
 
 //#endregion
@@ -1363,7 +2016,7 @@ async function scanForInstrumentedEvents(projectRoot, scanPaths) {
 		] });
 		logger.debug(`📂 Scanning ${files.length} files in ${scanPath}...`);
 		for (const file of files) try {
-			const content = readFileSync(file, "utf-8");
+			const content = readFileSync$1(file, "utf-8");
 			let match;
 			while ((match = trackEventPattern.exec(content)) !== null) {
 				const eventType = match[1];
@@ -1514,7 +2167,7 @@ const buildMiddlewareRegistryPlugin = () => {
 			handler: async () => {
 				const projectRoot = resolvedConfig.root;
 				const middlewareRegistryPath = resolve$1(projectRoot, appDirectory, SERVER_OUT_SUBDIR, MIDDLEWARE_REGISTRY_SOURCE_FILE);
-				if (!existsSync(middlewareRegistryPath)) return;
+				if (!existsSync$1(middlewareRegistryPath)) return;
 				const { build } = await import("tsdown");
 				const serverOutDir = resolve$1(projectRoot, buildDirectory, SERVER_OUT_SUBDIR);
 				await build({
@@ -1747,7 +2400,7 @@ const workspacePlugin = () => {
 
 //#endregion
 //#region src/plugins/componentLoaders.ts
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const generate$1 = generate.default || generate;
 /**
 * Names of exports to strip per environment.
@@ -2474,9 +3127,9 @@ function resolveDefaultWorkerEntry() {
 	let here = path.dirname(fileURLToPath$1(import.meta.url));
 	for (let depth = 0; depth < 6; depth++) {
 		const dist = path.resolve(here, "dist", "cloudflare", "worker", "default-entry.js");
-		if (existsSync$1(dist)) return dist;
+		if (existsSync(dist)) return dist;
 		const src = path.resolve(here, "src", "runtimes", "cloudflare", "worker", "default-entry.ts");
-		if (existsSync$1(src)) return src;
+		if (existsSync(src)) return src;
 		const parent = path.dirname(here);
 		if (parent === here) break;
 		here = parent;
@@ -2490,8 +3143,8 @@ function resolveDefaultWorkerEntry() {
 * platform-internal vars we don't want baked into the Cloudflare bundle.
 */
 async function readEnvFile(filePath) {
-	if (!existsSync$1(filePath)) return {};
-	const raw = await readFile(filePath, "utf-8");
+	if (!existsSync(filePath)) return {};
+	const raw = await readFile$1(filePath, "utf-8");
 	const out = {};
 	const lines = raw.split(/\r?\n/);
 	for (const rawLine of lines) {
@@ -2825,50 +3478,6 @@ function cloudflarePlugins(options) {
 }
 
 //#endregion
-//#region src/plugins/graphqlOperationsLoader.ts
-/**
-* Packages the `./graphql` entry imports when it loads. They are optional peers, so a project that does not use GraphQL
-* need not install them. The other peers load only when the generator needs them and report their own absence.
-*/
-const ENTRY_PEERS = new Set(["graphql", "@graphql-codegen/visitor-plugin-common"]);
-/** Whether the failure is one of the entry's optional peers being absent. */
-function isPeerMissing(error) {
-	if (!(error instanceof Error)) return false;
-	const { code, message } = error;
-	if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") return false;
-	const specifier = /(?:package|module) '([^']+)'/.exec(message)?.[1];
-	return specifier !== void 0 && ENTRY_PEERS.has(specifier);
-}
-/** The schema module that marks the feature as installed: the configured one, else the one the options generate from. */
-function schemaModuleOf({ schemaModule, options }) {
-	if (schemaModule) return schemaModule;
-	const schema = "schema" in options ? options.schema : void 0;
-	if (typeof schema === "object") return schema.module;
-	throw new Error("graphql: name the schema module with `schemaModule`; the options have no `schema.module` to take it from.");
-}
-/**
-* Creates the GraphQL operations plugin, or `null` when the project does not use GraphQL: the schema module does not
-* exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
-* is loaded on demand, so a project without the feature never loads the `graphql` package. Any other load failure,
-* such as a module missing inside the SDK, is rethrown.
-*
-* @param root - Project root that holds `src/`.
-* @param config - The project's wiring of the plugin.
-* @param load - Loader of the `./graphql` entry; overridable for tests.
-* @throws {Error} When `config` names no schema module.
-*/
-async function loadGraphqlOperationsPlugin(root, config, load = () => import("./graphql/index.js")) {
-	if (!existsSync$1(resolve(root, schemaModuleOf(config)))) return null;
-	try {
-		return (await load()).graphqlOperationsPlugin(config.options);
-	} catch (error) {
-		if (!isPeerMissing(error)) throw error;
-		logger.warn("[graphql-operations] graphql or @graphql-codegen/visitor-plugin-common is not installed; skipping GraphQL codegen.");
-		return null;
-	}
-}
-
-//#endregion
 //#region src/runtimes/vercel/init.ts
 /** Vercel project config file created by `sfnext vercel init`. */
 const VERCEL_CONFIG_FILE = "vercel.json";
@@ -3019,6 +3628,7 @@ function storefrontNextTargets(config = {}) {
 	}, root = process.cwd(), cloudflare, command, graphql } = config;
 	const plugins = runtime === "cloudflare" ? [
 		baseConfigPlugin(),
+		extensionGatePlugin(),
 		i18nPlugin(),
 		...cloudflarePlugins({
 			root,
@@ -3033,6 +3643,7 @@ function storefrontNextTargets(config = {}) {
 		compiledRoutesPlugin()
 	] : [
 		baseConfigPlugin(),
+		extensionGatePlugin(),
 		...process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : [],
 		i18nPlugin(),
 		...runtime === Runtime.VERCEL ? [vercelPlugin()] : [managedRuntimeBundlePlugin(), fixReactRouterManifestUrlsPlugin()],

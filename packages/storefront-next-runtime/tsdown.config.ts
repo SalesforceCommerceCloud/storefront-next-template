@@ -30,6 +30,8 @@ export default defineConfig([
             logger: 'src/logger.ts',
             'data-store': 'src/data-store/index.ts',
             'site-context': 'src/site-context/index.ts',
+            // Extension registry: effective on/off states (`enabled`/`defaultOn`) and the registry reader. Server-only.
+            extensions: 'src/extensions/index.ts',
             routing: 'src/routing/index.ts',
             'routing-compiled-routes': 'src/routing/compiled-routes.ts',
             'routing-app-wrapper': 'src/routing/app-wrapper.tsx',

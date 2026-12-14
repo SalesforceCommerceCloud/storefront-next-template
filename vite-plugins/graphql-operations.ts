@@ -22,6 +22,9 @@ const SCHEMA_MODULE = 'src/graphql/schema/schema-module.server.ts';
 /** SDL file printed from the schema module; operations are validated against it. */
 const SCHEMA = 'src/graphql/generated/schema.graphql';
 
+/** Key of the extension in `src/extensions/config.json`; while it is disabled the SDK adds no GraphQL plugin. */
+const EXTENSION = 'SFDC_EXT_GRAPHQL_TRANSPORT_HTTP';
+
 /** The types of the resolver maps: `Resolvers<GraphqlContext>` and the argument types of every field. */
 const RESOLVER_TYPES = 'src/graphql/generated/resolver-types.ts';
 
@@ -67,12 +70,14 @@ export function graphqlOperationsConfig(root: string): StorefrontNextGraphqlConf
     if (process.env.VITEST) {
         return {
             root,
+            extension: EXTENSION,
             schemaModule: SCHEMA_MODULE,
             options: { generate: false, sourceDirectory: 'src', exclude, inProcess, http },
         };
     }
     return {
         root,
+        extension: EXTENSION,
         options: {
             schema: { module: SCHEMA_MODULE, file: SCHEMA },
             sourceDirectory: 'src',

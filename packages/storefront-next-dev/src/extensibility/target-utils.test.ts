@@ -20,6 +20,13 @@ import { buildTargetRegistry, transformTargets, collectUITargetIds, validateTarg
 import { logger } from '../utils/logger';
 
 describe('target-utils', () => {
+    beforeEach(() => {
+        vi.stubEnv('VITEST', '');
+    });
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     describe('transformTargetComponent', () => {
         // UITarget as part of the JSX return
         const code = `
@@ -368,6 +375,42 @@ describe('target-utils', () => {
             // It generates proper componentName and namespace
             expect(componentRegistry['footer.ourcompany.start'][0].componentName).toMatch(/StoreLocator_Index/);
             expect(contextProviders[0].componentName).toMatch(/StoreLocator_StoreLocator/);
+        });
+
+        describe('with an extension registry', () => {
+            const writeRegistry = (entry: Record<string, unknown>) =>
+                fs.writeJsonSync(join(extensionsRoot, 'src', 'extensions', 'config.json'), {
+                    extensions: { SFDC_EXT_STORE_LOCATOR: { folder: 'store-locator', ...entry } },
+                });
+
+            it('keeps targets of an enabled extension', () => {
+                writeRegistry({ enabled: true, defaultOn: false });
+                const { componentRegistry, contextProviders } = buildTargetRegistry(join(extensionsRoot, 'src'));
+
+                expect(Object.keys(componentRegistry)).toContain('header.before.cart');
+                expect(contextProviders).toHaveLength(1);
+            });
+
+            it.each([
+                { enabled: false },
+                { defaultOn: false },
+            ])('leaves out targets and providers of a disabled extension (%o)', (entry) => {
+                writeRegistry(entry);
+                const { componentRegistry, contextProviders, actionHookRegistry } = buildTargetRegistry(
+                    join(extensionsRoot, 'src')
+                );
+
+                expect(componentRegistry).toEqual({});
+                expect(contextProviders).toEqual([]);
+                expect(actionHookRegistry).toEqual({});
+            });
+
+            it('keeps targets of an extension folder the registry does not list', () => {
+                fs.writeJsonSync(join(extensionsRoot, 'src', 'extensions', 'config.json'), { extensions: {} });
+                const { contextProviders } = buildTargetRegistry(join(extensionsRoot, 'src'));
+
+                expect(contextProviders).toHaveLength(1);
+            });
         });
 
         it('should sort components and contextProviders by order', () => {

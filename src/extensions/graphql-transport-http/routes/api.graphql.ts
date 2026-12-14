@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { Route } from './+types/api.graphql';
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { getGraphqlEngine } from '@/graphql/engine.server';
 import { createGraphqlServer } from '@/graphql/graphql.server';
 import routes from '@/extensions/graphql-transport-http/lib/routes';
@@ -32,13 +32,16 @@ function getGraphqlServer() {
  * (`@defer`, `@stream`) is served as server-sent events when the client accepts `text/event-stream`, otherwise as
  * `multipart/mixed`. Mutations require a request from an allowed origin (or a bearer token) with a JSON body.
  *
+ * The route has no `+types` import: the extension may be disabled, and React Router generates no `+types` module for a
+ * route that is not registered.
+ *
  * @example
  * POST /api/graphql
  */
-export async function loader({ request, context }: Route.LoaderArgs): Promise<Response> {
+export async function loader({ request, context }: LoaderFunctionArgs): Promise<Response> {
     return noStore(await getGraphqlServer().fetch(request, { routerContext: context }));
 }
 
-export async function action({ request, context }: Route.ActionArgs): Promise<Response> {
+export async function action({ request, context }: ActionFunctionArgs): Promise<Response> {
     return noStore(await getGraphqlServer().fetch(request, { routerContext: context }));
 }

@@ -665,6 +665,18 @@ describe('manageExtensions', () => {
             );
         });
 
+        it('registers the installed extension as enabled, even when the source entry is opt-in', async () => {
+            await install({ defaultOn: false }, []);
+
+            const configWrite = vi
+                .mocked(fs.writeFileSync)
+                .mock.calls.find(([target]) => target === getExtensionConfigPath('/test-project'));
+            expect(JSON.parse(configWrite?.[1] as string).extensions.SFDC_EXT_X).toMatchObject({
+                defaultOn: false,
+                enabled: true,
+            });
+        });
+
         it('moves no file into the project when the installation instructions fail', async () => {
             await install(
                 { files: ['docs/README-X.md'], installationInstructions: 'instructions/install-x.mdc' },
@@ -984,6 +996,105 @@ describe('manageExtensions', () => {
         expect(fs.copySync).toHaveBeenCalledWith(
             path.join(`/tmp`, `sfnext-extensions-${MOCK_NOW}`, 'src', 'extensions', 'bopis'),
             path.resolve(`/test-project`, 'src', 'extensions', 'bopis')
+        );
+    });
+
+    it('should refuse to install an extension whose registered dependency is disabled, before copying anything', async () => {
+        const source = {
+            SFDC_EXT_STORE_LOCATOR: { name: 'Store Locator', folder: 'store-locator', dependencies: [] },
+            SFDC_EXT_BOPIS: {
+                name: 'BOPIS',
+                folder: 'bopis',
+                dependencies: ['SFDC_EXT_STORE_LOCATOR'],
+            },
+        };
+        vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+            if (filePath === getExtensionConfigPath('/test-project')) {
+                return JSON.stringify({
+                    extensions: {
+                        SFDC_EXT_STORE_LOCATOR: { ...source.SFDC_EXT_STORE_LOCATOR, enabled: false },
+                    },
+                });
+            }
+            if (filePath === getExtensionConfigPath(`/tmp/sfnext-extensions-${MOCK_NOW}`)) {
+                return JSON.stringify({ extensions: source });
+            }
+            return '{}';
+        });
+        (prompts as any).mockReset();
+        (prompts as any).mockResolvedValue({ sourceGitUrl: SOURCE_GIT_URL });
+
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            install: true,
+            extensions: ['SFDC_EXT_BOPIS'],
+        });
+
+        expect(console.error).toHaveBeenCalledWith(
+            expect.stringContaining('[sfnext:error]'),
+            expect.stringContaining('BOPIS needs Store Locator, which is installed but disabled')
+        );
+        expect(fs.copySync).not.toHaveBeenCalled();
+        expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('should install an extension whose registered dependency is enabled', async () => {
+        const source = {
+            SFDC_EXT_STORE_LOCATOR: { name: 'Store Locator', folder: 'store-locator', dependencies: [] },
+            SFDC_EXT_BOPIS: { name: 'BOPIS', folder: 'bopis', dependencies: ['SFDC_EXT_STORE_LOCATOR'] },
+        };
+        vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+            if (filePath === getExtensionConfigPath('/test-project')) {
+                return JSON.stringify({
+                    extensions: { SFDC_EXT_STORE_LOCATOR: { ...source.SFDC_EXT_STORE_LOCATOR, enabled: true } },
+                });
+            }
+            if (filePath === getExtensionConfigPath(`/tmp/sfnext-extensions-${MOCK_NOW}`)) {
+                return JSON.stringify({ extensions: source });
+            }
+            return '{}';
+        });
+        (prompts as any).mockReset();
+        (prompts as any).mockResolvedValue({ sourceGitUrl: SOURCE_GIT_URL });
+
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            install: true,
+            extensions: ['SFDC_EXT_BOPIS'],
+        });
+
+        expect(fs.copySync).toHaveBeenCalledTimes(1);
+        expect(fs.copySync).toHaveBeenCalledWith(
+            path.join(`/tmp`, `sfnext-extensions-${MOCK_NOW}`, 'src', 'extensions', 'bopis'),
+            path.resolve(`/test-project`, 'src', 'extensions', 'bopis')
+        );
+    });
+
+    it('should not report the extension itself as a disabled dependency when it is registered but disabled', async () => {
+        const source = {
+            SFDC_EXT_BOPIS: { name: 'BOPIS', folder: 'bopis', dependencies: [] },
+        };
+        vi.spyOn(fs, 'readFileSync').mockImplementation((filePath) => {
+            if (filePath === getExtensionConfigPath('/test-project')) {
+                return JSON.stringify({ extensions: { SFDC_EXT_BOPIS: { ...source.SFDC_EXT_BOPIS, enabled: false } } });
+            }
+            if (filePath === getExtensionConfigPath(`/tmp/sfnext-extensions-${MOCK_NOW}`)) {
+                return JSON.stringify({ extensions: source });
+            }
+            return '{}';
+        });
+        (prompts as any).mockReset();
+        (prompts as any).mockResolvedValue({ sourceGitUrl: SOURCE_GIT_URL });
+
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            install: true,
+            extensions: ['SFDC_EXT_BOPIS'],
+        });
+
+        expect(console.error).not.toHaveBeenCalledWith(
+            expect.anything(),
+            expect.stringContaining('installed but disabled')
         );
     });
 

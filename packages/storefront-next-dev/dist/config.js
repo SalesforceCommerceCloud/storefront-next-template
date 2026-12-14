@@ -1,3 +1,4 @@
+import { importWithExtensionStates } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -69,10 +70,10 @@ async function loadRuntimeConfig(projectDirectory) {
 	if (!existsSync(configPath)) return;
 	try {
 		const { createJiti } = await import("jiti");
-		const mod = await createJiti(import.meta.url, {
+		const mod = await importWithExtensionStates(createJiti(import.meta.url, {
 			fsCache: false,
 			interopDefault: true
-		}).import(configPath);
+		}), configPath, projectDirectory);
 		return (mod.default ?? mod).runtime;
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);

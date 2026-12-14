@@ -19,6 +19,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { applySeoUrlConfig } from './apply-seo-url-config';
 import { mergeRoutes } from './merge-routes';
+import { filterEnabledExtensionFolders, isExtensionEnabled } from '../extensions/states';
+import { EXTENSION_REGISTRY_FILE, readExtensionRegistry } from '../extensions/read-registry';
 import { applyUrlConfig } from '../site-context/apply-url-config';
 import { loadConfig } from '../config/load-config';
 import type { Url } from '../config/types';
@@ -27,7 +29,6 @@ const APP_SRC_DIR = 'src';
 const EXTENSIONS_DIR = 'extensions';
 const VERTICALS_DIR = 'verticals';
 const EXTENSION_ROUTE_CONFIG_FILE = 'route-config.ts';
-const EXTENSION_REGISTRY_FILE = 'config.json';
 const DEFAULT_IGNORED_ROUTE_FILES = ['**/*.test.{ts,tsx}'];
 // This file must live at the root of `appDirectory` (src/app-wrapper.tsx) and must NOT
 // be moved into a subdirectory. React Router's typegen resolves route module types using
@@ -153,7 +154,14 @@ async function discoverExtensionRoutes(ignoredRouteFiles: string[], routes: Rout
         (entries) => entries.sort(),
         () => []
     );
-    await mergeExtensionRoutes(extensionsDir, extensions, ignoredRouteFiles, routes);
+    // A disabled extension contributes no routes. Folders the registry does not list stay on.
+    const registry = await readExtensionRegistry(extensionsDir);
+    await mergeExtensionRoutes(
+        extensionsDir,
+        filterEnabledExtensionFolders(registry, extensions),
+        ignoredRouteFiles,
+        routes
+    );
 }
 
 /**
@@ -170,45 +178,26 @@ function projectExtensionsDirectory(appDirectory: string): string {
 }
 
 /**
- * Reads the extension folders registered in `<appDirectory>/extensions/config.json`, sorted. No registry file means no
- * extensions. A registry that cannot be read or does not have the expected shape throws, naming the file.
+ * Reads the folders of the enabled extensions registered in `<appDirectory>/extensions/config.json`, sorted. No registry
+ * file means no extensions. A registry that cannot be read or does not have the expected shape throws, naming the file.
  */
 async function readRegisteredExtensionFolders(): Promise<string[]> {
-    const file = path.join(getAppDirectory(), EXTENSIONS_DIR, EXTENSION_REGISTRY_FILE);
-    let content: string;
-    try {
-        content = await fs.readFile(file, 'utf8');
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-        throw new Error(`[storefront-next-runtime] Failed to read ${file}.\n${(error as Error).message}`, {
-            cause: error,
-        });
-    }
-    const invalid = (detail: string, cause?: unknown): Error =>
-        new Error(`[storefront-next-runtime] Invalid ${file}.\n${detail}`, { cause });
-    let registry: unknown;
-    try {
-        registry = JSON.parse(content);
-    } catch (error) {
-        throw invalid((error as Error).message, error);
-    }
-    const isObject = (value: unknown): value is Record<string, unknown> =>
-        typeof value === 'object' && value !== null && !Array.isArray(value);
-    if (!isObject(registry)) throw invalid('It must contain a JSON object.');
-    const { extensions = {} } = registry;
-    if (!isObject(extensions)) throw invalid('`extensions` must be an object.');
-    const folders = Object.entries(extensions).map(([key, entry]) => {
-        const folder = isObject(entry) ? entry.folder : undefined;
-        if (typeof folder !== 'string' || folder === '' || folder === '.' || folder === '..' || /[\\/]/.test(folder)) {
-            throw invalid(`\`extensions.${key}.folder\` must be the name of a single folder.`);
+    const extensionsDir = path.join(getAppDirectory(), EXTENSIONS_DIR);
+    const registry = await readExtensionRegistry(extensionsDir);
+    const entries = Object.entries(registry?.extensions ?? {});
+    for (const [key, entry] of entries) {
+        if (entry.folder === undefined) {
+            throw new Error(
+                `[storefront-next-runtime] Invalid ${path.join(extensionsDir, EXTENSION_REGISTRY_FILE)}.\n\`extensions.${key}.folder\` must be the name of a single folder.`
+            );
         }
-        return folder;
-    });
-    return [...new Set(folders)].sort();
+    }
+    const enabled = entries.filter(([, entry]) => isExtensionEnabled(entry));
+    return [...new Set(enabled.map(([, entry]) => entry.folder as string))].sort();
 }
 
 /**
- * Returns only the routes of the extensions registered in `<appDirectory>/extensions/config.json`, and nothing else:
+ * Returns only the routes of the extensions registered in `<appDirectory>/extensions/config.json` and enabled, and nothing else:
  * no base routes, no per-vertical overrides, no URL prefix or SEO aliases. A project without extensions yields an
  * empty list.
  *

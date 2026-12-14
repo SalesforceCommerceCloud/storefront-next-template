@@ -127,6 +127,12 @@
         "default": "./dist/scapi.js"
       }
     },
+    "./extensions": {
+      "import": {
+        "types": "./dist/extensions.d.ts",
+        "default": "./dist/extensions.js"
+      }
+    },
     "./routing": {
       "import": {
         "types": "./dist/routing.d.ts",

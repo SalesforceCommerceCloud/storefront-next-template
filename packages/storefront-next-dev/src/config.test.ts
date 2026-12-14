@@ -29,6 +29,15 @@ vi.mock('jiti', () => ({
     })),
 }));
 
+const mockImportWithExtensionStates = vi.fn((importer: { import: (id: string) => unknown }, file: string) =>
+    importer.import(file)
+);
+
+vi.mock('@salesforce/storefront-next-runtime/extensions', () => ({
+    importWithExtensionStates: (...args: Parameters<typeof mockImportWithExtensionStates>) =>
+        mockImportWithExtensionStates(...args),
+}));
+
 const { assertValidCartridgeName, buildMrtConfig } = await import('./config');
 
 describe('buildMrtConfig', () => {
@@ -63,6 +72,19 @@ describe('buildMrtConfig', () => {
         expect(config.ssrOnly).toContain('loader.js');
         expect(config.ssrShared).toContain('client/**/*');
         expect(mockJitiImport).not.toHaveBeenCalled();
+    });
+
+    it('loads config.server.ts with the extension states of the project', async () => {
+        mockExistsSync.mockReturnValue(true);
+        mockJitiImport.mockResolvedValue({ default: { runtime: {} } });
+
+        await buildMrtConfig('/build', '/project');
+
+        expect(mockImportWithExtensionStates).toHaveBeenCalledWith(
+            expect.objectContaining({ import: mockJitiImport }),
+            expect.stringMatching(/config\.server\.ts$/),
+            '/project'
+        );
     });
 
     it('merges runtime overrides while preserving required defaults', async () => {

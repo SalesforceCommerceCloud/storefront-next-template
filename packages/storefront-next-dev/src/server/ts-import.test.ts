@@ -30,6 +30,15 @@ vi.mock('jiti', () => ({
     createJiti: mockCreateJiti,
 }));
 
+const mockImportWithExtensionStates = vi.fn((importer: { import: (id: string) => unknown }, file: string) =>
+    importer.import(file)
+);
+
+vi.mock('@salesforce/storefront-next-runtime/extensions', () => ({
+    importWithExtensionStates: (...args: Parameters<typeof mockImportWithExtensionStates>) =>
+        mockImportWithExtensionStates(...args),
+}));
+
 // Import after mocks are set up
 const { parseTsconfigPaths, importTypescript } = await import('./ts-import');
 
@@ -225,6 +234,16 @@ describe('ts-import', () => {
             });
             expect(mockJitiImport).toHaveBeenCalledWith('/project/config.ts');
             expect(result).toBe(mockModule);
+        });
+
+        it('imports through the extension states of the project directory', async () => {
+            const jiti = { import: vi.fn().mockResolvedValue({}) };
+            mockCreateJiti.mockReturnValue(jiti);
+            mockExistsSync.mockReturnValue(false);
+
+            await importTypescript('/project/config.ts', { projectDirectory: '/project' });
+
+            expect(mockImportWithExtensionStates).toHaveBeenCalledWith(jiti, '/project/config.ts', '/project');
         });
 
         it('should use custom tsconfigPath when provided', async () => {

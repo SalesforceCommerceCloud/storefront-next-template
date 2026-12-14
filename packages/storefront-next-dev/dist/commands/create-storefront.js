@@ -2,7 +2,7 @@ import "../package.js";
 import { t as logger } from "../logger.js";
 import "../logger2.js";
 import { t as generateEnvFile } from "../utils.js";
-import { a as validateNoCycles, c as getPinnedExtensions, o as validateNoOverlappingKeys, r as resolveDependenciesForMultiple, s as assertRequiredExtensions, t as trimExtensions } from "../trim-extensions.js";
+import { c as assertRequiredExtensions, i as resolveDependenciesForMultiple, l as getPinnedExtensions, o as validateNoCycles, s as validateNoOverlappingKeys, t as trimExtensions } from "../trim-extensions.js";
 import "../format-with-project-biome.js";
 import { t as prepareForLocalDev } from "../local-dev-setup.js";
 import { Command, Flags } from "@oclif/core";
@@ -11,6 +11,7 @@ import path from "path";
 import fs from "fs-extra";
 import prompts from "prompts";
 import { parseEnv } from "node:util";
+import { isExtensionEnabled } from "@salesforce/storefront-next-runtime/extensions";
 
 //#region src/create-storefront.ts
 const DEFAULT_STOREFRONT = "sfcc-storefront";
@@ -173,7 +174,7 @@ const createStorefront = async (options = {}) => {
 			}
 			const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) => Object.hasOwn(extensionConfig.extensions, ext));
 			let selectedExtensions;
-			if (options.defaults) selectedExtensions = Object.keys(extensionConfig.extensions).filter((ext) => (extensionConfig.extensions[ext].defaultOn ?? true) || pinnedExtensions.includes(ext));
+			if (options.defaults) selectedExtensions = Object.keys(extensionConfig.extensions).filter((ext) => isExtensionEnabled(extensionConfig.extensions[ext]) || pinnedExtensions.includes(ext));
 			else {
 				({selectedExtensions} = await prompts({
 					type: "multiselect",
@@ -182,7 +183,7 @@ const createStorefront = async (options = {}) => {
 					choices: Object.keys(extensionConfig.extensions).map((extension) => ({
 						title: `${extensionConfig.extensions[extension].name} - ${extensionConfig.extensions[extension].description}`,
 						value: extension,
-						selected: (extensionConfig.extensions[extension].defaultOn ?? true) || pinnedExtensions.includes(extension)
+						selected: isExtensionEnabled(extensionConfig.extensions[extension]) || pinnedExtensions.includes(extension)
 					})),
 					instructions: false,
 					min: typeof extensionConfig.required === "number" ? extensionConfig.required : void 0

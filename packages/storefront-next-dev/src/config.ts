@@ -15,6 +15,7 @@
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { importWithExtensionStates } from '@salesforce/storefront-next-runtime/extensions';
 import { getMrtEntryFile } from './mrt/utils';
 import type { MrtSsrConfig } from './types';
 
@@ -122,7 +123,7 @@ export async function loadRuntimeConfig(projectDirectory?: string): Promise<Runt
             interopDefault: true,
         });
 
-        const mod = await jiti.import(configPath);
+        const mod = await importWithExtensionStates(jiti, configPath, projectDirectory);
         const config = (mod as Record<string, unknown>).default ?? mod;
         return (config as RuntimeConfig).runtime;
     } catch (error) {

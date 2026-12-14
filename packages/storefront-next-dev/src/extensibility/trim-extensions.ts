@@ -33,15 +33,9 @@ import {
 import { isUninstallScript, runUninstallScript } from './run-uninstall-script';
 import { assertRequiredExtensions } from './required-extensions';
 import { validateNoOverlappingKeys } from './dependency-utils';
+import { trimSource, type ExtensionStates } from '@salesforce/storefront-next-runtime/extensions';
 import { logger } from '../logger';
 import { formatFilesWithBundledBiome } from '../utils/format-with-project-biome';
-
-type ExtensionsSelection = Record<string, boolean>;
-
-const SINGLE_LINE_MARKER = '@sfdc-extension-line';
-const BLOCK_MARKER_START = '@sfdc-extension-block-start';
-const BLOCK_MARKER_END = '@sfdc-extension-block-end';
-const FILE_MARKER = '@sfdc-extension-file';
 
 export type TrimOptions = {
     /**
@@ -53,7 +47,7 @@ export type TrimOptions = {
 
 export default async function trimExtensions(
     directory: string,
-    selectedExtensions?: Partial<ExtensionsSelection>,
+    selectedExtensions?: Partial<ExtensionStates>,
     extensionConfig?: typeof ExtensionConfig,
     options: TrimOptions = {}
 ): Promise<void> {
@@ -61,7 +55,7 @@ export default async function trimExtensions(
 
     // read available extensions from config file
     const configuredExtensions: Record<string, ExtensionMeta> = extensionConfig?.extensions || {};
-    const extensions: ExtensionsSelection = {};
+    const extensions: ExtensionStates = {};
     Object.keys(configuredExtensions).forEach((targetKey) => {
         extensions[targetKey] = Boolean(selectedExtensions?.[targetKey]) || false;
     });
@@ -157,12 +151,15 @@ export default async function trimExtensions(
  * @param projectDirectory - The project directory
  * @param extensionSelections - The selected extensions
  */
-function updateExtensionConfig(projectDirectory: string, extensionSelections: ExtensionsSelection): string {
+function updateExtensionConfig(projectDirectory: string, extensionSelections: ExtensionStates): string {
     const extensionConfigPath = path.join(projectDirectory, 'src', 'extensions', 'config.json');
     const extensionConfig = JSON.parse(fs.readFileSync(extensionConfigPath, 'utf8'));
     Object.keys(extensionConfig.extensions).forEach((extensionKey: string) => {
         if (!extensionSelections[extensionKey]) {
             delete extensionConfig.extensions[extensionKey];
+        } else {
+            // Explicit, so that an opt-in entry (`defaultOn: false`) the project chose to keep does not read as off.
+            extensionConfig.extensions[extensionKey].enabled = true;
         }
     });
     // Format this alongside the trimmed source files below. Keeping the content write separate
@@ -178,106 +175,32 @@ function updateExtensionConfig(projectDirectory: string, extensionSelections: Ex
  * @param filePath - The file path to process
  * @param extensions - The extension selections
  */
-function processFile(filePath: string, extensions: ExtensionsSelection): boolean {
+function processFile(filePath: string, extensions: ExtensionStates): boolean {
     const source = fs.readFileSync(filePath, 'utf-8');
+    const trimmed = trimSource(source, extensions, filePath, { warn: (message) => logger.warn(message) });
 
-    // If the file is guarded by a file-level marker and the extension is disabled, remove the file entirely
-    if (source.includes(FILE_MARKER)) {
-        // find() always returns a line since the if condition ensures marker exists, and FILE_MARKER has no newlines
-        const markerLine = source.split('\n').find((line) => line.includes(FILE_MARKER)) as string;
-        const extMatch = Object.keys(extensions).find((ext) => markerLine.includes(ext));
-        if (!extMatch) {
-            logger.warn(`File ${filePath} is marked with ${markerLine} but it does not match any known extensions`);
-        } else if (extensions[extMatch] === false) {
-            try {
-                fs.unlinkSync(filePath);
-                logger.debug(`Deleted file ${filePath}`);
-            } catch (e: unknown) {
-                const error = e as Error;
-                logger.error(`Error deleting file ${filePath}: ${error.message}`);
-                throw e;
-            }
-            return false;
+    if (trimmed.removed) {
+        try {
+            fs.unlinkSync(filePath);
+            logger.debug(`Deleted file ${filePath}`);
+        } catch (e: unknown) {
+            const error = e as Error;
+            logger.error(`Error deleting file ${filePath}: ${error.message}`);
+            throw e;
         }
+        return false;
     }
 
-    // extensions will always have keys since trimExtensions validates this before calling processFile
-    const extKeys = Object.keys(extensions);
-    const extensionRegex = new RegExp(extKeys.join('|'), 'g');
-    if (extensionRegex.test(source)) {
-        const lines = source.split('\n');
-        const newLines: string[] = [];
-        const blockMarkers: { extension: string; line: number }[] = [];
-        let skippingBlock = false;
-        let i = 0;
-
-        while (i < lines.length) {
-            const line = lines[i];
-            if (line.includes(SINGLE_LINE_MARKER)) {
-                const matchingExtension = Object.keys(extensions).find((extension) => line.includes(extension));
-                if (matchingExtension && extensions[matchingExtension] === false) {
-                    // Skip the marker line and the next line (the actual code line)
-                    i += 2;
-                    continue;
-                }
-            } else if (line.includes(BLOCK_MARKER_START)) {
-                const matchingExtension = Object.keys(extensions).find((extension) => line.includes(extension));
-                if (matchingExtension) {
-                    blockMarkers.push({ extension: matchingExtension, line: i });
-                    skippingBlock = blockMarkers.some(({ extension }) => extensions[extension] === false);
-                } else {
-                    logger.warn(`Unknown marker found in ${filePath} at line ${i}: \n${line}`);
-                }
-            } else if (line.includes(BLOCK_MARKER_END)) {
-                const matchingExtension = Object.keys(extensions).find((extension) => line.includes(extension));
-                if (matchingExtension) {
-                    const extension = Object.keys(extensions).find((p) => line.includes(p));
-                    if (blockMarkers.length === 0) {
-                        throw new Error(
-                            `Block marker mismatch in ${filePath}, encountered end marker ${extension} without a matching start marker at line ${i}:\n${lines[i]}`
-                        );
-                    }
-                    const startMarker = blockMarkers.pop() as { extension: string; line: number };
-                    if (!extension || startMarker.extension !== extension) {
-                        throw new Error(
-                            `Block marker mismatch in ${filePath}, expected end marker for ${startMarker.extension} but got ${extension} at line ${i}:\n${lines[i]}`
-                        );
-                    }
-                    const closedDisabledBlock = extensions[startMarker.extension] === false;
-                    skippingBlock = blockMarkers.some(
-                        ({ extension: blockExtension }) => extensions[blockExtension] === false
-                    );
-                    if (closedDisabledBlock || skippingBlock) {
-                        // Do not let a nested block change whether its disabled parent is skipped.
-                        i++;
-                        continue;
-                    }
-                }
-            }
-            if (!skippingBlock) {
-                newLines.push(line);
-            }
-            i++;
-        }
-
-        if (blockMarkers.length > 0) {
-            throw new Error(
-                `Unclosed end marker found in ${filePath}: ${blockMarkers[blockMarkers.length - 1].extension}`
-            );
-        }
-
-        // Only write if content changed
-        const newSource = newLines.join('\n');
-        if (newSource !== source) {
-            try {
-                fs.writeFileSync(filePath, newSource);
-                logger.debug(`Updated file ${filePath}`);
-                return true;
-            } catch (e: unknown) {
-                const error = e as Error;
-                logger.error(`Error updating file ${filePath}: ${error.message}`);
-                throw e;
-            }
+    // Only write if content changed
+    if (trimmed.source !== source) {
+        try {
+            fs.writeFileSync(filePath, trimmed.source);
+            logger.debug(`Updated file ${filePath}`);
+            return true;
+        } catch (e: unknown) {
+            const error = e as Error;
+            logger.error(`Error updating file ${filePath}: ${error.message}`);
+            throw e;
         }
     }
     return false;
@@ -291,7 +214,7 @@ function processFile(filePath: string, extensions: ExtensionsSelection): boolean
  */
 function deleteExtensionFolders(
     projectRoot: string,
-    extensions: ExtensionsSelection,
+    extensions: ExtensionStates,
     extensionConfig: typeof ExtensionConfig & { extensions: Record<string, unknown> }
 ): void {
     const extensionsDir = path.join(projectRoot, 'src', 'extensions');

@@ -16,10 +16,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logger } from '../logger';
 import type { GraphqlOperationsPluginOptions } from './graphqlOperations';
-import { loadGraphqlOperationsPlugin } from './graphqlOperationsLoader';
+import { GRAPHQL_RESOLVE_ONLY_ENV, loadGraphqlOperationsPlugin } from './graphqlOperationsLoader';
 
 const SCHEMA_MODULE = 'src/graphql/schema/schema-module.server.ts';
 const options: GraphqlOperationsPluginOptions = {
@@ -43,10 +43,15 @@ const notFound = (message: string) => Object.assign(new Error(message), { code: 
 
 afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 describe('loadGraphqlOperationsPlugin', () => {
+    beforeEach(() => {
+        vi.stubEnv('VITEST', '');
+    });
+
     it('returns no plugin and does not load the GraphQL entry when the schema module is absent', async () => {
         const load = vi.fn();
 
@@ -54,6 +59,60 @@ describe('loadGraphqlOperationsPlugin', () => {
             loadGraphqlOperationsPlugin(project(false), { schemaModule: SCHEMA_MODULE, options }, load)
         ).resolves.toBeNull();
         expect(load).not.toHaveBeenCalled();
+    });
+
+    describe('with an extension key', () => {
+        const registry = (root: string, entry: Record<string, unknown>) => {
+            mkdirSync(join(root, 'src/extensions'), { recursive: true });
+            writeFileSync(
+                join(root, 'src/extensions/config.json'),
+                JSON.stringify({ extensions: { SFDC_EXT_GRAPHQL: { folder: 'graphql', ...entry } } })
+            );
+            return root;
+        };
+        const config = { schemaModule: SCHEMA_MODULE, options, extension: 'SFDC_EXT_GRAPHQL' };
+
+        it('returns no plugin and does not load the GraphQL entry when the extension is disabled', async () => {
+            const load = vi.fn();
+            const root = registry(project(true), { enabled: false });
+
+            await expect(loadGraphqlOperationsPlugin(root, config, load)).resolves.toBeNull();
+            expect(load).not.toHaveBeenCalled();
+        });
+
+        it('still creates the plugin of a disabled extension while a tool only resolves the config', async () => {
+            const load = vi.fn().mockResolvedValue({ graphqlOperationsPlugin: () => plugin });
+            const root = registry(project(true), { defaultOn: false });
+            vi.stubEnv(GRAPHQL_RESOLVE_ONLY_ENV, '1');
+
+            await expect(loadGraphqlOperationsPlugin(root, config, load)).resolves.toBe(plugin);
+        });
+
+        it('treats an extension that is off by default and not enabled as disabled', async () => {
+            const load = vi.fn();
+            const root = registry(project(true), { defaultOn: false });
+
+            await expect(loadGraphqlOperationsPlugin(root, config, load)).resolves.toBeNull();
+            expect(load).not.toHaveBeenCalled();
+        });
+
+        it('creates the plugin when the extension is enabled', async () => {
+            const load = vi.fn().mockResolvedValue({ graphqlOperationsPlugin: () => plugin });
+            const root = registry(project(true), { defaultOn: false, enabled: true });
+
+            await expect(loadGraphqlOperationsPlugin(root, config, load)).resolves.toBe(plugin);
+        });
+
+        it('creates the plugin when the project has no registry or the registry does not list the extension', async () => {
+            const load = vi.fn().mockResolvedValue({ graphqlOperationsPlugin: () => plugin });
+
+            await expect(loadGraphqlOperationsPlugin(project(true), config, load)).resolves.toBe(plugin);
+
+            const root = project(true);
+            mkdirSync(join(root, 'src/extensions'), { recursive: true });
+            writeFileSync(join(root, 'src/extensions/config.json'), JSON.stringify({ extensions: {} }));
+            await expect(loadGraphqlOperationsPlugin(root, config, load)).resolves.toBe(plugin);
+        });
     });
 
     describe('without schemaModule', () => {

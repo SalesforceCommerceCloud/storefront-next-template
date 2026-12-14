@@ -39,10 +39,18 @@ export type ExtensionMeta = {
     files?: string[];
     /**
      * Whether `sfnext create-storefront` enables this extension by default (interactive preselection and
-     * `--defaults`). A missing value means on; set `false` to make an extension opt-in. A vertical can set it via
-     * `src/verticals/<name>/extensions/config.json`, merged into the canonical registry at mirror time.
+     * `--defaults`). A missing value means on; set `false` to make an extension opt-in. It is also the fallback for
+     * `enabled`. A vertical can set it via `src/verticals/<name>/extensions/config.json`, merged into the canonical
+     * registry at mirror time.
      */
     defaultOn?: boolean;
+    /**
+     * Whether the extension is part of this project. A disabled extension stays on disk but is kept out of the
+     * build: its routes, targets, locales, config and marker-guarded code are not bundled. A missing value falls
+     * back to `defaultOn`, then to `true`. `sfnext create-storefront` and `sfnext extensions install` write
+     * `enabled: true` for the extensions a project keeps.
+     */
+    enabled?: boolean;
 };
 
 declare const ExtensionConfig: {

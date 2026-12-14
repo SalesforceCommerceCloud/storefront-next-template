@@ -21,6 +21,7 @@ import { patchReactRouterPlugin } from './plugins/patchReactRouter';
 import { transformTargetPlaceholderPlugin } from './plugins/transformTargets';
 import { actionHooksPlugin } from './plugins/actionHooks';
 import { watchConfigFilesPlugin } from './plugins/watchConfigFiles';
+import { extensionGatePlugin } from './plugins/extensionGate';
 import { staticRegistryPlugin, type StaticRegistryPluginConfig } from './plugins/staticRegistry';
 import {
     eventInstrumentationValidatorPlugin,
@@ -241,6 +242,7 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
         runtime === 'cloudflare'
             ? [
                   baseConfigPlugin(),
+                  extensionGatePlugin(),
                   i18nPlugin(),
                   ...cloudflarePlugins({
                       root,
@@ -256,6 +258,7 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
               ]
             : [
                   baseConfigPlugin(),
+                  extensionGatePlugin(),
                   ...(process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : []),
                   i18nPlugin(),
                   // Vercel replaces the Managed Runtime bundle plugins (MRT entry files, asset-URL

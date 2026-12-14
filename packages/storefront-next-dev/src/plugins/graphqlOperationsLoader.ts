@@ -15,9 +15,20 @@
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isExtensionEnabled, readExtensionRegistrySync } from '@salesforce/storefront-next-runtime/extensions';
 import type { Plugin } from 'vite';
 import { logger } from '../logger';
 import type { GraphqlOperationsPluginOptions } from './graphqlOperations';
+
+/**
+ * Environment variable that marks a tool that only resolves the Vite config (`sfnext graphql generate`). While it is
+ * set, the operations plugin's `buildStart` generation is off, and the plugin is created even when its extension is
+ * disabled, so the tool can still generate the sources that remain in the project. Some plugins start a child Vite
+ * server with the project's plugin list while the config resolves, and that server runs `buildStart`; without the
+ * guard it would generate before `--check` can compare.
+ * - `SFNEXT_GRAPHQL_RESOLVE_ONLY` (optional): any non-empty value. Example: `1`.
+ */
+export const GRAPHQL_RESOLVE_ONLY_ENV = 'SFNEXT_GRAPHQL_RESOLVE_ONLY';
 
 /** The part of the `./graphql` entry the loader uses. */
 type GraphqlEntry = { graphqlOperationsPlugin: (options: GraphqlOperationsPluginOptions) => Plugin };
@@ -34,6 +45,12 @@ export interface StorefrontNextGraphqlConfig {
     options: GraphqlOperationsPluginOptions;
     /** Project root that holds `src/`. Defaults to the `root` of `storefrontNextTargets`. */
     root?: string;
+    /**
+     * Key of the extension in `src/extensions/config.json` that provides the GraphQL feature. While that extension is
+     * disabled there is no plugin for a build or a dev server, whether or not the schema module exists. The tools that
+     * only resolve the config (`GRAPHQL_RESOLVE_ONLY_ENV`) still get it.
+     */
+    extension?: string;
 }
 
 /**
@@ -61,9 +78,15 @@ function schemaModuleOf({ schemaModule, options }: Pick<StorefrontNextGraphqlCon
     );
 }
 
+/** Whether the registry of the project lists the extension as disabled. */
+function isExtensionDisabled(root: string, key: string): boolean {
+    const extension = readExtensionRegistrySync(resolve(root, 'src', 'extensions'))?.extensions[key];
+    return extension !== undefined && !isExtensionEnabled(extension);
+}
+
 /**
- * Creates the GraphQL operations plugin, or `null` when the project does not use GraphQL: the schema module does not
- * exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
+ * Creates the GraphQL operations plugin, or `null` when the project does not use GraphQL: the `extension` is
+ * disabled (unless a tool only resolves the config, see `GRAPHQL_RESOLVE_ONLY_ENV`), the schema module does not exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
  * is loaded on demand, so a project without the feature never loads the `graphql` package. Any other load failure,
  * such as a module missing inside the SDK, is rethrown.
  *
@@ -74,9 +97,12 @@ function schemaModuleOf({ schemaModule, options }: Pick<StorefrontNextGraphqlCon
  */
 export async function loadGraphqlOperationsPlugin(
     root: string,
-    config: Pick<StorefrontNextGraphqlConfig, 'schemaModule' | 'options'>,
+    config: Pick<StorefrontNextGraphqlConfig, 'schemaModule' | 'options' | 'extension'>,
     load: () => Promise<GraphqlEntry> = () => import('../graphql/index')
 ): Promise<Plugin | null> {
+    if (config.extension && !process.env[GRAPHQL_RESOLVE_ONLY_ENV] && isExtensionDisabled(root, config.extension)) {
+        return null;
+    }
     if (!existsSync(resolve(root, schemaModuleOf(config)))) return null;
     try {
         return (await load()).graphqlOperationsPlugin(config.options);

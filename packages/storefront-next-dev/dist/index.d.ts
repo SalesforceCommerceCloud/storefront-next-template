@@ -1,6 +1,6 @@
 import "./graphql/chunks/analyze-calls.js";
 import "./graphql/chunks/generate-in-process.js";
-import { t as GraphqlOperationsPluginOptions } from "./graphql/chunks/graphqlOperations.js";
+import { i as StorefrontNextGraphqlConfig } from "./graphql/chunks/graphqlOperations.js";
 import { parse } from "@babel/parser";
 import { Project } from "ts-morph";
 import { Runtime } from "@salesforce/storefront-next-runtime/runtime";
@@ -68,21 +68,6 @@ interface EventInstrumentationValidatorConfig {
    * @default false (warning only)
    */
   failOnMissing?: boolean;
-}
-//#endregion
-//#region src/plugins/graphqlOperationsLoader.d.ts
-/** How a project wires the GraphQL operations plugin into `storefrontNextTargets({ graphql })`. */
-interface StorefrontNextGraphqlConfig {
-  /**
-   * Module that exports the executable schema, relative to the project root. Its presence marks the GraphQL feature
-   * as installed: without it there is no plugin. Defaults to `options.schema.module`; options without a schema
-   * (transform-only) must name it.
-   */
-  schemaModule?: string;
-  /** Options of the plugin, as `graphqlOperationsPlugin` takes them. */
-  options: GraphqlOperationsPluginOptions;
-  /** Project root that holds `src/`. Defaults to the `root` of `storefrontNextTargets`. */
-  root?: string;
 }
 //#endregion
 //#region src/storefront-next-targets.d.ts
@@ -323,6 +308,7 @@ interface UITargetDevModeConfig {
 declare function uiTargetDevModePlugin(_config?: UITargetDevModeConfig): Plugin;
 //#endregion
 //#region src/plugins/hybridProxy.d.ts
+
 interface HybridProxyPluginOptions {
   /** Whether hybrid proxying is enabled */
   enabled: boolean;

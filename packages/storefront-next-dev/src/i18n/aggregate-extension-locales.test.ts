@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, writeFile, rm, readFile } from 'fs/promises';
 import { join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,8 @@ import {
     findExtensionsWithLocale,
     generateLocaleFile,
     aggregateExtensionLocales,
+    selectExtensions,
+    aggregateProjectExtensionLocales,
 } from './aggregate-extension-locales';
 
 interface TestDirs {
@@ -33,6 +35,13 @@ interface TestDirs {
 }
 
 describe('aggregate-extension-locales', () => {
+    beforeEach(() => {
+        vi.stubEnv('VITEST', '');
+    });
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     describe('toPascalCase', () => {
         it('converts kebab-case to PascalCase', () => {
             expect(toPascalCase('store-locator')).toBe('StoreLocator');
@@ -110,6 +119,29 @@ describe('aggregate-extension-locales', () => {
             expect(content).toContain('http://www.apache.org/licenses/LICENSE-2.0');
             expect(content).toContain('// NOTE: This file is auto-generated. Do not edit manually.');
             expect(content).toContain("// Run 'pnpm locales:aggregate-extensions' to regenerate this file.");
+        });
+    });
+
+    describe('selectExtensions', () => {
+        const registry = {
+            extensions: {
+                SFDC_EXT_A: { folder: 'a' },
+                SFDC_EXT_B: { folder: 'b', enabled: false },
+                SFDC_EXT_C: { folder: 'c', defaultOn: false },
+                SFDC_EXT_D: { folder: 'd', defaultOn: false, enabled: true },
+                SFDC_EXT_E: {},
+            },
+        };
+
+        it('selects nothing without a registry, so every folder counts', () => {
+            expect(selectExtensions(undefined)).toEqual({});
+        });
+
+        it('selects the folders of enabled extensions and maps them to their keys', () => {
+            expect(selectExtensions(registry)).toEqual({
+                selectedExtensions: { a: true, d: true },
+                extensionKeys: { a: 'SFDC_EXT_A', d: 'SFDC_EXT_D' },
+            });
         });
     });
 
@@ -364,6 +396,50 @@ describe('aggregate-extension-locales', () => {
                 await aggregateExtensionLocales({ dirs, silent: true });
                 const content = await readFile(join(dirs.OUTPUT_DIR, 'en-US', 'index.ts'), 'utf8');
                 expect(content).toBeDefined();
+            });
+        });
+
+        describe('aggregateProjectExtensionLocales', () => {
+            const barrel = (locale = 'en-US') => readFile(join(dirs.OUTPUT_DIR, locale, 'index.ts'), 'utf8');
+
+            beforeEach(async () => {
+                for (const folder of ['on', 'off']) {
+                    const locales = join(dirs.EXTENSIONS_DIR, folder, 'locales', 'en-US');
+                    await mkdir(locales, { recursive: true });
+                    await writeFile(join(locales, 'translations.json'), '{}');
+                }
+                await writeFile(
+                    join(dirs.EXTENSIONS_DIR, 'config.json'),
+                    JSON.stringify({
+                        extensions: {
+                            SFDC_EXT_ON: { folder: 'on', enabled: true },
+                            SFDC_EXT_OFF: { folder: 'off', enabled: false },
+                        },
+                    })
+                );
+            });
+
+            it('leaves a disabled extension out of the barrel of a project and marks the rest for a later trim', async () => {
+                await aggregateProjectExtensionLocales({ projectDirectory: testDir, silent: true });
+                const content = await barrel();
+                expect(content).toContain('// @sfdc-extension-line SFDC_EXT_ON\nimport onTranslations');
+                expect(content).not.toContain('offTranslations');
+            });
+
+            it('leaves a disabled extension out of the barrel in the monorepo source tree too', async () => {
+                await mkdir(join(dirs.SRC_DIR, 'verticals'));
+                await aggregateProjectExtensionLocales({ projectDirectory: testDir, silent: true });
+                const content = await barrel();
+                expect(content).toContain('// @sfdc-extension-line SFDC_EXT_ON\nimport onTranslations');
+                expect(content).not.toContain('offTranslations');
+            });
+
+            it('aggregates every extension folder when the project has no registry', async () => {
+                await rm(join(dirs.EXTENSIONS_DIR, 'config.json'));
+                await aggregateProjectExtensionLocales({ projectDirectory: testDir, silent: true });
+                const content = await barrel();
+                expect(content).toContain('onTranslations');
+                expect(content).toContain('offTranslations');
             });
         });
     });

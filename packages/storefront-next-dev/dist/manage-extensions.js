@@ -1,10 +1,11 @@
 import { t as logger } from "./logger.js";
-import { c as getPinnedExtensions, d as copyExtensionFilesFromSource, f as hoistExtensionFiles, h as resolveExtensionFolder, i as resolveDependentsForMultiple, l as isUninstallScript, m as isInside, n as getMissingDependencies, o as validateNoOverlappingKeys, p as assertDestinationInsideProject, s as assertRequiredExtensions, t as trimExtensions, u as assertExtensionFilesInstallable } from "./trim-extensions.js";
+import { a as resolveDependentsForMultiple, c as assertRequiredExtensions, d as assertExtensionFilesInstallable, f as copyExtensionFilesFromSource, g as resolveExtensionFolder, h as isInside, l as getPinnedExtensions, m as assertDestinationInsideProject, n as getMissingDependencies, p as hoistExtensionFiles, r as resolveDependencies, s as validateNoOverlappingKeys, t as trimExtensions, u as isUninstallScript } from "./trim-extensions.js";
 import { execFileSync } from "child_process";
 import os from "os";
 import path from "path";
 import fs from "fs-extra";
 import prompts from "prompts";
+import { isExtensionEnabled } from "@salesforce/storefront-next-runtime/extensions";
 import { z } from "zod";
 
 //#region src/extensibility/manage-extensions.ts
@@ -257,7 +258,10 @@ const installSingleExtension = (extensionKey, srcExtensionConfig, extensionConfi
 		consoleLog(`Error installing ${extension.name}. ${e.message}`, "error");
 		return false;
 	}
-	extensionConfig[extensionKey] = extension;
+	extensionConfig[extensionKey] = {
+		...extension,
+		enabled: true
+	};
 	writeExtensionConfig(projectDirectory, extensionConfig);
 	consoleLog(`${extension.name} was installed successfully. (${Date.now() - startTime}ms)`, "success");
 	return true;
@@ -305,7 +309,13 @@ const handleInstall = async (extensionConfig, options) => {
 		return;
 	}
 	const srcConfig = { extensions: srcExtensionConfig };
-	const missingDeps = getMissingDependencies(extensionKey, Object.keys(extensionConfig), srcConfig);
+	const installedExtensions = Object.keys(extensionConfig);
+	const disabledDependency = resolveDependencies(extensionKey, srcConfig).find((key) => key !== extensionKey && extensionConfig[key] != null && !isExtensionEnabled(extensionConfig[key]));
+	if (disabledDependency) {
+		consoleLog(`${extension.name} needs ${srcExtensionConfig[disabledDependency]?.name ?? disabledDependency}, which is installed but disabled. Set "enabled": true for ${disabledDependency} in ${path.join(...CONFIG_PATH)} and try again.`, "error");
+		return;
+	}
+	const missingDeps = getMissingDependencies(extensionKey, installedExtensions, srcConfig);
 	const dependenciesToInstall = missingDeps.slice(0, -1);
 	let hasError = false;
 	try {

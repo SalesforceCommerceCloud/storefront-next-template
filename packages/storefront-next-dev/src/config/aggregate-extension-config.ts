@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isExtensionFolderEnabled, readExtensionRegistry } from '@salesforce/storefront-next-runtime/extensions';
 import { readdir, readFile, writeFile, mkdir } from 'fs/promises';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -234,9 +235,11 @@ export async function findExtensionsWithConfigByMode(
     const importBasename = mode.sourceFileName.replace(/\.ts$/, '');
 
     try {
+        const registry = await readExtensionRegistry(extensionsDir);
         const entries = await readdir(extensionsDir, { withFileTypes: true });
         for (const entry of entries) {
             if (!entry.isDirectory() || entry.name === OUTPUT_DIR_NAME || entry.name === LOCALES_DIR_NAME) continue;
+            if (!isExtensionFolderEnabled(registry, entry.name)) continue;
 
             const sourcePath = join(extensionsDir, entry.name, mode.sourceFileName);
             if (existsSync(sourcePath)) {

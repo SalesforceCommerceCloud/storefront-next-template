@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, writeFile, rm, readFile, stat } from 'fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -45,6 +45,13 @@ const writeExtensionServerConfig = (extensionsDir: string, name: string, body = 
     );
 
 describe('aggregate-extension-config', () => {
+    beforeEach(() => {
+        vi.stubEnv('VITEST', '');
+    });
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     describe('toCamelCase', () => {
         it('converts a kebab-case folder name to the camelCase config key', () => {
             expect(toCamelCase('loqate-address-verification')).toBe('loqateAddressVerification');
@@ -180,6 +187,27 @@ describe('aggregate-extension-config', () => {
                 const found = await findExtensionsWithConfigByMode(dirs.EXTENSIONS_DIR, CLIENT_MODE);
 
                 expect(found.map((e) => e.name)).toEqual(['bopis']);
+            });
+
+            it('leaves out extensions that the registry disables', async () => {
+                await writeExtensionConfig(dirs.EXTENSIONS_DIR, 'bopis');
+                await writeExtensionConfig(dirs.EXTENSIONS_DIR, 'bnpl');
+                await writeExtensionConfig(dirs.EXTENSIONS_DIR, 'store-locator');
+                await writeExtensionConfig(dirs.EXTENSIONS_DIR, 'own-extension');
+                await writeFile(
+                    join(dirs.EXTENSIONS_DIR, 'config.json'),
+                    JSON.stringify({
+                        extensions: {
+                            SFDC_EXT_BOPIS: { folder: 'bopis', enabled: false },
+                            SFDC_EXT_BNPL: { folder: 'bnpl', defaultOn: false },
+                            SFDC_EXT_STORE_LOCATOR: { folder: 'store-locator', defaultOn: false, enabled: true },
+                        },
+                    })
+                );
+
+                const found = await findExtensionsWithConfigByMode(dirs.EXTENSIONS_DIR, CLIENT_MODE);
+
+                expect(found.map((e) => e.name)).toEqual(['own-extension', 'store-locator']);
             });
 
             it('returns an empty array when the extensions directory does not exist', async () => {

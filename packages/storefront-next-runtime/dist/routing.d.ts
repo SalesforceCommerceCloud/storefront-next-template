@@ -11,7 +11,7 @@ interface ExtensionRouteConfig {
   ignoredRouteFiles?: string[];
 }
 /**
- * Returns only the routes of the extensions registered in `<appDirectory>/extensions/config.json`, and nothing else:
+ * Returns only the routes of the extensions registered in `<appDirectory>/extensions/config.json` and enabled, and nothing else:
  * no base routes, no per-vertical overrides, no URL prefix or SEO aliases. A project without extensions yields an
  * empty list.
  *

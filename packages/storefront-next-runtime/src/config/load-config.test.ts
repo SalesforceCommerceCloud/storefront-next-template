@@ -15,6 +15,7 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, test, vi, beforeEach } from 'vitest';
 
 vi.mock('node:fs', () => ({
@@ -29,12 +30,34 @@ vi.mock('jiti', () => ({
     })),
 }));
 
+const mockImportWithExtensionStates = vi.fn((importer: { import: (id: string) => unknown }, file: string) =>
+    importer.import(file)
+);
+
+vi.mock('../extensions/import-with-extension-states', () => ({
+    importWithExtensionStates: (...args: Parameters<typeof mockImportWithExtensionStates>) =>
+        mockImportWithExtensionStates(...args),
+}));
+
 import { loadConfig } from './load-config';
 
 describe('loadConfig', () => {
     beforeEach(() => {
         vi.mocked(fs.existsSync).mockReturnValue(false);
         mockJitiImport.mockReset();
+    });
+
+    test('imports config.server.ts of the working directory with the extension states of the project', async () => {
+        vi.mocked(fs.existsSync).mockReturnValue(true);
+        mockJitiImport.mockResolvedValue({ default: {} });
+
+        await loadConfig();
+
+        expect(mockImportWithExtensionStates).toHaveBeenCalledWith(
+            expect.objectContaining({ import: mockJitiImport }),
+            path.resolve(process.cwd(), 'config.server.ts'),
+            process.cwd()
+        );
     });
 
     test('should throw when config file does not exist', async () => {

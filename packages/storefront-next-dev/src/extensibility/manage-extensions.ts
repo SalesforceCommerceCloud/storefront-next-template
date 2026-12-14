@@ -27,10 +27,12 @@ import { execFileSync } from 'child_process';
 import { z } from 'zod';
 import {
     getMissingDependencies,
+    resolveDependencies,
     resolveDependentsForMultiple,
     validateNoOverlappingKeys,
     type ExtensionConfig,
 } from './dependency-utils';
+import { isExtensionEnabled } from '@salesforce/storefront-next-runtime/extensions';
 import { logger } from '../logger';
 
 const EXTENSIONS_DIR = ['src', 'extensions'];
@@ -369,8 +371,9 @@ const installSingleExtension = (
         consoleLog(`Error installing ${extension.name}. ${(e as Error).message}`, 'error');
         return false;
     }
-    // update config.json to include the installed extension
-    extensionConfig[extensionKey] = extension;
+    // update config.json to include the installed extension; `enabled` is explicit so that an opt-in source entry
+    // (`defaultOn: false`) does not leave the extension off in the project that chose to install it
+    extensionConfig[extensionKey] = { ...extension, enabled: true };
     writeExtensionConfig(projectDirectory, extensionConfig);
     consoleLog(`${extension.name} was installed successfully. (${Date.now() - startTime}ms)`, 'success');
     return true;
@@ -446,6 +449,21 @@ const handleInstall = async (
     // Resolve dependencies using the source config (which has full dependency information)
     const srcConfig: ExtensionConfig = { extensions: srcExtensionConfig };
     const installedExtensions = Object.keys(extensionConfig);
+
+    // A registered dependency counts as installed, but a disabled one is kept out of the build: installing on top of it
+    // would enable this extension next to a dependency the build then rejects. Refuse before anything is copied.
+    const disabledDependency = resolveDependencies(extensionKey, srcConfig).find(
+        (key) => key !== extensionKey && extensionConfig[key] != null && !isExtensionEnabled(extensionConfig[key])
+    );
+    if (disabledDependency) {
+        consoleLog(
+            `${extension.name} needs ${srcExtensionConfig[disabledDependency]?.name ?? disabledDependency}, which is installed but disabled. ` +
+                `Set "enabled": true for ${disabledDependency} in ${path.join(...CONFIG_PATH)} and try again.`,
+            'error'
+        );
+        return;
+    }
+
     const missingDeps = getMissingDependencies(extensionKey, installedExtensions, srcConfig);
 
     // The missingDeps includes the requested extension itself at the end (topological order)

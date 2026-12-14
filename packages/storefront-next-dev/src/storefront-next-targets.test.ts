@@ -53,10 +53,10 @@ describe('storefrontNextTargets', () => {
     // - Only testing order if plugin order actually matters for functionality
     // - Testing presence/absence of specific plugins rather than exact counts
     // Base plugin count without SCAPI_PROXY_HOST (workspace plugin excluded):
-    // baseConfig, i18n, managedRuntimeBundle, fixReactRouterManifestUrls, patchReactRouter,
+    // baseConfig, extensionGate, i18n, managedRuntimeBundle, fixReactRouterManifestUrls, patchReactRouter,
     // platformEntry, transformTargetPlaceholder, actionHooks, watchConfigFiles,
     // buildMiddlewareRegistry, ssrSourcemapFix, compiledRoutes, eventInstrumentationValidator
-    const BASE_PLUGIN_COUNT = 13;
+    const BASE_PLUGIN_COUNT = 14;
 
     it('should return an array of targets with default config', () => {
         const targets = storefrontNextTargets();
@@ -124,19 +124,20 @@ describe('storefrontNextTargets', () => {
 
         // Check order and presence (workspace plugin excluded without SCAPI_PROXY_HOST)
         expect(targetNames[0]).toBe('storefront-next:base-config');
-        expect(targetNames[1]).toBe('storefront-next:i18n');
-        expect(targetNames[2]).toBe('storefront-next:managed-runtime-bundle');
-        expect(targetNames[3]).toBe('storefront-next:fix-react-router-manifest-urls');
-        expect(targetNames[4]).toBe('storefront-next:patch-react-router');
-        expect(targetNames[5]).toBe('storefront-next:platform-entry');
-        expect(targetNames[6]).toBe('storefront-next:transform-target-placeholder');
-        expect(targetNames[7]).toBe('storefront-next:action-hooks');
-        expect(targetNames[8]).toBe('storefront-next:watch-config-files');
-        expect(targetNames[9]).toBe('storefront-next:build-middleware-registry');
-        expect(targetNames[10]).toBe('storefront-next:ssr-sourcemap-fix');
-        expect(targetNames[11]).toBe('storefront-next:compiled-routes');
-        expect(targetNames[12]).toBe('storefrontnext:event-instrumentation-validator');
-        expect(targetNames[13]).toBe('storefront-next:readable-chunk-file-names');
+        expect(targetNames[1]).toBe('storefront-next:extension-gate');
+        expect(targetNames[2]).toBe('storefront-next:i18n');
+        expect(targetNames[3]).toBe('storefront-next:managed-runtime-bundle');
+        expect(targetNames[4]).toBe('storefront-next:fix-react-router-manifest-urls');
+        expect(targetNames[5]).toBe('storefront-next:patch-react-router');
+        expect(targetNames[6]).toBe('storefront-next:platform-entry');
+        expect(targetNames[7]).toBe('storefront-next:transform-target-placeholder');
+        expect(targetNames[8]).toBe('storefront-next:action-hooks');
+        expect(targetNames[9]).toBe('storefront-next:watch-config-files');
+        expect(targetNames[10]).toBe('storefront-next:build-middleware-registry');
+        expect(targetNames[11]).toBe('storefront-next:ssr-sourcemap-fix');
+        expect(targetNames[12]).toBe('storefront-next:compiled-routes');
+        expect(targetNames[13]).toBe('storefrontnext:event-instrumentation-validator');
+        expect(targetNames[14]).toBe('storefront-next:readable-chunk-file-names');
     });
 
     it('should accept StorefrontNextTargetsConfig type with readableChunkNames', () => {
@@ -260,6 +261,7 @@ describe('storefrontNextTargets', () => {
             const targets = storefrontNextTargets({ runtime: 'cloudflare' });
             const names = pluginNames(targets);
             expect(names).toContain('storefront-next:base-config');
+            expect(names).toContain('storefront-next:extension-gate');
             expect(names).toContain('storefront-next:i18n');
             expect(names).toContain('storefront-next:transform-target-placeholder');
             expect(names).toContain('storefront-next:action-hooks');

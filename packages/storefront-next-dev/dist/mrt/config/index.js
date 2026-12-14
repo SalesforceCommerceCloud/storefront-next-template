@@ -1,3 +1,5 @@
+import "@salesforce/storefront-next-runtime/extensions";
+
 //#region src/mrt/utils.ts
 const MRT_BUNDLE_TYPE_SSR = "ssr";
 const MRT_STREAMING_ENTRY_FILE = "streamingHandler";

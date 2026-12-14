@@ -4,6 +4,7 @@ import "../../logger2.js";
 import { i as commonFlags } from "../../flags.js";
 import { t as GENERATED_EXTENSION_DIRS } from "../../constants.js";
 import { Command, Flags } from "@oclif/core";
+import { isExtensionFolderEnabled, readExtensionRegistry } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { mkdir, readFile, readdir, writeFile } from "fs/promises";
@@ -142,9 +143,11 @@ async function findExtensionsWithConfigByMode(extensionsDir, mode) {
 	const extensions = [];
 	const importBasename = mode.sourceFileName.replace(/\.ts$/, "");
 	try {
+		const registry = await readExtensionRegistry(extensionsDir);
 		const entries = await readdir(extensionsDir, { withFileTypes: true });
 		for (const entry of entries) {
 			if (!entry.isDirectory() || entry.name === OUTPUT_DIR_NAME || entry.name === LOCALES_DIR_NAME) continue;
+			if (!isExtensionFolderEnabled(registry, entry.name)) continue;
 			const sourcePath = join(extensionsDir, entry.name, mode.sourceFileName);
 			if (existsSync(sourcePath)) {
 				assertStaticConfigModule(`${entry.name}/${mode.sourceFileName}`, await readFile(sourcePath, "utf8"));

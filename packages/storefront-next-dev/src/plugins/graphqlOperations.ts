@@ -58,6 +58,7 @@ import {
 import { skippedOperationWarning } from '../graphql/generate-in-process';
 import { contractPaths, syncSchemaFile } from '../graphql/sync-schema';
 import { logger } from '../logger';
+import { GRAPHQL_RESOLVE_ONLY_ENV } from './graphqlOperationsLoader';
 
 export type { GraphqlOperationsOptions } from '../graphql/generate';
 
@@ -76,13 +77,7 @@ export type GraphqlOperationsPluginOptions = (GraphqlOperationsOptions & { gener
 /** Name of the plugin; `sfnext graphql generate` finds it in the resolved Vite config by it. */
 export const GRAPHQL_OPERATIONS_PLUGIN_NAME = 'storefront-next:graphql-operations';
 
-/**
- * Environment variable that turns the plugin's `buildStart` generation off while a tool only resolves the Vite config
- * (`sfnext graphql generate`). Some plugins start a child Vite server with the project's plugin list while the config
- * resolves, and that server runs `buildStart`; without the guard it would generate before `--check` can compare.
- * - `SFNEXT_GRAPHQL_RESOLVE_ONLY` (optional): any non-empty value disables `buildStart` generation. Example: `1`.
- */
-export const GRAPHQL_RESOLVE_ONLY_ENV = 'SFNEXT_GRAPHQL_RESOLVE_ONLY';
+export { GRAPHQL_RESOLVE_ONLY_ENV };
 
 /** What `check()` found out of date: project-relative POSIX paths. */
 export interface GraphqlPendingChanges {

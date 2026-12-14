@@ -20,6 +20,7 @@ import prompts from 'prompts';
 import path from 'path';
 import fs from 'fs-extra';
 import { parseEnv } from 'node:util';
+import { isExtensionEnabled } from '@salesforce/storefront-next-runtime/extensions';
 import trimExtensions from './extensibility/trim-extensions';
 import {
     resolveDependenciesForMultiple,
@@ -281,7 +282,7 @@ export const createStorefront = async (
             let selectedExtensions: string[];
             if (options.defaults) {
                 selectedExtensions = Object.keys(extensionConfig.extensions).filter(
-                    (ext) => (extensionConfig.extensions[ext].defaultOn ?? true) || pinnedExtensions.includes(ext)
+                    (ext) => isExtensionEnabled(extensionConfig.extensions[ext]) || pinnedExtensions.includes(ext)
                 );
             } else {
                 ({ selectedExtensions } = await prompts({
@@ -295,7 +296,7 @@ export const createStorefront = async (
                         }`,
                         value: extension,
                         selected:
-                            (extensionConfig.extensions[extension].defaultOn ?? true) ||
+                            isExtensionEnabled(extensionConfig.extensions[extension]) ||
                             pinnedExtensions.includes(extension),
                     })),
                     instructions: false,

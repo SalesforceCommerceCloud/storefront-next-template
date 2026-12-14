@@ -1,3 +1,4 @@
+import { t as importWithExtensionStates } from "./import-with-extension-states.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -26,10 +27,10 @@ async function loadConfig() {
 	if (!fs.existsSync(configPath)) throw new Error(`[storefront-next-runtime] config.server.ts is required but not found at ${configPath}. Create this file with defineConfig() to configure your storefront application.`);
 	try {
 		const { createJiti } = await import("jiti");
-		const mod = await createJiti(import.meta.url, {
+		const mod = await importWithExtensionStates(createJiti(import.meta.url, {
 			fsCache: false,
 			interopDefault: true
-		}).import(configPath);
+		}), configPath, process.cwd());
 		return mod.default ?? mod;
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);

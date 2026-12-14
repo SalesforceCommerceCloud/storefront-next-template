@@ -1403,6 +1403,37 @@ describe('create-storefront', () => {
             );
         });
 
+        it('lets `enabled` win over `defaultOn` for the preselection', async () => {
+            const entries = {
+                SFDC_EXT_STORE_LOCATOR: {
+                    name: 'Store Locator',
+                    description: 'x',
+                    dependencies: [],
+                    defaultOn: false,
+                    enabled: true,
+                },
+                SFDC_EXT_SHOP_BY_STORE: {
+                    name: 'Shop by Store',
+                    description: 'x',
+                    dependencies: [],
+                    defaultOn: true,
+                    enabled: false,
+                },
+            };
+            mockRegistry(entries);
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template' });
+            expect(interactiveSelection()).toEqual({ SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_SHOP_BY_STORE: false });
+
+            vi.clearAllMocks();
+            mockRegistry(entries);
+            await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });
+            expect(trimExtensions).toHaveBeenCalledWith(
+                'my-storefront',
+                { SFDC_EXT_STORE_LOCATOR: true },
+                expect.any(Object)
+            );
+        });
+
         it('Grocery-style registry: --defaults enables Shop by Store and Store Locator', async () => {
             mockRegistry(registry(true));
             await createStorefront({ name: 'my-storefront', template: 'file:///local/template', defaults: true });

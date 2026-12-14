@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { RouteConfigEntry } from '@react-router/dev/routes';
 import type { BaseConfig } from '../config/schema';
 
@@ -78,8 +78,14 @@ function findRoute(routes: RouteConfigEntry[], id: string): RouteConfigEntry | u
 }
 
 describe('flatRoutes', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
+        // Under Vitest the registry reader reads every extension as enabled; these tests need the real states.
+        vi.stubEnv('VITEST', '');
         // Default: no URL config
         mockLoadConfig.mockResolvedValue({} as BaseConfig);
         // Default: no VERTICAL env override (some tests below set it explicitly)
@@ -157,6 +163,47 @@ describe('flatRoutes', () => {
             rootDirectory: 'extensions/my-ext/routes',
         });
         expect(result).toBe(baseRoutes);
+    });
+
+    describe('disabled extensions', () => {
+        const registryFile = path.join('.', 'src', 'extensions', 'config.json');
+        const withRegistry = (registry: unknown) => {
+            mockFlatRoutes.mockResolvedValue([]);
+            vi.mocked(fs.readdir).mockResolvedValue(['on', 'off', 'defaults-off', 'mine'] as any);
+            vi.mocked(fs.access).mockImplementation((p) =>
+                /extensions[\\/][^\\/]+[\\/]routes$/.test(String(p))
+                    ? Promise.resolve()
+                    : Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+            );
+            vi.mocked(fs.readFile).mockImplementation((p) =>
+                String(p) === registryFile
+                    ? Promise.resolve(JSON.stringify(registry))
+                    : Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+            );
+        };
+        const mergedFolders = () => mockFlatRoutes.mock.calls.slice(1).map(([options]) => options?.rootDirectory);
+
+        it('contributes no routes of an extension that is off, by enabled or by defaultOn', async () => {
+            withRegistry({
+                extensions: {
+                    ON: { folder: 'on' },
+                    OFF: { folder: 'off', enabled: false },
+                    DEFAULTS_OFF: { folder: 'defaults-off', defaultOn: false },
+                },
+            });
+
+            await flatRoutes();
+
+            expect(mergedFolders()).toEqual(['extensions/mine/routes', 'extensions/on/routes']);
+        });
+
+        it('lets enabled turn on an extension whose defaultOn is false', async () => {
+            withRegistry({ extensions: { X: { folder: 'defaults-off', defaultOn: false, enabled: true } } });
+
+            await flatRoutes();
+
+            expect(mergedFolders()).toContain('extensions/defaults-off/routes');
+        });
     });
 
     describe('extension route-config.ts', () => {
@@ -581,6 +628,10 @@ describe('extensionRoutes', () => {
     const registryFile = () => path.join(app.directory ?? path.resolve('src'), 'extensions', 'config.json');
     const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
 
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     /** The registry of the project and the extension folders that have a `routes/` directory. */
     const project = (registry: unknown, withRoutes: string[], withConfig: string[] = []) => {
         vi.mocked(fs.readFile).mockImplementation((p) =>
@@ -601,6 +652,7 @@ describe('extensionRoutes', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.stubEnv('VITEST', '');
         mockLoadConfig.mockResolvedValue({} as BaseConfig);
         app.directory = undefined;
         vi.mocked(fs.readFile).mockRejectedValue(enoent());
@@ -628,6 +680,32 @@ describe('extensionRoutes', () => {
             'extensions/alpha/routes/api.alpha.ts',
             'extensions/zeta/routes/api.zeta.ts',
         ]);
+    });
+
+    it('leaves out the routes of an extension that is off', async () => {
+        project(
+            {
+                extensions: {
+                    A: { folder: 'alpha' },
+                    B: { folder: 'beta', enabled: false },
+                    C: { folder: 'gamma', defaultOn: false },
+                },
+            },
+            ['alpha', 'beta', 'gamma']
+        );
+        mockFlatRoutes.mockResolvedValue([]);
+
+        await extensionRoutes();
+
+        expect(mockFlatRoutes.mock.calls.map(([options]) => options?.rootDirectory)).toEqual([
+            'extensions/alpha/routes',
+        ]);
+    });
+
+    it('still names the file for an entry without a folder', async () => {
+        project({ extensions: { A: { enabled: false } } }, []);
+
+        await expect(extensionRoutes()).rejects.toThrow(/extensions\.A\.folder/);
     });
 
     it('is empty without a registry', async () => {

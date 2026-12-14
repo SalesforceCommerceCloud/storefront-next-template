@@ -114,6 +114,27 @@ interface GraphqlOperationsResult {
  */
 declare function generateGraphqlOperations(projectDirectory: string, options: GraphqlOperationsOptions): Promise<GraphqlOperationsResult>;
 //#endregion
+//#region src/plugins/graphqlOperationsLoader.d.ts
+/** How a project wires the GraphQL operations plugin into `storefrontNextTargets({ graphql })`. */
+interface StorefrontNextGraphqlConfig {
+  /**
+   * Module that exports the executable schema, relative to the project root. Its presence marks the GraphQL feature
+   * as installed: without it there is no plugin. Defaults to `options.schema.module`; options without a schema
+   * (transform-only) must name it.
+   */
+  schemaModule?: string;
+  /** Options of the plugin, as `graphqlOperationsPlugin` takes them. */
+  options: GraphqlOperationsPluginOptions;
+  /** Project root that holds `src/`. Defaults to the `root` of `storefrontNextTargets`. */
+  root?: string;
+  /**
+   * Key of the extension in `src/extensions/config.json` that provides the GraphQL feature. While that extension is
+   * disabled there is no plugin for a build or a dev server, whether or not the schema module exists. The tools that
+   * only resolve the config (`GRAPHQL_RESOLVE_ONLY_ENV`) still get it.
+   */
+  extension?: string;
+}
+//#endregion
 //#region src/plugins/graphqlOperations.d.ts
 
 /** Options of the transform-only plugin, which leaves generation to another tool; see the module description. */
@@ -130,5 +151,5 @@ type GraphqlOperationsPluginOptions = (GraphqlOperationsOptions & {
 }) | GraphqlTransformOptions;
 declare function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOptions): Plugin;
 //#endregion
-export { GraphqlOperationsResult as a, GraphqlOperationsOptions as i, GraphqlTransformOptions as n, generateGraphqlOperations as o, graphqlOperationsPlugin as r, GraphqlResolverTypesOptions as s, GraphqlOperationsPluginOptions as t };
+export { GraphqlOperationsOptions as a, GraphqlResolverTypesOptions as c, StorefrontNextGraphqlConfig as i, GraphqlTransformOptions as n, GraphqlOperationsResult as o, graphqlOperationsPlugin as r, generateGraphqlOperations as s, GraphqlOperationsPluginOptions as t };
 //# sourceMappingURL=graphqlOperations.d.ts.map

@@ -15,6 +15,7 @@
  */
 import { resolve } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
+import { importWithExtensionStates } from '@salesforce/storefront-next-runtime/extensions';
 
 /**
  * Parse TypeScript paths from tsconfig.json and convert to jiti alias format.
@@ -99,5 +100,5 @@ export async function importTypescript<T = unknown>(filePath: string, options: T
         alias,
     });
 
-    return jiti.import(filePath);
+    return importWithExtensionStates(jiti, filePath, projectDirectory) as Promise<T>;
 }

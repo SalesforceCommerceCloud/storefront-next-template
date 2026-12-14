@@ -32,6 +32,7 @@ describe('graphqlOperationsConfig', () => {
 
         expect(graphqlOperationsConfig(root)).toMatchObject({
             root,
+            extension: 'SFDC_EXT_GRAPHQL_TRANSPORT_HTTP',
             options: { schema: { module: SCHEMA_MODULE } },
         });
     });
@@ -39,7 +40,11 @@ describe('graphqlOperationsConfig', () => {
     it('points the SDK at the project root and names the schema module under Vitest, where the options have none', () => {
         vi.stubEnv('VITEST', 'true');
 
-        expect(graphqlOperationsConfig(root)).toMatchObject({ root, schemaModule: SCHEMA_MODULE });
+        expect(graphqlOperationsConfig(root)).toMatchObject({
+            root,
+            extension: 'SFDC_EXT_GRAPHQL_TRANSPORT_HTTP',
+            schemaModule: SCHEMA_MODULE,
+        });
     });
 
     it('only transforms under Vitest, so a test run never rewrites the committed generated files', () => {

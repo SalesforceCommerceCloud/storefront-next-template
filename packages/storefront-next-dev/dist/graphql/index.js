@@ -1,4 +1,5 @@
 import { t as logger } from "../chunks/logger.js";
+import { t as GRAPHQL_RESOLVE_ONLY_ENV } from "../chunks/graphqlOperationsLoader.js";
 import { a as isOperationDocument, c as analyzeCalls, i as isInside, l as mayUsePlaceholders, n as discoverSources, r as isInlineCandidate, s as addressKey, t as createExcludeMatcher, u as moduleAddresses } from "./chunks/discover-sources.js";
 import { a as DEFAULT_SCALAR_TYPES, i as generatedHeader, n as generateOperations, o as documentExportName, r as skippedOperationWarning, t as pruneGeneratedModules } from "./chunks/prune-modules.js";
 import { createRequire } from "node:module";
@@ -489,13 +490,6 @@ async function generateGraphqlOperations(projectDirectory, options) {
 //#region src/plugins/graphqlOperations.ts
 /** Name of the plugin; `sfnext graphql generate` finds it in the resolved Vite config by it. */
 const GRAPHQL_OPERATIONS_PLUGIN_NAME = "storefront-next:graphql-operations";
-/**
-* Environment variable that turns the plugin's `buildStart` generation off while a tool only resolves the Vite config
-* (`sfnext graphql generate`). Some plugins start a child Vite server with the project's plugin list while the config
-* resolves, and that server runs `buildStart`; without the guard it would generate before `--check` can compare.
-* - `SFNEXT_GRAPHQL_RESOLVE_ONLY` (optional): any non-empty value disables `buildStart` generation. Example: `1`.
-*/
-const GRAPHQL_RESOLVE_ONLY_ENV = "SFNEXT_GRAPHQL_RESOLVE_ONLY";
 /** Milliseconds without a further change before the dev server reloads for regenerated output. */
 const OUTPUT_RELOAD_DELAY = 50;
 const message = (error) => error instanceof Error ? error.message : String(error);

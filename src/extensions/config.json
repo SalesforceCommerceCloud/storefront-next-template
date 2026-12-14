@@ -82,7 +82,8 @@
                 "docs/README-GRAPHQL-AUTH.md",
                 "docs/README-GRAPHQL-SECURITY.md"
             ],
-            "defaultOn": false
+            "defaultOn": false,
+            "enabled": false
         }
     }
 }

@@ -34,6 +34,7 @@ import {
     type ImportDeclaration as BabelImportDeclaration,
 } from '@babel/types';
 import fs from 'fs-extra';
+import { isExtensionFolderEnabled, readExtensionRegistrySync } from '@salesforce/storefront-next-runtime/extensions';
 import { generate } from '@babel/generator';
 import path from 'path';
 
@@ -346,6 +347,7 @@ export function buildTargetRegistry(
     const actionHookRegistry: ActionHookRegistry = {};
     const extensionDirPath = path.join(rootDir, 'extensions');
     const extensionDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+    const registry = readExtensionRegistrySync(extensionDirPath);
 
     const getNamespaceAndComponentName = (dir: fs.Dirent, filePath: string) => {
         const namespace = dir.name
@@ -366,7 +368,7 @@ export function buildTargetRegistry(
     const TARGET_CONFIG_FILENAME = 'target-config.json';
 
     for (const dir of extensionDirs) {
-        if (dir.isDirectory()) {
+        if (dir.isDirectory() && isExtensionFolderEnabled(registry, dir.name)) {
             const configPath = path.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
             if (fs.existsSync(configPath)) {
                 const extensionConfig = fs.readJsonSync(configPath);

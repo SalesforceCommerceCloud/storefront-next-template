@@ -345,6 +345,27 @@ describe('trim-extensions', () => {
         });
     });
 
+    describe('enabled state in the kept registry', () => {
+        const registry = {
+            extensions: {
+                SFDC_EXT_featureA: { name: 'A', description: 'A', defaultOn: false },
+                SFDC_EXT_featureB: { name: 'B', description: 'B', defaultOn: false },
+                SFDC_EXT_featureC: { name: 'C', description: 'C' },
+            },
+        };
+
+        it('marks the selected extensions enabled, so an opt-in extension stays on in the trimmed project', async () => {
+            vol.writeFileSync('/mock/dir/src/extensions/config.json', JSON.stringify(registry));
+
+            await trimExtensions('/mock/dir', { SFDC_EXT_featureA: true, SFDC_EXT_featureC: true }, registry as never);
+
+            expect(JSON.parse(readFile('/mock/dir/src/extensions/config.json') as string).extensions).toEqual({
+                SFDC_EXT_featureA: { name: 'A', description: 'A', defaultOn: false, enabled: true },
+                SFDC_EXT_featureC: { name: 'C', description: 'C', enabled: true },
+            });
+        });
+    });
+
     describe('required extensions', () => {
         const registry = (required?: number | string[]) => ({
             required,

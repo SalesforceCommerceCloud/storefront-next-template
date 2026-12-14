@@ -11,6 +11,7 @@ import { createRequire } from "module";
 import { spawnSync } from "child_process";
 import { dirname, join as join$1 } from "path";
 import { fileURLToPath } from "url";
+import { importWithExtensionStates } from "@salesforce/storefront-next-runtime/extensions";
 
 //#region src/utils/logger.ts
 const LEVEL_PRIORITY = {
@@ -336,11 +337,11 @@ async function importTypescript(filePath, options) {
 	const { projectDirectory, tsconfigPath = resolve(projectDirectory, "tsconfig.json") } = options;
 	const { createJiti } = await import("jiti");
 	const alias = parseTsconfigPaths(tsconfigPath, projectDirectory);
-	return createJiti(import.meta.url, {
+	return importWithExtensionStates(createJiti(import.meta.url, {
 		fsCache: false,
 		interopDefault: true,
 		alias
-	}).import(filePath);
+	}), filePath, projectDirectory);
 }
 
 //#endregion

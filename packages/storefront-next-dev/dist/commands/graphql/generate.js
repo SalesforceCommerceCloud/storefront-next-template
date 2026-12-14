@@ -5,6 +5,7 @@ import { i as commonFlags } from "../../flags.js";
 import "../../schema-diff.js";
 import "../../sync-schema.js";
 import { Command, Flags } from "@oclif/core";
+import { isExtensionEnabled } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
@@ -47,16 +48,21 @@ const GENERATED_MARKER = "Generated from the GraphQL operation documents; do not
 const MARKER_BLOCK = `\n/**\n * ${GENERATED_MARKER}\n`;
 
 //#endregion
+//#region src/plugins/graphqlOperationsLoader.ts
+/**
+* Environment variable that marks a tool that only resolves the Vite config (`sfnext graphql generate`). While it is
+* set, the operations plugin's `buildStart` generation is off, and the plugin is created even when its extension is
+* disabled, so the tool can still generate the sources that remain in the project. Some plugins start a child Vite
+* server with the project's plugin list while the config resolves, and that server runs `buildStart`; without the
+* guard it would generate before `--check` can compare.
+* - `SFNEXT_GRAPHQL_RESOLVE_ONLY` (optional): any non-empty value. Example: `1`.
+*/
+const GRAPHQL_RESOLVE_ONLY_ENV = "SFNEXT_GRAPHQL_RESOLVE_ONLY";
+
+//#endregion
 //#region src/plugins/graphqlOperations.ts
 /** Name of the plugin; `sfnext graphql generate` finds it in the resolved Vite config by it. */
 const GRAPHQL_OPERATIONS_PLUGIN_NAME = "storefront-next:graphql-operations";
-/**
-* Environment variable that turns the plugin's `buildStart` generation off while a tool only resolves the Vite config
-* (`sfnext graphql generate`). Some plugins start a child Vite server with the project's plugin list while the config
-* resolves, and that server runs `buildStart`; without the guard it would generate before `--check` can compare.
-* - `SFNEXT_GRAPHQL_RESOLVE_ONLY` (optional): any non-empty value disables `buildStart` generation. Example: `1`.
-*/
-const GRAPHQL_RESOLVE_ONLY_ENV = "SFNEXT_GRAPHQL_RESOLVE_ONLY";
 
 //#endregion
 //#region src/graphql/load-api.ts

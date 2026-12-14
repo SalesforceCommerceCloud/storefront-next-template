@@ -1,6 +1,7 @@
 import { t as logger } from "./logger.js";
 import { n as formatFilesWithBundledBiome } from "./format-with-project-biome.js";
 import path from "path";
+import { trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import fs from "fs";
 import { pathToFileURL } from "url";
 
@@ -521,10 +522,6 @@ function resolveDependentsForMultiple(extensionKeys, config) {
 
 //#endregion
 //#region src/extensibility/trim-extensions.ts
-const SINGLE_LINE_MARKER = "@sfdc-extension-line";
-const BLOCK_MARKER_START = "@sfdc-extension-block-start";
-const BLOCK_MARKER_END = "@sfdc-extension-block-end";
-const FILE_MARKER = "@sfdc-extension-file";
 async function trimExtensions(directory, selectedExtensions, extensionConfig, options = {}) {
 	const startTime = Date.now();
 	const configuredExtensions = extensionConfig?.extensions || {};
@@ -590,6 +587,7 @@ function updateExtensionConfig(projectDirectory, extensionSelections) {
 	const extensionConfig = JSON.parse(fs.readFileSync(extensionConfigPath, "utf8"));
 	Object.keys(extensionConfig.extensions).forEach((extensionKey) => {
 		if (!extensionSelections[extensionKey]) delete extensionConfig.extensions[extensionKey];
+		else extensionConfig.extensions[extensionKey].enabled = true;
 	});
 	const json = JSON.stringify(extensionConfig, null, 4);
 	fs.writeFileSync(extensionConfigPath, json, "utf8");
@@ -602,74 +600,26 @@ function updateExtensionConfig(projectDirectory, extensionSelections) {
 */
 function processFile(filePath, extensions) {
 	const source = fs.readFileSync(filePath, "utf-8");
-	if (source.includes(FILE_MARKER)) {
-		const markerLine = source.split("\n").find((line) => line.includes(FILE_MARKER));
-		const extMatch = Object.keys(extensions).find((ext) => markerLine.includes(ext));
-		if (!extMatch) logger.warn(`File ${filePath} is marked with ${markerLine} but it does not match any known extensions`);
-		else if (extensions[extMatch] === false) {
-			try {
-				fs.unlinkSync(filePath);
-				logger.debug(`Deleted file ${filePath}`);
-			} catch (e) {
-				const error = e;
-				logger.error(`Error deleting file ${filePath}: ${error.message}`);
-				throw e;
-			}
-			return false;
-		}
-	}
-	const extKeys = Object.keys(extensions);
-	if (new RegExp(extKeys.join("|"), "g").test(source)) {
-		const lines = source.split("\n");
-		const newLines = [];
-		const blockMarkers = [];
-		let skippingBlock = false;
-		let i = 0;
-		while (i < lines.length) {
-			const line = lines[i];
-			if (line.includes(SINGLE_LINE_MARKER)) {
-				const matchingExtension = Object.keys(extensions).find((extension) => line.includes(extension));
-				if (matchingExtension && extensions[matchingExtension] === false) {
-					i += 2;
-					continue;
-				}
-			} else if (line.includes(BLOCK_MARKER_START)) {
-				const matchingExtension = Object.keys(extensions).find((extension) => line.includes(extension));
-				if (matchingExtension) {
-					blockMarkers.push({
-						extension: matchingExtension,
-						line: i
-					});
-					skippingBlock = blockMarkers.some(({ extension }) => extensions[extension] === false);
-				} else logger.warn(`Unknown marker found in ${filePath} at line ${i}: \n${line}`);
-			} else if (line.includes(BLOCK_MARKER_END)) {
-				if (Object.keys(extensions).find((extension) => line.includes(extension))) {
-					const extension = Object.keys(extensions).find((p) => line.includes(p));
-					if (blockMarkers.length === 0) throw new Error(`Block marker mismatch in ${filePath}, encountered end marker ${extension} without a matching start marker at line ${i}:\n${lines[i]}`);
-					const startMarker = blockMarkers.pop();
-					if (!extension || startMarker.extension !== extension) throw new Error(`Block marker mismatch in ${filePath}, expected end marker for ${startMarker.extension} but got ${extension} at line ${i}:\n${lines[i]}`);
-					const closedDisabledBlock = extensions[startMarker.extension] === false;
-					skippingBlock = blockMarkers.some(({ extension: blockExtension }) => extensions[blockExtension] === false);
-					if (closedDisabledBlock || skippingBlock) {
-						i++;
-						continue;
-					}
-				}
-			}
-			if (!skippingBlock) newLines.push(line);
-			i++;
-		}
-		if (blockMarkers.length > 0) throw new Error(`Unclosed end marker found in ${filePath}: ${blockMarkers[blockMarkers.length - 1].extension}`);
-		const newSource = newLines.join("\n");
-		if (newSource !== source) try {
-			fs.writeFileSync(filePath, newSource);
-			logger.debug(`Updated file ${filePath}`);
-			return true;
+	const trimmed = trimSource(source, extensions, filePath, { warn: (message) => logger.warn(message) });
+	if (trimmed.removed) {
+		try {
+			fs.unlinkSync(filePath);
+			logger.debug(`Deleted file ${filePath}`);
 		} catch (e) {
 			const error = e;
-			logger.error(`Error updating file ${filePath}: ${error.message}`);
+			logger.error(`Error deleting file ${filePath}: ${error.message}`);
 			throw e;
 		}
+		return false;
+	}
+	if (trimmed.source !== source) try {
+		fs.writeFileSync(filePath, trimmed.source);
+		logger.debug(`Updated file ${filePath}`);
+		return true;
+	} catch (e) {
+		const error = e;
+		logger.error(`Error updating file ${filePath}: ${error.message}`);
+		throw e;
 	}
 	return false;
 }
@@ -703,4 +653,4 @@ function deleteExtensionFolders(projectRoot, extensions, extensionConfig) {
 }
 
 //#endregion
-export { validateNoCycles as a, getPinnedExtensions as c, copyExtensionFilesFromSource as d, hoistExtensionFiles as f, resolveExtensionFolder as h, resolveDependentsForMultiple as i, isUninstallScript as l, isInside as m, getMissingDependencies as n, validateNoOverlappingKeys as o, assertDestinationInsideProject as p, resolveDependenciesForMultiple as r, assertRequiredExtensions as s, trimExtensions as t, assertExtensionFilesInstallable as u };
+export { resolveDependentsForMultiple as a, assertRequiredExtensions as c, assertExtensionFilesInstallable as d, copyExtensionFilesFromSource as f, resolveExtensionFolder as g, isInside as h, resolveDependenciesForMultiple as i, getPinnedExtensions as l, assertDestinationInsideProject as m, getMissingDependencies as n, validateNoCycles as o, hoistExtensionFiles as p, resolveDependencies as r, validateNoOverlappingKeys as s, trimExtensions as t, isUninstallScript as u };

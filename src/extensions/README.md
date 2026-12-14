@@ -161,7 +161,7 @@ src/
 
 The minimal vertical has no routes of its own: its `routes.ts` calls `extensionRoutes()`, so its route tree is exactly what the registered extensions contribute. When the vertical runs from source inside the monorepo, its registry is `src/verticals/minimal/extensions/config.json` and must list every extension it uses in full.
 
-### Patching registry metadata (`defaultOn`)
+### Patching registry metadata (`defaultOn`, `enabled`)
 
 The overrides above replace extension *files*. To change an extension's *registry* metadata for one vertical, add `src/verticals/<name>/extensions/config.json`. Unlike every other overlay file, it **merges** into the canonical `src/extensions/config.json` instead of replacing it, so the extension's `name`, `description`, `dependencies` and `folder` are preserved:
 
@@ -169,7 +169,7 @@ The overrides above replace extension *files*. To change an extension's *registr
 { "extensions": { "SFDC_EXT_SHOP_BY_STORE": { "defaultOn": true } } }
 ```
 
-Only boolean `defaultOn` on known extension IDs is accepted. An unknown ID, any other key (including an unrecognized top-level key such as a singular `extension`) or a non-boolean value fails the mirror. The merge is needed because `sfnext create-storefront` reads the merged registry, not the overlay. Grocery uses this to enable Shop by Store by default. See `README-MIRROR-PROCESS.md` under `docs/internal/multi-vertical/` for the mirror details.
+Only boolean `defaultOn` and `enabled` on known extension IDs are accepted. An unknown ID, any other key (including an unrecognized top-level key such as a singular `extension`) or a non-boolean value fails the mirror. The merge is needed because `sfnext create-storefront` reads the merged registry, not the overlay. Grocery uses this to enable Shop by Store by default. The monorepo source tree (the one with `src/verticals/`) enforces `enabled` as well, with the flags of the vertical named by `VERTICAL` applied on top of the canonical registry (only for IDs the canonical registry lists); without `VERTICAL`, the canonical registry alone decides. See `README-MIRROR-PROCESS.md` under `docs/internal/multi-vertical/` for the mirror details.
 
 ### Out of scope: net-new extensions per vertical
 
@@ -294,7 +294,8 @@ Each `config.json` must adhere to the following schema:
 | `uninstallationInstructions`  | string   | no       | (Optional) Path to the uninstallation instructions: an agent file (`.mdc`) or a script (`.mjs`/`.js`) that `sfnext` runs; see below |
 | `folder`                      | string   | no       | (Optional) Folder under `src/extensions/` with extension-specific code; one outside it is refused |
 | `files`                       | string[] | no       | (Optional) Project-root-relative paths of files the extension keeps in its folder but that belong at that path in the project; see below |
-| `defaultOn`                   | boolean  | no       | (Optional) Preselect the extension in `sfnext create-storefront` and enable it with `--defaults`. Omitted means on; `false` makes the extension opt-in. A vertical can patch it (see [Per-Vertical Extension Overrides](#per-vertical-extension-overrides)) |
+| `defaultOn`                   | boolean  | no       | (Optional) Preselect the extension in `sfnext create-storefront` and enable it with `--defaults`. Omitted means on; `false` makes the extension opt-in, and switches it off in a project that does not set `enabled`. A vertical can patch it (see [Per-Vertical Extension Overrides](#per-vertical-extension-overrides)) |
+| `enabled`                     | boolean  | no       | (Optional) Whether the extension is part of the project; see [Disabling an extension](#disabling-an-extension). Omitted means the value of `defaultOn`, else on. `sfnext create-storefront` and `sfnext extensions install` write `enabled: true` for the extensions they keep |
 | `dependencies`                | string[] | no       | Keys of extensions this one requires                                          |
 
 Top-level fields next to `extensions`:
@@ -304,6 +305,26 @@ Top-level fields next to `extensions`:
 | `required` | number \| string[] | A number is the fewest extensions a project may have enabled. A list holds extension keys that are always copied into a project and can never be removed (project creation enables them, `sfnext extensions remove` refuses them). Enforced by `create-storefront`, the trimmer and `sfnext extensions remove`. Declare it only in a registry that must never be installed bare (the `minimal` vertical) |
 
 Keys are matched as substrings in marker comments, so no key may be a substring of another; the registry is rejected otherwise.
+
+### Disabling an extension
+
+Set `enabled` to `false` in `src/extensions/config.json` to keep an extension out of a project that still holds its source, such as a clone of the template repository. The build leaves it out; nothing of it is packaged or runs.
+
+```json
+"SFDC_EXT_STORE_LOCATOR": { "name": "Store Locator", "enabled": false }
+```
+
+| Left out | How |
+| -------- | --- |
+| Routes, locales, extension config, targets and action hooks | The SDK scanners skip the extension's folder |
+| Code guarded by `@sfdc-extension-*` markers | Removed from every module before it is bundled, and from `config.server.ts` when it is loaded |
+| The GraphQL operations plugin of the GraphQL BFF | Not added |
+
+Only the app (dev server and build) leaves a disabled extension out. Tests and stories still cover disabled extensions: under Vitest the SDK reads every extension as enabled, and Storybook loads every story.
+
+The build fails when the states do not add up: an enabled extension depends on a disabled one, or fewer extensions stay enabled than `required` demands. It also fails when a module carrying an `@sfdc-extension-file` marker of a disabled extension is still imported; guard that import with an `@sfdc-extension-line` marker. The dev server restarts when `config.json` changes.
+
+A folder no registry entry owns stays part of the project, except that `sfnext locales aggregate-extensions` only picks up the locales of registered extensions. Without a `config.json` nothing is switched off.
 
 ### Extension files
 

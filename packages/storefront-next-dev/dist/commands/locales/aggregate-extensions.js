@@ -4,7 +4,8 @@ import "../../logger2.js";
 import { i as commonFlags } from "../../flags.js";
 import { t as GENERATED_EXTENSION_DIRS } from "../../constants.js";
 import { Command, Flags } from "@oclif/core";
-import fs, { existsSync } from "node:fs";
+import { isExtensionEnabled, readExtensionRegistry } from "@salesforce/storefront-next-runtime/extensions";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { mkdir, readdir, writeFile } from "fs/promises";
 
@@ -41,6 +42,24 @@ function toPascalCase(str) {
 function toCamelCase(str) {
 	const pascal = toPascalCase(str);
 	return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+/**
+* The `selectedExtensions` and `extensionKeys` options for a project's extension registry: the folders of the
+* registered extensions, and the registry key each belongs to (the key is what the `@sfdc-extension-line` markers
+* name, so a later trim can remove the lines of a deselected extension). Without a registry nothing is selected, so
+* every extension folder counts.
+*
+* Extensions that are disabled are left out.
+*
+* @param registry - The project's registry
+*/
+function selectExtensions(registry) {
+	if (!registry) return {};
+	const selected = Object.entries(registry.extensions).filter(([, extension]) => extension.folder && isExtensionEnabled(extension));
+	return {
+		selectedExtensions: Object.fromEntries(selected.map(([, extension]) => [extension.folder, true])),
+		extensionKeys: Object.fromEntries(selected.map(([key, extension]) => [extension.folder, key]))
+	};
 }
 /** Scan main app and extension directories to find all available locale codes. */
 async function discoverLocales(dirs) {
@@ -157,6 +176,25 @@ async function aggregateExtensionLocales(options = {}) {
 		throw error;
 	}
 }
+/**
+* Aggregates the translations of the extensions the registry of a project (`src/extensions/config.json`) enables. In
+* the monorepo source tree the flags of the vertical named by `VERTICAL` apply (see `readExtensionRegistry`).
+*
+* Environment variables:
+* - `VERTICAL` (optional, e.g. `grocery`): read in the monorepo source tree only.
+*
+* @param options.projectDirectory - Project root that holds `src/`.
+* @param options.silent - Suppress output.
+*/
+async function aggregateProjectExtensionLocales({ projectDirectory, silent = false }) {
+	const { selectedExtensions, extensionKeys } = selectExtensions(await readExtensionRegistry(join(projectDirectory, "src", "extensions")));
+	return aggregateExtensionLocales({
+		projectDirectory,
+		selectedExtensions,
+		extensionKeys,
+		silent
+	});
+}
 
 //#endregion
 //#region src/commands/locales/aggregate-extensions.ts
@@ -176,13 +214,8 @@ var AggregateExtensions = class AggregateExtensions extends Command {
 	};
 	async run() {
 		const { flags } = await this.parse(AggregateExtensions);
-		const projectDirectory = flags["project-directory"];
-		const configPath = join(projectDirectory, "src", "extensions", "config.json");
-		const extensionConfig = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")).extensions ?? {} : void 0;
-		await aggregateExtensionLocales({
-			projectDirectory,
-			selectedExtensions: extensionConfig ? Object.fromEntries(Object.values(extensionConfig).filter((extension) => extension.folder).map((extension) => [extension.folder, true])) : void 0,
-			extensionKeys: extensionConfig ? Object.fromEntries(Object.entries(extensionConfig).filter(([, extension]) => extension.folder).map(([key, extension]) => [extension.folder, key])) : void 0,
+		await aggregateProjectExtensionLocales({
+			projectDirectory: flags["project-directory"],
 			silent: flags.silent
 		});
 	}
