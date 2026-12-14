@@ -16,9 +16,11 @@
 /**
  * The GraphiQL explorer server behind `/api/graphiql` (see `routes/api.graphiql.ts`): a second Yoga over the engine and
  * context factory of the storefront (`getGraphqlEngine()`), so it runs the same schema, limits, mutation guard, deadlines,
- * error masking and CORS. This instance differs from `/api/graphql` in two ways: it allows schema introspection, and it
- * has no persisted-operations allowlist (the route adds the page, see below). It does not serve the GraphiQL IDE itself: Yoga would answer every GET that accepts HTML with the page,
- * even one carrying a `query`, so the route renders the page and leaves operations to this instance.
+ * error masking and CORS. This instance differs from `/api/graphql` in three ways: it allows schema introspection, it
+ * keeps the "Did you mean" suggestions in validation and variable errors, and it has no persisted-operations allowlist
+ * (the route adds the page, see below). It does not serve the GraphiQL IDE itself: Yoga would answer every GET that
+ * accepts HTML with the page, even one carrying a `query`, so the route renders the page and leaves operations to this
+ * instance.
  */
 import { createYoga } from 'graphql-yoga';
 import { getGraphqlEngine } from '@/graphql/engine.server';
@@ -29,7 +31,12 @@ import routes from '@/extensions/graphql-transport-http/lib/routes';
 /** Creates the explorer Yoga instance over the engine and context factory of `gql`; no second schema is built. */
 export function createGraphiqlServer(gql: GraphqlEngine) {
     return createYoga<GraphqlServerContext>({
-        ...createSharedYogaOptions(gql, { introspection: true, endpoint: routes.graphiql }),
+        ...createSharedYogaOptions(gql, {
+            introspection: true,
+            endpoint: routes.graphiql,
+            hideSuggestions: false,
+            capErrors: false,
+        }),
         graphiql: false,
     });
 }

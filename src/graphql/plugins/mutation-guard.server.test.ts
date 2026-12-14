@@ -132,6 +132,17 @@ describe('mutation origin and content-type checks', () => {
         expect(await response.json()).toEqual({ data: { betaTouch: true } });
     });
 
+    test('accepts application/graphql+json, which Yoga reads as JSON', async () => {
+        const { gql } = createTestGraphql();
+
+        const response = await post(gql, mutation, {
+            origin: 'http://localhost',
+            'content-type': 'application/graphql+json',
+        });
+
+        expect(await response.json()).toEqual({ data: { betaTouch: true } });
+    });
+
     test('rejects a bearer mutation that arrives without any content-type', async () => {
         const { gql } = createTestGraphql({
             plugins: [
@@ -244,6 +255,41 @@ describe('createMutationGuard allowedOrigins', () => {
     test('throws on a wildcard', () => {
         expect(() => createMutationGuard(['*'])).toThrow(
             'createMutationGuard: allowedOrigins must list exact origins, not "*".'
+        );
+    });
+});
+
+describe('createMutationGuard allowedContentTypes', () => {
+    const runWith = (contentType: string, allowedContentTypes?: readonly string[]) => {
+        const setResultAndStopExecution = vi.fn();
+        const request = new Request('http://localhost/api/graphql', {
+            method: 'POST',
+            headers: { 'content-type': contentType, origin: 'http://localhost' },
+            body: '{}',
+        });
+        void createMutationGuard([], allowedContentTypes).onExecute?.({
+            args: { document: parse(mutation), contextValue: { request, authentication: { type: 'session' } } },
+            setResultAndStopExecution,
+        } as never);
+        return setResultAndStopExecution;
+    };
+
+    test('lets exactly the listed types through', () => {
+        expect(runWith('application/graphql', ['application/graphql'])).not.toHaveBeenCalled();
+        expect(runWith('application/json', ['application/graphql'])).toHaveBeenCalledTimes(1);
+    });
+
+    test('allows JSON when no list is given', () => {
+        expect(runWith('application/json')).not.toHaveBeenCalled();
+        expect(runWith('application/x-www-form-urlencoded')).toHaveBeenCalledTimes(1);
+    });
+
+    test('throws on an empty list and on a pattern', () => {
+        expect(() => createMutationGuard([], [])).toThrow(
+            'createMutationGuard: allowedContentTypes must list at least'
+        );
+        expect(() => createMutationGuard([], ['*/*'])).toThrow(
+            'createMutationGuard: allowedContentTypes must list bare media types'
         );
     });
 });

@@ -37,6 +37,7 @@ import { createLimitsRule } from './rules/limits.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
 import { getGraphqlEngine } from './engine.server';
 import {
+    DEFAULT_ALLOWED_CONTENT_TYPES,
     DEFAULT_CORS_ALLOWED_ORIGINS,
     DEFAULT_MAX_REQUEST_BODY_BYTES,
     DEFAULT_MUTATION_ALLOWED_ORIGINS,
@@ -1222,6 +1223,93 @@ describe('Yoga settings', () => {
 
         expect(batch.status).toBeGreaterThanOrEqual(400);
         expect(landing.status).toBe(404);
+    });
+
+    test.each([
+        ['form-encoded', 'application/x-www-form-urlencoded', 'query=%7B%20_ping%20%7D'],
+        ['a raw GraphQL document in', 'application/graphql', '{ _ping }'],
+    ])('refuses a query posted as %s body with 415', async (_name, contentType, body) => {
+        const response = await rawPost(createTestGraphql().gql, body, { 'content-type': contentType });
+
+        expect(response.status).toBe(415);
+        expect(await codeOf(response)).toBe('CONTENT_TYPE_UNSUPPORTED');
+    });
+
+    test('lets a project change the accepted body types by editing DEFAULT_ALLOWED_CONTENT_TYPES', async () => {
+        const types = DEFAULT_ALLOWED_CONTENT_TYPES as string[];
+        const configured = [...types];
+        types.push('application/graphql');
+        try {
+            const { gql } = createTestGraphql();
+
+            const raw = await rawPost(gql, '{ _ping }', { 'content-type': 'application/graphql' });
+            const form = await rawPost(gql, 'query=%7B%20_ping%20%7D', {
+                'content-type': 'application/x-www-form-urlencoded',
+            });
+
+            expect((await raw.json()).data).toEqual({ _ping: true });
+            expect(form.status).toBe(415);
+        } finally {
+            types.splice(0, types.length, ...configured);
+        }
+    });
+
+    test('serves a query posted as application/graphql+json, which Yoga reads as JSON', async () => {
+        const response = await rawPost(createTestGraphql().gql, JSON.stringify({ query: '{ _ping }' }), {
+            'content-type': 'application/graphql+json',
+        });
+
+        expect(response.status).toBe(200);
+        expect((await response.json()).data).toEqual({ _ping: true });
+    });
+
+    test.each([
+        ['plain text', 'text/plain'],
+        ['a response media type', 'application/graphql-response+json'],
+    ])('answers a query posted as %s with an empty 415 from Yoga, before any guard', async (_name, contentType) => {
+        const response = await rawPost(createTestGraphql().gql, '{ _ping }', { 'content-type': contentType });
+
+        expect(response.status).toBe(415);
+        expect(await response.text()).toBe('');
+    });
+
+    test('serves a query by GET and refuses a mutation by GET', async () => {
+        const { gql } = createTestGraphql();
+        const get = (source: string) =>
+            gql.fetch(
+                `${ENDPOINT}?query=${encodeURIComponent(source)}`,
+                { headers: { origin: 'http://localhost' } },
+                { routerContext: createRouterContext() }
+            );
+
+        expect((await get('{ _ping }')).status).toBe(200);
+        expect((await get('mutation { betaTouch }')).status).toBe(405);
+    });
+
+    test('answers a misspelled field without a "did you mean" suggestion', async () => {
+        const result = await query(createTestGraphql().gql, '{ alphaItm { id } }');
+
+        expect(result.errors?.[0]?.message).toContain('Cannot query field "alphaItm"');
+        expect(JSON.stringify(result)).not.toMatch(/did you mean|alphaItem/i);
+    });
+
+    test('answers a misspelled enum variable without a "did you mean" suggestion', async () => {
+        const { gql } = createTestGraphql({
+            extensions: [
+                { name: 'shade', typeDefs: 'enum Shade { CRIMSON } extend type Query { paint(shade: Shade): String }' },
+            ],
+        });
+
+        const response = await post(
+            gql,
+            'query Paint($shade: Shade) { paint(shade: $shade) }',
+            {},
+            { variables: { shade: 'CRIMSEN' } }
+        );
+        const { errors } = (await response.json()) as { errors: { message: string }[] };
+
+        expect(errors[0].message).toContain('does not exist in "Shade" enum');
+        expect(errors[0].message).not.toMatch(/did you mean|CRIMSON/i);
     });
 
     describe('request body limit', () => {

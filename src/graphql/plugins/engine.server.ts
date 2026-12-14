@@ -21,9 +21,11 @@
 import type { Engine } from '@salesforce/storefront-next-runtime/graphql';
 import {
     NoSchemaIntrospectionCustomRule,
+    type ExecutionArgs,
     type ExecutionResult,
     type GraphQLError,
     type SubsequentIncrementalExecutionResult,
+    type ValidationOptions,
 } from 'graphql';
 import { maskError, type Plugin } from 'graphql-yoga';
 import type { GraphqlContext, GraphqlServices } from '@/graphql/context/types';
@@ -101,7 +103,10 @@ async function* maskLaterParts(
     }
 }
 
-/** Options of `createEnginePlugin`. */
+/**
+ * Options of `createEnginePlugin`. The error settings take the types of the graphql-js options they are passed to:
+ * `ValidationOptions` for validation and `ExecutionArgs` for execution.
+ */
 interface EnginePluginOptions {
     /** Allow `__schema` and `__type`; when false, validation rejects them (`__typename` stays allowed). */
     introspection: boolean;
@@ -109,27 +114,52 @@ interface EnginePluginOptions {
     maxLexicalTokens: number;
     /** The most characters (UTF-16 code units) the parser reads from one document; a longer document fails with a syntax error before validation. */
     maxSourceLength: number;
+    /**
+     * Omit the "Did you mean ..." suggestions from validation and variable errors, which would otherwise reveal field,
+     * argument and type names the schema does not expose to the client. Defaults to true; pass false only where the
+     * names help the reader, as in the GraphiQL explorer.
+     */
+    hideSuggestions?: ValidationOptions['hideSuggestions'];
+    /**
+     * The most errors one document's validation reports. Validation stops there and adds one "Too many validation
+     * errors" error, so a response holds at most `maxErrors + 1`. Unset, graphql-js stops at 100.
+     */
+    maxErrors?: ValidationOptions['maxErrors'];
+    /**
+     * The most errors one operation's variable coercion reports; coercion then stops with an "error limit reached"
+     * error. Unset, graphql-js stops at 50.
+     */
+    maxCoercionErrors?: NonNullable<ExecutionArgs['options']>['maxCoercionErrors'];
 }
 
 /**
  * @param engine - the engine whose rules and `execute` the plugin applies
- * @param options - introspection and the parser limits
+ * @param options - introspection, the parser limits and the error settings
  */
 export function createEnginePlugin(engine: Engine<GraphqlServices>, options: EnginePluginOptions): Plugin {
-    const { introspection, maxLexicalTokens, maxSourceLength } = options;
+    const { introspection, maxLexicalTokens, maxSourceLength, maxErrors, maxCoercionErrors } = options;
+    const hideSuggestions = options.hideSuggestions ?? true;
+    const validationOptions: ValidationOptions = { hideSuggestions, maxErrors };
+    const executionOptions: Pick<ExecutionArgs, 'hideSuggestions' | 'options'> = {
+        ...(hideSuggestions && { hideSuggestions }),
+        ...(maxCoercionErrors !== undefined && { options: { maxCoercionErrors } }),
+    };
     return {
         onParse: ({ parseFn, setParseFn }) =>
             setParseFn((source, parseOptions) =>
                 parseFn(source, { ...parseOptions, maxLexicalTokens, maxSourceLength })
             ),
-        onValidate: ({ addValidationRule }) => {
+        onValidate: ({ addValidationRule, validateFn, setValidationFn }) => {
             engine.rules.forEach(addValidationRule);
             if (!introspection) addValidationRule(NoSchemaIntrospectionCustomRule);
+            if (hideSuggestions || maxErrors !== undefined) {
+                setValidationFn((schema, document, rules) => validateFn(schema, document, rules, validationOptions));
+            }
         },
         onExecute: ({ setExecuteFn }) =>
             setExecuteFn((async (args: Parameters<typeof engine.execute>[0]) => {
                 const { signal } = args.contextValue as unknown as GraphqlContext;
-                const delivery = await untilAborted(engine.execute(args), signal);
+                const delivery = await untilAborted(engine.execute({ ...args, ...executionOptions }), signal);
                 return Symbol.asyncIterator in delivery ? maskLaterParts(delivery, signal) : delivery;
             }) as never),
     };

@@ -13,21 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/** The Yoga plugin that only lets mutations through from an allowed origin and with a JSON body. */
+/** The Yoga plugin that only lets mutations through from an allowed origin and with an allowed body content type. */
 import { getOperationAST, GraphQLError } from 'graphql';
 import type { Plugin } from 'graphql-yoga';
 import type { GraphqlContext } from '@/graphql/context/types';
+import { DEFAULT_ALLOWED_CONTENT_TYPES } from '../config.server';
+import { isAllowedContentType, parseAllowedContentTypes } from './content-type.server';
 import { assertExactOrigins, requestOrigin } from './origins.server';
-
-const JSON_CONTENT_TYPES = ['application/json', 'application/graphql-response+json'];
 
 function rejection(code: string, message: string, status: number) {
     return { errors: [new GraphQLError(message, { extensions: { code, http: { status } } })] };
 }
 
 /**
- * Rejects a mutation unless its origin equals the request URL's origin or is one of `allowedOrigins`, and its body is
- * JSON. The origin is the `Origin` header; only when that header is absent is the `Referer`'s origin used. A `null`
+ * Rejects a mutation unless its origin equals the request URL's origin or is one of `allowedOrigins`, and its body has
+ * one of the `allowedContentTypes`. The origin is the `Origin` header; only when that header is absent is the `Referer`'s origin used. A `null`
  * Origin, an unparsable Referer, or neither header is refused. The operation type comes from the operation the request
  * selects.
  *
@@ -37,10 +37,16 @@ function rejection(code: string, message: string, status: number) {
  *
  * A request authenticated by an `Authorization: Bearer` token (the context's `authentication`) is exempt from the origin
  * check: a browser attaches no such header on its own, so the check that guards ambient cookie credentials has nothing
- * to guard. The JSON body requirement still applies.
+ * to guard. The content-type requirement still applies.
+ *
+ * `allowedContentTypes` are exact media types (see `createContentTypeGuard`); `DEFAULT_ALLOWED_CONTENT_TYPES` by default.
  */
-export function createMutationGuard(allowedOrigins: readonly string[] = []): Plugin {
+export function createMutationGuard(
+    allowedOrigins: readonly string[] = [],
+    allowedContentTypes: readonly string[] = DEFAULT_ALLOWED_CONTENT_TYPES
+): Plugin {
     assertExactOrigins('createMutationGuard', allowedOrigins);
+    const allowedTypes = parseAllowedContentTypes('createMutationGuard', allowedContentTypes);
     return {
         onExecute({ args, setResultAndStopExecution }) {
             if (getOperationAST(args.document, args.operationName)?.operation !== 'mutation') return;
@@ -54,10 +60,13 @@ export function createMutationGuard(allowedOrigins: readonly string[] = []): Plu
                 );
                 return;
             }
-            const mediaType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
-            if (!JSON_CONTENT_TYPES.includes(mediaType)) {
+            if (!isAllowedContentType(request.headers.get('content-type'), allowedTypes)) {
                 setResultAndStopExecution(
-                    rejection('MUTATION_CONTENT_TYPE_UNSUPPORTED', 'Mutations require a JSON request body.', 415)
+                    rejection(
+                        'MUTATION_CONTENT_TYPE_UNSUPPORTED',
+                        'The content type of the request body is not supported for mutations.',
+                        415
+                    )
                 );
             }
         },

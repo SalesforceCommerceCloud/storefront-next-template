@@ -18,10 +18,14 @@ import { parse, validate } from 'graphql';
 import { describe, expect, test } from 'vitest';
 import { BEARER_CONTEXT_HEADERS } from '@/lib/api-clients.server';
 import {
+    DEFAULT_ALLOWED_CONTENT_TYPES,
     DEFAULT_ALLOWED_REQUEST_HEADERS,
     DEFAULT_ALLOWED_RESPONSE_HEADERS,
     DEFAULT_CORS_ALLOWED_ORIGINS,
     DEFAULT_GRAPHQL_RULES,
+    DEFAULT_MAX_COERCION_ERRORS,
+    DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH,
+    DEFAULT_MAX_VALIDATION_ERRORS,
     DEFAULT_MUTATION_ALLOWED_ORIGINS,
 } from './config.server';
 import schemaModule from './schema/schema-module.server';
@@ -47,6 +51,18 @@ describe('config.server', () => {
             expect.arrayContaining(['content-type', 'x-request-id', 'vary', 'access-control-allow-origin'])
         );
         expect(DEFAULT_ALLOWED_RESPONSE_HEADERS).not.toContain('set-cookie');
+    });
+
+    test('accepts JSON request bodies only by default', () => {
+        expect(DEFAULT_ALLOWED_CONTENT_TYPES).toEqual(['application/json', 'application/graphql+json']);
+    });
+
+    test('reports one validation error and one variable error per request by default', () => {
+        expect([DEFAULT_MAX_VALIDATION_ERRORS, DEFAULT_MAX_COERCION_ERRORS]).toEqual([1, 1]);
+    });
+
+    test('logs operation names up to 64 characters by default', () => {
+        expect(DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH).toBe(64);
     });
 
     test('allows no extra origins by default', () => {

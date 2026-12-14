@@ -18,8 +18,11 @@
  *
  * - Validation rules and operation middleware: `DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`.
  * - Request size: `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`.
+ * - Errors reported per request: `DEFAULT_MAX_VALIDATION_ERRORS`, `DEFAULT_MAX_COERCION_ERRORS`.
+ * - Operation name length in the log: `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH`.
  * - Allowed request and response headers: `DEFAULT_ALLOWED_REQUEST_HEADERS`, `DEFAULT_ALLOWED_RESPONSE_HEADERS`.
  * - Origins: `DEFAULT_MUTATION_ALLOWED_ORIGINS`, `DEFAULT_CORS_ALLOWED_ORIGINS`.
+ * - Request body content types: `DEFAULT_ALLOWED_CONTENT_TYPES`.
  *
  * Three more places are not here: the options passed to `createGraphqlEngine` in `getGraphqlEngine()`
  * (`engine.server.ts`: clients, session, rules, middleware), the options passed to `createGraphqlServer` in the route
@@ -79,13 +82,38 @@ export const DEFAULT_MAX_PARSE_TOKENS = 2_000;
 export const DEFAULT_MAX_SOURCE_LENGTH = 10_000;
 
 /**
+ * The most errors validation reports for one document (applied by `createEnginePlugin` on `/api/graphql`); a second
+ * error stops validation and adds one "Too many validation errors" error, so a response holds at most this many plus
+ * one. Every error is a log entry and a response entry that echoes names from the document, and a client that sends
+ * deliberately broken documents chooses how many it earns per request, so the cap bounds that volume and the
+ * validation work behind it. A client shows the first error and the generated operations are valid, so one error
+ * serves them. The `/api/graphiql` explorer, which only runs in development, applies no cap of its own (graphql-js
+ * stops at 100) and shows every error of a document. Raise the cap if your tooling needs more from `/api/graphql`.
+ */
+export const DEFAULT_MAX_VALIDATION_ERRORS = 1;
+
+/**
+ * The most errors the coercion of one operation's variables reports (applied by `createEnginePlugin` on
+ * `/api/graphql`); a further error stops coercion with an "error limit reached" error. The same reasoning as
+ * `DEFAULT_MAX_VALIDATION_ERRORS` applies, and so does the explorer's exemption (graphql-js stops at 50). graphql-js
+ * marks the option it is passed through, `ExecutionArgs.options.maxCoercionErrors`, as internal.
+ */
+export const DEFAULT_MAX_COERCION_ERRORS = 1;
+
+/**
+ * The most characters of an operation name that reach the log line `createOperationLogging` writes; a longer name is
+ * cut and ends with `...`. A client chooses the name, so the bound keeps one request from filling the log with it.
+ */
+export const DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH = 64;
+
+/**
  * The operation middleware `createGraphqlEngine` applies unless `middleware.operation` is given: at most 25 upstream
  * calls per request (every call of the request's clients counts, from where the operation began) and one log line per
- * operation.
+ * operation, with its name cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` characters.
  */
 export const DEFAULT_OPERATION_MIDDLEWARE: readonly GraphqlOperationMiddleware[] = [
     createUpstreamCallLimit(25),
-    createOperationLogging(),
+    createOperationLogging({ maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH }),
 ];
 
 /** Request headers the endpoint reads itself; everything else is removed before authentication and resolvers. */
@@ -113,6 +141,17 @@ export const DEFAULT_ALLOWED_RESPONSE_HEADERS: readonly string[] = [
     'access-control-max-age',
     'access-control-expose-headers',
 ];
+
+/**
+ * The media types a request body may have, applied by `createSharedYogaOptions` through `createContentTypeGuard` (every
+ * operation with a body) and `createMutationGuard` (mutations): exact types, no wildcard, no parameters. JSON only by
+ * default: a form-encoded body is a request a page on any origin can make a browser send without a preflight, a JSON
+ * body needs one. Yoga reads `application/json`, `application/graphql+json`, `application/graphql` and
+ * `application/x-www-form-urlencoded` bodies and answers any other type itself with an empty 415, so this list can
+ * narrow that set or restore a type you need, such as `application/graphql`, but it cannot add a type Yoga has no
+ * parser for. Requests without a body (`GET`) are not checked.
+ */
+export const DEFAULT_ALLOWED_CONTENT_TYPES: readonly string[] = ['application/json', 'application/graphql+json'];
 
 /**
  * The origins that may send mutations in addition to the request URL's own, applied by `createSharedYogaOptions` through

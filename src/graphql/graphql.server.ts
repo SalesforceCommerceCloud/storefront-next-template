@@ -27,10 +27,11 @@
  * explorer is a separate, build-gated route, see `extensions/graphql-transport-http/lib/graphiql.server.ts`). CORS
  * is off until `DEFAULT_CORS_ALLOWED_ORIGINS` lists origins. Request and response headers are allowlisted by
  * `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS`. Mutations run only from an allowed origin
- * (the request's own origin plus `DEFAULT_MUTATION_ALLOWED_ORIGINS`) or with a bearer token, and with a JSON body.
- * Persisted operations are absent unless their option is given. The GraphQL guard only decodes a bearer token and
- * rejects malformed or expired ones; it does not verify the signature. SCAPI verifies it on every call, so a resolver
- * must not authorize anything from the session's claims without a SCAPI round trip.
+ * (the request's own origin plus `DEFAULT_MUTATION_ALLOWED_ORIGINS`) or with a bearer token, and a request body must
+ * have a type in `DEFAULT_ALLOWED_CONTENT_TYPES` (JSON by default). Persisted operations are absent unless their option
+ * is given. The GraphQL guard only decodes a bearer token and rejects malformed or expired ones; it does not verify the
+ * signature. SCAPI verifies it on every call, so a resolver must not authorize anything from the session's claims
+ * without a SCAPI round trip.
  *
  * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`; what it removes and the
  * general-purpose hooks it leaves in the core are listed in docs/README-GRAPHQL-CUSTOMIZATION.md ("How do I remove
@@ -39,14 +40,18 @@
 import { usePersistedOperations as persistedOperationsPlugin } from '@graphql-yoga/plugin-persisted-operations';
 import { createYoga, type YogaServerOptions } from 'graphql-yoga';
 import {
+    DEFAULT_ALLOWED_CONTENT_TYPES,
     DEFAULT_ALLOWED_REQUEST_HEADERS,
     DEFAULT_ALLOWED_RESPONSE_HEADERS,
     DEFAULT_CORS_ALLOWED_ORIGINS,
+    DEFAULT_MAX_COERCION_ERRORS,
     DEFAULT_MAX_PARSE_TOKENS,
     DEFAULT_MAX_REQUEST_BODY_BYTES,
     DEFAULT_MAX_SOURCE_LENGTH,
+    DEFAULT_MAX_VALIDATION_ERRORS,
     DEFAULT_MUTATION_ALLOWED_ORIGINS,
 } from './config.server';
+import { createContentTypeGuard } from './plugins/content-type-guard.server';
 import { createCors } from './plugins/cors.server';
 import { createEnginePlugin } from './plugins/engine.server';
 import { createMutationGuard } from './plugins/mutation-guard.server';
@@ -55,13 +60,21 @@ import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from '
 /**
  * The Yoga settings every instance over the engine shares: the header allowlists, no multipart, landing page or
  * batching, error masking, the resolver context, CORS (exact origins from `DEFAULT_CORS_ALLOWED_ORIGINS`, never
- * credentials), the request body limit and the parser's token limit, and the engine and mutation-guard plugins. The
- * caller adds any further plugins and its own `createYoga` options. `introspection` allows `__schema` and `__type`;
- * `endpoint` is the route path the instance serves.
+ * credentials), the request body limit, the parser's token limit, the caps on validation and variable errors, and the
+ * engine, mutation-guard and content-type-guard plugins. The caller adds any further plugins and its own `createYoga`
+ * options. `introspection` allows `__schema` and `__type`; `endpoint` is the route path the instance serves;
+ * `hideSuggestions` (default true) omits "Did you mean" hints from validation and variable errors; `capErrors`
+ * (default true) applies `DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS`, and false leaves
+ * graphql-js's own limits for an instance whose reader wants every error, as the explorer does.
  */
 export function createSharedYogaOptions(
     { engine, createContext }: GraphqlEngine,
-    { introspection, endpoint }: { introspection: boolean; endpoint: string }
+    {
+        introspection,
+        endpoint,
+        hideSuggestions,
+        capErrors = true,
+    }: { introspection: boolean; endpoint: string; hideSuggestions?: boolean; capErrors?: boolean }
 ) {
     const corsSetup = createCors({ allowedOrigins: DEFAULT_CORS_ALLOWED_ORIGINS });
     return {
@@ -75,7 +88,7 @@ export function createSharedYogaOptions(
             request: [...DEFAULT_ALLOWED_REQUEST_HEADERS],
             response: [...DEFAULT_ALLOWED_RESPONSE_HEADERS],
         },
-        // The schema has no upload type, and mutations require a JSON body.
+        // The schema has no upload type, and a request body must have an allowed content type (JSON by default).
         multipart: false,
         landingPage: false,
         batching: false,
@@ -88,8 +101,12 @@ export function createSharedYogaOptions(
                 introspection,
                 maxLexicalTokens: DEFAULT_MAX_PARSE_TOKENS,
                 maxSourceLength: DEFAULT_MAX_SOURCE_LENGTH,
+                maxErrors: capErrors ? DEFAULT_MAX_VALIDATION_ERRORS : undefined,
+                maxCoercionErrors: capErrors ? DEFAULT_MAX_COERCION_ERRORS : undefined,
+                hideSuggestions,
             }),
-            createMutationGuard(DEFAULT_MUTATION_ALLOWED_ORIGINS),
+            createMutationGuard(DEFAULT_MUTATION_ALLOWED_ORIGINS, DEFAULT_ALLOWED_CONTENT_TYPES),
+            createContentTypeGuard(DEFAULT_ALLOWED_CONTENT_TYPES),
             ...corsSetup.plugins,
         ],
     } satisfies YogaServerOptions<GraphqlServerContext, object>;

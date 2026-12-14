@@ -29,8 +29,10 @@ import {
 import {
     DEFAULT_CORS_ALLOWED_ORIGINS,
     DEFAULT_GRAPHQL_RULES,
+    DEFAULT_MAX_COERCION_ERRORS,
     DEFAULT_MAX_PARSE_TOKENS,
     DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MAX_VALIDATION_ERRORS,
 } from '@/graphql/config.server';
 import { createGraphiqlServer, getGraphiqlServer } from './graphiql.server';
 
@@ -56,11 +58,16 @@ const send = (
     server: { fetch: TestGraphql['fetch'] },
     url: string,
     source: string,
-    headers: Record<string, string> = {}
+    headers: Record<string, string> = {},
+    variables?: Record<string, unknown>
 ) =>
     server.fetch(
         url,
-        { method: 'POST', headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify({ query: source }) },
+        {
+            method: 'POST',
+            headers: { ...JSON_HEADERS, ...headers },
+            body: JSON.stringify({ query: source, variables }),
+        },
         { routerContext: createRouterContext() }
     );
 
@@ -111,6 +118,62 @@ describe('createGraphiqlServer', () => {
         expect(refused.errors[0].message).toContain('introspection');
     });
 
+    test('keeps "did you mean" suggestions for the developer using the explorer, which the storefront endpoint hides', async () => {
+        const { gql, explorer } = setup();
+
+        const explored = await (await send(explorer, GRAPHIQL_ENDPOINT, '{ alphaItm { id } }')).json();
+        const hidden = await (await send(gql, ENDPOINT, '{ alphaItm { id } }')).json();
+
+        expect(explored.errors[0].message).toContain('Did you mean "alphaItem"');
+        expect(hidden.errors[0].message).not.toContain('Did you mean');
+    });
+
+    test('keeps the suggestion for a misspelled enum variable, which the storefront endpoint hides', async () => {
+        const { gql, explorer } = setup({
+            extensions: [
+                { name: 'shade', typeDefs: 'enum Shade { CRIMSON } extend type Query { paint(shade: Shade): String }' },
+            ],
+        });
+        const source = 'query Paint($shade: Shade) { paint(shade: $shade) }';
+        const variables = { shade: 'CRIMSEN' };
+
+        const explored = await (await send(explorer, GRAPHIQL_ENDPOINT, source, {}, variables)).json();
+        const hidden = await (await send(gql, ENDPOINT, source, {}, variables)).json();
+
+        expect(explored.errors[0].message).toContain('Did you mean the enum value "CRIMSON"');
+        expect(hidden.errors[0].message).not.toMatch(/did you mean|CRIMSON/i);
+    });
+
+    test('reports every validation error of a document, where the storefront endpoint stops at its cap', async () => {
+        const { gql, explorer } = setup();
+        const source = '{ one two three four }';
+
+        const explored = await (await send(explorer, GRAPHIQL_ENDPOINT, source)).json();
+        const capped = await (await send(gql, ENDPOINT, source)).json();
+
+        expect(explored.errors).toHaveLength(4);
+        expect(capped.errors).toHaveLength(DEFAULT_MAX_VALIDATION_ERRORS + 1);
+        expect(capped.errors.at(-1).message).toContain('Too many validation errors');
+    });
+
+    test('reports every variable error, where the storefront endpoint stops at its cap', async () => {
+        const { gql, explorer } = setup({
+            extensions: [
+                { name: 'shade', typeDefs: 'enum Shade { CRIMSON } extend type Query { paint(shade: Shade): String }' },
+            ],
+        });
+        const source =
+            'query Paint($a: Shade, $b: Shade, $c: Shade) { x: paint(shade: $a) y: paint(shade: $b) z: paint(shade: $c) }';
+        const variables = { a: 'ONE', b: 'TWO', c: 'THREE' };
+
+        const explored = await (await send(explorer, GRAPHIQL_ENDPOINT, source, {}, variables)).json();
+        const capped = await (await send(gql, ENDPOINT, source, {}, variables)).json();
+
+        expect(explored.errors).toHaveLength(3);
+        expect(capped.errors).toHaveLength(DEFAULT_MAX_COERCION_ERRORS + 1);
+        expect(capped.errors.at(-1).message).toContain('error limit reached');
+    });
+
     describe('introspection budget', () => {
         const twoRoots = '{ a: __schema { queryType { name } } b: __schema { queryType { name } } }';
         const deepType = `{ __type(name: "Query") { fields { type { ${'ofType { '.repeat(14)}name${' }'.repeat(14)} } } } }`;
@@ -141,15 +204,17 @@ describe('createGraphiqlServer', () => {
             );
         });
 
-        test('applies on the storefront endpoint too, next to its rejection of introspection', async () => {
+        test('reports one of the two errors on the storefront endpoint, whose error cap ends validation after it', async () => {
             const { gql } = setup({ rules: DEFAULT_GRAPHQL_RULES });
 
             const messages = await messagesOf(await send(gql, ENDPOINT, twoRoots));
 
-            expect(messages).toContain(
-                'GraphQL introspection has been disabled, but the requested query contained the field "__schema".'
-            );
-            expect(messages).toContain('Operation has 2 introspection roots, the limit is 1.');
+            expect(messages).toHaveLength(DEFAULT_MAX_VALIDATION_ERRORS + 1);
+            expect([
+                'GraphQL introspection has been disabled, but the requested query contained the field "__schema".',
+                'Operation has 2 introspection roots, the limit is 1.',
+            ]).toContain(messages[0]);
+            expect(messages.at(-1)).toContain('Too many validation errors');
         });
     });
 

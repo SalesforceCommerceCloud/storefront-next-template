@@ -22,6 +22,7 @@ import { createApiClientStats } from '@/lib/api-clients.stats.server';
 import type { ApiClients } from '@/lib/api-clients.server';
 import { asApiClients, createRouterContext } from '@/graphql/__fixtures__/harness';
 import { createOperationLogging } from './logging.server';
+import { DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH } from '@/graphql/config.server';
 import { createGraphqlEngine } from '@/graphql/engine.server';
 import { createGraphqlServer } from '@/graphql/graphql.server';
 
@@ -44,7 +45,9 @@ function setup() {
                     },
                 } as unknown as ApiClients;
             },
-            middleware: { operation: [createOperationLogging()] },
+            middleware: {
+                operation: [createOperationLogging({ maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH })],
+            },
         }),
         { endpoint: '/api/graphql' }
     );
@@ -127,6 +130,71 @@ describe('createOperationLogging', () => {
         );
     });
 
+    describe('the logged operation name', () => {
+        const loggedLine = async (name: string, maxNameLength = DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH) => {
+            const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } satisfies Logger;
+            const event = {
+                operation: { type: 'query', name, startedAt: performance.now(), errors: [], done: Promise.resolve() },
+                context: { logger, upstream: { calls: () => 0 } },
+            };
+            await createOperationLogging({ maxNameLength })(event as never, () => Promise.resolve({ data: null }));
+            await vi.waitFor(() => expect(logger.info).toHaveBeenCalledTimes(1));
+            return (logger.info.mock.calls[0] as [string])[0];
+        };
+
+        test('stays whole at the length limit', async () => {
+            const name = 'A'.repeat(DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH);
+
+            expect(await loggedLine(name)).toMatch(new RegExp(`^\\[GraphQL\\] query ${name} \\d+ms$`));
+        });
+
+        test('is cut beyond the limit and ends with a marker that says so', async () => {
+            const line = await loggedLine('A'.repeat(DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH + 1));
+
+            expect(line).toMatch(
+                new RegExp(`^\\[GraphQL\\] query A{${DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH}}\\.\\.\\. \\d+ms$`)
+            );
+        });
+
+        test('is cut at the length given in maxNameLength', async () => {
+            expect(await loggedLine('ProductPage', 7)).toMatch(/^\[GraphQL\] query Product\.\.\. \d+ms$/);
+        });
+
+        test('is cut at 64 characters when no length is given', async () => {
+            const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } satisfies Logger;
+            const event = {
+                operation: {
+                    type: 'query',
+                    name: 'A'.repeat(65),
+                    startedAt: performance.now(),
+                    errors: [],
+                    done: Promise.resolve(),
+                },
+                context: { logger, upstream: { calls: () => 0 } },
+            };
+            await createOperationLogging()(event as never, () => Promise.resolve({ data: null }));
+            await vi.waitFor(() => expect(logger.info).toHaveBeenCalledTimes(1));
+
+            expect((logger.info.mock.calls[0] as [string])[0]).toMatch(/^\[GraphQL\] query A{64}\.\.\. \d+ms$/);
+        });
+
+        test('replaces characters a GraphQL name cannot contain, so a name cannot forge or split a log line', async () => {
+            const line = await loggedLine('Evil\n[GraphQL] mutation Fake\u001b[31m 0ms');
+
+            expect(line).toMatch(/^\[GraphQL\] query Evil\?\?GraphQL\?\?mutation\?Fake\?\?31m\?0ms \d+ms$/);
+        });
+
+        test('bounds an oversized name sent over HTTP', async () => {
+            const { logger, send } = setup();
+
+            await send(`query ${'N'.repeat(5000)} { product(id: "p1") { id } }`);
+
+            const [line] = logger.info.mock.calls[0] as [string];
+            expect(line.length).toBeLessThan(DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH + 40);
+            expect(line).toContain('...');
+        });
+    });
+
     test('names an anonymous operation', async () => {
         const { logger, send } = setup();
 
@@ -152,6 +220,12 @@ describe('createOperationLogging', () => {
     test('rejects a level that is no logger method', () => {
         expect(() => createOperationLogging({ level: 'trace' as never })).toThrow(RangeError);
         expect(() => createOperationLogging({ level: 'toString' as never })).toThrow(RangeError);
+    });
+
+    test('rejects a name length that is not a positive integer', () => {
+        for (const maxNameLength of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+            expect(() => createOperationLogging({ maxNameLength })).toThrow(RangeError);
+        }
     });
 
     test('logs an operation whose chain rejects before the first part', async () => {

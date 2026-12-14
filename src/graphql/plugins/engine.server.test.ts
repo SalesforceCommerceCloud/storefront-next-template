@@ -29,7 +29,11 @@ import {
     query,
     sseParts,
 } from '@/graphql/__fixtures__/harness';
-import { DEFAULT_MAX_PARSE_TOKENS, DEFAULT_MAX_SOURCE_LENGTH } from '@/graphql/config.server';
+import {
+    DEFAULT_MAX_PARSE_TOKENS,
+    DEFAULT_MAX_SOURCE_LENGTH,
+    DEFAULT_MAX_VALIDATION_ERRORS,
+} from '@/graphql/config.server';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { createOperationDeadline, deadlineExceededError } from '@/graphql/middleware/limits.server';
 import type { GraphqlOperationMiddleware } from '@/graphql/middleware/types';
@@ -55,6 +59,7 @@ describe('createEnginePlugin', () => {
             maxSourceLength: 10_000,
         }).onValidate?.({
             addValidationRule,
+            setValidationFn: vi.fn(),
         } as never);
 
         expect(addValidationRule.mock.calls.map(([rule]) => rule)).toEqual(engine.rules);
@@ -150,6 +155,7 @@ describe('createEnginePlugin', () => {
             maxSourceLength: 10_000,
         }).onValidate?.({
             addValidationRule: off,
+            setValidationFn: vi.fn(),
         } as never);
         createEnginePlugin(engine, {
             introspection: true,
@@ -157,10 +163,116 @@ describe('createEnginePlugin', () => {
             maxSourceLength: 10_000,
         }).onValidate?.({
             addValidationRule: on,
+            setValidationFn: vi.fn(),
         } as never);
 
         expect(off).toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
         expect(on).not.toHaveBeenCalledWith(NoSchemaIntrospectionCustomRule);
+    });
+
+    describe('hideSuggestions', () => {
+        const options = { introspection: true, maxLexicalTokens: 1000, maxSourceLength: 10_000 };
+
+        test.each([
+            [true],
+            [undefined],
+        ])('validates with suggestions hidden when hideSuggestions is %s', (hideSuggestions) => {
+            const validateFn = vi.fn(() => []);
+            const setValidationFn = vi.fn();
+
+            createEnginePlugin(engine, { ...options, hideSuggestions }).onValidate?.({
+                addValidationRule: vi.fn(),
+                validateFn,
+                setValidationFn,
+            } as never);
+            const installed = setValidationFn.mock.calls[0][0] as (...args: unknown[]) => unknown;
+            installed('schema', 'document', ['rule'], 'typeInfo', { maxErrors: 5 });
+
+            expect(validateFn).toHaveBeenCalledWith('schema', 'document', ['rule'], { hideSuggestions: true });
+        });
+
+        test('leaves validation alone when hideSuggestions is false', () => {
+            const setValidationFn = vi.fn();
+
+            createEnginePlugin(engine, { ...options, hideSuggestions: false }).onValidate?.({
+                addValidationRule: vi.fn(),
+                validateFn: vi.fn(),
+                setValidationFn,
+            } as never);
+
+            expect(setValidationFn).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            [true, true],
+            [undefined, true],
+            [false, undefined],
+        ])('executes with hideSuggestions %s as %s passed to the engine', async (hideSuggestions, passed) => {
+            const execute = vi.fn((_args: object) => Promise.resolve({ data: {} }));
+            const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
+            void createEnginePlugin({ rules: [], execute } as never, { ...options, hideSuggestions }).onExecute?.({
+                setExecuteFn: (fn: never) => executeFns.push(fn),
+            } as never);
+
+            await executeFns[0]({ contextValue: { signal: new AbortController().signal } });
+
+            expect((execute.mock.calls[0][0] as { hideSuggestions?: boolean }).hideSuggestions).toBe(passed);
+        });
+    });
+
+    describe('error caps', () => {
+        const options = { introspection: true, maxLexicalTokens: 1000, maxSourceLength: 10_000 };
+        const validateWith = (pluginOptions: object, hideSuggestions: boolean) => {
+            const validateFn = vi.fn(() => []);
+            const setValidationFn = vi.fn();
+            createEnginePlugin(engine, { ...options, hideSuggestions, ...pluginOptions }).onValidate?.({
+                addValidationRule: vi.fn(),
+                validateFn,
+                setValidationFn,
+            } as never);
+            return { validateFn, setValidationFn };
+        };
+
+        test('validates with the cap on reported errors, with suggestions shown or hidden', () => {
+            const { validateFn, setValidationFn } = validateWith({ maxErrors: 7 }, false);
+
+            (setValidationFn.mock.calls[0][0] as (...args: unknown[]) => unknown)('schema', 'document', ['rule']);
+
+            expect(validateFn).toHaveBeenCalledWith('schema', 'document', ['rule'], {
+                hideSuggestions: false,
+                maxErrors: 7,
+            });
+        });
+
+        test('leaves validation alone when suggestions are shown and no cap is set', () => {
+            expect(validateWith({}, false).setValidationFn).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            [3, { options: { maxCoercionErrors: 3 } }],
+            [undefined, undefined],
+        ])('executes with maxCoercionErrors %s as the engine option %j', async (maxCoercionErrors, passed) => {
+            const execute = vi.fn((_args: object) => Promise.resolve({ data: {} }));
+            const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
+            void createEnginePlugin({ rules: [], execute } as never, {
+                ...options,
+                hideSuggestions: false,
+                maxCoercionErrors,
+            }).onExecute?.({ setExecuteFn: (fn: never) => executeFns.push(fn) } as never);
+
+            await executeFns[0]({ contextValue: { signal: new AbortController().signal } });
+
+            expect((execute.mock.calls[0][0] as { options?: object }).options).toEqual(passed?.options);
+        });
+
+        test('stops reporting validation errors at the configured cap and says so', async () => {
+            const unknownFields = Array.from({ length: DEFAULT_MAX_VALIDATION_ERRORS * 2 }, (_, i) => `x${i}`);
+
+            const { errors } = await query(createTestGraphql().gql, `{ ${unknownFields.join(' ')} }`);
+
+            expect(errors).toHaveLength(DEFAULT_MAX_VALIDATION_ERRORS + 1);
+            expect(errors?.at(-1)?.message).toContain('Too many validation errors');
+        });
     });
 
     test.each(['test', 'development', 'production'])('rejects __schema and __type when NODE_ENV is %s', async (env) => {

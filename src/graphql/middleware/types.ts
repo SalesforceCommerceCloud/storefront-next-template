@@ -33,4 +33,6 @@ export type PerOperation = number | ((event: GraphqlOperationEvent) => number);
 export interface OperationLoggingOptions {
     /** The logger method the line goes to, so it follows the logger's levels. Default: `'info'`. */
     level?: keyof Logger;
+    /** The most characters of an operation name that reach the log; a longer name is cut and ends with `...`. Default: 64. */
+    maxNameLength?: number;
 }

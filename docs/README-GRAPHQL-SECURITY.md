@@ -6,7 +6,7 @@ The endpoints are reference code you own. The defaults suit a first deployment; 
 
 ## Where each protection acts
 
-A request passes these stages from top to bottom. A request rejected at a stage costs nothing at the stages after it, so the earlier a limit acts, the cheaper the rejection. The guard runs before Yoga; the CORS, body, persisted-operation and mutation-guard checks are Yoga's, and the rest run in the engine.
+A request passes these stages from top to bottom. A request rejected at a stage costs nothing at the stages after it, so the earlier a limit acts, the cheaper the rejection. The guard runs before Yoga; the CORS, body, persisted-operation, mutation-guard and content-type-guard checks are Yoga's, and the rest run in the engine.
 
 | Stage | Protection | Change it |
 |-------|------------|-----------|
@@ -15,13 +15,14 @@ A request passes these stages from top to bottom. A request rejected at a stage 
 | Body | Size cap (`DEFAULT_MAX_REQUEST_BODY_BYTES`): a declared `Content-Length` over it is answered with 413 up front, a chunked body once it passes the cap | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) |
 | Persisted operations (optional) | Only listed documents run; document text from the client is rejected. A listed document is looked up by id and its stored text is parsed, so the token cap applies to it | [Lock the BFF](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations) |
 | Parse | Token cap and source length cap, answered with a syntax error (`DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`) | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) |
-| Validation rules | Depth, alias and field limits; the `__schema` / `__type` budget; mutation rules | [Rules vs middleware](./README-GRAPHQL-CUSTOMIZATION.md#rules-vs-middleware) |
-| Mutation guard | Mutations need a same-origin browser request, an allowed origin or a bearer token, and a JSON body; runs once the document has parsed and validated | [Allow another origin](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
+| Validation rules | Depth, alias and field limits; the `__schema` / `__type` budget; mutation rules; at most `DEFAULT_MAX_VALIDATION_ERRORS` errors reported, then validation stops (variable errors: `DEFAULT_MAX_COERCION_ERRORS`) | [Rules vs middleware](./README-GRAPHQL-CUSTOMIZATION.md#rules-vs-middleware) |
+| Mutation guard | Mutations need a same-origin browser request, an allowed origin or a bearer token, and a body of an allowed content type; runs once the document has parsed and validated | [Allow another origin](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
+| Content-type guard | Any other operation carried by a body whose content type is not in `DEFAULT_ALLOWED_CONTENT_TYPES` (JSON by default) is refused with `CONTENT_TYPE_UNSUPPORTED` (415); runs after the mutation guard, once the document has parsed and validated | [Request methods and content types](#request-methods-and-content-types) |
 | Operation middleware | Upstream call cap; optional deadline; logging | [Cap upstream calls](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-cap-upstream-calls-per-request) |
 | Field middleware and resolvers | Authorization per field or per operation; your own checks | [Authorization and locking](./README-GRAPHQL-CUSTOMIZATION.md#authorization-and-locking) |
 | Response | Errors masked; `Cache-Control: no-store`; response headers allowlisted | [Restrict headers](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-restrict-headers) |
 
-In-process `execute()` skips the guard and the CORS, body, persisted-operation, parse and mutation-guard stages: it has no request, and it runs documents built at build time. Rules and middleware apply to both transports.
+In-process `execute()` skips the guard and the CORS, body, persisted-operation, parse, content-type-guard and mutation-guard stages: it has no request, and it runs documents built at build time. Rules and middleware apply to both transports.
 
 ## Threats and the layer that answers them
 
@@ -32,10 +33,28 @@ In-process `execute()` skips the guard and the CORS, body, persisted-operation, 
 | Repeated `__schema` / `__type` roots multiply large responses | The introspection budget. `/api/graphql` serves no introspection at all | Anything else that repeats a large selection: set `maxFieldCount` for your schema | [Cheat Sheet]: Introspection + GraphiQL; the budget is our own |
 | One request fans out to many SCAPI calls | Upstream call cap | Slow calls: without `createOperationDeadline` a request runs until it finishes | [API4]; [Cheat Sheet]: Query Cost Analysis |
 | A slow request holds a connection and its upstream work | `createOperationDeadline` | Off by default | [API4]; [Cheat Sheet]: Timeouts |
-| A cross-site page makes a browser send a mutation | Cookie sessions refused on `/api/graphql`; origin check and JSON-body requirement for mutations | In-process `execute()` and other `POST` routes: [Defaults and limits](./README-GRAPHQL.md#defaults-and-limits) lists the checks they need | [CWE-352] |
+| A cross-site page makes a browser send a mutation | Cookie sessions refused on `/api/graphql`; origin check and allowed-content-type requirement for mutations | In-process `execute()` and other `POST` routes: [Defaults and limits](./README-GRAPHQL.md#defaults-and-limits) lists the checks they need | [CWE-352] |
 | A session-changing mutation sent together with other root fields | `exclusive` in `createMutationRules` | Rate of attempts: see below | Our own |
 | Arbitrary documents from the internet | Persisted operations, when your clients are your own | Off by default | [GraphQL.org]: Trusted documents |
+| Probing the schema for field and type names through validation errors | `/api/graphql` omits the "Did you mean" suggestions from validation and variable errors; the explorer keeps them | Names a client already knows, and anything your own resolvers put in a message | [Cheat Sheet]: Introspection + GraphiQL; [API8] |
 | Leaking internals through errors or caches | Masked errors, `no-store`, header allowlists | Messages your own resolvers put in `GraphQLError` | [Cheat Sheet]: Don't Return Excessive Errors; [API8]; [CWE-209] |
+
+## Request methods and content types
+
+| Request | Answer |
+|---------|--------|
+| `POST`, a type in `DEFAULT_ALLOWED_CONTENT_TYPES` (`application/json` and `application/graphql+json` by default) | Queries and mutations |
+| `POST`, form-encoded or `application/graphql` (any parsed type outside the list) | Once the document parses and validates: a mutation gets 403 `MUTATION_ORIGIN_FORBIDDEN` unless it comes from an allowed origin or carries a bearer token, and then 415 `MUTATION_CONTENT_TYPE_UNSUPPORTED`; anything else gets 415 `CONTENT_TYPE_UNSUPPORTED`. A document that fails parsing or validation gets that error instead |
+| `POST`, any other body (plain text, `application/graphql-response+json`, none) | 415 with an empty body, from Yoga |
+| `GET` with `query` | Queries only; a mutation by `GET` gets 405. The response is `no-store`, so no shared cache keeps it |
+| `QUERY` | Handled like a `POST`: the body rules above apply |
+| Any other method | 405 |
+
+A form-encoded `POST` is a request a page on any origin can make a visitor's browser send without a preflight, which is why the endpoint refuses it. A `GET` query is such a request too: a query you add that has side effects can be triggered cross-site when the visitor's cookie session is accepted. Keep custom queries free of side effects (put those in mutations), and keep `security.graphql.allowCookieSessions` off unless the browser itself calls the endpoint.
+
+`DEFAULT_ALLOWED_CONTENT_TYPES` in `src/graphql/config.server.ts` sets the accepted body types for queries and mutations alike. It can narrow or restore only types Yoga parses (`application/json`, `application/graphql+json`, `application/graphql`, form-encoded); any other type gets Yoga's empty 415 before the guard runs. Entries are bare media types such as `application/json`; wildcards, parameters and an empty list throw at startup.
+
+Operation names reach the log through `createOperationLogging` cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` (64) characters in `config.server.ts` (ending in `...`), with anything but letters, digits and `_` replaced by `?`.
 
 ## How the numbers fit together
 

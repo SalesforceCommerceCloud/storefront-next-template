@@ -122,7 +122,7 @@ The storefront's own pages call the BFF in process. Cookie sessions on `/api/gra
 Bearer mode details:
 
 - The server decodes the token and does not verify its signature. SCAPI verifies it on every call.
-- Mutations skip the same-origin check (a browser never attaches this header on its own). The JSON body requirement still applies.
+- Mutations skip the same-origin check (a browser never attaches this header on its own). The body content-type requirement still applies.
 - The basket is not tracked. Pass `basketId` (1 to 64 letters, digits, `_` or `-`) to the operations that take one.
 - `updateCustomerPassword` returns the new SLAS tokens in `session` so a bearer client stays signed in after a password change. Tokens in a GraphQL body can be logged by middleware you add, so do not log its result.
 - `sfdc_usid`, `sfdc_dw_dnt` and `sfdc_shopper_context` are forwarded to SCAPI as sent.
@@ -745,10 +745,11 @@ How the protections fit together, and what they do not cover: [README-GRAPHQL-SE
 | `@defer` / `@stream` in mutations | Rejected, fragments a mutation spreads included; queries are unaffected | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`allowIncremental: true`) |
 | Request body | 10 kB; a larger one answers 413 | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_REQUEST_BODY_BYTES` in `config.server.ts`) |
 | Document size | 2,000 tokens and 10,000 characters; a larger document fails with a syntax error before validation | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_PARSE_TOKENS` and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts`) |
+| Errors per request | 1 validation error and 1 variable error on `/api/graphql`; validation or coercion then stops with a "limit reached" error. The dev-only explorer applies no cap | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS` in `config.server.ts`) |
 | Request deadline | None | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createOperationDeadline`) |
 | Cookie sessions on `/api/graphql` | Refused in every environment; bearer requests and preflights always pass | `security.graphql.allowCookieSessions` in `config.server.ts` ([Who is the caller](#who-is-the-caller)) |
 | Introspection and GraphiQL | Off on `/api/graphql` in every environment; on at `/api/graphiql` in the dev server, or in a build made with `SFNEXT_GRAPHIQL=true`, and only while `security.graphql.allowGraphiql` is true at runtime | [GraphiQL](#graphiql) |
-| Mutations | Same-origin browser request (or an origin listed in `DEFAULT_MUTATION_ALLOWED_ORIGINS`, or a bearer token) with a JSON body | [How do I allow another origin?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
+| Mutations | Same-origin browser request (or an origin listed in `DEFAULT_MUTATION_ALLOWED_ORIGINS`, or a bearer token) with a body of an allowed type (JSON by default, `DEFAULT_ALLOWED_CONTENT_TYPES`) | [How do I allow another origin?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
 | CORS | No CORS headers | [How do I allow another origin?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) (`DEFAULT_CORS_ALLOWED_ORIGINS`: exact origins, no `*`; credentials are never allowed, cross-origin clients use a bearer token) |
 | Request and response headers | Allowlisted: a request header the endpoint does not read (`user-agent`, `accept-language`, `x-forwarded-for`, `cookie`, ...) is removed before resolvers, and a response header added outside the allowlist is removed. Credentials are removed separately | [How do I restrict headers?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-restrict-headers) (`DEFAULT_ALLOWED_REQUEST_HEADERS`, `DEFAULT_ALLOWED_RESPONSE_HEADERS`) |
 | Persisted operations | Off: any valid operation runs | [Lock the BFF to your operations](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations) |
@@ -787,7 +788,8 @@ Error messages are fixed per code, except where the table says they name the inp
 | `TOO_MANY_UPSTREAM_CALLS` | Too many upstream calls in one request. | the limit of `createUpstreamCallLimit` is exhausted |
 | `DEADLINE_EXCEEDED` | The request deadline was exceeded. | the `createOperationDeadline` time passed (HTTP 504) |
 | `MUTATION_ORIGIN_FORBIDDEN` | Mutations require a request from an allowed origin. | HTTP 403 |
-| `MUTATION_CONTENT_TYPE_UNSUPPORTED` | Mutations require a JSON request body. | HTTP 415 |
+| `MUTATION_CONTENT_TYPE_UNSUPPORTED` | The content type of the request body is not supported for mutations. | HTTP 415 |
+| `CONTENT_TYPE_UNSUPPORTED` | The content type of the request body is not supported. | HTTP 415, a query posted with a body type outside `DEFAULT_ALLOWED_CONTENT_TYPES` (form-encoded or `application/graphql` by default) |
 | `UNAUTHENTICATED` | Authentication expired. Retry the request. | HTTP 401 with `retryable: true`: the server recovered an invalid cookie session; resend the request |
 | `CHECKOUT_INCOMPLETE`, `UNSUPPORTED_CARD`, `COUPON_NOT_VALID`, `CUSTOMER_ALREADY_EXISTS`, `ALREADY_REGISTERED`, `REGISTERED_SESSION_REQUIRED`, `PASSWORD_UPDATED_LOGIN_FAILED` | Per code | Checkout, coupon and customer extension rules; see the field descriptions in `schema.graphql` |
 
@@ -882,7 +884,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 | `401 {"error":"token_expired"}` | `expiresIn` of the token | Refresh the token and retry |
 | `401` with `extensions.code` `UNAUTHENTICATED`, `retryable: true` | The cookie session was invalid and the server recovered it | Resend the same request once |
 | `403 MUTATION_ORIGIN_FORBIDDEN` | `Origin` (or `Referer`) against the BFF's origin; a proxy changes the origin the server sees | Send from the storefront origin, add the origin to `DEFAULT_MUTATION_ALLOWED_ORIGINS`, or use a bearer token |
-| `415 MUTATION_CONTENT_TYPE_UNSUPPORTED` | `content-type` of the mutation | Send `application/json` (or `application/graphql-response+json`) |
+| `415 MUTATION_CONTENT_TYPE_UNSUPPORTED` | `content-type` of the mutation | Send `application/json` (or `application/graphql+json`), or add the type to `DEFAULT_ALLOWED_CONTENT_TYPES` |
 | HTTP 200 with `errors` and `data: null` | `errors[0].extensions.code` against [Errors](#errors) | GraphQL reports failures in the body; always read `errors` |
 | `504 DEADLINE_EXCEEDED` | `createOperationDeadline` in the middleware of `createGraphqlEngine` | Select less, or raise its `ms` |
 | `TOO_MANY_UPSTREAM_CALLS` | How many products and searches the operation fans out to | Select fewer products per request, or raise the `max` of `createUpstreamCallLimit` |
