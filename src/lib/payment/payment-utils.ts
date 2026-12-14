@@ -331,3 +331,26 @@ function matchesNumberPrefix(cardDigits: string, prefixSpec: string): boolean {
 
     return cardDigits.startsWith(spec);
 }
+
+type PaymentInstrumentRef = {
+    paymentInstrumentId?: string;
+    paymentMethodId?: string;
+};
+
+/**
+ * Instruments to delete. Recovery removes only an exact `Salesforce Payments`
+ * id. Other apps' instruments are never selected.
+ */
+export function selectPrimaryPaymentInstrumentsToRemove(
+    instruments: readonly PaymentInstrumentRef[],
+    options?: { paymentMethodId?: string }
+): Array<PaymentInstrumentRef & { paymentInstrumentId: string }> {
+    const target = options?.paymentMethodId?.trim();
+    if (target && target !== 'Salesforce Payments') {
+        return [];
+    }
+    return instruments.filter(
+        (instrument): instrument is PaymentInstrumentRef & { paymentInstrumentId: string } =>
+            Boolean(instrument.paymentInstrumentId) && instrument.paymentMethodId === 'Salesforce Payments'
+    );
+}

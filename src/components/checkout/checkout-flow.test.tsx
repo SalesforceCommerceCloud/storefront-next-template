@@ -302,6 +302,7 @@ vi.mock('@/providers/basket', () => ({
         paymentInstruments: [],
     }),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => vi.fn(),
 }));
 
 vi.mock('@/providers/auth', () => ({

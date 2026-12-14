@@ -242,6 +242,7 @@ vi.mock('@/providers/cart-store', () => ({
 vi.mock('@/providers/basket', () => ({
     useBasket: () => mockUseBasket(),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => vi.fn(),
 }));
 
 // Mock React Router hooks

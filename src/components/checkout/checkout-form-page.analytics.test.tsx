@@ -44,6 +44,7 @@ vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth, useAnalyticsIden
 vi.mock('@/providers/basket', () => ({
     useBasket: () => state.basket,
     useBasketHydrated: () => state.hydrated,
+    useBasketUpdater: () => vi.fn(),
 }));
 vi.mock('@/hooks/use-tracking-consent', () => ({
     useTrackingConsent: () => ({

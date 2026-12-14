@@ -28,8 +28,9 @@ import {
 import { useNavigation } from 'react-router';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useCheckoutContext } from '@/hooks/use-checkout';
-import { useBasket, useBasketHydrated } from '@/providers/basket';
+import { useBasket, useBasketHydrated, useBasketUpdater } from '@/providers/basket';
 import { useCheckoutActions, type PaymentSubmissionRef } from '@/hooks/use-checkout-actions';
+import { normalizePlaceOrderResult } from '@/hooks/place-order-result';
 import { resourceRoutes, routes, routeHref } from '@/route-paths';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -317,6 +318,7 @@ export default function CheckoutFormPage({
     );
 
     const cart = useBasket();
+    const updateBasket = useBasketUpdater();
     const basketHydrated = useBasketHydrated();
     const { step, STEPS, goToStep, pinToStep, editingStep, shipmentDistribution, exitEditMode } = useCheckoutContext();
     const customerProfile = useCustomerProfile();
@@ -681,6 +683,47 @@ export default function CheckoutFormPage({
             const correlationHeaders = { 'x-correlation-id': correlationId };
             void (async () => {
                 let orderNo: string | null = null;
+                const recoverAfterFailure = async (opts: {
+                    clearPrimaryPaymentInstrument: boolean;
+                    paymentMethodId?: string;
+                }) => {
+                    try {
+                        const recoverResponse = await fetch(
+                            bindAuthContext(resourceRoutes.placeOrderRecover, auth?.authContextVersion),
+                            {
+                                method: 'POST',
+                                headers: { ...correlationHeaders, 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    clearPrimaryPaymentInstrument: opts.clearPrimaryPaymentInstrument,
+                                    ...(opts.clearPrimaryPaymentInstrument && opts.paymentMethodId
+                                        ? { paymentMethodId: opts.paymentMethodId }
+                                        : {}),
+                                }),
+                            }
+                        );
+                        if (recoverResponse.ok) {
+                            const recoverBody = (await recoverResponse.json()) as {
+                                basket?: ShopperBasketsV2.schemas['Basket'];
+                            };
+                            if (recoverBody.basket) {
+                                updateBasket(recoverBody.basket);
+                            }
+                        } else {
+                            // Recover was rejected. Leave the in-memory basket as it is.
+                            // oxlint-disable-next-line no-console
+                            console.error('[Checkout] place-order-recover rejected', {
+                                correlationId,
+                                status: recoverResponse.status,
+                            });
+                        }
+                    } catch (recoverError) {
+                        // oxlint-disable-next-line no-console
+                        console.error('[Checkout] place-order-recover failed', {
+                            correlationId,
+                            error: recoverError,
+                        });
+                    }
+                };
                 try {
                     // 0. Persist billing address from the extension's getter, if any.
                     //    Sheet flows do not call submit-payment, so basket.billingAddress
@@ -732,11 +775,18 @@ export default function CheckoutFormPage({
                         return;
                     }
 
-                    // 2. Extension owns createOrder + PSP confirm. Resolves to orderNo or null.
+                    // 2. Extension owns createOrder + PSP confirm.
                     // The extension also owns its own latency bound; see PaymentSubmissionRef.onPlaceOrder.
-                    const onPlaceOrderResult = await onPlaceOrder();
-                    if (!onPlaceOrderResult) {
-                        // Extension surfaced its own error UI before resolving null.
+                    const placeOrderResult = normalizePlaceOrderResult(await onPlaceOrder());
+                    if (!placeOrderResult.ok) {
+                        // Reload the reopened basket. Clear the failed primary only when
+                        // this was a payment decline and reopen did not fail.
+                        // Omitted basketRecovered means reopen succeeded — still clear on payment.
+                        await recoverAfterFailure({
+                            clearPrimaryPaymentInstrument:
+                                placeOrderResult.reason === 'payment' && placeOrderResult.basketRecovered !== false,
+                            paymentMethodId: placeOrderResult.paymentMethodId,
+                        });
                         placeOrderInFlightRef.current = false;
                         setIsPlaceOrderPending(false);
                         // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
@@ -748,20 +798,7 @@ export default function CheckoutFormPage({
                         // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                         return;
                     }
-                    if (typeof onPlaceOrderResult !== 'string' || !onPlaceOrderResult.trim()) {
-                        // Extension contract is `Promise<string | null>`, matching SCAPI's
-                        // OrderNo type.
-                        // oxlint-disable-next-line no-console
-                        console.error(
-                            '[Checkout] onPlaceOrder returned a non-string value; extension contract expects Promise<string | null>',
-                            { correlationId, returned: onPlaceOrderResult }
-                        );
-                        placeOrderInFlightRef.current = false;
-                        setIsPlaceOrderPending(false);
-                        showToast?.(tErrors('checkout.placeOrderFailed'), 'error');
-                        return;
-                    }
-                    orderNo = onPlaceOrderResult;
+                    orderNo = placeOrderResult.orderNo;
 
                     // 3. Finalize: profile saves + basket teardown + confirmation URL.
                     const finalizeFormData = buildPlaceOrderFinalizeFormData();
@@ -835,6 +872,8 @@ export default function CheckoutFormPage({
                         window.location.href = confirmationUrl;
                         return;
                     }
+                    // onPlaceOrder threw before producing an orderNo — reload keep PI.
+                    await recoverAfterFailure({ clearPrimaryPaymentInstrument: false });
                     placeOrderInFlightRef.current = false;
                     setIsPlaceOrderPending(false);
                     showToast?.(tErrors('checkout.placeOrderFailed'), 'error');

@@ -316,9 +316,11 @@ vi.mock('@/providers/cart-store', () => ({
 }));
 
 // Mock basket provider
+const mockUpdateBasket = vi.fn();
 vi.mock('@/providers/basket', () => ({
     useBasket: () => mockUseBasket(),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => mockUpdateBasket,
 }));
 
 // Mock auth provider - default to guest; tests for registered users override this
@@ -361,7 +363,7 @@ vi.mock('./components/shipping-options', () => ({
 
 let mockPaymentFormDataGetter: (() => Record<string, unknown>) | null = null;
 let capturedSetFormErrors: ((errors: Record<string, { type: string; message: string }>) => void) | null = null;
-let mockOnPlaceOrder: (() => Promise<string | null>) | null = null;
+let mockOnPlaceOrder: (() => Promise<string | null | { ok: boolean; [key: string]: unknown }>) | null = null;
 let mockBillingAddressGetter: (() => Record<string, unknown> | null) | null = null;
 
 vi.mock('./components/payment', () => ({
@@ -2368,6 +2370,7 @@ describe('CheckoutFormPage', () => {
             originalFetch = globalThis.fetch;
             originalLocation = window.location;
             assignedHref = null;
+            mockUpdateBasket.mockReset();
             // Replace window.location with a stub that captures href assignment.
             // jsdom's default location object's href setter triggers a real navigation
             // (NotSupportedError); capturing here keeps the test environment stable.
@@ -2473,12 +2476,24 @@ describe('CheckoutFormPage', () => {
             mockUseBasket.mockReturnValue(basketWithPayment);
             mockOnPlaceOrder = vi.fn().mockResolvedValue(null);
 
-            const fetchMock = vi.fn().mockResolvedValueOnce(
-                new Response(JSON.stringify({ success: true }), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                })
-            );
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
             globalThis.fetch = fetchMock as typeof fetch;
 
             await renderCheckoutPage();
@@ -2492,10 +2507,200 @@ describe('CheckoutFormPage', () => {
                 expect(mockOnPlaceOrder).toHaveBeenCalledTimes(1);
             });
             expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
-            // Prepare fired; finalize did not.
-            expect(fetchMock).toHaveBeenCalledTimes(1);
+            // Prepare fired; recover reloads basket and keeps payment instruments.
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
             expect(fetchMock.mock.calls[0]?.[0]).toBe('/action/place-order-prepare');
+            expect(fetchMock.mock.calls[1]?.[0]).toBe('/action/place-order-recover');
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
             expect(assignedHref).toBeNull();
+        });
+
+        test('structured payment failure recovers and clears the primary instrument', async () => {
+            const giftCardInstrument = {
+                paymentInstrumentId: 'gc-1',
+                paymentMethodId: 'COMMERCE_APP_GIFT_CARD',
+            };
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const recoveredBasket = {
+                basketId: 'test-basket',
+                lastModified: '2026-12-04T00:00:00.000Z',
+                productItems: basketWithPayment.productItems,
+                paymentInstruments: [giftCardInstrument],
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+            expect(fetchMock.mock.calls[1]?.[0]).toBe('/action/place-order-recover');
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({
+                clearPrimaryPaymentInstrument: true,
+                paymentMethodId: 'Salesforce Payments',
+            });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
+            expect(mockUpdateBasket.mock.calls[0]?.[0].paymentInstruments).toEqual([giftCardInstrument]);
+        });
+
+        test('does not clear the primary instrument when payment failed but the basket was not recovered', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                basketRecovered: false,
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
+        });
+
+        test('does not updateBasket when recover returns 400 (no existing basket)', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                basketRecovered: true,
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: false, error: { code: 'NOT_FOUND' } }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockUpdateBasket).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+        });
+
+        test('unknown failure recovers without clearing payment instruments', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({ ok: false, reason: 'unknown' });
+
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
         });
 
         test('falls through to existing place-order flow when onPlaceOrder is null', async () => {
@@ -2638,12 +2843,24 @@ describe('CheckoutFormPage', () => {
             mockUseBasket.mockReturnValue(basketWithPayment);
             mockOnPlaceOrder = vi.fn().mockRejectedValue(new Error('PSP confirmation failed'));
 
-            const fetchMock = vi.fn().mockResolvedValueOnce(
-                new Response(JSON.stringify({ success: true }), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                })
-            );
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
             globalThis.fetch = fetchMock as typeof fetch;
 
             await renderCheckoutPage();
@@ -2659,6 +2876,12 @@ describe('CheckoutFormPage', () => {
             await waitFor(() => {
                 expect(mockOnPlaceOrder).toHaveBeenCalled();
             });
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
             expect(assignedHref).toBeNull();
         });
 

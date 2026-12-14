@@ -21,6 +21,7 @@ import {
     hasValidPaymentCard,
     resolveCardPaymentFromApplicableMethods,
     resolveCardTypeFromCatalog,
+    selectPrimaryPaymentInstrumentsToRemove,
 } from './payment-utils';
 
 describe('detectCardType', () => {
@@ -262,5 +263,39 @@ describe('resolveCardPaymentFromApplicableMethods', () => {
             ])
         ).toBe(undefined);
         expect(resolveCardPaymentFromApplicableMethods('5555555555554444', undefined)).toBe(undefined);
+    });
+});
+
+const giftCard = { paymentInstrumentId: 'gc-1', paymentMethodId: 'COMMERCE_APP_GIFT_CARD' };
+const giftCertificate = { paymentInstrumentId: 'gc-2', paymentMethodId: 'GIFT_CERTIFICATE' };
+const creditCard = { paymentInstrumentId: 'cc-1', paymentMethodId: 'CREDIT_CARD' };
+const sfp = { paymentInstrumentId: 'sfp-1', paymentMethodId: 'Salesforce Payments' };
+const brandedCard = { paymentInstrumentId: 'cc-visa', paymentMethodId: 'CREDIT_CARD (visa)' };
+
+describe('selectPrimaryPaymentInstrumentsToRemove', () => {
+    it('removes only an exact Salesforce Payments instrument', () => {
+        expect(selectPrimaryPaymentInstrumentsToRemove([giftCard, sfp, creditCard, giftCertificate])).toEqual([sfp]);
+    });
+
+    it('still removes only Salesforce Payments when that id is targeted', () => {
+        expect(
+            selectPrimaryPaymentInstrumentsToRemove([giftCard, sfp, creditCard], {
+                paymentMethodId: 'Salesforce Payments',
+            })
+        ).toEqual([sfp]);
+    });
+
+    it('does not remove a credit card when another method id is targeted', () => {
+        expect(
+            selectPrimaryPaymentInstrumentsToRemove([giftCard, brandedCard, sfp], {
+                paymentMethodId: 'CREDIT_CARD',
+            })
+        ).toEqual([]);
+    });
+
+    it('skips a Salesforce Payments instrument without a paymentInstrumentId', () => {
+        expect(
+            selectPrimaryPaymentInstrumentsToRemove([{ paymentMethodId: 'Salesforce Payments' }, sfp, creditCard])
+        ).toEqual([sfp]);
     });
 });

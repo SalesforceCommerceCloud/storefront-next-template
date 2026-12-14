@@ -473,4 +473,3 @@ test('handler enriches data', async () => {
 3. Add your extension integration code.
 4. Generate install/uninstall instructions.
 5. Create a new entry in `config.json` per the schema above.
-
