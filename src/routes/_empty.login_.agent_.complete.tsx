@@ -48,7 +48,9 @@ export default function AgentComplete({ loaderData }: Route.ComponentProps) {
                         ? 'trustedAgent.complete'
                         : loaderData.status === 'verification_failed'
                           ? 'verificationFailed'
-                          : 'trustedAgent.failed'
+                          : loaderData.status === 'expired'
+                            ? 'trustedAgent.expired'
+                            : 'trustedAgent.failed'
                 )}
             </p>
             <a className="underline" href={loaderData.destination}>

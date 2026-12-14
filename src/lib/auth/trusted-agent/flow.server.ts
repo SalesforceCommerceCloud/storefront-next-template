@@ -28,6 +28,7 @@ import { getSafeReturnUrl } from '@/lib/utils';
 import { routes } from '@/route-paths';
 import type { TrustedAgentTransaction } from '@/lib/auth/trusted-agent/types';
 import { authGenerationContext } from '@/lib/auth/auth-generation.server';
+import { AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
 import { destroyAuth, updateTrustedAgentSession } from '@/middlewares/auth.server';
 import { destroyBasket } from '@/middlewares/basket.server';
 import {
@@ -58,7 +59,7 @@ const completionSchema = z.object({
     createdAt: z.number(),
     returnUrl: z.string().max(2048),
     popup: z.boolean(),
-    status: z.enum(['success', 'error', 'verification_failed']),
+    status: z.enum(['success', 'error', 'verification_failed', 'expired']),
     contextVersion: z.string().optional(),
 });
 
@@ -89,6 +90,13 @@ function currentVersion(context: Readonly<RouterContextProvider>): string {
     return lifecycle?.mode ?? 'none';
 }
 
+/**
+ * The form cookie outlives the 5-minute form window so an overdue submit still finds its sealed form.
+ * A browser that had already dropped the cookie would make "expired" indistinguishable from "cookies blocked".
+ * Cookie expiry is only a hint to the browser, so the submit handler also refuses a form older than this.
+ */
+const TAOB_FORM_COOKIE_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
 function isRecent(createdAt: number): boolean {
     return createdAt <= Date.now() && Date.now() - createdAt <= TAOB_TRANSACTION_WINDOW_MS;
 }
@@ -105,7 +113,8 @@ function returnDestination(value: string | null, context: Readonly<RouterContext
         /\/(login|logout|action|resource)(\/|$)/.test(url.pathname)
     )
         return fallback;
-    for (const key of ['action', 'actionParams', 'loginId', 'code', 'code_verifier', 'token'])
+    // Entering or renewing agent mode replaces the auth context, so a carried-over binding would reject the page.
+    for (const key of ['action', 'actionParams', 'loginId', 'code', 'code_verifier', 'token', AUTH_CONTEXT_QUERY])
         url.searchParams.delete(key);
     return buildUrlFromContext(stripMrtBasePathFromUrl(`${url.pathname}${url.search}`), context);
 }
@@ -133,6 +142,7 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
         return response;
     }
     const failed = url.searchParams.get('error') === 'authorization_failed';
+    const expired = url.searchParams.get('error') === 'form_expired';
     // A popup closed or failed inside Account Manager never reaches the callback, so the transaction would stay
     // pending and lock the form. The opener's same-origin reload reports that failure; a cross-site link cannot.
     if (failed && state.lifecycle.mode === 'pending' && request.headers.get('sec-fetch-site') === 'same-origin') {
@@ -161,7 +171,7 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
             TAOB_FORM_COOKIE,
             await state.codec.seal(form, 'form'),
             context,
-            new Date(form.createdAt + TAOB_TRANSACTION_WINDOW_MS)
+            new Date(form.createdAt + TAOB_FORM_COOKIE_LIFETIME_MS)
         )
     );
     return data(
@@ -173,6 +183,7 @@ export async function loadTrustedAgentEntry(request: Request, context: Readonly<
             pending: lifecycle.mode === 'pending',
             canEnd: lifecycle.mode === 'active' || lifecycle.mode === 'reauth-required',
             failed,
+            expired,
             returnUrl: form.returnUrl,
         },
         { headers }
@@ -197,7 +208,8 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
         if (!sealed || body.getAll('nonce').length !== 1 || body.getAll('intent').length !== 1) throw new Error();
         form = formSchema.parse(await state.codec.open(sealed, 'form'));
         if (
-            !isRecent(form.createdAt) ||
+            form.createdAt > Date.now() ||
+            Date.now() - form.createdAt > TAOB_FORM_COOKIE_LIFETIME_MS ||
             form.nonce !== body.get('nonce') ||
             form.contextVersion !== currentVersion(context)
         )
@@ -206,7 +218,10 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
         fail(403, 'Invalid confirmation');
     }
     const intent = body.get('intent');
+    // Ending only removes access, so an overdue form may still end the session; the nonce, context and origin
+    // checks above still bind it to this browser.
     if (intent === 'end') {
+        getLogger(context).info('Trusted agent: session ended', { formOverdue: !isRecent(form.createdAt) });
         destroyAuth(context);
         destroyBasket(context);
         const response = redirectDocument(getSafeReturnUrl(buildUrlFromContext(routes.home, context)), {
@@ -217,6 +232,15 @@ export async function submitTrustedAgentEntry(request: Request, context: Readonl
             response.headers.append('Set-Cookie', await serializeTrustedAgentCookie(name, '', context, new Date(0)));
         return response;
     }
+    // An authentic but overdue form changed no state, so send the agent to a fresh one instead of a bare 403.
+    // The popup flag is unauthenticated, but it only picks between closing the popup and redirecting this tab.
+    if (!isRecent(form.createdAt))
+        return redirectToCompletion(context, {
+            correlation: form.nonce,
+            returnUrl: form.returnUrl,
+            popup: body.get('popup') === 'true',
+            status: 'expired',
+        });
     if (intent !== 'start' && intent !== 'renew') fail(400, 'Invalid confirmation');
     if (state.lifecycle.mode === 'pending') fail(409, 'Authorization already pending');
     const previous = state.lifecycle;
@@ -417,6 +441,8 @@ export async function loadTrustedAgentCompletion(request: Request, context: Read
         let destination = `${entry}?error=authorization_failed`;
         if (completion.status === 'success') destination = completion.returnUrl;
         else if (completion.status === 'verification_failed') destination = entry;
+        else if (completion.status === 'expired')
+            destination = `${entry}?${new URLSearchParams({ error: 'form_expired', returnUrl: completion.returnUrl })}`;
         if (!completion.popup)
             return redirectDocument(getSafeReturnUrl(destination), {
                 status: 303,

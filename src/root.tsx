@@ -103,7 +103,11 @@ import { authPrivacyMiddleware } from '@/middlewares/auth-privacy.server';
 
 // Components
 import { CartMutationToastWatcher } from '@/components/cart/cart-mutation-toast-watcher';
-import TrustedAgentBanner, { AuthFailureObserver, AuthRecoveryView } from '@/components/trusted-agent/banner';
+import TrustedAgentBanner, {
+    AuthFailureObserver,
+    AuthRecoveryCard,
+    AuthRecoveryView,
+} from '@/components/trusted-agent/banner';
 import { getAuthRecovery, getServerAuthRecovery, subscribeAuthRecovery } from '@/lib/auth/recovery';
 import { BasketHandoffWarning } from '@/components/cart/basket-handoff-warning';
 
@@ -775,10 +779,14 @@ export function ErrorBoundary({ error }: { error: unknown }) {
                 <AuthRecoveryView destination={authRecovery.url} />
             </I18nextProvider>
         ) : (
-            <div>
-                <h1>Session update required</h1>
-                <a href={authRecovery.url}>Continue</a>
-            </div>
+            // Without root loader data there are no translations, but the page is still a normal storefront
+            // document, so it must use the same styled card rather than bare elements.
+            <AuthRecoveryCard
+                destination={authRecovery.url}
+                title="Session update required"
+                message="Your session needs authorization or has changed. Continue to review the current context. Your last action will not be resubmitted."
+                continueLabel="Continue"
+            />
         );
     }
     // Redirect maintenance errors before rendering.

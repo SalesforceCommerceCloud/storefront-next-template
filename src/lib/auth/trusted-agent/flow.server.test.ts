@@ -302,6 +302,13 @@ describe('trusted-agent entry and callback contracts', () => {
         expect(loaded.value?.returnUrl).toBe('/');
     });
 
+    it('drops the auth-context binding from the return page and keeps its other query', async () => {
+        const jar = new Map<string, string>();
+        const returnUrl = '/search?q=boots&__authContext=stale&__authContext=older';
+        const loaded = await form(jar, `/login/agent?returnUrl=${encodeURIComponent(returnUrl)}`);
+        expect(loaded.value?.returnUrl).toBe('/search?q=boots');
+    });
+
     it('exchanges a protected transaction once, removes the code URL, and completes via full navigation without exposing credentials', async () => {
         const jar = new Map<string, string>();
         const loaded = await form(jar, '/login/agent?returnUrl=/cart');
@@ -479,6 +486,93 @@ describe('trusted-agent entry bot challenge', () => {
         // The opener retries in place with the same nonce once the agent solves a fresh challenge.
         enforceTurnstile.mockResolvedValue({ allowed: true, cookieValue: null });
         expect((await confirm(jar, nonce)).headers.get('Location')).toBe('/login/agent/authorize');
+    });
+
+    describe('overdue entry form', () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        const advancePastFormWindow = () => {
+            const now = Date.now();
+            vi.spyOn(Date, 'now').mockReturnValue(now + 5 * 60 * 1000 + 1000);
+        };
+
+        it('closes a popup submit through the completion page instead of returning a bare 403', async () => {
+            const jar = new Map<string, string>();
+            const { nonce } = await loadedForm(jar);
+            advancePastFormWindow();
+            const response = await confirm(jar, nonce, { popup: 'true' });
+            expect(response.headers.get('Location')).toBe('/login/agent/complete');
+            const completionContext = makeContext();
+            const completionRequest = request('/login/agent/complete', jar);
+            const completion = await run(completionRequest, completionContext, async () =>
+                toResponse(await loadTrustedAgentCompletion(completionRequest, completionContext))
+            );
+            expect(await completion.json()).toMatchObject({
+                correlation: nonce,
+                status: 'expired',
+                destination: '/login/agent?error=form_expired&returnUrl=%2F',
+            });
+            expect(enforceTurnstile).not.toHaveBeenCalled();
+            expect(authorizeRegistered).not.toHaveBeenCalled();
+            expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).toBe('none');
+        });
+
+        it('sends a same-tab submit back to a fresh form that keeps the return page', async () => {
+            const jar = new Map<string, string>();
+            const loaded = await form(jar, '/login/agent?returnUrl=%2Fcart');
+            if (!loaded.value) throw new Error('Missing entry form');
+            const { nonce } = loaded.value;
+            advancePastFormWindow();
+            const response = await confirm(jar, nonce);
+            expect(response.headers.get('Location')).toBe('/login/agent/complete');
+            const completionContext = makeContext();
+            const completionRequest = request('/login/agent/complete', jar);
+            const completion = await run(completionRequest, completionContext, async () =>
+                toResponse(await loadTrustedAgentCompletion(completionRequest, completionContext))
+            );
+            expect(completion.status).toBe(303);
+            expect(completion.headers.get('Location')).toBe('/login/agent?error=form_expired&returnUrl=%2Fcart');
+        });
+
+        it('still ends agent mode from an overdue form', async () => {
+            const jar = new Map<string, string>();
+            const context = makeContext();
+            await restoreTrustedAgentState(request('/login/agent', jar), context);
+            await establishTrustedAgentState(context, result());
+            const persisted = new Response();
+            await persistTrustedAgentState(context, persisted);
+            applyCookies(jar, persisted);
+            const { nonce } = await loadedForm(jar);
+            advancePastFormWindow();
+            const response = await confirm(jar, nonce, { intent: 'end' });
+            expect(response.status).toBe(303);
+            expect(response.headers.get('Location')).toBe('/');
+            expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).toBe('none');
+        });
+
+        it.each(['start', 'end'])('refuses a %s submit from a form older than its 24-hour cookie', async (intent) => {
+            const jar = new Map<string, string>();
+            const context = makeContext();
+            await restoreTrustedAgentState(request('/login/agent', jar), context);
+            await establishTrustedAgentState(context, result());
+            const persisted = new Response();
+            await persistTrustedAgentState(context, persisted);
+            applyCookies(jar, persisted);
+            const { nonce } = await loadedForm(jar);
+            const now = Date.now();
+            vi.spyOn(Date, 'now').mockReturnValue(now + 24 * 60 * 60 * 1000 + 1000);
+            await expect(confirm(jar, nonce, { intent })).rejects.toMatchObject({ status: 403 });
+            expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).not.toBe(
+                'none'
+            );
+        });
+
+        it('still rejects an overdue submit whose nonce does not match the form', async () => {
+            const jar = new Map<string, string>();
+            await loadedForm(jar);
+            advancePastFormWindow();
+            await expect(confirm(jar, crypto.randomUUID(), { popup: 'true' })).rejects.toMatchObject({ status: 403 });
+        });
     });
 
     it('skips the challenge when the trusted agent toggle is off', async () => {

@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 import { AUTH_CONTEXT_CHANGED, AUTH_CONTEXT_HEADER, AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
+import { routes } from '@/route-paths';
+
+const isEndpoint = (pathname: string) => /\/(action|resource)(\/|$)/.test(pathname);
 
 type Recovery = { url: string; contextVersion?: string; code: string };
 let recovery: Recovery | null = null;
@@ -41,17 +44,26 @@ export function observeAuthFailures(contextVersion?: string): () => void {
         const destination = response.headers.get('x-sfnext-auth-recovery-url');
         if (active && (code === 'TAOB_REAUTH_REQUIRED' || code === AUTH_CONTEXT_CHANGED) && destination) {
             const requestUrl = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-            const next = new URL(destination, window.location.origin);
+            let next = new URL(destination, window.location.origin);
+            // An action or resource endpoint has no document to land on, so the agent stays on the page they are
+            // on. The browser knows that page; the server cannot rely on the Referer header surviving the CDN.
+            // A changed context reloads the request's own path, which for an endpoint call means the current page.
+            const page = `${window.location.pathname}${window.location.search}`;
+            if (code === AUTH_CONTEXT_CHANGED && isEndpoint(requestUrl.pathname) && isEndpoint(next.pathname))
+                next = new URL(page, window.location.origin);
             if (
                 requestUrl.origin === window.location.origin &&
                 next.origin === window.location.origin &&
-                !/\/(action|resource)(\/|$)/.test(next.pathname)
+                !isEndpoint(next.pathname)
             ) {
                 const headers = new Headers(input instanceof Request ? input.headers : undefined);
                 new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
                 const requestedVersion =
                     headers.get(AUTH_CONTEXT_HEADER) ?? requestUrl.searchParams.get(AUTH_CONTEXT_QUERY) ?? undefined;
                 if (contextVersion && requestedVersion && contextVersion !== requestedVersion) return response;
+                // Only the agent entry page reads returnUrl, to send the agent back after renewal.
+                if (isEndpoint(requestUrl.pathname) && next.pathname.endsWith(routes.agentLogin))
+                    next.searchParams.set('returnUrl', page);
                 recovery = { url: `${next.pathname}${next.search}`, code, contextVersion: requestedVersion };
                 listeners.forEach((listener) => listener());
             }

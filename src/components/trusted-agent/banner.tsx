@@ -90,11 +90,12 @@ export function AgentBannerView({
         };
     }, []);
 
+    // Below the sheet layer (z-50) so open flyouts and dialogs cover the banner the same way they cover the header.
     return (
         <aside
             ref={bannerRef}
             aria-label={t('trustedAgent.bannerLabel')}
-            className="sticky top-0 z-[60] border-b border-warning-border bg-warning-bg px-4 py-3 text-foreground [@media(max-height:400px)]:static">
+            className="sticky top-0 z-40 border-b border-warning-border bg-warning-bg px-4 py-3 text-foreground [@media(max-height:400px)]:static">
             <div className="mx-auto flex max-w-screen-xl flex-wrap items-center justify-between gap-3">
                 <div>
                     <p className="font-semibold [overflow-wrap:anywhere]">
@@ -146,15 +147,33 @@ export default function TrustedAgentBanner() {
     );
 }
 
+interface AuthRecoveryCardProps {
+    destination: string;
+    title: string;
+    message: string;
+    continueLabel: string;
+}
+
+export function AuthRecoveryCard({ destination, title, message, continueLabel }: AuthRecoveryCardProps) {
+    return (
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-lg px-4 py-12">
+            <h1 className="text-2xl font-semibold">{title}</h1>
+            <p className="my-4">{message}</p>
+            <a href={destination} className="underline">
+                {continueLabel}
+            </a>
+        </main>
+    );
+}
+
 export function AuthRecoveryView({ destination }: { destination: string }) {
     const { t } = useTranslation('routeError');
     return (
-        <main id="main-content" tabIndex={-1} className="mx-auto max-w-lg px-4 py-12">
-            <h1 className="text-2xl font-semibold">{t('authRecoveryTitle')}</h1>
-            <p className="my-4">{t('authRecoveryMessage')}</p>
-            <a href={destination} className="underline">
-                {t('authRecoveryContinue')}
-            </a>
-        </main>
+        <AuthRecoveryCard
+            destination={destination}
+            title={t('authRecoveryTitle')}
+            message={t('authRecoveryMessage')}
+            continueLabel={t('authRecoveryContinue')}
+        />
     );
 }

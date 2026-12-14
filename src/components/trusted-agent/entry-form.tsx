@@ -35,6 +35,7 @@ export type AgentEntryFormProps = {
     mode: 'start' | 'renew';
     pending: boolean;
     failed: boolean;
+    expired?: boolean;
     returnUrl: string;
     error?: 'invalid_login' | 'verification_failed';
     canEnd?: boolean;
@@ -47,6 +48,7 @@ export default function AgentEntryForm({
     mode,
     pending,
     failed,
+    expired = false,
     returnUrl,
     error,
     canEnd = false,
@@ -77,19 +79,24 @@ export default function AgentEntryForm({
         | 'trustedAgent.challengeFailed'
         | 'trustedAgent.invalidLogin'
         | 'trustedAgent.failed'
+        | 'trustedAgent.expired'
         | null = null;
     if (turnstileExhausted) errorMessageKey = 'trustedAgent.challengeFailed';
     else if (error === 'verification_failed' || popupVerificationFailed) errorMessageKey = 'verificationFailed';
     else if (error === 'invalid_login') errorMessageKey = 'trustedAgent.invalidLogin';
     else if (failed) errorMessageKey = 'trustedAgent.failed';
+    else if (expired) errorMessageKey = 'trustedAgent.expired';
     // A failed attempt rotates the server-side form context, so this page's nonce is dead.
     // Reloading yields a fresh nonce and challenge, and `failed` shows the error.
-    const reloadAfterFailure = useCallback(() => {
-        const retry = new URL(action, window.location.origin);
-        retry.searchParams.set('error', 'authorization_failed');
-        retry.searchParams.set('returnUrl', returnUrl);
-        window.location.assign(retry.toString());
-    }, [action, returnUrl]);
+    const reloadAfterFailure = useCallback(
+        (reason: 'authorization_failed' | 'form_expired' = 'authorization_failed') => {
+            const retry = new URL(action, window.location.origin);
+            retry.searchParams.set('error', reason);
+            retry.searchParams.set('returnUrl', returnUrl);
+            window.location.assign(retry.toString());
+        },
+        [action, returnUrl]
+    );
     useEffect(() => {
         const onComplete = (event: MessageEvent) => {
             if (
@@ -106,6 +113,7 @@ export default function AgentEntryForm({
                 setPopupVerificationFailed(true);
                 setSubmitting(false);
             } else if (event.data.status === 'success') window.location.assign(returnUrl);
+            else if (event.data.status === 'expired') reloadAfterFailure('form_expired');
             else reloadAfterFailure();
         };
         window.addEventListener('message', onComplete);

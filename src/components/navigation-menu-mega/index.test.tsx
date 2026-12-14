@@ -685,6 +685,24 @@ describe('ResponsiveNavigationMenu Component', () => {
         });
     });
 
+    it('opens the submenu panel below the agent banner as well as the header', async () => {
+        const { container } = renderComponent();
+        let trigger: HTMLElement | null = null;
+        await waitFor(() => {
+            trigger = container.querySelector<HTMLElement>('button[data-has-submenu="true"]');
+            expect(trigger).not.toBeNull();
+        });
+        act(() => {
+            fireEvent.pointerDown(trigger as unknown as HTMLElement, { pointerType: 'mouse', button: 0 });
+            fireEvent.pointerUp(trigger as unknown as HTMLElement, { pointerType: 'mouse', button: 0 });
+            fireEvent.click(trigger as unknown as HTMLElement);
+        });
+        await waitFor(() => {
+            const viewport = document.querySelector<HTMLElement>('[data-slot="navigation-menu-viewport"]');
+            expect(viewport?.style.top).toContain('var(--agent-banner-height, 0px)');
+        });
+    });
+
     describe('Promise Handling', () => {
         it('preserves responsive header-row height while root categories are pending', () => {
             const { container } = renderComponent({

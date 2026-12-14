@@ -342,6 +342,30 @@ describe('SearchBar Component', () => {
             expect(mockNavigate).toHaveBeenCalledWith('/test-link');
         });
 
+        it('opens the suggestions panel below the agent banner as well as the header', () => {
+            mockUseSearchSuggestions.mockReturnValue({
+                data: { suggestions: [{ value: 'test' }] },
+                refetch: mockRefetch,
+            } as any);
+            mockUseTransformSearchSuggestions.mockReturnValue({
+                categorySuggestions: [{ name: 'Test Category', link: '/test-link' }],
+                productSuggestions: [],
+            } as any);
+
+            renderSearchBar();
+
+            const input = screen.getByRole('combobox');
+            fireEvent.change(input, { target: { value: 'test query' } });
+            fireEvent.focus(input);
+            act(() => {
+                vi.runAllTimers();
+            });
+
+            const panel = screen.getByRole('dialog');
+            expect(panel.style.top).toBe('calc(var(--header-height) + var(--agent-banner-height, 0px))');
+            expect(panel.style.maxHeight).toContain('- var(--agent-banner-height, 0px)');
+        });
+
         it('should not show "No suggestions found" when no suggestions available', () => {
             mockUseTransformSearchSuggestions.mockReturnValue(null);
 

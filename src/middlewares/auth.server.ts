@@ -101,6 +101,7 @@ import {
     canUseOrdinaryCredentials,
     prepareGuestGeneration,
     advanceAuthGeneration,
+    canAdvanceAuthGeneration,
     persistAuthGeneration,
     assertAuthResponseFresh,
     authMutationFailure,
@@ -115,6 +116,7 @@ import {
     persistTrustedAgentState,
     TAOB_REAUTH_REQUIRED,
 } from '@/lib/auth/trusted-agent/session.server';
+import { AUTH_CONTEXT_CHANGED, AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
 
 /**
  * Sentinel value stored in auth storage when a registered shopper's refresh token fails.
@@ -1292,8 +1294,20 @@ function trustedAgentRecoveryResponse(
     original?: Response
 ): Response {
     const requestUrl = new URL(request.url);
-    const returnPath = stripMrtBasePathFromUrl(requestUrl.pathname.replace(/\.data$/, '')) || '/';
-    const login = `${buildUrlFromContext('/login/agent', context)}?returnUrl=${encodeURIComponent(returnPath)}`;
+    // A data request carries its page in the path; the router's own params and the auth binding are not part of it.
+    const page = new URL(requestUrl);
+    page.pathname = page.pathname.replace(/\.data$/, '').replace(/\/_root$/, '') || '/';
+    for (const key of ['_routes', 'index', AUTH_CONTEXT_QUERY]) page.searchParams.delete(key);
+    const returnPath = `${stripMrtBasePathFromUrl(page.pathname) || '/'}${page.search}`;
+    // An ended session has nothing to renew, so it reloads the same page as a guest.
+    const ended = context.get(trustedAgentContext)?.lifecycle.mode === 'ended';
+    const destination = getSafeReturnUrl(
+        ended
+            ? `${page.pathname}${page.search}`
+            : `${buildUrlFromContext('/login/agent', context)}?returnUrl=${encodeURIComponent(returnPath)}`,
+        getSafeReturnUrl(buildUrlFromContext(routes.home, context))
+    );
+    const code = ended ? AUTH_CONTEXT_CHANGED : TAOB_REAUTH_REQUIRED;
     const isDocument =
         request.method === 'GET' &&
         !requestUrl.pathname.endsWith('.data') &&
@@ -1301,18 +1315,18 @@ function trustedAgentRecoveryResponse(
         (request.headers.get('sec-fetch-dest') === 'document' || request.headers.get('accept')?.includes('text/html'));
     const headers = new Headers(original?.headers);
     headers.set('Cache-Control', 'private, no-store');
-    headers.set('x-sfnext-auth-error', TAOB_REAUTH_REQUIRED);
-    headers.set('x-sfnext-auth-recovery-url', login);
+    headers.set('x-sfnext-auth-error', code);
+    headers.set('x-sfnext-auth-recovery-url', destination);
     if (isDocument) {
         headers.delete('Content-Length');
-        headers.set('Location', getSafeReturnUrl(login));
+        headers.set('Location', destination);
         return new Response(null, { status: 303, headers });
     }
     // Retain a failed action's original body/status for reconciliation, especially createOrder.
     if (original)
         return new Response(original.body, { status: original.status >= 400 ? original.status : 401, headers });
     headers.set('Content-Type', 'application/json');
-    return new Response(JSON.stringify({ error: TAOB_REAUTH_REQUIRED }), { status: 401, headers });
+    return new Response(JSON.stringify({ error: code }), { status: 401, headers });
 }
 
 /** Lifecycle requests skip ordinary auth; commerce requires usable assisted state. */
@@ -1353,6 +1367,12 @@ async function handleTrustedAgentRequest(
     }
     let response: Response;
     if (!state.lifecycleRoute && state.lifecycle.mode !== 'active') {
+        // A rollback that turns the feature off leaves agents with residual cookies and no entry page to renew on.
+        // Damaged fence cookies cannot be ended and stay blocked; reloading the page would only repeat this response.
+        if (!getConfig(context).features?.trustedAgent?.enabled && canAdvanceAuthGeneration(context)) {
+            endTrustedAgentState(context);
+            publishTrustedAgentSession(context);
+        }
         response = trustedAgentRecoveryResponse(request, context);
     } else {
         const stale = authMutationFailure(request, context, state.lifecycleRoute);

@@ -256,13 +256,15 @@ export default function SearchBar({ variant = 'default' }: { variant?: 'default'
                         <div
                             className="fixed left-0 right-0 z-50 border-b shadow-[0px_1px_12px_rgba(0,0,0,0.25)] overflow-y-auto bg-popover text-popover-foreground"
                             // Cap the panel to the space between the header and the viewport bottom, not a
-                            // flat 70vh. Because the panel is anchored at top: var(--header-height), a flat
-                            // 70vh let header-height + 70vh overrun the viewport when the header is tall
-                            // (e.g. the two-row mobile header at 400% zoom), pushing suggestions below the
-                            // fold where the panel's own scroll could not reach them (WCAG 2.4.11).
+                            // flat 70vh. Because the panel is anchored below the header, a flat 70vh let
+                            // header-height + 70vh overrun the viewport when the header is tall (e.g. the
+                            // two-row mobile header at 400% zoom), pushing suggestions below the fold where
+                            // the panel's own scroll could not reach them (WCAG 2.4.11).
+                            // --header-height excludes the agent banner the header sits under.
                             style={{
-                                top: 'var(--header-height)',
-                                maxHeight: 'min(70vh, 32rem, calc(100dvh - var(--header-height)))',
+                                top: 'calc(var(--header-height) + var(--agent-banner-height, 0px))',
+                                maxHeight:
+                                    'min(70vh, 32rem, calc(100dvh - var(--header-height) - var(--agent-banner-height, 0px)))',
                             }}
                             role="dialog"
                             aria-label={t('searchSuggestions')}>

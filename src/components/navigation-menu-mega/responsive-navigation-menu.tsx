@@ -650,9 +650,10 @@ export default function ResponsiveNavigationMenu({
                                 // any in-flow content (e.g. the header) by the scrollbar's width.
                                 style: {
                                     position: 'fixed',
+                                    // --header-height excludes the agent banner the header sits under.
                                     top: portalSlots?.catalog
-                                        ? 'calc(var(--header-height) - 1px)'
-                                        : 'var(--header-height)',
+                                        ? 'calc(var(--header-height) + var(--agent-banner-height, 0px) - 1px)'
+                                        : 'calc(var(--header-height) + var(--agent-banner-height, 0px))',
                                     left: 0,
                                     right: 0,
                                 },

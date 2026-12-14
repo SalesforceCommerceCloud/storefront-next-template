@@ -843,6 +843,26 @@ describe('root.tsx', () => {
                 expect(queryByRole('link', { name: 'Try again' })).not.toBeInTheDocument();
                 expect(queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
             });
+
+            it('renders the styled session-update card when auth recovery is pending and the root loader never ran', async () => {
+                const recovery = await import('@/lib/auth/recovery');
+                const destination = '/global/en-GB/login/agent?returnUrl=%2Fglobal%2Fen-GB%2Fc%2Ftops';
+                vi.spyOn(recovery, 'getAuthRecovery').mockReturnValue({
+                    url: destination,
+                    code: 'TAOB_REAUTH_REQUIRED',
+                });
+
+                const { getByRole, getByText } = render(<ErrorBoundary error={new Error('401')} />);
+
+                expect(getByRole('heading', { name: 'Session update required' })).toHaveClass(
+                    'text-2xl',
+                    'font-semibold'
+                );
+                expect(getByText(/Your last action will not be resubmitted/)).toBeInTheDocument();
+                expect(getByRole('link', { name: 'Continue' })).toHaveAttribute('href', destination);
+                expect(getByRole('link', { name: 'Continue' })).toHaveClass('underline');
+                vi.mocked(recovery.getAuthRecovery).mockRestore();
+            });
         });
 
         // W-23493124: a campaign link landing directly on a 404/route error renders ErrorBoundary

@@ -28,6 +28,7 @@ const failure = (url = '/login/agent') =>
 
 describe('authentication recovery observer', () => {
     it('preserves an ambiguous order response and body without retry or mount-time fetching', async () => {
+        window.history.pushState({}, '', '/global/en-GB/checkout');
         const response = failure();
         const transport = vi.fn().mockResolvedValue(response);
         vi.stubGlobal('fetch', transport);
@@ -37,9 +38,75 @@ describe('authentication recovery observer', () => {
         expect(observed).toBe(response);
         expect(await observed.json()).toEqual({ error: 'ORDER_OUTCOME_UNKNOWN' });
         expect(transport).toHaveBeenCalledOnce();
-        expect(getAuthRecovery()).toMatchObject({ url: '/login/agent', contextVersion: 'v1' });
+        expect(getAuthRecovery()).toMatchObject({
+            url: `/login/agent?returnUrl=${encodeURIComponent('/global/en-GB/checkout')}`,
+            contextVersion: 'v1',
+        });
         stop();
         expect(window.fetch).toBe(transport);
+    });
+
+    it('returns an expired action to the page the agent is on, keeping its query string', async () => {
+        window.history.pushState({}, '', '/global/en-GB/p/25591227M?pid=701643477180M');
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failure('/login/agent?returnUrl=%2Faction%2Fcart-item-add')));
+        const stop = observeAuthFailures('v1');
+        await fetch('/action/cart-item-add.data?__authContext=v1', { method: 'POST' });
+        expect(getAuthRecovery()?.url).toBe(
+            `/login/agent?returnUrl=${encodeURIComponent('/global/en-GB/p/25591227M?pid=701643477180M')}`
+        );
+        stop();
+    });
+
+    it('reloads the page the agent is on when an action reports its own endpoint after the session ended', async () => {
+        window.history.pushState({}, '', '/global/en-GB/p/25591227M?pid=701643477180M');
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(
+                new Response('{"error":"AUTH_CONTEXT_CHANGED"}', {
+                    status: 401,
+                    headers: {
+                        'x-sfnext-auth-error': 'AUTH_CONTEXT_CHANGED',
+                        'x-sfnext-auth-recovery-url': '/action/cart-item-add',
+                    },
+                })
+            )
+        );
+        const stop = observeAuthFailures();
+        await fetch('/action/cart-item-add.data', { method: 'POST' });
+        expect(getAuthRecovery()).toMatchObject({
+            url: '/global/en-GB/p/25591227M?pid=701643477180M',
+            code: 'AUTH_CONTEXT_CHANGED',
+        });
+        stop();
+    });
+
+    it('adds no return page to a changed-context recovery that is not the agent entry page', async () => {
+        window.history.pushState({}, '', '/global/en-GB/cart');
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(
+                new Response('{"error":"AUTH_CONTEXT_CHANGED"}', {
+                    status: 409,
+                    headers: { 'x-sfnext-auth-error': 'AUTH_CONTEXT_CHANGED', 'x-sfnext-auth-recovery-url': '/' },
+                })
+            )
+        );
+        const stop = observeAuthFailures('v1');
+        await fetch('/action/cart-item-update?__authContext=v1', { method: 'POST' });
+        expect(getAuthRecovery()?.url).toBe('/');
+        stop();
+    });
+
+    it('keeps the server-chosen return page for a failing page navigation', async () => {
+        window.history.pushState({}, '', '/global/en-GB/cart');
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(failure('/login/agent?returnUrl=%2Fglobal%2Fen-GB%2Fwishlist'))
+        );
+        const stop = observeAuthFailures('v1');
+        await fetch('/global/en-GB/wishlist.data?__authContext=v1');
+        expect(getAuthRecovery()?.url).toBe('/login/agent?returnUrl=%2Fglobal%2Fen-GB%2Fwishlist');
+        stop();
     });
 
     it.each([

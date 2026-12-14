@@ -412,6 +412,71 @@ describe('trusted agent auth middleware', () => {
             ).toContain('Expires=Thu, 01 Jan 1970');
     });
 
+    it.each([
+        ['/search?q=boots&__authContext=stale', 'text/html', '/search?q=boots'],
+        ['/search.data?q=boots&_routes=routes%2Fsearch', '*/*', '/search?q=boots'],
+        ['/global/en-GB/_root.data?index', '*/*', '/global/en-GB'],
+    ])('returns the agent to the page and its query after renewal from %s', async (path, accept, page) => {
+        const cookies = await activeCookies();
+        const metadataOnly = cookies
+            .split('; ')
+            .filter((part) => !part.startsWith(cookieName(TAOB_COOKIES.accessToken)))
+            .join('; ');
+        const { context } = makeContext();
+        const { response } = await run(context, request(path, metadataOnly, { headers: { Accept: accept } }));
+        expect(response.headers.get('x-sfnext-auth-recovery-url')).toBe(
+            `/login/agent?returnUrl=${encodeURIComponent(page)}`
+        );
+    });
+
+    it.each([
+        ['/search?q=boots', '/search?q=boots'],
+        ['//attacker.example/phish', '/'],
+    ])('ends residual agent state as a guest reload of %s when the feature is disabled', async (path, page) => {
+        const cookies = await activeCookies();
+        const { context } = makeContext(false);
+        const { response, next } = await run(context, request(path, cookies, { headers: { Accept: 'text/html' } }));
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toBe(303);
+        expect(response.headers.get('Location')).toBe(page);
+        expect(response.headers.get('x-sfnext-auth-recovery-url')).toBe(page);
+        expect(response.headers.get('x-sfnext-auth-error')).toBe('AUTH_CONTEXT_CHANGED');
+        for (const name of Object.values(TAOB_COOKIES))
+            expect(
+                response.headers.getSetCookie().find((header) => header.startsWith(`${cookieName(name)}=`))
+            ).toContain('Expires=Thu, 01 Jan 1970');
+        const browser = new Map(cookies.split('; ').map((part) => [part.split('=')[0], part] as const));
+        for (const header of response.headers.getSetCookie()) {
+            const [pair] = header.split(';');
+            const name = pair.split('=')[0];
+            if (header.includes('Expires=Thu, 01 Jan 1970')) browser.delete(name);
+            else browser.set(name, pair);
+        }
+        const reload = await restoreTrustedAgentState(
+            request('/search?q=boots', [...browser.values()].join('; ')),
+            makeContext(false).context
+        );
+        expect(reload.lifecycleRoute).toBe(false);
+        expect(reload.lifecycle.mode).toBe('none');
+    });
+
+    it('keeps damaged fence cookies on the blocked entry recovery when the feature is disabled', async () => {
+        const cookies = await activeCookies();
+        const fence = cookies.split('; ').find((part) => part.startsWith('cc-auth-fence-'));
+        if (!fence) throw new Error('activeCookies must carry a fence cookie');
+        const { context } = makeContext(false);
+        const { response, next } = await run(
+            context,
+            request('/search?q=boots', `${cookies}; ${fence}`, { headers: { Accept: 'text/html' } })
+        );
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toBe(303);
+        expect(response.headers.get('Location')).toBe(
+            `/login/agent?returnUrl=${encodeURIComponent('/search?q=boots')}`
+        );
+        expect(response.headers.get('x-sfnext-auth-error')).toBe('TAOB_REAUTH_REQUIRED');
+    });
+
     it('prevents ordinary auth writers and explicit guest recovery from stripping assisted identity', async () => {
         const cookies = await activeCookies();
         const { context } = makeContext();

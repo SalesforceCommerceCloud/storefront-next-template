@@ -270,6 +270,12 @@ async function fenceName(fence: Fence): Promise<string> {
     return `${AUTH_FENCE_PREFIX}${fence.sequence}-${digest.slice(0, 22)}`;
 }
 
+/** Damaged fence cookies, or a fence without its key ring, block every transition until the browser drops them. */
+export function canAdvanceAuthGeneration(context: Readonly<RouterContextProvider>): boolean {
+    const state = context.get(authGenerationContext);
+    return !state?.required || (state.codec !== undefined && !state.unrecoverable);
+}
+
 /** Only explicit auth transitions advance the generation; token refresh preserves its captured generation. */
 export function advanceAuthGeneration(
     context: Readonly<RouterContextProvider>,
@@ -277,7 +283,7 @@ export function advanceAuthGeneration(
 ): string | undefined {
     const state = context.get(authGenerationContext);
     if (!state?.required) return undefined;
-    if (!state.codec || state.unrecoverable) throw new Error('Authentication generation protection is unavailable');
+    if (!canAdvanceAuthGeneration(context)) throw new Error('Authentication generation protection is unavailable');
     const fence: Fence = { id: crypto.randomUUID(), sequence: state.maximum + 1, mode };
     state.current = fence;
     state.created = fence;

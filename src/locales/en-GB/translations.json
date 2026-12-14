@@ -176,6 +176,7 @@
             "end": "End agent mode",
             "switch": "Assist a different shopper",
             "failed": "Authorization could not be completed. Please try again.",
+            "expired": "This form timed out. Please select Continue again.",
             "challengeFailed": "We couldn't verify your information. Select Try again, or reload the page if this keeps happening.",
             "tryAgain": "Try again",
             "invalidLogin": "Enter a registered shopper's login identifier.",

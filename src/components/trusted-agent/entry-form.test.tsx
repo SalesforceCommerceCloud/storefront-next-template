@@ -73,10 +73,12 @@ function entry({
     config = mockConfig,
     mode = 'start',
     error,
+    expired = false,
 }: {
     config?: AppConfig;
     mode?: 'start' | 'renew';
     error?: 'invalid_login' | 'verification_failed';
+    expired?: boolean;
 } = {}) {
     const Stub = createRoutesStub([
         {
@@ -90,6 +92,7 @@ function entry({
                     mode={mode}
                     pending={false}
                     failed={false}
+                    expired={expired}
                     error={error}
                 />
             ),
@@ -150,6 +153,35 @@ describe('agent authorization popup coordination', () => {
         expect(reloaded.pathname).toBe('/login/agent');
         expect(reloaded.searchParams.get('error')).toBe('authorization_failed');
         expect(reloaded.searchParams.get('returnUrl')).toBe('/cart');
+    });
+
+    it('reloads a fresh form with the expired notice when the popup reports an overdue form', async () => {
+        vi.spyOn(window, 'open').mockReturnValue(window);
+        vi.spyOn(window, 'close').mockImplementation(() => undefined);
+        const assign = vi.fn();
+        vi.stubGlobal('location', { ...window.location, assign });
+        const view = entry();
+        const button = await view.findByRole('button', { name: 'Continue' });
+        const form = button.closest('form');
+        if (!form) throw new Error('Missing form');
+        fireEvent(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }));
+        fireEvent(
+            window,
+            new MessageEvent('message', {
+                origin: window.location.origin,
+                source: window,
+                data: { type: 'TAOB_AUTH_COMPLETE', correlation: nonce, status: 'expired' },
+            })
+        );
+        await waitFor(() => expect(assign).toHaveBeenCalledOnce());
+        const reloaded = new URL(assign.mock.calls[0][0]);
+        expect(reloaded.searchParams.get('error')).toBe('form_expired');
+        expect(reloaded.searchParams.get('returnUrl')).toBe('/cart');
+    });
+
+    it('shows the expired notice on a form reloaded after an overdue submit', () => {
+        const view = entry({ expired: true });
+        expect(view.getByRole('alert')).toHaveTextContent('This form timed out');
     });
 
     it('falls back to a full-page form target when the popup is blocked', async () => {
