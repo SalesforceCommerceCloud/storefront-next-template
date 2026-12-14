@@ -97,12 +97,10 @@ Scenario('Login with invalid credentials fails with error message', async () => 
     // Submit form
     loginPage.clickSignIn();
 
-    // Validate error message is displayed
+    // Wait for the submitted request before inspecting its validation result.
+    loginPage.validateLoginFailed();
     const hasError = await loginPage.hasValidationError();
     expect(hasError, 'Error message should be displayed for invalid credentials').to.be.true;
-
-    // Validate user remains on login page
-    loginPage.validateLoginFailed();
 })
     .tag('@login')
     .tag('@authentication')

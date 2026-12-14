@@ -159,6 +159,7 @@ class LoginPage {
      * Validate that login failed with error message
      */
     validateLoginFailed(): void {
+        I.waitForVisible(this.locators.errorMessage, 10);
         I.seeInCurrentUrl('/login');
         I.seeElement(this.locators.errorMessage);
     }

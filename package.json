@@ -310,63 +310,78 @@
             },
             {
                 "name": "assets/\\(locales\\)-\\(it-IT\\)-index.*.js",
-                "limit": "89 kB",
-                "comment": "Italian locale chunk. Italian translations are ~10% more verbose than English due to language characteristics (longer words, articles, formal address forms). Baseline: it-IT ~80 kB vs en-US ~73 kB. Includes passkey management translations (account.passkeys), localized PDP delivery-estimate content, the footwear vertical's PDP and marketing copy (size guide, colorway/width selectors, recommendation rails), and the footwear home hero, activity-discovery rail, and spotlight copy (running/casual plus the styleForRealLife editorial card) in Italian. The direct footwear build measures 88.1 kB, just over the prior 88 kB ceiling, so this narrow 89 kB ceiling retains under 1 kB headroom."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,982 bytes for it-IT; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(ja-JP\\)-index.*.js",
-                "limit": "90 kB",
-                "comment": "Japanese locale chunk. Multi-byte characters and longer formal phrasing inflate the JSON. Baseline ~87 kB."
+                "limit": "107 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 105,117 bytes for ja-JP; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(fr-FR\\)-index.*.js",
-                "limit": "85 kB",
-                "comment": "French locale chunk. Romance-language verbosity (articles, gendered forms) inflates strings. Baseline ~82 kB."
+                "limit": "107 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 105,111 bytes for fr-FR; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(de-DE\\)-index.*.js",
-                "limit": "83 kB",
-                "comment": "German locale chunk. Compound words and formal address inflate strings. Baseline ~81 kB."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,997 bytes for de-DE; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(es-ES\\)-index.*.js",
-                "limit": "82 kB",
-                "comment": "Spanish locale chunk. Romance-language verbosity inflates strings. Baseline ~80 kB."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,368 bytes for es-ES; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(ko-KR\\)-index.*.js",
-                "limit": "81 kB",
-                "comment": "Korean locale chunk. Multi-byte characters inflate the JSON. Baseline ~79 kB."
+                "limit": "98 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 96,611 bytes for ko-KR; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(pl-PL\\)-index.*.js",
-                "limit": "81 kB",
-                "comment": "Polish locale chunk. Inflectional morphology (multiple plural forms) inflates strings. Baseline ~79 kB."
+                "limit": "98 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 96,147 bytes for pl-PL; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(pt-PT\\)-index.*.js",
-                "limit": "80 kB",
-                "comment": "Portuguese locale chunk. Romance-language verbosity inflates strings. Baseline ~78 kB."
+                "limit": "96 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 94,910 bytes for pt-PT; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(nl-NL\\)-index.*.js",
-                "limit": "79 kB",
-                "comment": "Dutch locale chunk. Compound words inflate strings. Baseline ~77 kB."
+                "limit": "95 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 93,859 bytes for nl-NL; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(fi-FI\\)-index.*.js",
-                "limit": "78 kB",
-                "comment": "Finnish locale chunk. Agglutinative morphology produces long words. Baseline ~76 kB."
+                "limit": "94 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 92,884 bytes for fi-FI; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(sv-SE\\)-index.*.js",
-                "limit": "78 kB",
-                "comment": "Swedish locale chunk. Compound words inflate strings. Baseline ~76 kB."
+                "limit": "94 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 92,856 bytes for sv-SE; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(da-DK\\)-index.*.js",
-                "limit": "76 kB",
-                "comment": "Danish locale chunk. Compound words inflate strings. Baseline ~75 kB."
+                "limit": "93 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 91,279 bytes for da-DK; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(nb-NO\\)-index.*.js",
+                "limit": "92 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 90,801 bytes; keep under 2 kB headroom without raising the generic locale limit."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(zh-CN\\)-index.*.js",
+                "limit": "88 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 86,107 bytes; keep under 2 kB headroom without raising the generic locale limit."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(zh-TW\\)-index.*.js",
+                "limit": "88 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 86,763 bytes; keep under 2 kB headroom without raising the generic locale limit."
             },
             {
                 "name": "assets/\\(locales\\)-*-index.*.js",

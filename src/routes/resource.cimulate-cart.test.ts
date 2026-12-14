@@ -52,6 +52,7 @@ const basket = (quantity: number) => ({
 });
 const clients = {
     basket: { getOrCreateBasket: vi.fn() },
+    shopperProducts: { getProducts: vi.fn() },
     shopperCustomers: { getCustomerBaskets: vi.fn() },
     shopperBasketsV2: {
         getBasket: vi.fn(),
@@ -96,6 +97,10 @@ describe('Shopper Agent cart resource', () => {
         vi.mocked(getAuth).mockReturnValue({ customerId: 'customer', accessToken: 'token', usid: 'guest-1' } as never);
         vi.mocked(createApiClients).mockReturnValue(clients as never);
         vi.mocked(fetchProductsByIds).mockResolvedValue([]);
+        // Cart actions validate the selected product's native quantity rules in amount-based storefronts.
+        clients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'blue-small', minOrderQuantity: 1, stepQuantity: 1 }] },
+        });
         clients.shopperCustomers.getCustomerBaskets.mockResolvedValue({ data: { baskets: [basket(1)] } });
         clients.shopperBasketsV2.getBasket.mockResolvedValue({ data: basket(1) });
     });

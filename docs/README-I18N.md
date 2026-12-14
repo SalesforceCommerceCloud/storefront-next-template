@@ -844,3 +844,7 @@ t('shippingAddress.title');
 - Use colon separator: `namespace:key.path`
 - Group related translations by feature/domain
 - Common namespaces: `common`, `errors`, `validation`, `product`, `checkout`, `customer`, etc.
+
+Missing labels use `app.i18n.fallbackLng` during the Vite build. Set it to one locale string, such as `en-GB`; arrays and fallback maps are unsupported. The locale fallback plugin fills absent keys in existing core and extension JSON files without changing source files or downloading a second locale at hydration. Existing translations, including base labels used for plural counts, and locale formatting stay intact. The canonical and mirrored builds read this setting from `config.server.ts`. Rebuild after changing it; a runtime override cannot change labels already bundled.
+
+Fallback reads the sibling locale's `translations.json`. It does not evaluate `overrides.ts`; with the default `en-GB`, a source vertical's missing labels use base English copy rather than its English overrides. Generated storefronts use the JSON that already contains their merged vertical overrides. The plugin does not create missing extension locale files or add namespaces omitted by extension locale aggregation; those namespaces can still render as keys.
