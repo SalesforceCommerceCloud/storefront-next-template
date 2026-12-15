@@ -30,18 +30,19 @@
  */
 import DataLoader from 'dataloader';
 import type { AppClients } from '@/scapi';
+import { ARGUMENT_LIMITS } from '@/graphql/scapi/argument-limits.server';
 import { badInput, isScapiClientError, mapScapiError, scapiErrorCode } from '@/graphql/scapi/errors.server';
 import type { ScapiProduct } from '@/graphql/schema/types';
 import type { GraphqlLoaders, ProductLookup } from './types';
 
 /** SCAPI's `shopperProducts.getProducts` accepts at most 24 `ids` per request. */
 const PRODUCTS_PER_REQUEST = 24;
-const MAX_ID_LENGTH = 100;
-const MAX_EXPANSIONS = 20;
-const MAX_INVENTORY_IDS = 10;
+const MAX_ID_LENGTH = ARGUMENT_LIMITS.productIdLength;
+const MAX_EXPANSIONS = ARGUMENT_LIMITS.expansions;
+const MAX_INVENTORY_IDS = ARGUMENT_LIMITS.inventoryIds;
 const EXPANSION = /^[A-Za-z_]{1,32}$/;
 const INVENTORY_ID = /^[A-Za-z0-9_.-]{1,64}$/;
-const IMAGE_TYPES = /^[A-Za-z0-9_,-]{1,128}$/;
+const IMAGE_TYPES = new RegExp(`^[A-Za-z0-9_,-]{1,${ARGUMENT_LIMITS.imgTypesLength}}$`);
 
 const sortedUnique = (values: readonly string[]) => [...new Set(values)].sort();
 

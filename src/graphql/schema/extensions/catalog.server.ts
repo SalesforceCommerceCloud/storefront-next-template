@@ -29,6 +29,7 @@ import {
     walkSelection,
 } from '@/graphql/scapi/expansions.server';
 import { selectCustomAttributes } from '@/graphql/scapi/custom-attributes.server';
+import { ARGUMENT_LIMITS, checkMaxItems, checkMaxLength, checkRange } from '@/graphql/scapi/argument-limits.server';
 import { badInput } from '@/graphql/scapi/errors.server';
 import type { Resolvers } from '@/graphql/generated/resolver-types';
 import type { GraphqlContext } from '@/graphql/context/types';
@@ -46,6 +47,16 @@ type ProductArgs = {
     imgTypes?: string | null;
     perPricebook?: boolean | null;
 };
+
+/**
+ * Rejects product query parameters over their caps before the selection is planned or a loader is called. The product
+ * loader enforces the same bounds for every caller of `context.loaders`; this check fails the request earlier.
+ */
+function checkProductArgs({ expand, inventoryIds, imgTypes }: ProductArgs): void {
+    checkMaxItems('expand', expand, ARGUMENT_LIMITS.expansions);
+    checkMaxItems('inventoryIds', inventoryIds, ARGUMENT_LIMITS.inventoryIds);
+    checkMaxLength('imgTypes', imgTypes, ARGUMENT_LIMITS.imgTypesLength);
+}
 
 /** The SCAPI product query parameters a client may set, each sent only when given, plus the site's currency. */
 function productQuery(
@@ -95,6 +106,12 @@ function refineParameter(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([attributeId, values]) => `${attributeId}=${[...values].sort((a, b) => a.localeCompare(b)).join('|')}`);
     if (orderableOnly === true) refine.push('orderable_only=true');
+    if (refine.length > ARGUMENT_LIMITS.refinements) {
+        badInput(`refine must produce at most ${ARGUMENT_LIMITS.refinements} refinements`);
+    }
+    if (refine.some((entry) => entry.length > ARGUMENT_LIMITS.refinementLength)) {
+        badInput(`Each refinement must be at most ${ARGUMENT_LIMITS.refinementLength} characters`);
+    }
     return refine.length ? refine : undefined;
 }
 
@@ -124,6 +141,7 @@ const customAttributes = (parent: Record<string, unknown>, { keys }: { keys?: st
 const resolvers: Resolvers<GraphqlContext> = {
     Query: {
         product: async (_root, args, { loaders, siteContext }, info) => {
+            checkProductArgs(args);
             const id = args.id.trim();
             if (!id) badInput('Product id must not be blank');
             const plan = planProduct(info, args.expand);
@@ -135,6 +153,8 @@ const resolvers: Resolvers<GraphqlContext> = {
             return deferFields(data, plan.deferredFields, async () => (await full()) ?? undefined);
         },
         products: async (_root, args, { loaders, siteContext }, info) => {
+            checkMaxItems('ids', args.ids, ARGUMENT_LIMITS.productIds);
+            checkProductArgs(args);
             const ids = cleanIds(args.ids);
             if (!ids.length) badInput('Product ids must include at least one non-blank id');
             const plan = planProduct(info, args.expand);
@@ -152,6 +172,7 @@ const resolvers: Resolvers<GraphqlContext> = {
             );
         },
         productRecommendations: async (_root, args, { scapi, siteContext }) => {
+            checkMaxLength('id', args.id, ARGUMENT_LIMITS.productIdLength);
             const id = args.id.trim();
             if (!id) badInput('Product id must not be blank');
             const { data } = await scapi.shopperProducts.getProduct({
@@ -164,6 +185,14 @@ const resolvers: Resolvers<GraphqlContext> = {
         },
         productSearch: async (_root, args, { scapi, siteContext }, info) => {
             const { q, refine, orderableOnly, expand, ...rest } = args;
+            checkMaxLength('q', q, ARGUMENT_LIMITS.searchText);
+            checkMaxLength('sort', rest.sort, ARGUMENT_LIMITS.sortLength);
+            checkMaxLength('imgTypes', rest.imgTypes, ARGUMENT_LIMITS.imgTypesLength);
+            checkMaxItems('expand', expand, ARGUMENT_LIMITS.expansions);
+            checkRange('limit', rest.limit, ARGUMENT_LIMITS.searchLimit);
+            checkRange('offset', rest.offset, ARGUMENT_LIMITS.searchOffset);
+            // Built once, before any SCAPI call, so a malformed or over-cap filter is rejected up front.
+            const refineQuery = refineParameter(refine, orderableOnly);
             const needs = new Set<string>(expand ?? []);
             let deferredAvailability = false;
             const requirements = expansionRequirements(info.schema).search;
@@ -188,7 +217,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                                 ...rest,
                                 currency: siteContext.currency,
                                 expand: expansions,
-                                refine: refineParameter(refine, orderableOnly),
+                                refine: refineQuery,
                             }),
                         } as never,
                     },
@@ -211,6 +240,7 @@ const resolvers: Resolvers<GraphqlContext> = {
             };
         },
         category: async (_root, args, { scapi }) => {
+            checkMaxLength('id', args.id, ARGUMENT_LIMITS.categoryIdLength);
             const levels = checkLevels(args.levels);
             const id = args.id.trim();
             if (!id) badInput('Category id must not be blank');
@@ -218,6 +248,7 @@ const resolvers: Resolvers<GraphqlContext> = {
             return data?.id?.trim() ? data : null;
         },
         categories: async (_root, args, { scapi }) => {
+            checkMaxItems('ids', args.ids, ARGUMENT_LIMITS.categoryIds, ARGUMENT_LIMITS.categoryIdLength);
             const levels = checkLevels(args.levels);
             const ids = cleanIds(args.ids);
             if (!ids.length) badInput('Category ids must include at least one non-blank id');

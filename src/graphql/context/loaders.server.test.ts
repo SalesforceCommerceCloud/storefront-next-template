@@ -269,6 +269,17 @@ describe('product loader', () => {
             });
         });
 
+        test('accepts 20 expand values, 5 inventoryIds and 50 characters of imgTypes', () => {
+            const distinct = (count: number) => Array.from({ length: count }, (_, i) => `i${i}`);
+            const expand = Array.from({ length: 20 }, (_, i) => `e${String.fromCharCode(97 + i)}`);
+            const imgTypes = 'a'.repeat(50);
+            expect(normalizeProductQuery({ expand, inventoryIds: distinct(5), imgTypes })).toMatchObject({
+                expand,
+                imgTypes,
+                inventoryIds: distinct(5),
+            });
+        });
+
         test('shares one cache entry between equivalent spellings', async () => {
             const { shopperProducts, loaders } = stub();
 
@@ -285,7 +296,8 @@ describe('product loader', () => {
             ['expand', { expand: 'prices' }],
             ['expand', { expand: Array.from({ length: 21 }, () => 'x') }],
             ['inventoryIds', { inventoryIds: ['ok', 'no good'] }],
-            ['inventoryIds', { inventoryIds: Array.from({ length: 11 }, (_, i) => `i${i}`) }],
+            ['inventoryIds', { inventoryIds: Array.from({ length: 6 }, (_, i) => `i${i}`) }],
+            ['imgTypes', { imgTypes: 'a'.repeat(51) }],
             ['allImages', { allImages: 'yes' }],
             ['perPricebook', { perPricebook: 1 }],
             ['imgTypes', { imgTypes: 'a b' }],

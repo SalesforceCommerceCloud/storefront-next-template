@@ -29,7 +29,8 @@ In-process `execute()` skips the guard and the CORS, body, persisted-operation, 
 | Threat | Answered by | Not covered | Reference |
 |--------|-------------|-------------|-----------|
 | A huge body or document exhausts server memory while it is parsed | Body cap, then token cap. Rules run after parsing, so they cannot bound this | A body under the cap that is still expensive to answer: see the next row | [API4], [CWE-770]; the caps themselves are our own |
-| A small document that is expensive to run (deep nesting, many aliases, many fields) | Depth, alias and field rules, before anything executes | Cost that depends on variables, such as a list `limit` | [Cheat Sheet]: Query Limiting; [GraphQL.org]: Depth limiting |
+| A small document that is expensive to run (deep nesting, many aliases, many fields) | Depth, alias and field rules, before anything executes | Cost that depends on variables: the catalog queries cap their argument values (next row), other resolvers do not | [Cheat Sheet]: Query Limiting; [GraphQL.org]: Depth limiting |
+| A small document with large argument values (a `limit` of thousands, a list of thousands of ids) makes SCAPI do disproportionate work | Argument caps in the catalog resolvers (`ARGUMENT_LIMITS`): over-cap values fail with `BAD_USER_INPUT` before any SCAPI call | Arguments of resolvers you add: bound them the same way ([how-to](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)) | [API4]; the id, length, `inventoryIds`, `q`, `sort` and refinement caps follow SCAPI's documented bounds, the others are the BFF's own |
 | Repeated `__schema` / `__type` roots multiply large responses | The introspection budget. `/api/graphql` serves no introspection at all | Anything else that repeats a large selection: set `maxFieldCount` for your schema | [Cheat Sheet]: Introspection + GraphiQL; the budget is our own |
 | One request fans out to many SCAPI calls | Upstream call cap | Slow calls: without `createOperationDeadline` a request runs until it finishes | [API4]; [Cheat Sheet]: Query Cost Analysis |
 | A slow request holds a connection and its upstream work | `createOperationDeadline` | Off by default | [API4]; [Cheat Sheet]: Timeouts |
@@ -86,7 +87,7 @@ To size the caps for your own operations, parse your largest operation with `par
 
 ## What the defaults do not cover
 
-- **Variables.** Rules see the document, not its variables. The schema declares `limit: Int = 10` on `productSearch` with no maximum, so a client can pass a large `limit` as a variable. Bound list arguments in a resolver or operation middleware.
+- **Variables.** Rules see the document, not its variables. The catalog queries bound their own argument values (`ARGUMENT_LIMITS`); bound the list and paging arguments of any resolver you add in the resolver or in operation middleware.
 - **Response size.** No default limit caps how large a response is.
 - **Bearer tokens.** The guard decodes the claims and does not verify the signature; SCAPI verifies the token on each call. Do not authorize an action from the claims alone.
 - **Rate of requests and sign-in attempts.** There is no built-in rate limit or bot check on `/api/graphql` or on [`/api/v1/sessions`](./README-GRAPHQL-AUTH.md). Apply rate limiting and bot control per route at your CDN or WAF.

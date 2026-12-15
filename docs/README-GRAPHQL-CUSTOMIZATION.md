@@ -426,6 +426,8 @@ The client key and operation names depend on what you generated; check `src/scap
 
 Introspection and GraphiQL are not options of this instance: it never serves either. They live on the separate `/api/graphiql` route ([How do I enable GraphiQL or introspection?](#how-do-i-enable-graphiql-or-introspection)).
 
+Argument values are capped in the resolvers, not by an option. `ARGUMENT_LIMITS` in `src/graphql/scapi/argument-limits.server.ts` holds the caps for the catalog queries: page size, offset, id lists and lengths, `inventoryIds`, `expand`, `imgTypes`, `q`, `sort` and refinements. A value over its cap is rejected with `BAD_USER_INPUT` before any SCAPI call, and the error never repeats the value. Edit a number there to change it. The id, length, `inventoryIds`, `q`, `sort` and refinement caps equal what SCAPI documents for the parameter in the [Shopper Products](https://developer.salesforce.com/docs/commerce/commerce-api/references/shopper-products) and [Shopper Search](https://developer.salesforce.com/docs/commerce/commerce-api/references/shopper-search) references, so raising one only moves the rejection to SCAPI. `productIds` and `expansions` are the BFF's own caps: the loader sends ids to SCAPI 24 at a time, so raising `productIds` means more upstream calls per query. `searchLimit.max` (48, SCAPI allows 200) is the one to tune for your catalog, and it must stay at or above the storefront's page size (`search.products.hits.limit` in `config.server.ts`, 24 by default); `searchOffset` has no maximum (SCAPI documents none), so clients can page to any result. Add a `max` to `searchOffset` if you want to bound paging depth. Apply the same checks (`checkMaxItems`, `checkMaxLength`, `checkRange`) in a resolver you add that forwards a client-chosen value.
+
 A list you pass replaces its default. To extend it, spread the constant: `rules: [...DEFAULT_GRAPHQL_RULES, myRule]`, `middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, createOperationDeadline(10_000)] }`. `rules: []` and `middleware: { operation: [] }` remove the defaults. Each `middleware` key defaults on its own: passing only `field` keeps the default `operation` list.
 
 The options of `createGraphqlEngine`:
@@ -903,7 +905,7 @@ How lookups are sent:
 - Lookups in one request are grouped by their normalized query (`expand`, `allImages`, ...), deduplicated, and sent to `getProducts` in chunks of 24 ids, ids sorted. A single id uses `getProduct`.
 - The loader's SCAPI calls count against the [upstream call limit](#how-do-i-cap-upstream-calls-per-request) like any other.
 
-Allowed `query` parameters: `allImages`, `currency`, `expand`, `imgTypes`, `inventoryIds`, `perPricebook`. Anything else is dropped. `expand` entries must match `/^[A-Za-z_]{1,32}$/` with at most 20 entries, `inventoryIds` holds at most 10, and an id is at most 100 characters.
+Allowed `query` parameters: `allImages`, `currency`, `expand`, `imgTypes`, `inventoryIds`, `perPricebook`. Anything else is dropped. `expand` entries must match `/^[A-Za-z_]{1,32}$/` with at most 20 entries, `inventoryIds` holds at most 5, `imgTypes` is at most 50 characters, and an id is at most 100 characters (`ARGUMENT_LIMITS`).
 
 ### How do I add another loader?
 

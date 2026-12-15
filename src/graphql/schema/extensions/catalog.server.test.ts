@@ -23,6 +23,7 @@ import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
 import type { SchemaExtension } from '@/graphql/schema/types';
+import { ARGUMENT_LIMITS } from '@/graphql/scapi/argument-limits.server';
 import { catalogExtension } from './catalog.server';
 
 vi.mock('@/graphql/schema/schema.server', async (importOriginal) =>
@@ -1227,9 +1228,10 @@ describe('request-scoped product batching', () => {
         expect((await run(yoga, '{ product(id: "zzz") { id } }')).data).toEqual({ product: null });
     });
 
-    test('splits a products() id list into SCAPI-sized requests', async () => {
+    test('merges the id lists of several products() fields into SCAPI-sized requests', async () => {
         const { clients, yoga } = stub();
-        const ids = Array.from({ length: 30 }, (_, index) => `"p${index}"`).join(', ');
+        const list = (from: number, to: number) =>
+            Array.from({ length: to - from }, (_, index) => `"p${from + index}"`).join(', ');
         clients.shopperProducts.getProducts.mockImplementation((options: unknown) =>
             Promise.resolve({
                 data: {
@@ -1237,8 +1239,13 @@ describe('request-scoped product batching', () => {
                 },
             })
         );
-        const body = await run(yoga, `{ products(ids: [${ids}]) { id } }`);
-        expect(body.data?.products).toHaveLength(30);
+        const body = await run(
+            yoga,
+            `{ a: products(ids: [${list(0, 20)}]) { id } b: products(ids: [${list(20, 30)}]) { id } }`
+        );
+        expect(body.errors).toBeUndefined();
+        expect(body.data?.a).toHaveLength(20);
+        expect(body.data?.b).toHaveLength(10);
         expect(
             clients.shopperProducts.getProducts.mock.calls.map(
                 ([call]) => (call as { params: { query: { ids: string[] } } }).params.query.ids.length
@@ -1294,5 +1301,286 @@ describe('SCAPI client errors', () => {
         const body = await run(yoga, '{ category(id: "zz") { id } }');
         expect(JSON.stringify(body)).not.toContain('secret upstream detail');
         expect(body.errors).toHaveLength(1);
+    });
+});
+
+describe('argument caps', () => {
+    const limits = ARGUMENT_LIMITS;
+    const ids = (count: number, prefix = 'id') => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
+    const literal = (values: readonly string[]) => `[${values.map((value) => JSON.stringify(value)).join(', ')}]`;
+
+    /** Runs a query and expects it to be rejected as invalid input before any SCAPI call. */
+    async function expectRejected(query: string, message: string) {
+        const { clients, yoga } = stub();
+        const body = await run(yoga, query);
+        expect(body.errors).toHaveLength(1);
+        expect(body.errors?.[0]?.message).toBe(message);
+        expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+        for (const client of Object.values(clients)) {
+            for (const method of Object.values(client)) {
+                if (vi.isMockFunction(method)) expect(method).not.toHaveBeenCalled();
+            }
+        }
+    }
+
+    describe('Query.products', () => {
+        test(`serves ${limits.productIds} ids with one SCAPI call`, async () => {
+            const { clients, yoga } = stub();
+            const body = await run(yoga, `{ products(ids: ${literal(ids(limits.productIds))}) { id } }`);
+            expect(body.errors).toBeUndefined();
+            expect(clients.shopperProducts.getProducts).toHaveBeenCalledTimes(1);
+        });
+
+        test(`rejects ${limits.productIds + 1} ids`, async () => {
+            await expectRejected(
+                `{ products(ids: ${literal(ids(limits.productIds + 1))}) { id } }`,
+                `ids must contain at most ${limits.productIds} items`
+            );
+        });
+
+        test('counts duplicate ids against the cap', async () => {
+            await expectRejected(
+                `{ products(ids: ${literal(Array(limits.productIds + 1).fill('same'))}) { id } }`,
+                `ids must contain at most ${limits.productIds} items`
+            );
+        });
+    });
+
+    describe('Query.categories and Query.category', () => {
+        test(`serves ${limits.categoryIds} ids`, async () => {
+            const { clients, yoga } = stub();
+            const body = await run(yoga, `{ categories(ids: ${literal(ids(limits.categoryIds))}) { id } }`);
+            expect(body.errors).toBeUndefined();
+            expect(clients.shopperProducts.getCategories).toHaveBeenCalledTimes(1);
+        });
+
+        test(`rejects ${limits.categoryIds + 1} ids`, async () => {
+            await expectRejected(
+                `{ categories(ids: ${literal(ids(limits.categoryIds + 1))}) { id } }`,
+                `ids must contain at most ${limits.categoryIds} items`
+            );
+        });
+
+        test('serves a category id at the length cap and rejects one above it', async () => {
+            const { clients, yoga } = stub();
+            const at = await run(yoga, `{ category(id: "${'c'.repeat(limits.categoryIdLength)}") { id } }`);
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperProducts.getCategory).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ category(id: "${'c'.repeat(limits.categoryIdLength + 1)}") { id } }`,
+                `id must be at most ${limits.categoryIdLength} characters`
+            );
+        });
+
+        test('rejects a category id in a list above the length cap', async () => {
+            await expectRejected(
+                `{ categories(ids: ["ok", "${'c'.repeat(limits.categoryIdLength + 1)}"]) { id } }`,
+                `ids must be at most ${limits.categoryIdLength} characters each`
+            );
+        });
+    });
+
+    describe('Query.productRecommendations', () => {
+        test('serves a product id at the length cap and rejects one above it', async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ productRecommendations(id: "${'p'.repeat(limits.productIdLength)}") { name } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productRecommendations(id: "${'p'.repeat(limits.productIdLength + 1)}") { name } }`,
+                `id must be at most ${limits.productIdLength} characters`
+            );
+        });
+    });
+
+    describe('product and products query parameters', () => {
+        test(`serves ${limits.inventoryIds} inventoryIds and rejects ${limits.inventoryIds + 1}`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ product(id: "p1", inventoryIds: ${literal(ids(limits.inventoryIds, 'inv'))}) { id } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ product(id: "p1", inventoryIds: ${literal(ids(limits.inventoryIds + 1, 'inv'))}) { id } }`,
+                `inventoryIds must contain at most ${limits.inventoryIds} items`
+            );
+            await expectRejected(
+                `{ products(ids: ["p1", "p2"], inventoryIds: ${literal(ids(limits.inventoryIds + 1, 'inv'))}) { id } }`,
+                `inventoryIds must contain at most ${limits.inventoryIds} items`
+            );
+        });
+
+        test(`serves ${limits.expansions} expand values and rejects ${limits.expansions + 1}`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ product(id: "p1", expand: ${literal(Array(limits.expansions).fill('prices'))}) { id } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ product(id: "p1", expand: ${literal(Array(limits.expansions + 1).fill('prices'))}) { id } }`,
+                `expand must contain at most ${limits.expansions} items`
+            );
+        });
+
+        test(`serves imgTypes of ${limits.imgTypesLength} characters and rejects one above`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ product(id: "p1", imgTypes: "${'a'.repeat(limits.imgTypesLength)}") { id } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ product(id: "p1", imgTypes: "${'a'.repeat(limits.imgTypesLength + 1)}") { id } }`,
+                `imgTypes must be at most ${limits.imgTypesLength} characters`
+            );
+        });
+    });
+
+    describe('Query.productSearch', () => {
+        const searchQuery = (clients: ReturnType<typeof stub>['clients']) => {
+            const [call] = clients.shopperSearch.productSearch.mock.calls[0] ?? [];
+            return (call as { params: { query: Record<string, unknown> } }).params.query;
+        };
+
+        test('serves the storefront page size, 24 hits from offset 0, and the schema defaults', async () => {
+            const { clients, yoga } = stub();
+            const body = await run(yoga, '{ productSearch(q: "shirt", limit: 24, offset: 0) { total } }');
+            expect(body.errors).toBeUndefined();
+            expect(searchQuery(clients)).toMatchObject({ limit: 24, offset: 0 });
+            await run(yoga, '{ productSearch(q: "shirt") { total } }');
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(2);
+        });
+
+        test.each([
+            ['limit', limits.searchLimit.min],
+            ['limit', limits.searchLimit.max],
+            ['offset', limits.searchOffset.min],
+            ['offset', 2_147_483_647],
+        ] as const)('serves %s %i', async (name, value) => {
+            const { clients, yoga } = stub();
+            const body = await run(yoga, `{ productSearch(q: "a", ${name}: ${value}) { total } }`);
+            expect(body.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+        });
+
+        test.each([
+            ['limit', limits.searchLimit.min - 1],
+            ['limit', limits.searchLimit.max + 1],
+        ] as const)('rejects %s %i', async (name, value) => {
+            await expectRejected(
+                `{ productSearch(q: "a", ${name}: ${value}) { total } }`,
+                `${name} must be between ${limits.searchLimit.min} and ${limits.searchLimit.max}`
+            );
+        });
+
+        test('rejects a negative offset', async () => {
+            await expectRejected(
+                `{ productSearch(q: "a", offset: ${limits.searchOffset.min - 1}) { total } }`,
+                `offset must be at least ${limits.searchOffset.min}`
+            );
+        });
+
+        test(`serves q of ${limits.searchText} characters and rejects one above`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(yoga, `{ productSearch(q: "${'q'.repeat(limits.searchText)}") { total } }`);
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "${'q'.repeat(limits.searchText + 1)}") { total } }`,
+                `q must be at most ${limits.searchText} characters`
+            );
+        });
+
+        test(`serves sort of ${limits.sortLength} characters and rejects one above`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(yoga, `{ productSearch(q: "a", sort: "${'s'.repeat(limits.sortLength)}") { total } }`);
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "a", sort: "${'s'.repeat(limits.sortLength + 1)}") { total } }`,
+                `sort must be at most ${limits.sortLength} characters`
+            );
+        });
+
+        test(`serves imgTypes of ${limits.imgTypesLength} characters and rejects one above`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ productSearch(q: "a", imgTypes: "${'a'.repeat(limits.imgTypesLength)}") { total } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "a", imgTypes: "${'a'.repeat(limits.imgTypesLength + 1)}") { total } }`,
+                `imgTypes must be at most ${limits.imgTypesLength} characters`
+            );
+        });
+
+        test(`serves ${limits.expansions} expand values and rejects ${limits.expansions + 1}`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ productSearch(q: "a", expand:${literal(Array(limits.expansions).fill('prices'))}) { total } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "a", expand: ${literal(Array(limits.expansions + 1).fill('prices'))}) { total } }`,
+                `expand must contain at most ${limits.expansions} items`
+            );
+        });
+
+        const refinements = (count: number) =>
+            `[${ids(count, 'c_a')
+                .map((attributeId) => `{ attributeId: "${attributeId}", values: ["v"] }`)
+                .join(', ')}]`;
+
+        test(`serves ${limits.refinements} refinements and rejects ${limits.refinements + 1}`, async () => {
+            const { clients, yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ productSearch(q: "a", refine: ${refinements(limits.refinements)}) { total } }`
+            );
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "a", refine: ${refinements(limits.refinements + 1)}) { total } }`,
+                `refine must produce at most ${limits.refinements} refinements`
+            );
+        });
+
+        test('counts orderableOnly as a refinement', async () => {
+            const { yoga } = stub();
+            const at = await run(
+                yoga,
+                `{ productSearch(q: "a", orderableOnly: true, refine: ${refinements(limits.refinements - 1)}) { total } }`
+            );
+            expect(at.errors).toBeUndefined();
+            await expectRejected(
+                `{ productSearch(q: "a", orderableOnly: true, refine: ${refinements(limits.refinements)}) { total } }`,
+                `refine must produce at most ${limits.refinements} refinements`
+            );
+        });
+
+        test(`serves a refinement of ${limits.refinementLength} characters and rejects one above`, async () => {
+            const { clients, yoga } = stub();
+            const room = limits.refinementLength - 'c_a='.length;
+            const refine = (length: number) => `[{ attributeId: "c_a", values: ["${'v'.repeat(length)}"] }]`;
+            const at = await run(yoga, `{ productSearch(q: "a", refine: ${refine(room)}) { total } }`);
+            expect(at.errors).toBeUndefined();
+            expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);
+            await expectRejected(
+                `{ productSearch(q: "a", refine: ${refine(room + 1)}) { total } }`,
+                `Each refinement must be at most ${limits.refinementLength} characters`
+            );
+        });
     });
 });
