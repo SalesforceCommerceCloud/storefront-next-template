@@ -423,6 +423,18 @@ describe('BonusProductModal', () => {
             expect(mockUpdateBasket).toHaveBeenCalledWith(responseBasket);
         });
 
+        it('publishes native readback after incomplete assignment without closing the modal', () => {
+            const basket = { basketId: 'b1', lastModified: '2026-12-08T22:00:00Z' };
+            setupAndClickAdd({
+                success: false,
+                basketRefreshed: true,
+                basket,
+                error: { message: 'Assignment failed' },
+            });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(basket);
+            expect(mockOnOpenChange).not.toHaveBeenCalledWith(false);
+        });
+
         it('does not publish a basket on a failed add-to-cart', () => {
             setupAndClickAdd({ success: false, error: { message: 'Inventory short' } });
 

@@ -24,7 +24,8 @@ import type { ShouldRevalidateFunction } from 'react-router';
 import type { Route } from './+types/resource.basket-products';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { getBasket } from '@/middlewares/basket.server';
-import { fetchProductsByIds } from '@/lib/api/products.server';
+import { fetchProductsByIds, type FetchProductsByIdsOptions } from '@/lib/api/products.server';
+import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { getInventoryIdsFromPickupShipments } from '@/extensions/bopis/lib/basket-utils';
@@ -35,10 +36,22 @@ import type { ProductWithPromotions, ProductsWithPromotionsMap } from '@/lib/car
 import { isMiniCartPanelMounted } from '@/hooks/mini-cart-store';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-review/load.server';
+import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-cart-review/config';
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import {
+    miniCartReviewScope,
+    type MiniCartReviewPrefetch,
+} from '@/extensions/store-locator/lib/mini-cart-review-prefetch';
+import { AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 export type BasketProductsLoaderData = {
     basket: ShopperBasketsV2.schemas['Basket'] | null;
     productsById: ProductsWithPromotionsMap;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeCartReviewPrefetch?: MiniCartReviewPrefetch;
 };
 
 export const shouldRevalidate: ShouldRevalidateFunction = ({
@@ -77,7 +90,7 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({
  * Returns the basket and a mapping of productId to full product data with an explicit, minimal
  * expand list scoped to fields the mini cart UI consumes.
  */
-export async function loader({ context }: Route.LoaderArgs): Promise<BasketProductsLoaderData> {
+export async function loader({ context, request }: Route.LoaderArgs): Promise<BasketProductsLoaderData> {
     const logger = getLogger(context);
     logger.debug('BasketProducts: loader starting');
     const basket = (await getBasket(context, { ensureBasket: 'read' })).current ?? null;
@@ -115,7 +128,10 @@ export async function loader({ context }: Route.LoaderArgs): Promise<BasketProdu
         // Scope expansions to only what the mini cart UI consumes — without an explicit expand, the
         // SCAPI default returns extra blocks (set_products, recommendations, links, options,
         // custom_properties, validation, bundled_products) that the mini cart never reads.
-        const products = await fetchProductsByIds(context, productIds, {
+        const nativeAssignments =
+            config.features?.localInventory?.enabled &&
+            !resolveConfirmedStoreChangePolicy(config, context.get(siteContext)?.currency);
+        const productOptions: FetchProductsByIdsOptions = {
             allImages: true,
             perPricebook: true,
             ...(currency ? { currency } : {}),
@@ -131,17 +147,64 @@ export async function loader({ context }: Route.LoaderArgs): Promise<BasketProdu
             // Include store inventory IDs for pickup items
             ...(inventoryIds.length > 0 ? { inventoryIds } : {}),
             // @sfdc-extension-block-end SFDC_EXT_BOPIS
-        });
+        };
+        if (nativeAssignments)
+            productOptions.inventoryIds = [
+                ...new Set(basket.productItems.flatMap((item) => (item.inventoryId ? [item.inventoryId] : []))),
+            ];
+        const productsTask = fetchProductsByIds(
+            context,
+            productIds,
+            productOptions,
+            nativeAssignments ? { inventorySource: 'native' } : undefined
+        );
 
+        const productResult: { value?: Awaited<typeof productsTask> } = {};
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const reviewResult: { value?: MiniCartReviewPrefetch } = {};
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        // Hover/focus prefetch receives products and verified current-store stock in one response.
+        // Both reads start together; native assessment still reads basket/context before and after stock.
+        const reviewTask = isStoreCartReviewEnabled(config, context.get(siteContext)?.currency)
+            ? loadStoreCartReview(context, request.signal)
+            : undefined;
+        const [reviewProducts, review] = await Promise.all([productsTask, reviewTask]);
+        productResult.value = reviewProducts;
+        if (review)
+            reviewResult.value = {
+                scope: miniCartReviewScope(
+                    new URL(request.url).searchParams.get(AUTH_CONTEXT_QUERY) ?? undefined,
+                    siteCtx.site.id,
+                    siteCtx.locale.id,
+                    currency,
+                    context.get(shoppingContext)?.contextRevision
+                ),
+                issuedAt: Date.now(),
+                response: review,
+            };
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        const products = productResult.value ?? (await productsTask);
         const productsById = products.reduce((acc, product) => {
             acc[product.id] = product as ProductWithPromotions;
             return acc;
         }, {} as ProductsWithPromotionsMap);
 
-        return { basket, productsById };
+        return {
+            basket,
+            productsById,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            ...(reviewResult.value ? { storeCartReviewPrefetch: reviewResult.value } : {}),
+        };
     } catch (error) {
         logger.error('BasketProducts: failed to fetch product details', { error });
         if (getLocalInventoryContext(context)) throw error;
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        if (
+            isStoreCartReviewEnabled(getConfig(context), context.get(siteContext)?.currency) &&
+            (error instanceof Response || (error instanceof Error && error.name === 'AuthTokenInvalidError'))
+        )
+            throw error;
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         // Return basket on error - mini cart can still display basic basket data
         return { basket, productsById: {} };
     }

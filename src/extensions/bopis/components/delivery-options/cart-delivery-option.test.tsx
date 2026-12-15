@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { mockConfig } from '@/test-utils/config';
 import CartDeliveryOption from './cart-delivery-option';
 import { DELIVERY_OPTIONS } from '@/extensions/bopis/constants';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
@@ -160,6 +161,28 @@ describe('CartDeliveryOption', () => {
         });
     });
 
+    it.each([
+        false,
+        true,
+    ])('gates item-level fulfillment by confirmed switching (%s), not Shopper Context', (confirmedChangesEnabled) => {
+        const config = {
+            ...mockConfig,
+            features: {
+                ...mockConfig.features,
+                localInventory: { enabled: true },
+                shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+            },
+        };
+        render(
+            <AllProvidersWrapper config={config}>
+                <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+            </AllProvidersWrapper>
+        );
+        if (confirmedChangesEnabled)
+            expect(screen.queryByTestId('pickup-or-delivery-dropdown')).not.toBeInTheDocument();
+        else expect(screen.getByTestId('pickup-or-delivery-dropdown')).toBeInTheDocument();
+    });
+
     describe('Rendering', () => {
         it('renders PickupOrDeliveryDropdown component', () => {
             render(
@@ -293,6 +316,44 @@ describe('CartDeliveryOption', () => {
                 inventoryId: 'canonical',
             });
             expect(options).toEqual({ method: 'PATCH', action: resourceRoutes.cartItemUpdate });
+        });
+        it.each([
+            'recipient-B',
+            '__new__',
+        ])('requires an explicit recipient choice before moving pickup to delivery (%s)', async (target) => {
+            mockUseBasket.mockReturnValue({
+                basketId: 'basket-1',
+                shipments: [
+                    { shipmentId: 'shipment-1', c_fromStoreId: 'store-1' },
+                    { shipmentId: 'recipient-A', shippingAddress: { firstName: 'Alice', address1: '1 Main' } },
+                    { shipmentId: 'recipient-B', shippingAddress: { firstName: 'Bob', address1: '2 Main' } },
+                ],
+                productItems: [
+                    mockProduct,
+                    { itemId: 'a', shipmentId: 'recipient-A' },
+                    { itemId: 'b', shipmentId: 'recipient-B' },
+                ],
+            });
+            const user = userEvent.setup();
+            render(
+                <AllProvidersWrapper>
+                    <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+                </AllProvidersWrapper>
+            );
+            expect(screen.getByTestId('pickup-or-delivery-dropdown')).toHaveAttribute('data-delivery-disabled', 'true');
+            await user.click(screen.getByRole('button'));
+            expect(mockFetcher.submit).not.toHaveBeenCalled();
+            await user.selectOptions(screen.getByRole('combobox', { name: 'cart.deliveryDestination' }), target);
+            expect(screen.getByTestId('pickup-or-delivery-dropdown')).toHaveAttribute(
+                'data-delivery-disabled',
+                'false'
+            );
+            await user.click(screen.getByRole('button'));
+            const form = mockFetcher.submit.mock.calls[0][0] as FormData;
+            if (target === '__new__') {
+                expect(form.get('deliveryDestination')).toBe('new');
+                expect(form.has('targetShipmentId')).toBe(false);
+            } else expect(form.get('targetShipmentId')).toBe('recipient-B');
         });
         it('opens store locator when pickup is selected without a store', async () => {
             const user = userEvent.setup();

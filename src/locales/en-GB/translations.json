@@ -105,6 +105,8 @@
         }
     },
     "removeItem": {
+        "buttonFor": "Remove {{name}}",
+        "removingFor": "Removing {{name}}…",
         "success": "Item was removed.",
         "failed": "Failed to remove item.",
         "title": "Remove item",
@@ -404,6 +406,7 @@
         "insufficientStock": "Not enough stock available"
     },
     "cart": {
+        "mixedFulfillmentRestricted": "Choose collection or delivery for your whole basket. You can also remove items from one mode before checking out.",
         "handoffWarning": "You are signed in, but we could not confirm that your cart was transferred. Review your cart before checking out.",
         "title": "Cart",
         "loadingLabel": "Loading your cart",
@@ -526,7 +529,39 @@
         "loadError": {
             "message": "We couldn't load your cart. Please try again.",
             "retry": "Retry"
-        }
+        },
+        "substitutes": {
+            "find": "Find a substitute",
+            "findFor": "Find a substitute for {{name}}",
+            "loading": "Finding similar items…",
+            "error": "We could not load substitutes for this cart item. Your cart has not changed.",
+            "retry": "Try again",
+            "empty": "No suitable substitutes were found in this category.",
+            "choices": "Same-category products",
+            "updatingBasket": "Updating your basket…",
+            "applied": "Item replaced. Your cart has been refreshed.",
+            "applyError": "We could not confirm the replacement. Check your cart before trying again. Your request will not be repeated automatically.",
+            "checkCart": "Check your cart",
+            "refreshCart": "Refresh cart",
+            "priceNote": "Current item prices before cart discounts. Final prices and promotions require cart recalculation.",
+            "close": "Done",
+            "swapTitle": "Swap {{name}}",
+            "swapDescription": "Choose an available item from the same category. Swap replaces it in your basket.",
+            "swap": "Swap",
+            "swapFor": "Swap for {{name}}",
+            "sameCategory": "From the same category",
+            "swapNote": "Choose Swap to replace this item at the same quantity. Prices and promotions will be recalculated.",
+            "unavailableTitle_one": "{{count}} item needs your attention",
+            "unavailableTitle_other": "{{count}} items need your attention",
+            "unavailableDescription": "There is not enough stock for the quantity in your basket. Choose an available swap or remove the item to continue.",
+            "insufficientStock": "Not enough stock for your quantity",
+            "requestedQuantity": "Quantity requested: {{quantity}}",
+            "checkoutBlocked": "Resolve unavailable items before checking out.",
+            "bundleRetained": "Your recipe stays together. Remove it or choose a store that can supply every ingredient.",
+            "bonusChoiceRetained": "This gift is unavailable. Remove it to choose another eligible gift, or choose another store.",
+            "bonusAutoRetained": "This automatic promotional gift is unavailable. Choose another store or review the qualifying items."
+        },
+        "mutationUnconfirmed": "We could not confirm your cart update. Refresh your cart before making further changes. Your request will not be repeated automatically."
     },
     "checkout": {
         "contactInfo": {
@@ -688,7 +723,20 @@
             "billingCityRequired": "City is required",
             "billingPostalCodeRequired": "Zip code is required",
             "billingStateRequired": "State is required",
-            "billingCountryRequired": "Country is required"
+            "billingCountryRequired": "Country is required",
+            "selectionRemoval": {
+                "review": "Review payment selection",
+                "title": "Remove payment selection?",
+                "description": "This removes an unsubmitted card selection from this basket. Your saved cards stay in your account. You will need to select payment again at checkout.",
+                "pending": "Checking your payment selection…",
+                "removed": "Payment selection removed. Select a store to try your change again.",
+                "protected": "This payment cannot be removed here. Return to checkout to complete your purchase with your current store.",
+                "stale": "Your basket or payment changed. Review the current selection before trying again.",
+                "unverified": "We couldn’t confirm the payment selection. Review it again to check the current state.",
+                "done": "Done",
+                "cancel": "Keep payment",
+                "remove": "Remove payment selection"
+            }
         },
         "expressPayments": {
             "separator": "or continue below",
@@ -1903,6 +1951,12 @@
             "title": "Something went wrong",
             "message": "We're sorry, but something unexpected happened on our end. Our team has been notified and is working to fix it.",
             "secondaryMessage": "Please try again in a few moments, or browse our shop while we sort things out."
+        },
+        "storeCartReview": {
+            "title": "Review your cart before checkout",
+            "message": "Some items need attention or could not be verified for your selected store. Return to your cart to review them before paying.",
+            "returnToCart": "Return to cart",
+            "skipToContent": "Skip to main content"
         },
         "authRecoveryTitle": "Session update required",
         "authRecoveryMessage": "Your session needs authorization or has changed. Continue to review the current context. Your last action will not be resubmitted.",

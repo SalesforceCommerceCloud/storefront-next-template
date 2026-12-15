@@ -13,10 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 /** @sfdc-extension-file SFDC_EXT_BOPIS */
 import { useCallback, useEffect } from 'react';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import type { PickupContext, SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import { useChangePickupStore } from '@/extensions/bopis/hooks/use-change-pickup-store';
@@ -27,8 +28,8 @@ export function useConfirmedPickupStore(
     currentStore: SelectedStoreInfo | null | undefined,
     pickupContext?: PickupContext
 ) {
-    // With native store selection the chooser changes the shopper's store, never one pickup group's store.
-    const nativeStoreContextEnabled = isNativeStoreSelectionEnabled(useConfig().features.shopperContext);
+    // Only the explicit whole-basket workflow owns all pickup assignments.
+    const confirmedSwitchEnabled = isStoreCartReviewEnabled(useConfig(), useSite().currency);
     // Store groups and caller surfaces must not consume each other's confirmation. The provider
     // scopes this logical owner to the chooser session and shopper/site generation when claiming.
     const owner = JSON.stringify(['pickup', caller, currentStore?.id]);
@@ -42,7 +43,7 @@ export function useConfirmedPickupStore(
         if (confirmed && currentStore && confirmed.id !== currentStore.id) void changeStore(confirmed);
     }, [notification, owner, claim, currentStore, changeStore]);
     return useCallback(() => {
-        if (nativeStoreContextEnabled) return;
+        if (confirmedSwitchEnabled) return;
         if (currentStore) openChooser({ selectedStoreInfo: currentStore, owner, pickupContext });
-    }, [nativeStoreContextEnabled, currentStore, openChooser, owner, pickupContext]);
+    }, [confirmedSwitchEnabled, currentStore, openChooser, owner, pickupContext]);
 }

@@ -25,6 +25,10 @@ import type { EstimatedDeliveryDisplayStyle } from '@/extensions/shipping-delive
 import { useDeliveryDestination } from '@/extensions/shipping-delivery/lib/api/use-delivery-destination';
 import { useAuth } from '@/providers/auth';
 import { resourceRoutes } from '@/route-paths';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import { useStoreCommerceState } from '@/extensions/store-locator/providers/context';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { ShippingDestination } from '@/lib/shipping-estimate/types';
 import DeliveryEstimateCalculatorSkeleton from './delivery-estimate-calculator-skeleton';
 
@@ -39,6 +43,15 @@ export default function DeliveryEstimateCalculatorTarget({
     displayStyle,
 }: DeliveryEstimateCalculatorTargetProps): ReactElement | null {
     const ctx = useShippingDelivery();
+    const inheritedSelection = { suppressEstimate: false };
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const config = useConfig();
+    const commerce = useStoreCommerceState();
+    inheritedSelection.suppressEstimate =
+        config.features?.storeEntry?.enabled === true &&
+        config.pages.cart.allowMixedFulfillment === false &&
+        commerce?.selectedStoreInfo?.fulfillmentMode !== 'delivery';
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     const productView = useOptionalProductView();
     const auth = useAuth();
     const targetRef = useRef<HTMLDivElement>(null);
@@ -48,9 +61,12 @@ export default function DeliveryEstimateCalculatorTarget({
     const productId = productView?.currentVariant?.productId ?? ctx?.productId;
     // ProductInfo is reused by Quick Add modals within the PDP tree. Those nested views
     // must not participate in the enclosing PDP's delivery-estimate presentation.
-    const isNestedProductView = Boolean(productView?.product && productView.product.id !== ctx?.productId);
+    // A whole-basket collection choice also has no delivery estimate to display.
+    const isInactiveView =
+        inheritedSelection.suppressEstimate ||
+        Boolean(productView?.product && productView.product.id !== ctx?.productId);
     const isDeliveryEstimateRequested = Boolean(
-        !isNestedProductView && ctx && productId && ctx.requestedDeliveryEstimateProductId === productId
+        !isInactiveView && ctx && productId && ctx.requestedDeliveryEstimateProductId === productId
     );
     const isDeliveryEstimateDisclosed = isDeliveryEstimateRequested || disclosedProductId === productId;
     const shouldWaitForPresentationHost = Boolean(
@@ -66,7 +82,7 @@ export default function DeliveryEstimateCalculatorTarget({
     const handlePostalCodeFocusHandled = useCallback(() => setFocusPostalCodeProductId(null), []);
 
     useEffect(() => {
-        if (!ctx || isNestedProductView || isTargetVisible) return;
+        if (!ctx || isInactiveView || isTargetVisible) return;
 
         const target = targetRef.current;
         if (!target || typeof IntersectionObserver === 'undefined') {
@@ -83,9 +99,9 @@ export default function DeliveryEstimateCalculatorTarget({
         observer.observe(target);
 
         return () => observer.disconnect();
-    }, [ctx, isNestedProductView, isTargetVisible]);
+    }, [ctx, isInactiveView, isTargetVisible]);
 
-    if (!ctx || !productId || isNestedProductView) return null;
+    if (!ctx || !productId || isInactiveView) return null;
 
     return (
         <div ref={targetRef}>

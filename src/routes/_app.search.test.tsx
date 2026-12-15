@@ -187,6 +187,7 @@ vi.mock('@/components/product-grid', () => ({
 
 // Mock other components
 vi.mock('@/components/category-skeleton', () => ({
+    ProductTileSkeleton: () => <div data-testid="product-tile-skeleton" />,
     default: () => <div data-testid="category-skeleton" />,
 }));
 

@@ -15,6 +15,12 @@
  */
 import { scaleInventoryQuantity, type ShopperProducts } from '@/scapi';
 import { data } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    getCommittedAddFulfillment,
+    initializeSelectedFulfillment,
+} from '@/extensions/store-locator/lib/initial-fulfillment.server';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
@@ -63,7 +69,7 @@ export const action = createBasketAction(
             };
         },
     },
-    async ({ input, basketId, basket, context, clients, logger }) => {
+    async ({ input, basketId, basket, context, clients, logger, signal }) => {
         if (!input) {
             logger.warn('CartBundleAdd: missing bundle data in form data');
             return data(
@@ -78,23 +84,16 @@ export const action = createBasketAction(
             );
         }
 
-        const { bundleItem, childSelections } = input;
+        const { bundleItem: requestedBundleItem, childSelections } = input;
+        const bundleItem = (() => {
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            const committedFulfillment = getCommittedAddFulfillment(context, basket);
+            if (committedFulfillment) return { ...requestedBundleItem, ...committedFulfillment };
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            return requestedBundleItem;
+        })();
 
         const localInventoryId = getLocalInventoryContext(context)?.inventoryId;
-        if (localInventoryId) {
-            await assertLocalBasketStock(context, basket, [
-                ...(basket.productItems ?? []),
-                {
-                    productId: bundleItem.productId,
-                    quantity: bundleItem.quantity,
-                    bundledProductItems: childSelections.map((selection) => ({
-                        productId: selection.variant?.productId || selection.product.id,
-                        quantity: scaleInventoryQuantity(selection.quantity, bundleItem.quantity),
-                    })),
-                },
-            ]);
-        }
-
         logger.debug('CartBundleAdd: starting addBundleToCart', {
             productId: bundleItem.productId,
             quantity: bundleItem.quantity,
@@ -156,11 +155,33 @@ export const action = createBasketAction(
             }
             fulfillment.inventoryId = storeInventoryId;
         }
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        await assertLocalBasketStock(
+            context,
+            basket,
+            [
+                ...(basket.productItems ?? []),
+                {
+                    productId: bundleItem.productId,
+                    quantity: bundleItem.quantity,
+                    inventoryId: fulfillment.inventoryId ?? localInventoryId,
+                    bundledProductItems: childSelections.map((selection) => ({
+                        productId: selection.variant?.productId || selection.product.id,
+                        quantity: scaleInventoryQuantity(selection.quantity, bundleItem.quantity),
+                    })),
+                },
+            ],
+            { signal }
+        );
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
         if (storeId && fulfillment.inventoryId) {
             const pickupShipment = await findOrCreatePickupShipment(basket, context, storeId);
             fulfillment.shipmentId = pickupShipment.shipmentId;
         }
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        await initializeSelectedFulfillment(context, basket, fulfillment.shipmentId);
 
         // Extract productId and quantity from ProductSelectionValues structure for API call
         // Prefer variant.productId if variant exists, otherwise use product.id
@@ -178,10 +199,10 @@ export const action = createBasketAction(
                 {
                     productId: bundleItem.productId,
                     quantity: bundleItem.quantity,
-                    ...(localInventoryId
-                        ? { inventoryId: localInventoryId }
-                        : fulfillment.inventoryId
-                          ? { inventoryId: fulfillment.inventoryId }
+                    ...(fulfillment.inventoryId
+                        ? { inventoryId: fulfillment.inventoryId }
+                        : localInventoryId
+                          ? { inventoryId: localInventoryId }
                           : {}),
                     shipmentId: fulfillment.shipmentId,
                     bundledProductItems,

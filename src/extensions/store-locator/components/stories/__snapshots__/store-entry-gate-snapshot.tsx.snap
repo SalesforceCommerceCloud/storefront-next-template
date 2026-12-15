@@ -22,12 +22,28 @@ exports[`store-entry-gate stories snapshot > Playground renders and matches snap
     </button>
   </main>
   <div
-    aria-live="polite"
-    class="text-center"
+    class="sr-only"
   />
   <div
-    aria-live="polite"
     class="text-center"
+  >
+    <p
+      aria-atomic="true"
+      aria-live="polite"
+      data-store-selection-status="true"
+    />
+  </div>
+  <div
+    class="sr-only"
   />
+  <div
+    class="text-center"
+  >
+    <p
+      aria-atomic="true"
+      aria-live="polite"
+      data-store-selection-status="true"
+    />
+  </div>
 </div>
 `;

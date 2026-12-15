@@ -47,6 +47,8 @@ export function setRecoveryManifest(
         ...[
             'resource/auth-recovery',
             'resource/basket',
+            'resource/store-cart-review',
+            'resource/store-change-status',
             'action/login',
             'action/set-selected-store',
             'action/save-default-store',

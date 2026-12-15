@@ -16,6 +16,7 @@
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
 import { describe, expect, it } from 'vitest';
 import { createStoreLocatorStore } from './store-locator-store';
+import { completedChangeFixture } from '@/extensions/store-locator/tests/fixtures/completed-store-change';
 import { createSelectionCoordinator } from './selection-coordinator';
 
 const confirmed = { id: 'old', name: 'old', inventoryId: 'old-inventory' };
@@ -472,4 +473,315 @@ it.each([
     expect(store.getState().selectedStoreInfo).toEqual(scope === 'chooser' ? canonical : confirmed);
     expect(store.getState().confirmedSelection).toBeNull();
     expect(store.getState().isOpen).toBe(true);
+});
+
+describe('opt-in confirmed operation wiring', () => {
+    it('retains the uncertain request ID but requires fresh inspection instead of replay', () => {
+        const store = createStoreLocatorStore({ contextRevision: 'original' });
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin('B', 0, undefined, 'delivery');
+        if (!operation) throw new Error('Missing operation');
+        expect(operation.formData.get('expectedRevision')).toBe('original');
+        expect(operation.operationId).toBeTruthy();
+        coordinator.complete(operation.id);
+        expect(store.getState().selectedStoreInfo).toBeNull();
+        expect(coordinator.retry(0)).toBeNull();
+        expect(store.getState().completedChange).toBeNull();
+    });
+    it('rejects a completion from another operation even for the same candidate and generation', () => {
+        const store = createStoreLocatorStore();
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin('B', 0, undefined, 'delivery');
+        if (!operation) throw new Error('Missing operation');
+        coordinator.complete(operation.id, completedChangeFixture());
+        expect(store.getState().completedChange).toBeNull();
+        expect(store.getState().selectedStoreInfo).toBeNull();
+    });
+    it('ignores completion from a superseded identity after an uncertain request', () => {
+        const store = createStoreLocatorStore();
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin('B', 0);
+        if (!operation) throw new Error('Missing operation');
+        coordinator.complete(operation.id);
+        store.setState({ generation: 1, identityScope: 'other' });
+        coordinator.complete(operation.id, completedChangeFixture());
+        expect(store.getState().completedChange).toBeNull();
+        expect(store.getState().selectedStoreInfo).toBeNull();
+    });
+});
+
+describe('native-context pickup choices without whole-basket switching', () => {
+    const owner = JSON.stringify(['pickup', 'cart', 'old']);
+    function setup() {
+        const store = createStoreLocatorStore({ selectedStoreInfo: confirmed });
+        const coordinator = createSelectionCoordinator(store, { preserveContextForPickupChoices: true });
+        store.getState().openChooser({ selectedStoreInfo: confirmed, owner });
+        return { store, coordinator };
+    }
+    it('verifies an owned pickup choice without publishing a new browsing store or context revision', () => {
+        const { store, coordinator } = setup();
+        store.setState({ contextRevision: 'qualified-old' });
+        const revision = store.getState().selectionRevision;
+        const operation = coordinator.begin('new', store.getState().generation);
+        if (!operation) throw new Error('Expected pickup choice');
+        expect(operation.formData.get('intent')).toBe('choose-pickup');
+        expect(operation.formData.has('operationId')).toBe(false);
+        coordinator.complete(operation.id, { success: true, pickupChoice: canonical });
+        expect(store.getState().selectedStoreInfo).toEqual(confirmed);
+        expect(store.getState().contextRevision).toBe('qualified-old');
+        expect(store.getState().selectionRevision).toBe(revision);
+        expect(store.getState().claimConfirmedSelection(owner)).toEqual(canonical);
+        expect(store.getState().claimConfirmedSelection(owner)).toBeNull();
+    });
+    it('does not let a late read trigger a basket change after cancellation', () => {
+        const { store, coordinator } = setup();
+        const operation = coordinator.begin('new', store.getState().generation);
+        if (!operation) throw new Error('Expected pickup choice');
+        store.getState().close();
+        coordinator.complete(operation.id, { success: true, pickupChoice: canonical });
+        expect(store.getState().selectedStoreInfo).toEqual(confirmed);
+        expect(store.getState().claimConfirmedSelection(owner)).toBeNull();
+    });
+    it('ignores a late lookup failure after cancellation and reopening for another owner', () => {
+        const { store, coordinator } = setup();
+        const operation = coordinator.begin('new', store.getState().generation);
+        if (!operation) throw new Error('Expected pickup choice');
+        store.getState().close();
+        store.getState().openChooser({ owner: 'another-owner' });
+        coordinator.complete(operation.id, { success: false, code: 'STORE_NOT_ELIGIBLE' });
+        expect(store.getState().selectionPending).toBe(false);
+        expect(store.getState().selectionError).toBeNull();
+        expect(store.getState().chooserOwner).toBe('another-owner');
+        expect(coordinator.retry(store.getState().generation)).toBeNull();
+    });
+    it('lets a read-only lookup retry without declaring an unknown native write', () => {
+        const { store, coordinator } = setup();
+        const operation = coordinator.begin('new', store.getState().generation);
+        if (!operation) throw new Error('Expected pickup choice');
+        coordinator.complete(operation.id);
+        expect(store.getState().unverifiedStoreChange).toBeNull();
+        const retry = coordinator.retry(store.getState().generation);
+        expect(retry?.formData.get('intent')).toBe('choose-pickup');
+    });
+    it('preserves the ordinary preferred-store flow outside an owned pickup chooser', () => {
+        const { store } = setup();
+        store.getState().close();
+        const coordinator = createSelectionCoordinator(store, { preserveContextForPickupChoices: true });
+        const operation = coordinator.begin('new', store.getState().generation);
+        expect(operation?.formData.get('intent')).toBe('set');
+    });
+});
+
+it('exposes the pending radio target without changing active or chooser selection', () => {
+    const before = { id: 'A', inventoryId: 'inventory-a', fulfillmentMode: 'pickup' as const };
+    const store = createStoreLocatorStore({
+        selectedStoreInfo: before,
+        chooserStoreInfo: before,
+        isOpen: true,
+        session: 7,
+    });
+    const coordinator = createSelectionCoordinator(store);
+    const operation = coordinator.begin('B', 0, undefined, 'pickup');
+    if (!operation) throw new Error('Expected operation');
+    expect(store.getState().selectionTarget).toEqual({
+        storeId: 'B',
+        generation: 0,
+        session: 7,
+        fulfillmentMode: 'pickup',
+    });
+    expect(store.getState().selectedStoreInfo).toEqual(before);
+    expect(store.getState().chooserStoreInfo).toEqual(before);
+    coordinator.complete(operation.id, { success: false, code: 'failed' });
+    expect(store.getState().selectionPending).toBe(false);
+    expect(store.getState().selectedStoreInfo).toEqual(before);
+});
+
+describe('explicit basket payment reset confirmation', () => {
+    it('keeps A active and offers a separate confirmed POST without marking the switch uncertain', () => {
+        const store = createStoreLocatorStore();
+        store.setState({ selectedStoreInfo: confirmed, contextRevision: 'native-A' });
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin('new', 0, undefined, 'pickup');
+        if (!operation) throw new Error('No operation');
+        coordinator.complete(operation.id, {
+            success: false,
+            code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+            paymentReset: { version: 'reviewed-native-version', storeName: 'B' },
+        });
+        expect(store.getState().selectedStoreInfo).toEqual(confirmed);
+        expect(store.getState().unverifiedStoreChange).toBeNull();
+        expect(store.getState().selectionPending).toBe(false);
+        const reset = coordinator.confirmPaymentReset('reviewed-native-version', 0, operation.id);
+        expect(reset?.formData.get('paymentResetConfirmed')).toBe('true');
+        expect(reset?.formData.get('paymentResetVersion')).toBe('reviewed-native-version');
+        expect(reset?.formData.get('operationId')).toBe(operation.operationId);
+        coordinator.cancelPaymentReset(); // Radix closes after Confirm; it must not cancel the new write.
+        expect(store.getState().selectionPending).toBe(true);
+    });
+    it('cancels without another submission or a store change', () => {
+        const store = createStoreLocatorStore();
+        store.setState({ selectedStoreInfo: confirmed });
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin('new', 0);
+        if (!operation) throw new Error('No operation');
+        coordinator.complete(operation.id, {
+            code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+            paymentReset: { version: 'reviewed-version', storeName: 'B' },
+        });
+        coordinator.cancelPaymentReset();
+        expect(coordinator.confirmPaymentReset('reviewed-version', 0, operation.id)).toBeNull();
+        expect(store.getState().selectedStoreInfo).toEqual(confirmed);
+        expect(store.getState().selectionPending).toBe(false);
+    });
+});
+
+it('allows a fresh explicit choice after a definite confirmed preflight refusal', () => {
+    const store = createStoreLocatorStore({ contextRevision: 'original' });
+    const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+    const operation = coordinator.begin('B', 0, undefined, 'delivery');
+    if (!operation) throw new Error('Missing operation');
+    coordinator.complete(operation.id, {
+        success: false,
+        code: 'STORE_CART_STALE',
+        effects: { storeSelection: 'unchanged', nativeContext: 'unchanged' },
+    });
+    expect(store.getState().selectionPending).toBe(false);
+    expect(store.getState().unverifiedStoreChange).toBeNull();
+    store.setState({ contextRevision: 'fresh-native-revision' });
+    const retry = coordinator.begin('B', 0, undefined, 'delivery');
+    expect(retry?.formData.get('expectedRevision')).toBe('fresh-native-revision');
+    expect(retry?.operationId).not.toBe(operation.operationId);
+});
+
+describe('explicit choices after uncertain writes', () => {
+    it('uses a new operation and observed basket revision while keeping unresolved state blocked', () => {
+        const store = createStoreLocatorStore({ contextRevision: 'old' });
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const original = coordinator.begin('B', 0, undefined, 'pickup');
+        if (!original) throw new Error('Missing operation');
+        coordinator.complete(original.id);
+        const unresolved = store.getState().unverifiedStoreChange;
+        expect(coordinator.retry(0)).toBeNull();
+        const next = coordinator.recover(
+            { storeId: 'B', fulfillmentMode: 'pickup', expectedRevision: 'fresh-basket' },
+            0
+        );
+        expect(next?.operationId).not.toBe(original.operationId);
+        expect(next?.formData.get('expectedRevision')).toBe('fresh-basket');
+        expect(next?.formData.get('intent')).toBe('set');
+        expect(store.getState().unverifiedStoreChange).toBe(unresolved);
+        if (!next) throw new Error('Missing recovery');
+        coordinator.complete(next.id, { success: false, code: 'STORE_CART_STALE' });
+        expect(store.getState().unverifiedStoreChange).toBe(unresolved);
+        expect(coordinator.begin('C', 0)).toBeNull();
+    });
+    it('preserves the observed revision and operation for explicit payment-reset consent', () => {
+        const store = createStoreLocatorStore({ contextRevision: 'old' });
+        store.setState({ unverifiedStoreChange: { status: 'recovering', operationId: 'old-operation' } });
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const next = coordinator.recover(
+            { storeId: 'B', fulfillmentMode: 'pickup', expectedRevision: 'fresh-basket' },
+            0
+        );
+        if (!next) throw new Error('Missing recovery');
+        coordinator.complete(next.id, {
+            success: false,
+            code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+            paymentReset: { version: 'consent', storeName: 'B' },
+        });
+        const paymentConfirmation = coordinator.confirmPaymentReset('consent', 0, next.id);
+        expect(paymentConfirmation?.operationId).toBe(next.operationId);
+        expect(paymentConfirmation?.formData.get('expectedRevision')).toBe('fresh-basket');
+        expect(paymentConfirmation?.formData.get('paymentResetVersion')).toBe('consent');
+        expect(store.getState().unverifiedStoreChange).not.toBeNull();
+    });
+    it('rejects obsolete generations, missing inspection, and policy-off recovery', () => {
+        const store = createStoreLocatorStore();
+        const choice = { storeId: 'B', fulfillmentMode: 'pickup' as const, expectedRevision: 'fresh' };
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        expect(coordinator.recover(choice, 0)).toBeNull();
+        store.setState({ unverifiedStoreChange: { status: 'recovering', operationId: 'old' }, generation: 1 });
+        expect(coordinator.recover(choice, 0)).toBeNull();
+        expect(createSelectionCoordinator(store).recover(choice, 1)).toBeNull();
+    });
+});
+
+it('only verified completion of the new explicit recovery action clears the old block', () => {
+    const store = createStoreLocatorStore();
+    store.setState({ unverifiedStoreChange: { status: 'recovering', operationId: 'uncertain' } });
+    const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+    const next = coordinator.recover({ storeId: 'B', fulfillmentMode: 'pickup', expectedRevision: 'fresh' }, 0);
+    if (!next?.operationId) throw new Error('Missing recovery operation');
+    const result = completedChangeFixture();
+    result.storeChange.operationId = next.operationId;
+    coordinator.complete(next.id, result);
+    expect(store.getState().unverifiedStoreChange).toBeNull();
+    expect(store.getState().completedChange?.result).toBe(result.storeChange);
+});
+
+it('keeps recovery feedback visible when an explicitly consented recovery is cancelled', () => {
+    const store = createStoreLocatorStore();
+    store.setState({ unverifiedStoreChange: { status: 'recovering', operationId: 'uncertain' } });
+    const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+    const next = coordinator.recover({ storeId: 'B', fulfillmentMode: 'pickup', expectedRevision: 'fresh' }, 0);
+    if (!next) throw new Error('Missing recovery');
+    coordinator.complete(next.id, {
+        success: false,
+        code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+        paymentReset: { version: 'consent', storeName: 'B' },
+    });
+    coordinator.cancelPaymentReset();
+    expect(store.getState().unverifiedStoreChange).not.toBeNull();
+    expect(store.getState().selectionError).toBe('outcome_unknown');
+    expect(store.getState().selectionTarget).toMatchObject({ storeId: 'B', fulfillmentMode: 'pickup', generation: 0 });
+    const retried = coordinator.recover(
+        { storeId: 'B', fulfillmentMode: 'pickup', expectedRevision: 'new-observation' },
+        0
+    );
+    expect(retried?.operationId).not.toBe(next.operationId);
+    expect(retried?.formData.get('expectedRevision')).toBe('new-observation');
+    expect(retried?.formData.has('paymentResetVersion')).toBe(false);
+    expect(retried?.formData.has('paymentResetConfirmed')).toBe(false);
+});
+
+it('does not apply a payment confirmation from another store-choice request', () => {
+    const store = createStoreLocatorStore();
+    const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+    const first = coordinator.begin('A', 0, undefined, 'pickup');
+    if (!first) throw new Error('Missing first choice');
+    coordinator.complete(first.id, {
+        code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+        paymentReset: { version: 'same-native-version', storeName: 'A' },
+    });
+    const second = coordinator.begin('B', 0, undefined, 'delivery');
+    if (!second) throw new Error('Missing second choice');
+    coordinator.complete(second.id, {
+        code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+        paymentReset: { version: 'same-native-version', storeName: 'B' },
+    });
+    expect(coordinator.confirmPaymentReset('same-native-version', 0, first.id)).toBeNull();
+    const confirmedChoice = coordinator.confirmPaymentReset('same-native-version', 0, second.id);
+    expect(confirmedChoice?.formData.get('storeId')).toBe('B');
+    expect(confirmedChoice?.formData.get('fulfillmentMode')).toBe('delivery');
+    expect(confirmedChoice?.formData.get('paymentResetConfirmed')).toBe('true');
+});
+
+it('publishes completion and chooser closure in one state transition without flashing a persistence alert', () => {
+    const store = createStoreLocatorStore({ selectedStoreInfo: confirmed, contextRevision: 'known' });
+    store.getState().openChooser({ owner: 'caller' });
+    const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+    const next = coordinator.begin('B', 0, undefined, 'pickup');
+    if (!next) throw new Error('Missing operation');
+    const result = completedChangeFixture();
+    result.storeChange.operationId = next.operationId ?? '';
+    result.success = false;
+    result.code = 'PREFERRED_STORE_PERSISTENCE_FAILED';
+    const observations: { open: boolean; completed: boolean }[] = [];
+    store.subscribe(() =>
+        observations.push({ open: store.getState().isOpen, completed: !!store.getState().completedChange })
+    );
+    coordinator.complete(next.id, result);
+    expect(observations).toEqual([{ open: false, completed: true }]);
+    expect(store.getState().selectedStoreInfo?.id).toBe('B');
+    expect(store.getState().selectionError).toBe('PREFERRED_STORE_PERSISTENCE_FAILED');
 });

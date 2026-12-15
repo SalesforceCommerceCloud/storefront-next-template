@@ -137,11 +137,16 @@ export const routes = {
  */
 export const resourceRoutes = {
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeCartReview: '/resource/store-cart-review',
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     authRecovery: '/resource/auth-recovery',
+    cartSubstitutes: '/resource/cart-substitutes',
     cartItemAdd: '/action/cart-item-add',
     cartReorder: '/action/cart-reorder',
     cartItemRemove: '/action/cart-item-remove',
     cartItemUpdate: '/action/cart-item-update',
+    basketPaymentSelection: '/action/basket-payment-selection',
+    cartItemSubstitute: '/action/cart-item-substitute',
     cartBundleAdd: '/action/cart-bundle-add',
     cartBundleUpdate: '/action/cart-bundle-update',
     cartSetAdd: '/action/cart-set-add',
@@ -173,6 +178,8 @@ export const resourceRoutes = {
     customerPreferencesUpdate: '/action/customer-preferences-update',
     cartPickupStoreUpdate: '/action/cart-pickup-store-update',
     setSelectedStore: '/action/set-selected-store',
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeChangeStatus: '/resource/store-change-status',
     saveDefaultStore: '/action/save-default-store',
     addReview: '/action/add-review',
     recommendations: '/resource/recommendations',

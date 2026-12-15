@@ -143,6 +143,44 @@ describe('action.cart-item-add', () => {
             body: [{ productId: 'variant-red-small', quantity: 2, optionItems, shipmentId: 'me' }],
         });
     });
+    test('keeps fractional store-entry intent subject to native quantity increments', async () => {
+        vi.mocked(getConfig).mockReturnValue({
+            ...mockConfig,
+            features: {
+                ...mockConfig.features,
+                storeEntry: { enabled: true, policy: 'soft', fulfillmentModes: ['pickup', 'delivery'] },
+            },
+        });
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', unit: 'lb', minOrderQuantity: 0.25, stepQuantity: 0.25 }] },
+        });
+        mockClients.shopperBasketsV2.addItemToBasket.mockResolvedValue({ data: updatedBasket });
+        const context = {
+            get: (key: unknown) =>
+                key === selectedStoreContext
+                    ? { id: 'store-A', inventoryId: 'inv-A', fulfillmentMode: 'delivery' }
+                    : null,
+        };
+        const add = (quantity: number) =>
+            action(
+                createActionArgs(
+                    createFormDataRequest(`http://localhost${resourceRoutes.cartItemAdd}`, 'POST', {
+                        productItem: JSON.stringify({ productId: 'p-1', quantity }),
+                    }),
+                    context as any,
+                    { pattern: resourceRoutes.cartItemAdd }
+                )
+            );
+        const valid = await add(0.75);
+        expect(valid.data.success).toBe(true);
+        expect(mockClients.shopperBasketsV2.addItemToBasket).toHaveBeenCalledWith(
+            expect.objectContaining({ body: [expect.objectContaining({ quantity: 0.75 })] })
+        );
+        mockClients.shopperBasketsV2.addItemToBasket.mockClear();
+        const invalid = await add(0.8);
+        expectStatus(invalid, 400);
+        expect(mockClients.shopperBasketsV2.addItemToBasket).not.toHaveBeenCalled();
+    });
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     // @sfdc-extension-block-start SFDC_EXT_BOPIS

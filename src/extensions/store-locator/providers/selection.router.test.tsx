@@ -23,6 +23,7 @@ import { useStoreSelection } from './selection';
 import { resourceRoutes } from '@/route-paths';
 import ChangeStoreButton from '@/components/store-preferences/preferred-store/change-store-button';
 import ProductPrice from '@/components/product-price';
+import { completedChangeFixture } from '@/extensions/store-locator/tests/fixtures/completed-store-change';
 import { shouldRevalidate } from '@/lib/revalidation/routes/category';
 
 const site = vi.hoisted(() => ({ id: 'site' }));
@@ -393,4 +394,53 @@ describe('native router composed selection ownership', () => {
         expect(api().getState().selectionPending).toBe(false);
         expect(action).toHaveBeenCalledTimes(2);
     });
+});
+
+it('revalidates matched loaders after the in-flight switch action returns verified completion', async () => {
+    let nativePrice = 10;
+    const result = deferred<ReturnType<typeof completedChangeFixture>>();
+    const action = vi.fn(() => result.promise);
+    const load = vi.fn(() => ({ price: nativePrice }));
+    const old = { id: 'A', inventoryId: 'IA' };
+    function Controls() {
+        const { select } = useStoreSelection();
+        const selected = useStoreLocator((state) => state.selectedStoreInfo);
+        return (
+            <>
+                <button onClick={() => select(completedChangeFixture().selectedStoreInfo ?? null)}>Switch</button>
+                <output data-testid="status-selected">{selected?.id}</output>
+            </>
+        );
+    }
+    function Page() {
+        const value = useLoaderData() as { price: number };
+        return (
+            <StoreLocatorProvider selectedStoreInfo={old}>
+                <Controls />
+                <output data-testid="status-price">{value.price}</output>
+            </StoreLocatorProvider>
+        );
+    }
+    const router = createMemoryRouter([
+        { path: '/', loader: load, shouldRevalidate, Component: Page },
+        { path: resourceRoutes.setSelectedStore, action },
+    ]);
+    try {
+        render(<RouterProvider router={router} />);
+        await screen.findByText('Switch');
+        fireEvent.click(screen.getByText('Switch'));
+        await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+        expect(screen.getByTestId('status-selected')).toHaveTextContent('A');
+        expect(screen.getByTestId('status-price')).toHaveTextContent('10');
+        nativePrice = 20;
+        await act(async () => {
+            result.resolve(completedChangeFixture());
+            await result.promise;
+        });
+        await waitFor(() => expect(screen.getByTestId('status-price')).toHaveTextContent('20'));
+        expect(screen.getByTestId('status-selected')).toHaveTextContent('B');
+        expect(load.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+        router.dispose();
+    }
 });

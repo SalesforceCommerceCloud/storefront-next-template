@@ -90,7 +90,6 @@ exports[`CategorySorting stories snapshot > FullyFeatured story renders and matc
 
 exports[`CategorySorting stories snapshot > NoSortingOptions story renders and matches snapshot 1`] = `
 <div
-  aria-live="polite"
-  class="text-center"
+  class="sr-only"
 />
 `;

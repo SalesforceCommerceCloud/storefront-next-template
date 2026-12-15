@@ -50,6 +50,15 @@ import type { DetectionConfig, Site, SiteConfig } from '@salesforce/storefront-n
 
 /** Server-only merchant selection policy, keyed by site then store; omitted from browser configuration. */
 export type StoreSelectionConfig = {
+    /** Explicit opt-in to sequential changes and current-state reconciliation, without native cross-writer fencing. Off by default.
+     * Enable only with native selection, store-entry and validated merchant shipping-method IDs.
+     */
+    confirmedChanges?: {
+        strategy: 'sequential' | 'recoverable-sequential';
+        shippingMethodsByCurrency: Record<string, Partial<Record<'pickup' | 'delivery', string>>>;
+        /** Server-only merchant assertion: these method/processor pairs never start a PSP session or authorization before order placement, including custom hooks. Omitted blocks reset. */
+        unsubmittedCardProcessors?: Record<string, string>;
+    };
     qualifierKeys: string[];
     /** Successful restore validation cache lifetime, 0–300 seconds. Default 30; 0 disables. */
     storeValidationTtlSeconds?: number;
@@ -608,6 +617,8 @@ export type AppConfig = {
         cart: {
             quantityUpdateDebounce: number;
             enableRemoveConfirmation: boolean;
+            /** Allow pickup and delivery items in one basket. Missing means true. */
+            allowMixedFulfillment?: boolean;
             maxQuantityPerItem: number;
             enableSaveForLater: boolean;
             removeAction: string;

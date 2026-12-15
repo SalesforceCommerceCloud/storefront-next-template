@@ -15,6 +15,17 @@
  */
 
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+// Shared preflight is stubbed in action unit tests; the native transport boundary has its own integration tests.
+vi.mock('@/extensions/store-locator/lib/store-cart-review/checkout.server', () => ({
+    assertStoreCartCheckout: vi.fn(() => Promise.resolve()),
+    createStoreCartCommerceGuard: vi.fn(() => ({})),
+}));
+beforeEach(() => {
+    vi.mocked(assertStoreCartCheckout).mockResolvedValue(undefined);
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { InventoryQuantityError } from '@/scapi';
 import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -87,6 +98,20 @@ describe('action.place-order-prepare', () => {
         expect(response.status).toBe(405);
         expect(getBasketMock).not.toHaveBeenCalled();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it('blocks an unresolved cart before shipment, calculation or payment preparation writes', async () => {
+        vi.mocked(assertStoreCartCheckout).mockRejectedValueOnce(
+            Response.json({ code: 'STORE_CART_REVIEW_REQUIRED' }, { status: 409 })
+        );
+        const response = await action({ request: buildRequest(), context: ctx, params: {} });
+        expect(response.status).toBe(409);
+        expect(calculateBasketForOrderMock).not.toHaveBeenCalled();
+        expect(syncPaymentInstrumentAmountMock).not.toHaveBeenCalled();
+        // @sfdc-extension-line SFDC_EXT_MULTISHIP
+        expect(resolveEmptyShipmentsMock).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     it('returns 200 success when basket validates and recalculates', async () => {
         const response = await action({ request: buildRequest(), context: ctx, params: {} });

@@ -15,8 +15,14 @@
  */
 import type { RouterContextProvider } from 'react-router';
 import { type CommerceContextError, commerceContextErrorResponse } from '@/lib/auth/commerce-context.server';
-import { buildUrlFromContext } from '@/lib/url.server';
+import {
+    buildUrlFromContext,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    buildResourceUrlFromContext,
+} from '@/lib/url.server';
 import { routes } from '@/route-paths';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { storeChangeStatusPath, withStoreChangeQuery } from '@/extensions/store-locator/lib/store-change-recovery-path';
 
 /** Keep route construction outside the shared error and invalidation primitives. */
 export function commerceContextRecoveryResponse(
@@ -25,8 +31,17 @@ export function commerceContextRecoveryResponse(
 ): Response {
     // Never replay an email token, IdP code or credential POST. Retry with a
     // clean GET so reconciliation uses the already committed identity.
-    return commerceContextErrorResponse(error, {
+    const recovery = {
         retryUrl: buildUrlFromContext(routes.login, context),
         logoutAction: buildUrlFromContext(routes.logout, context),
-    });
+    };
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    if (['STORE_CHANGE_CONFIRMATION_REQUIRED', 'NATIVE_STORE_CONTEXT_CONFLICT'].includes(error.code))
+        recovery.retryUrl = withStoreChangeQuery(
+            buildResourceUrlFromContext(storeChangeStatusPath, context),
+            'format',
+            'document'
+        );
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    return commerceContextErrorResponse(error, recovery);
 }

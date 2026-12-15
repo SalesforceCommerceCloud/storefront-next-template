@@ -16,6 +16,7 @@
 // `import type` only — types/config.ts also imports `ClientAppConfig` from this file,
 // so a value import here would create a runtime cycle. Erased at emit by
 // verbatimModuleSyntax; do not promote to `import { AppConfig }`.
+import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
 import type { AppConfig } from '@/types/config';
 
 /**
@@ -36,7 +37,10 @@ export type ServerOnlyNamespace = (typeof SERVER_ONLY_NAMESPACES)[number];
 
 export type ClientAppConfig = Omit<AppConfig, ServerOnlyNamespace | 'features'> & {
     features: Omit<AppConfig['features'], 'shopperContext' | 'localInventory'> & {
-        shopperContext: Omit<AppConfig['features']['shopperContext'], 'storeSelection'>;
+        shopperContext: Omit<AppConfig['features']['shopperContext'], 'storeSelection'> & {
+            confirmedChangesEnabled?: boolean;
+            confirmedChangesCurrencies?: readonly string[];
+        };
         localInventory?: Pick<NonNullable<AppConfig['features']['localInventory']>, 'enabled' | 'nativeSearchVerified'>;
     };
 };
@@ -54,7 +58,22 @@ export function extractClientConfig(app: AppConfig): ClientAppConfig {
         delete out[key];
     }
     if (app.features?.shopperContext) {
-        const shopperContext = { ...app.features.shopperContext };
+        const shopperContext = {
+            ...app.features.shopperContext,
+            ...(app.features.shopperContext.storeSelection?.confirmedChanges ||
+            'confirmedChangesEnabled' in app.features.shopperContext
+                ? {
+                      confirmedChangesEnabled: resolveConfirmedStoreChangePolicy(app) !== null,
+                      confirmedChangesCurrencies: Object.entries(
+                          app.features.shopperContext.storeSelection?.confirmedChanges?.shippingMethodsByCurrency ?? {}
+                      )
+                          .filter(([, methods]) =>
+                              Object.values(methods).some((method) => typeof method === 'string' && !!method.trim())
+                          )
+                          .map(([currency]) => currency),
+                  }
+                : {}),
+        };
         delete shopperContext.storeSelection;
         out.features = { ...app.features, shopperContext };
     }

@@ -114,7 +114,6 @@ describe('selection and pending add lifecycle', () => {
     it.each([
         0,
         -1,
-        1.5,
         Number.NaN,
         Number.POSITIVE_INFINITY,
         Number.MAX_SAFE_INTEGER + 1,
@@ -122,6 +121,15 @@ describe('selection and pending add lifecycle', () => {
         const store = createStoreLocatorStore();
         expect(requestPendingAdd(store, 'pdp', { ...intent, quantity }, vi.fn())).toBe(false);
         expect(store.getState().isOpen).toBe(false);
+    });
+
+    it.each([0.25, 0.75, 1.5])('resumes a positive fractional quantity %s unchanged after selection', (quantity) => {
+        const store = createStoreLocatorStore();
+        const resume = vi.fn();
+        const fractionalIntent = { ...intent, quantity };
+        expect(requestPendingAdd(store, 'pdp', fractionalIntent, resume)).toBe(true);
+        complete(store, select(store, selection), { success: true, selectedStoreInfo: selection });
+        expect(resume).toHaveBeenCalledExactlyOnceWith(fractionalIntent, selection);
     });
 
     it('rejects empty SKU/options and never resumes an incomplete selection', () => {
@@ -135,4 +143,15 @@ describe('selection and pending add lifecycle', () => {
         complete(store, select(store, selection), { success: true, selectedStoreInfo: { id: 'A' } });
         expect(resume).not.toHaveBeenCalled();
     });
+});
+
+it('does not add an intent after a fresh recovery preflight refuses while an older native write is unresolved', () => {
+    const store = createStoreLocatorStore();
+    store.setState({
+        unverifiedStoreChange: { status: 'recovering', operationId: 'uncertain' },
+        selectionError: 'STORE_CART_STALE',
+    });
+    const resume = vi.fn();
+    expect(requestPendingAdd(store, 'pdp', intent, resume)).toBe(false);
+    expect(resume).not.toHaveBeenCalled();
 });

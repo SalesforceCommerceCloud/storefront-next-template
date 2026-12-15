@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 import type { ActionFunctionArgs } from 'react-router';
+import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError, type ShopperBasketsV2 } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { extractResponseError } from '@/lib/utils';
@@ -67,7 +69,32 @@ export async function handleMultiShipShippingOptions(
 
             // Check if shipment already has the correct shipping method set
             const shipment = updatedBasket.shipments?.find((s) => s.shipmentId === shipmentId);
-            if (shipment?.shippingMethod?.id === shippingMethodId) {
+            if (!shipment) throw new Error('Unknown shipment');
+            const { data: methods } = await clients.shopperBasketsV2.getShippingMethodsForShipment({
+                params: { path: { basketId, shipmentId } },
+            });
+            if (
+                !methods.applicableShippingMethods?.some(
+                    (method) =>
+                        method.id === shippingMethodId &&
+                        isShippingMethodForShipment(method, shipment, {
+                            pickupCurrencies: context.get(siteContext)?.site.supportedCurrencies,
+                        })
+                )
+            ) {
+                return Response.json(
+                    {
+                        success: false,
+                        step: 'shippingOptions',
+                        error: {
+                            code: 'INVALID_SHIPPING_METHOD',
+                            message: t('checkout:shippingOptions.selectRequired'),
+                        },
+                    },
+                    { status: 400 }
+                );
+            }
+            if (shipment.shippingMethod?.id === shippingMethodId) {
                 continue;
             }
 

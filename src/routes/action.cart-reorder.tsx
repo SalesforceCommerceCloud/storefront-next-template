@@ -48,7 +48,7 @@ export const action = createBasketAction(
             return { orderNo, quantityMode };
         },
     },
-    async ({ input, basketId, basket, context, clients, logger }) => {
+    async ({ input, basketId, basket, context, clients, logger, signal }) => {
         const { orderNo, quantityMode } = input;
         const local = getLocalInventoryContext(context);
 
@@ -136,11 +136,12 @@ export const action = createBasketAction(
         }
 
         // Validate the full SKU budget before any write, then use the trusted preparing list.
-        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload]);
         if (local)
             payload.forEach((item) => {
                 item.inventoryId = local.inventoryId;
             });
+
+        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload], { signal });
 
         // 4. Add all orderable items in one SCAPI call
         const { data: updatedBasket } = await clients.shopperBasketsV2.addItemToBasket({

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 // React Router
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import type { Route } from './+types/action.cart-pickup-store-update';
 import { data } from 'react-router';
 import { rejectUnconfirmedStoreChange } from '@/extensions/bopis/lib/actions/store-context-guard.server';
@@ -22,14 +23,14 @@ import { rejectUnconfirmedStoreChange } from '@/extensions/bopis/lib/actions/sto
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 
 // Utils
-import { createApiClients } from '@/lib/api-clients.server';
 import { fetchProductsByIds } from '@/lib/api/products.server';
 import { createBasketSuccessResponse, type BasketActionResponse } from '@/routes/types/action-responses';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 
-import { updateShipmentForPickup } from '@/extensions/bopis/lib/api/shipment.server';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
+import { preparePickupDestination } from '@/extensions/bopis/lib/api/pickup-destination.server';
 import { isStoreOutOfStock } from '@/lib/product/inventory-utils';
 import { getPickupShipment, getPickupProductItemsForStore } from '@/extensions/bopis/lib/basket-utils';
 import { pickupStoreUpdateSchema, parsePickupStoreUpdateFromFormData } from '@/lib/cart/basket-schemas';
@@ -78,8 +79,8 @@ export async function action({
         );
     }
 
-    // Native preparing-store changes must come from the shared confirmed-change
-    // flow; this legacy shipment mutation has no preview/consent contract.
+    // Whole-basket switches use the explicit confirmed workflow. Otherwise this
+    // action owns only the pickup group and preserves the browsing qualification.
     const confirmationRequired = rejectUnconfirmedStoreChange(context);
     if (confirmationRequired) return confirmationRequired;
 
@@ -96,7 +97,6 @@ export async function action({
 
     let originalStoreId = '';
     let pickupShipmentId = '';
-    let shipmentUpdated = false;
 
     try {
         const formData = await request.formData();
@@ -135,7 +135,6 @@ export async function action({
             );
         }
 
-        const clients = createApiClients(context);
         if (!basket) {
             return data(
                 { success: false, error: createActionError({ code: ErrorCode.NOT_FOUND, message: 'No basket found' }) },
@@ -143,7 +142,7 @@ export async function action({
             );
         }
 
-        // Capture the original store ID from the first pickup shipment for potential rollback
+        // Resolve the current pickup group before preparing the destination.
         // Validate that there's an existing pickup store before allowing change
         const pickupShipment = getPickupShipment(basket);
         if (!pickupShipment?.shipmentId || !pickupShipment?.c_fromStoreId) {
@@ -164,6 +163,25 @@ export async function action({
         // Get pickup items from the current basket that belong to the original store
         // Since a basket has a single store pickup shipment, get items for that store
         const currentPickupItems = getPickupProductItemsForStore(basket, originalStoreId);
+        const movingIds = new Set(currentPickupItems?.map((item) => item.itemId));
+        const conflictingPickup = basket.shipments?.some(
+            (group) =>
+                group.c_fromStoreId &&
+                group.c_fromStoreId !== storeId &&
+                basket.productItems?.some((item) => item.shipmentId === group.shipmentId && !movingIds.has(item.itemId))
+        );
+        if (conflictingPickup) {
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code: ErrorCode.CONFLICT,
+                        message: 'Pickup shipment assigned to a different store',
+                    }),
+                },
+                { status: 409 }
+            );
+        }
 
         // Validate inventory availability before updating
         if (currentPickupItems && currentPickupItems.length > 0) {
@@ -177,12 +195,17 @@ export async function action({
             // Fetch products with the new store's inventory ID to validate availability.
             // fetchProductsByIds dedupes the IDs and batches them under SCAPI's 24-ID getProducts
             // limit, so pickup baskets with more than 24 distinct products still validate.
-            const productsArray = await fetchProductsByIds(context, productIds, {
-                allImages: true,
-                perPricebook: true,
-                inventoryIds: [inventoryId], // Include new store's inventory
-                ...(currency ? { currency } : {}),
-            });
+            const productsArray = await fetchProductsByIds(
+                context,
+                productIds,
+                {
+                    allImages: true,
+                    perPricebook: true,
+                    inventoryIds: [inventoryId], // Include new store's inventory
+                    ...(currency ? { currency } : {}),
+                },
+                { inventorySource: 'native' }
+            );
             if (productsArray.length > 0) {
                 const productsMap = new Map(productsArray.map((product) => [product.id, product]));
 
@@ -192,19 +215,21 @@ export async function action({
                 // - Product sets: automatically checks all setProducts
                 // - Bundles: checks bundle product's own inventory (bundle has its own inventory)
                 const outOfStockItems: string[] = [];
+                const quantities = new Map<string, number>();
                 for (const item of currentPickupItems) {
-                    if (!item.productId) continue;
-
-                    const product = productsMap.get(item.productId);
-                    const quantity = item.quantity || 1;
+                    if (item.productId)
+                        quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + (item.quantity ?? 1));
+                }
+                for (const [productId, quantity] of quantities) {
+                    const product = productsMap.get(productId);
 
                     if (!product) {
-                        outOfStockItems.push(item.productId);
+                        outOfStockItems.push(productId);
                         continue;
                     }
 
                     if (isStoreOutOfStock(product, inventoryId, quantity)) {
-                        outOfStockItems.push(item.productId);
+                        outOfStockItems.push(productId);
                     }
                 }
 
@@ -226,58 +251,48 @@ export async function action({
             }
         }
 
-        // All items are in stock - proceed with the update
-        // Update the pickup shipment with the new store ID (use actual shipment ID, not 'me')
-        let updatedBasket = await updateShipmentForPickup(context, basketId, pickupShipmentId, storeId);
-        shipmentUpdated = true;
-
-        // Get pickup items from the updated basket for the new store
-        const pickupItems = getPickupProductItemsForStore(updatedBasket, storeId);
-
-        // Update all pickup items with the new inventory ID
-        // Note: If any item is missing itemId, the API call will fail with a 400 error.
-        if (pickupItems && pickupItems.length > 0) {
-            const itemsToUpdate = pickupItems.map((item) => ({
-                itemId: item.itemId,
-                productId: item.productId,
-                quantity: item.quantity,
+        const destination = await preparePickupDestination(context, {
+            basket,
+            storeId,
+            shipmentId: pickupShipmentId,
+            signal: request.signal,
+        });
+        const result = await applyFulfillmentAssignments(context, {
+            basket,
+            signal: request.signal,
+            destinations: [destination],
+            assignments: (currentPickupItems ?? [])
+                .filter((item) => !item.bonusProductLineItem)
+                .map((item) => {
+                    if (!item.itemId || !item.productId || !item.quantity)
+                        throw new StoreCartError('STORE_CART_UNVERIFIED', 409);
+                    return {
+                        itemId: item.itemId,
+                        productId: item.productId,
+                        quantity: item.quantity,
+                        shipmentId: pickupShipmentId,
+                        inventoryId,
+                    };
+                }),
+            bonusDestination: {
+                shipmentId: pickupShipmentId,
                 inventoryId,
-            }));
-
-            if (itemsToUpdate.length > 0) {
-                // This may fail if the inventory check is stale, but we will handle that in the catch block
-                await clients.shopperBasketsV2.updateItemsInBasket({
-                    params: {
-                        path: { basketId },
-                    },
-                    body: itemsToUpdate,
-                });
-
-                // Get the updated basket after items update
-                const { data: refreshedBasket } = await clients.shopperBasketsV2.getBasket({
-                    params: {
-                        path: { basketId },
-                    },
-                });
-                updatedBasket = refreshedBasket;
-            }
-        }
+                sourceShipmentId: pickupShipmentId,
+                requireAvailable: true,
+            },
+        });
+        const updatedBasket = result.basket;
 
         // Update the basket cache to reflect the changes
         updateBasketResource(context, updatedBasket);
 
         return data(createBasketSuccessResponse(updatedBasket));
     } catch (error) {
-        // Rollback shipment update if it was already updated
-        if (shipmentUpdated && originalStoreId && pickupShipmentId) {
-            try {
-                await updateShipmentForPickup(context, basketId, pickupShipmentId, originalStoreId);
-            } catch {
-                // Silently handle rollback error - original error is more important
-                // Rollback failure doesn't affect the user-facing error response
-            }
-        }
-
-        return data({ success: false, error: createActionError({ error }) }, { status: 500 });
+        // A failed response may follow a committed move. Fresh-state reconciliation owns repair;
+        // never retarget the shipment back while item assignments may already have changed.
+        return data(
+            { success: false, error: createActionError({ error }, context) },
+            { status: error instanceof StoreCartError ? error.status : 500 }
+        );
     }
 }

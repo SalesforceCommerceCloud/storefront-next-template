@@ -25,6 +25,10 @@ import {
     useRef,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import ProductStoreSelection from '@/extensions/store-locator/components/product-store-selection';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { ShopperProducts } from '@/scapi';
 import { FulfillmentOptionPicker } from '@/components/fulfillment/fulfillment-option-picker';
 import { useFulfillmentOptions } from '@/components/fulfillment/use-fulfillment-options';
@@ -78,16 +82,28 @@ export function isDeliveryEstimatePresentationHost(options: Array<{ id: string }
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
 export default function DeliveryOptions(props: DeliveryOptionsProps): ReactElement | null {
-    const content = <DeliveryOptionsContent {...props} />;
+    const content = { value: <DeliveryOptionsContent {...props} /> };
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const config = useConfig();
+    if (config.features?.storeEntry?.enabled && config.pages.cart.allowMixedFulfillment === false) {
+        content.value = (
+            <ProductStoreSelection
+                productId={props.product.id}
+                className={props.className}
+                onSelectionChange={props.onSelectionChange}
+            />
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     return (
         <>
-            {content}
+            {content.value}
             <PickupInventoryRecovery />
         </>
     );
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
-    return content;
+    return content.value;
 }
 
 function DeliveryOptionsContent({

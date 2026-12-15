@@ -20,6 +20,7 @@ import type { PropsWithChildren } from 'react';
 import CartBadge from './cart-badge';
 import { useBasketSnapshot } from '@/providers/basket';
 import { useMiniCartDataLoader } from '@/hooks/use-mini-cart-data';
+import { loadCartSheet } from '@/components/header/cart-sheet-loader';
 import { setMiniCartOpen } from '@/hooks/mini-cart-store';
 
 vi.mock('@/providers/basket', () => ({
@@ -36,8 +37,12 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-vi.mock('@/components/header/cart-sheet', () => ({
-    default: ({ children }: PropsWithChildren) => <div data-testid="cart-sheet">{children}</div>,
+vi.mock('@/components/header/cart-sheet-loader', () => ({
+    loadCartSheet: vi.fn(() =>
+        Promise.resolve({
+            default: ({ children }: PropsWithChildren) => <div data-testid="cart-sheet">{children}</div>,
+        })
+    ),
 }));
 
 describe('CartBadge', () => {
@@ -48,6 +53,7 @@ describe('CartBadge', () => {
     beforeEach(() => {
         mockUseBasketSnapshot.mockReset();
         loadMiniCartData.mockReset();
+        vi.mocked(loadCartSheet).mockClear();
         mockUseMiniCartDataLoader.mockReturnValue(loadMiniCartData);
         // The mini-cart store is module-scoped shared state and the click handler mutates it; reset so an open state
         // can't leak from one case into the next.
@@ -141,6 +147,7 @@ describe('CartBadge', () => {
         await user.hover(screen.getByRole('button', { name: 'My Cart (1)' }));
 
         expect(loadMiniCartData).toHaveBeenCalledTimes(1);
+        expect(loadCartSheet).toHaveBeenCalled();
         expect(screen.queryByTestId('cart-sheet')).not.toBeInTheDocument();
     });
 
@@ -176,6 +183,7 @@ describe('CartBadge', () => {
         await user.hover(screen.getByRole('button', { name: 'My Cart (0)' }));
 
         expect(loadMiniCartData).not.toHaveBeenCalled();
+        expect(loadCartSheet).not.toHaveBeenCalled();
     });
 
     it('does not prefetch when no basketId is known', async () => {
@@ -189,6 +197,7 @@ describe('CartBadge', () => {
         await user.hover(screen.getByRole('button', { name: 'My Cart (0)' }));
 
         expect(loadMiniCartData).not.toHaveBeenCalled();
+        expect(loadCartSheet).not.toHaveBeenCalled();
     });
 
     it('keeps prefetch handlers wired after the sheet has been mounted', async () => {

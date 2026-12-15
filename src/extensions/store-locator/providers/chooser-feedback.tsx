@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
+import { Suspense } from 'react';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import { useStoreLocatorLayout } from '@/extensions/store-locator/context/layout';
 import {
@@ -30,5 +31,10 @@ export default function StoreSelectionFeedback() {
     const { forceMobile, selectionFeedbackVisible } = useStoreLocatorLayout();
     if (selectionFeedbackVisible === false || (selectionFeedbackVisible === undefined && isOpen !== forceMobile))
         return null;
-    return <SelectionFeedback retry={retry} />;
+    // Error namespaces load on first use. Their suspension must not hide the enclosing sheet.
+    return (
+        <Suspense fallback={null}>
+            <SelectionFeedback retry={retry} />
+        </Suspense>
+    );
 }

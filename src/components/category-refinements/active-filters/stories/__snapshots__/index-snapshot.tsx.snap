@@ -90,8 +90,7 @@ exports[`ActiveFilters stories snapshot > FullyFeatured story renders and matche
 
 exports[`ActiveFilters stories snapshot > NoActiveFilters story renders and matches snapshot 1`] = `
 <div
-  aria-live="polite"
-  class="text-center"
+  class="sr-only"
 />
 `;
 

@@ -84,6 +84,36 @@ describe('createStoreLocatorStore', () => {
             store = createStoreLocatorStore();
         });
 
+        it.each([
+            'pickup',
+            'delivery',
+        ] as const)('preserves the location but invalidates results when switching to %s', (fulfillmentMode) => {
+            const searchParams = { countryCode: 'US', postalCode: '94105' };
+            const selection = {
+                id: 'A',
+                name: 'Store A',
+                inventoryId: 'inventory-A',
+                fulfillmentMode: 'pickup' as const,
+            };
+            store.setState({
+                isOpen: true,
+                fulfillmentMode: fulfillmentMode === 'pickup' ? 'delivery' : 'pickup',
+                searchParams,
+                shouldSearch: true,
+                searchResult: { success: true, stores: { data: [] } } as never,
+                selectedStoreInfo: selection,
+            });
+            store.getState().setFulfillmentMode(fulfillmentMode);
+            expect(store.getState()).toMatchObject({
+                isOpen: true,
+                fulfillmentMode,
+                shouldSearch: false,
+                searchResult: null,
+                selectedStoreInfo: selection,
+            });
+            expect(store.getState().searchParams).toBe(searchParams);
+        });
+
         describe('open', () => {
             it('sets isOpen to true', () => {
                 expect(store.getState().isOpen).toBe(false);
@@ -351,4 +381,14 @@ describe('createStoreLocatorStore', () => {
             expect(config).toEqual(customConfig);
         });
     });
+});
+
+it('remembers a programmatic opener for focus restoration across verticals', () => {
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+    const store = createStoreLocatorStore();
+    store.getState().open();
+    expect(store.getState().returnFocusTarget).toBe(trigger);
+    trigger.remove();
 });

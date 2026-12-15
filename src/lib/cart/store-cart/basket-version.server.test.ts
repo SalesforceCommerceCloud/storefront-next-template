@@ -227,3 +227,30 @@ it('ignores nested native object-key order while detecting address changes', () 
         nativeCartContentVersion(original)
     );
 });
+
+it('ignores native ordering of bundle children and purchased gift certificates without dropping duplicates', () => {
+    const orderedBasket = {
+        basketId: 'owned',
+        productItems: [
+            {
+                itemId: 'root',
+                productId: 'bundle',
+                quantity: 1,
+                bundledProductItems: [
+                    { itemId: 'a', productId: 'a', quantity: 1 },
+                    { itemId: 'B', productId: 'B', quantity: 2 },
+                ],
+            },
+        ],
+        giftCertificateItems: [
+            { giftCertificateItemId: 'a', amount: 5, recipientEmail: 'a@example.test' },
+            { giftCertificateItemId: 'B', amount: 8, recipientEmail: 'b@example.test' },
+        ],
+    };
+    const reordered = structuredClone(orderedBasket);
+    reordered.productItems[0].bundledProductItems.reverse();
+    reordered.giftCertificateItems.reverse();
+    expect(nativeCartContentVersion(reordered)).toBe(nativeCartContentVersion(orderedBasket));
+    reordered.productItems[0].bundledProductItems.push({ itemId: 'a', productId: 'a', quantity: 1 });
+    expect(nativeCartContentVersion(reordered)).not.toBe(nativeCartContentVersion(orderedBasket));
+});

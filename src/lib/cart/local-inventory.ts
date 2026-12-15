@@ -18,8 +18,30 @@ import type { CartInventoryValidationResult } from '@/lib/cart/inventory-validat
 
 export type InventoryLine = Pick<ShopperBasketsV2.schemas['ProductItem'], 'productId' | 'quantity'> & {
     itemId?: string;
+    inventoryId?: string;
+    shipmentId?: string;
     bundledProductItems?: InventoryLine[];
 };
+
+/** Existing native assignments only; this does not qualify, migrate or calculate a basket. */
+export function isBasketAssignedToStore(
+    basket: ShopperBasketsV2.schemas['Basket'],
+    store: { id: string; inventoryId: string }
+): boolean {
+    if (basket.shipments?.some((shipment) => shipment.c_fromStoreId && shipment.c_fromStoreId !== store.id))
+        return false;
+    const matches = (item: NonNullable<typeof basket.productItems>[number], inherited?: string): boolean => {
+        const inventory = item.inventoryId ?? inherited;
+        return (
+            inventory === store.inventoryId &&
+            !!item.productId &&
+            Number.isFinite(item.quantity) &&
+            (item.quantity ?? 0) > 0 &&
+            (item.bundledProductItems ?? []).every((child) => matches(child, inventory))
+        );
+    };
+    return (basket.productItems ?? []).every((item) => matches(item));
+}
 
 /** Native basket child quantities are totals, including the parent quantity. */
 export function flattenInventoryLines(items: InventoryLine[]): InventoryLine[] {
@@ -66,4 +88,16 @@ export function validateLocalCartInventory(
         itemsExceedingInventory: issues,
         totalItemsWithIssues: issues.length,
     };
+}
+
+/** Project only availability for the native line's inventory; prices and promotions stay Commerce-owned. */
+export function projectAssignedInventory(
+    product: ShopperProducts.schemas['Product'],
+    inventoryId?: string
+): ShopperProducts.schemas['Product'] {
+    if (!inventoryId) return product;
+    const inventory =
+        product.inventories?.find((record) => record.id === inventoryId) ??
+        (product.inventory?.id === inventoryId ? product.inventory : { id: inventoryId, orderable: false });
+    return { ...product, inventory };
 }

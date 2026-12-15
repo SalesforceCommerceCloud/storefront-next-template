@@ -14,6 +14,17 @@
  * limitations under the License.
  */
 import { RouterContextProvider, type ActionFunctionArgs } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+// Shared preflight is stubbed in action unit tests; the native transport boundary has its own integration tests.
+vi.mock('@/extensions/store-locator/lib/store-cart-review/checkout.server', () => ({
+    assertStoreCartCheckout: vi.fn(() => Promise.resolve()),
+    createStoreCartCommerceGuard: vi.fn(() => ({})),
+}));
+beforeEach(() => {
+    vi.mocked(assertStoreCartCheckout).mockResolvedValue(undefined);
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { mockConfig } from '@/test-utils/config';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
@@ -41,7 +52,7 @@ import {
 } from '@/lib/api/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getAddressBookFromCustomer, getPaymentMethodsFromCustomer } from '@/lib/customer/profile-utils';
-import { ApiError, InventoryQuantityError } from '@/scapi';
+import { ApiError, InventoryQuantityError, type ShopperBasketsV2 } from '@/scapi';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 
@@ -122,6 +133,28 @@ describe('action.place-order action', () => {
         expect(response.headers.get('Cache-Control')).toBe('private, no-store');
         expect(await response.json()).toMatchObject({ success: false, error: { code }, step: 'placeOrder' });
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('blocks retained unresolved items before payment initialization or order creation', async () => {
+        vi.mocked(getBasket).mockResolvedValue({
+            current: { basketId: 'active', customerInfo: { email: 'fixture@example.test' }, productItems: [] },
+        } as unknown as Awaited<ReturnType<typeof getBasket>>);
+        vi.mocked(assertStoreCartCheckout).mockRejectedValueOnce(
+            Response.json({ code: 'STORE_CART_REVIEW_REQUIRED' }, { status: 409 })
+        );
+        const response = await action({
+            request: createFormDataRequest(`http://localhost${resourceRoutes.placeOrder}`, 'POST', {}),
+            context: mockContext,
+            params: {},
+            pattern: resourceRoutes.placeOrder,
+        } as ActionFunctionArgs);
+        expect(response.status).toBe(409);
+        expect(calculateBasket).not.toHaveBeenCalled();
+        expect(addPaymentInstrumentToBasket).not.toHaveBeenCalled();
+        expect(updatePaymentInstrumentInBasket).not.toHaveBeenCalled();
+        expect(createApiClients).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('preserves the standard checkout shared confirmation payload', async () => {
         const change = {
@@ -312,7 +345,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 99.99 }],
             billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
             orderTotal: 99.99,
         };
@@ -772,7 +805,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 49.99 }],
             billingAddress,
             orderTotal: 49.99,
         };
@@ -881,7 +914,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 59.99 }],
             billingAddress,
             orderTotal: 59.99,
         };
@@ -974,7 +1007,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 99.99 }],
             billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
             orderTotal: 99.99,
         };
@@ -1031,7 +1064,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 99.99 }],
             billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
             orderTotal: 99.99,
         };
@@ -1079,7 +1112,7 @@ describe('action.place-order action', () => {
                 customerInfo: { email: 'retry@example.com' },
                 productItems: [{ itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' }],
                 shipments: [{ shipmentId: 's1', shippingAddress, shippingMethod: { id: 'ground', name: 'Ground' } }],
-                paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+                paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 79.99 }],
                 billingAddress: { ...shippingAddress, phone: '+1 5551234567' },
                 orderTotal: 79.99,
             };
@@ -1282,7 +1315,7 @@ describe('action.place-order action', () => {
                 customerInfo: { email: 'dedup@example.com' },
                 productItems: [{ itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' }],
                 shipments: [{ shipmentId: 's1', shippingAddress, shippingMethod: { id: 'ground', name: 'Ground' } }],
-                paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+                paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 120.0 }],
                 billingAddress: { ...shippingAddress, phone: '+1 5559990000' },
                 orderTotal: 120.0,
             };
@@ -1426,7 +1459,7 @@ describe('action.place-order action', () => {
                         shippingMethod: { id: 'ground', name: 'Ground' },
                     },
                 ],
-                paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+                paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 50.0 }],
                 billingAddress: { address1: '300 Gate St', city: 'Houston', postalCode: '77001', countryCode: 'US' },
                 orderTotal: 50.0,
             };
@@ -1506,7 +1539,7 @@ describe('action.place-order action', () => {
                         shippingMethod: { id: 'ground', name: 'Ground' },
                     },
                 ],
-                paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+                paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 30.0 }],
                 billingAddress: {
                     address1: '400 Phone St',
                     city: 'Austin',
@@ -1574,30 +1607,77 @@ describe('action.place-order action', () => {
         // mutate the basket on SCAPI, the local resource must be refreshed via
         // updateBasketResource. Without this, the downstream billingAddress check sees
         // the stale basket and returns a spurious 'Billing address is required' 400.
-        test('refreshes the local basket resource after applying saved payment + billing address', async () => {
-            const shippingAddress = {
-                firstName: 'Saved',
-                lastName: 'Card',
-                address1: '500 Wallet Ln',
-                city: 'Austin',
-                postalCode: '78701',
-                countryCode: 'US',
-                stateCode: 'TX',
-            };
+        const shippingAddress = {
+            firstName: 'Saved',
+            lastName: 'Card',
+            address1: '500 Wallet Ln',
+            city: 'Austin',
+            postalCode: '78701',
+            countryCode: 'US',
+            stateCode: 'TX',
+        };
+        const billingAddress = { ...shippingAddress, address1: '600 Billing Ln' };
+        const pickupAddress = { ...shippingAddress, address1: '100 Pickup Counter' };
+        const homeShipment = { shipmentId: 's1', shippingAddress, shippingMethod: { id: 'ground', name: 'Ground' } };
+        const historicalPickup = { shipmentId: 'me', c_fromStoreId: 'old-store', shippingAddress: pickupAddress };
+        test.each<{
+            name: string;
+            shipments: ShopperBasketsV2.schemas['Shipment'][];
+            productItems?: ShopperBasketsV2.schemas['ProductItem'][];
+            billing?: ShopperBasketsV2.schemas['OrderAddress'];
+            preferredBilling?: ShopperBasketsV2.schemas['OrderAddress'];
+            expected: ShopperBasketsV2.schemas['OrderAddress'];
+        }>([
+            { name: 'single delivery', shipments: [homeShipment], expected: shippingAddress },
+            {
+                name: 'delivery after moving out of historical pickup',
+                shipments: [historicalPickup, homeShipment],
+                expected: shippingAddress,
+            },
+            {
+                name: 'complete explicit billing is preserved',
+                shipments: [historicalPickup, homeShipment],
+                billing: billingAddress,
+                expected: billingAddress,
+            },
+            {
+                name: 'phone-only billing falls back to occupied delivery',
+                shipments: [historicalPickup, homeShipment],
+                billing: { phone: '5125550100' },
+                expected: shippingAddress,
+            },
+            {
+                name: 'pickup-only uses the occupied pickup group',
+                shipments: [historicalPickup, { ...homeShipment, c_fromStoreId: 'new-store' }],
+                expected: shippingAddress,
+            },
+            {
+                name: 'distinct delivery recipients use preferred billing',
+                shipments: [homeShipment, { ...homeShipment, shipmentId: 's2', shippingAddress: pickupAddress }],
+                productItems: [
+                    { itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' },
+                    { itemId: 'i2', productId: 'p2', quantity: 1, shipmentId: 's2' },
+                ],
+                preferredBilling: billingAddress,
+                expected: billingAddress,
+            },
+        ])('refreshes the local basket with the correct saved-card billing: $name', async (scenario) => {
             const basketBeforeMutation = {
                 basketId: 'b-saved',
                 customerInfo: { email: 'saved@example.com' },
-                productItems: [{ itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' }],
-                shipments: [{ shipmentId: 's1', shippingAddress, shippingMethod: { id: 'ground', name: 'Ground' } }],
+                productItems: scenario.productItems ?? [
+                    { itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' },
+                ],
+                shipments: scenario.shipments,
                 paymentInstruments: undefined,
-                billingAddress: undefined,
+                billingAddress: scenario.billing,
                 orderTotal: 0,
             };
             const basketAfterBilling = {
                 ...basketBeforeMutation,
-                billingAddress: shippingAddress,
+                billingAddress: scenario.expected,
                 orderTotal: 50.0,
-                paymentInstruments: [{ paymentInstrumentId: 'pi-saved', paymentMethodId: 'CREDIT_CARD' }],
+                paymentInstruments: [{ paymentInstrumentId: 'pi-saved', paymentMethodId: 'CREDIT_CARD', amount: 50 }],
             };
 
             // Simulate updateBasketResource side-effect: getBasket reflects updates after the
@@ -1610,7 +1690,7 @@ describe('action.place-order action', () => {
             vi.mocked(getAuth).mockReturnValue({ userType: 'registered', customerId: 'saved-cust' } as any);
             vi.mocked(getCustomerProfileForCheckout).mockResolvedValue({
                 customer: { customerId: 'saved-cust' },
-                preferredBillingAddress: shippingAddress,
+                preferredBillingAddress: scenario.preferredBilling ?? shippingAddress,
                 paymentInstruments: [{ id: 'wallet-pi-1', preferred: true }],
             } as any);
             vi.mocked(getPaymentMethodsFromCustomer).mockReturnValue([{ id: 'wallet-pi-1', preferred: true } as any]);
@@ -1640,14 +1720,18 @@ describe('action.place-order action', () => {
             // Should reach createOrder, not 400 with 'Billing address is required'.
             expect(response.status).toBe(302);
             expect(vi.mocked(addPaymentInstrumentToBasket)).toHaveBeenCalledOnce();
-            expect(vi.mocked(updateBillingAddressForBasket)).toHaveBeenCalledOnce();
+            expect(vi.mocked(updateBillingAddressForBasket)).toHaveBeenCalledExactlyOnceWith(
+                mockContext,
+                'b-saved',
+                scenario.expected
+            );
             expect(vi.mocked(updateBasketResource)).toHaveBeenCalled();
             // The merged basket passed to updateBasketResource should carry the SCAPI mutations.
             const mergedBasket = vi.mocked(updateBasketResource).mock.calls[0][1] as {
                 billingAddress: unknown;
                 paymentInstruments: unknown;
             };
-            expect(mergedBasket.billingAddress).toEqual(shippingAddress);
+            expect(mergedBasket.billingAddress).toEqual(scenario.expected);
             expect(mergedBasket.paymentInstruments).toEqual(basketAfterBilling.paymentInstruments);
         });
     });
@@ -1669,7 +1753,7 @@ describe('action.place-order action', () => {
                     shippingMethod: { id: 'ground', name: 'Ground' },
                 },
             ],
-            paymentInstruments: [{ paymentInstrumentId: 'pi1' }],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 99.99 }],
             billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
             orderTotal: 99.99,
         };
@@ -1778,5 +1862,50 @@ describe('action.place-order action', () => {
             const body = await parsePlaceOrderResponse(response);
             expect(body.error).not.toEqual(expect.objectContaining({ code: 'OUT_OF_STOCK' }));
         });
+    });
+
+    test('places a CCT guest order without a shopper token or customer ID', async () => {
+        const basket = {
+            basketId: 'guest-basket',
+            customerInfo: { email: 'guest@example.com' },
+            productItems: [{ itemId: 'i1', productId: 'p1', quantity: 1, shipmentId: 's1' }],
+            shipments: [
+                {
+                    shipmentId: 's1',
+                    shippingAddress: {
+                        address1: '123 Main St',
+                        city: 'Austin',
+                        postalCode: '78701',
+                        countryCode: 'US',
+                    },
+                    shippingMethod: { id: 'ground' },
+                },
+            ],
+            paymentInstruments: [{ paymentInstrumentId: 'pi1', amount: 99.99 }],
+            billingAddress: { address1: '123 Main St', city: 'Austin', postalCode: '78701', countryCode: 'US' },
+            orderTotal: 99.99,
+        };
+        vi.mocked(getBasket).mockResolvedValue({ current: basket } as any);
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'verified-usid',
+        } as any);
+        vi.mocked(getBasketCurrency).mockReturnValue('USD');
+        vi.mocked(calculateBasket).mockResolvedValue(basket as any);
+        const createOrder = vi.fn().mockResolvedValue({ data: { orderNo: 'guest-order' } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperOrders: { createOrder } } as any);
+
+        const request = createFormDataRequest(`http://localhost${resourceRoutes.placeOrder}`, 'POST', {});
+        const response = await action({
+            request,
+            context: mockContext,
+            params: {},
+            pattern: resourceRoutes.placeOrder,
+        } as ActionFunctionArgs);
+
+        expect(response.status).toBe(302);
+        expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ body: { basketId: 'guest-basket' } }));
+        expect(getCustomerProfileForCheckout).not.toHaveBeenCalled();
     });
 });

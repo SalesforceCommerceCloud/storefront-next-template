@@ -83,6 +83,8 @@ interface OrderSummaryProps {
     onSelectBonusProducts?: () => void;
     className?: string;
     inventoryValidation?: CartInventoryValidationResult;
+    /** Additional merchant checkout gate; also suppresses express-payment entry points. */
+    checkoutBlockedReason?: string;
     surface?: 'cart' | 'checkout';
 }
 
@@ -351,12 +353,14 @@ export default function OrderSummary({
     onSelectBonusProducts,
     className,
     inventoryValidation,
+    checkoutBlockedReason,
     surface,
 }: OrderSummaryProps): ReactElement {
     const { t, i18n } = useTranslation('cart');
     const { currency: siteCurrency } = useSite();
     const currency = basket.currency ?? siteCurrency;
     const desktopHeadingId = 'order-summary-heading-desktop';
+    const checkoutBlocked = !!checkoutBlockedReason || !!inventoryValidation?.hasInventoryIssues;
     const summaryRegionAccessibilityProps = { 'aria-label': t('summary.orderSummary') };
 
     const hasBasketId = 'basketId' in basket && basket.basketId;
@@ -421,21 +425,30 @@ export default function OrderSummary({
                         />
                     )}
 
+                    {checkoutBlockedReason && (
+                        <p id="cart-checkout-blocked" role="status" className="mt-2 text-sm">
+                            {checkoutBlockedReason}
+                        </p>
+                    )}
                     <Button
-                        asChild={!(inventoryValidation?.hasInventoryIssues ?? false)}
+                        asChild={!checkoutBlocked}
                         className="w-full text-sm mt-2"
-                        disabled={inventoryValidation?.hasInventoryIssues ?? false}
-                        aria-disabled={inventoryValidation?.hasInventoryIssues ?? false}
+                        disabled={checkoutBlocked}
+                        aria-disabled={checkoutBlocked}
                         aria-describedby={
-                            inventoryValidation?.hasInventoryIssues ? 'cart-inventory-error-desktop' : undefined
+                            checkoutBlockedReason
+                                ? 'cart-checkout-blocked'
+                                : inventoryValidation?.hasInventoryIssues
+                                  ? 'cart-inventory-error-desktop'
+                                  : undefined
                         }>
-                        {inventoryValidation?.hasInventoryIssues ? (
+                        {checkoutBlocked ? (
                             <span>{t('checkout.continueToCheckout')}</span>
                         ) : (
                             <Link to={routes.checkout}>{t('checkout.continueToCheckout')}</Link>
                         )}
                     </Button>
-                    <UITarget targetId="sfcc.cart.payments.expressCheckout" />
+                    {!checkoutBlocked && <UITarget targetId="sfcc.cart.payments.expressCheckout" />}
 
                     {/*
                      * The four brand logos are the sole content of this row, so without a name a

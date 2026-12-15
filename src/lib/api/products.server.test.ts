@@ -15,6 +15,7 @@
  */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createTestContext } from '@/lib/test-utils';
+import { createApiClients } from '@/lib/api-clients.server';
 import { ApiError } from '@/scapi';
 import { NormalizedApiError } from './normalized-api-error';
 import {
@@ -200,6 +201,13 @@ describe('fetchProductsByIds', () => {
         const result = await fetchProductsByIds(mockContext, ['', '  ', '   ']);
         expect(result).toEqual([]);
         expect(mockGetProducts).not.toHaveBeenCalled();
+    });
+
+    test('passes authoritative read-cache policy separately from SCAPI query parameters', async () => {
+        mockGetProducts.mockResolvedValue({ data: { data: [{ id: 'sku-1' }] } });
+        await fetchProductsByIds(mockContext, ['sku-1'], { currency: 'GBP' }, { readCache: 'bypass' });
+        expect(createApiClients).toHaveBeenCalledWith(mockContext, { readCache: 'bypass' });
+        expect(mockGetProducts).toHaveBeenCalledWith({ params: { query: { ids: ['sku-1'], currency: 'GBP' } } });
     });
 
     test('trims and deduplicates IDs', async () => {

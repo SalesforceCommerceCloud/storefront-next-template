@@ -358,13 +358,9 @@ export const LocalUnavailableProducts: Story = {
         ),
     ],
     args: { isFilterSelected: () => false, hasActiveFilter: () => false, toggleFilter: () => {} },
-    play: async ({ canvas, canvasElement, userEvent }) => {
+    play: async ({ canvas, canvasElement }) => {
         await waitForStorybookReady(canvasElement);
-        const checkbox = await canvas.findByRole('checkbox', { name: 'Show unavailable products' });
-        await expect(checkbox).toBeChecked();
-        checkbox.focus();
-        await userEvent.keyboard(' ');
-        await expect(checkbox).toHaveFocus();
-        await expect(canvas.getByRole('alert')).toHaveTextContent('Availability filtering is temporarily unavailable');
+        await expect(canvas.queryByRole('checkbox', { name: 'Show unavailable products' })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('alert')).not.toBeInTheDocument();
     },
 };

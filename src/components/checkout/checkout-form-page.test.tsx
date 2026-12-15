@@ -13,13 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { ShopperBasketsV2 } from '@/scapi';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { act, type ReactNode, type ComponentProps } from 'react';
 import i18next from 'i18next';
 import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import CheckoutFormPage from './checkout-form-page';
-import type { ShopperBasketsV2 } from '@/scapi';
 
 // Type definitions for mock components
 interface MockButtonProps extends ComponentProps<'button'> {
@@ -360,9 +360,16 @@ vi.mock('./components/shipping-address', () => ({
 
 let capturedShippingMethods: ShopperBasketsV2.schemas['ShippingMethodResult'] | undefined;
 vi.mock('./components/shipping-options', () => ({
-    default: ({ shippingMethods }: { shippingMethods?: typeof capturedShippingMethods }) => {
+    default: ({ shippingMethods }: { shippingMethods?: ShopperBasketsV2.schemas['ShippingMethodResult'] }) => {
         capturedShippingMethods = shippingMethods;
-        return <div data-testid="shipping-options">Shipping Options Form</div>;
+        return (
+            <div data-testid="shipping-options">
+                Shipping Options Form
+                {shippingMethods?.applicableShippingMethods?.map((method) => (
+                    <span key={method.id}>{method.name}</span>
+                ))}
+            </div>
+        );
     },
 }));
 

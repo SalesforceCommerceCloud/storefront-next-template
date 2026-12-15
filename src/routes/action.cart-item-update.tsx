@@ -16,6 +16,9 @@
 import { data } from 'react-router';
 import { scaleInventoryQuantity, type ShopperProducts } from '@/scapi';
 import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { canResolveRetainedCartLine } from '@/lib/cart/retained-substitution.server';
+import { keepRetainedCartItem } from '@/lib/cart/keep-retained-item.server';
+import { CartSubstitutionError } from '@/lib/cart/substitution-policy';
 import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
@@ -59,12 +62,14 @@ export const action = createBasketAction(
             optionItems: fd.get('optionItems')?.toString() || undefined,
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             deliveryOption: fd.get('deliveryOption')?.toString() || undefined,
+            targetShipmentId: fd.get('targetShipmentId')?.toString() || undefined,
+            deliveryDestination: fd.get('deliveryDestination')?.toString() || undefined,
             storeId: fd.get('storeId')?.toString() || undefined,
             inventoryId: fd.get('inventoryId')?.toString() || undefined,
             // @sfdc-extension-block-end SFDC_EXT_BOPIS
         }),
     },
-    async ({ input, basket, basketId, context, clients, logger }) => {
+    async ({ input, basket, basketId, context, clients, logger, signal }) => {
         const validationResult = cartItemUpdateSchema.safeParse(input);
 
         if (!validationResult.success) {
@@ -83,7 +88,10 @@ export const action = createBasketAction(
 
         const { itemId, productId, quantity, optionItems } = validationResult.data;
 
-        if (getLocalInventoryContext(context)) {
+        const changingFulfillment = { value: false };
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        changingFulfillment.value = Boolean(validationResult.data.deliveryOption);
+        if (getLocalInventoryContext(context) && !changingFulfillment.value) {
             await assertLocalBasketStock(
                 context,
                 basket,
@@ -99,7 +107,8 @@ export const action = createBasketAction(
                               })),
                           }
                         : item
-                )
+                ),
+                { signal }
             );
         }
 
@@ -256,6 +265,33 @@ export const action = createBasketAction(
             updateBody.productId = productId;
         }
 
+        const destination = getLocalInventoryContext(context);
+        if (
+            destination &&
+            existingItem &&
+            quantity < (existingItem.quantity ?? 0) &&
+            !isVariantSwap &&
+            !optionItems?.length &&
+            !existingItem.optionItems?.length &&
+            !existingItem.bonusProductLineItem &&
+            !existingItem.bundledProductItems?.length &&
+            !!existingItem.inventoryId &&
+            existingItem.inventoryId !== destination.inventoryId &&
+            (await canResolveRetainedCartLine(context, basket, existingItem))
+        ) {
+            try {
+                return await keepRetainedCartItem(context, itemId, undefined, {
+                    quantity,
+                    expectedBasket: basket,
+                });
+            } catch (error) {
+                // An intermediate reduction can still exceed B's stock. No write has occurred for this
+                // refusal; retain the old assignment and let the normal quantity-only decrease proceed.
+                if (!(error instanceof CartSubstitutionError)) throw error;
+                if (error.code !== 'CART_SUBSTITUTION_UNAVAILABLE')
+                    return data({ success: false, error: createActionError({ error }) }, { status: error.status });
+            }
+        }
         const { data: updatedBasket } = await clients.shopperBasketsV2.updateItemInBasket({
             params: {
                 path: {

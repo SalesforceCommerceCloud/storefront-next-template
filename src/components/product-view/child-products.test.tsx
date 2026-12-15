@@ -39,6 +39,7 @@ vi.mock('@/providers/product-view', () => ({
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
     useStoreLocator: vi.fn(),
 }));
+// @sfdc-extension-block-end SFDC_EXT_BOPIS
 
 vi.mock('@/components/fulfillment/delivery-options', () => ({
     default: ({ onSelectionChange }: any) => (
@@ -54,7 +55,6 @@ vi.mock('@/components/fulfillment/delivery-options', () => ({
         </button>
     ),
 }));
-// @sfdc-extension-block-end SFDC_EXT_BOPIS
 
 vi.mock('./child-product-card', () => ({
     default: ({ childProduct, onSelectionChange, onOrderabilityChange, selectionSource }: any) => (

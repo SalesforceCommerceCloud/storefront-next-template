@@ -322,7 +322,16 @@ export default function CheckoutFormPage({
     const cart = useBasket();
     const updateBasket = useBasketUpdater();
     const basketHydrated = useBasketHydrated();
-    const { step, STEPS, goToStep, pinToStep, editingStep, shipmentDistribution, exitEditMode } = useCheckoutContext();
+    const {
+        step,
+        STEPS,
+        goToStep,
+        pinToStep,
+        editingStep,
+        // @sfdc-extension-line SFDC_EXT_MULTISHIP
+        shipmentDistribution,
+        exitEditMode,
+    } = useCheckoutContext();
     const customerProfile = useCustomerProfile();
     const isRegisteredUser = Boolean(customerProfile?.customer?.customerId);
     const registrationFetcher = useFetcher({ key: 'checkout-registration' });

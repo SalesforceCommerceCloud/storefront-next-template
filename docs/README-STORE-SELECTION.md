@@ -9,7 +9,7 @@
 
 ## Configure trusted assignments
 
-Set `features.shopperContext.enabled` and `features.shopperContext.storeSelectionEnabled` to `true`, then configure `features.shopperContext.storeSelection` in `config.server.ts`. Generic Shopper Context remains usable without opting in to store ownership; existing URL qualifiers keep their behavior. Grocery inherits this configuration and ships disabled. Map each site's stores to their native inventory list and the exact case-sensitive Ecom assignment values:
+Set `features.shopperContext.enabled` and `features.shopperContext.storeSelectionEnabled` to `true`, then configure `features.shopperContext.storeSelection` in `config.server.ts`. Generic Shopper Context remains usable without opting in to store ownership; existing URL qualifiers keep their behavior. Canonical storefronts leave store ownership disabled. Map each site's stores to their native inventory list and the exact case-sensitive Commerce assignment values:
 
 ```typescript
 storeSelection: {
@@ -27,7 +27,7 @@ storeSelection: {
 }
 ```
 
-The mapping is merchant data. Provision the inventory lists, store assignments and qualification rules in Ecom before enabling. The Store API's `inventoryId` must match the configured value. Every mapped store must supply exactly the configured qualifier keys. The [unit fixture](../src/extensions/store-locator/tests/fixtures/store-selection.json) includes two stores and group qualification; its identifiers are test doubles.
+The mapping is merchant data. Provision the inventory lists, store assignments and qualification rules in Commerce before enabling. The Store API's `inventoryId` must match the configured value. Every mapped store must supply exactly the configured qualifier keys. The [unit fixture](../src/extensions/store-locator/tests/fixtures/store-selection.json) includes two stores and group qualification; its identifiers are test doubles.
 
 `storeSelection` can also be overridden as a JSON object with `PUBLIC__app__features__shopperContext__storeSelection`. `PUBLIC__app__features__shopperContext__enabled` enables generic Shopper Context; `PUBLIC__app__features__shopperContext__storeSelectionEnabled` opts store selection into native ownership. Both default to `false`. Neither variable is required to boot the app. Credentials stay in the existing server-side SCAPI/authentication infrastructure.
 
@@ -65,19 +65,19 @@ Recovery also requires the committed store's trusted assignment mapping to remai
 
 A native store change or clear checks the shopper's actual baskets, including when the basket cookie is absent. A basket with product items returns HTTP 409 and the SDK's `ConfirmedContextChangeRequired` contract (`STORE_CHANGE_CONFIRMATION_REQUIRED`, current selection, validated candidate). The active selection remains unchanged. A same-store repair backed by the committed native record does not switch stores. If native lineage is entirely missing and the basket has items, restoration stops with HTTP 409 and delegates recovery to the same confirmed-change integration; a cookie alone cannot authorize that transition.
 
-The preview/apply workstream must consume this handoff and publish the confirmed context and recalculated basket together. No browser `confirmed` flag bypasses the boundary. Preview, consent, basket recalculation, durable recovery and write-boundary concurrency guarantees are separate dependencies. Existing BOPIS picker callbacks cannot directly switch native qualification. Preview/apply UI and price presentation are separate integrations; account-default saving is the separate `save-default-store` action.
+The opt-in [whole-basket switching flow](#shared-shipment-assignment) consumes this handoff and publishes verified context and native calculation together. Without that opt-in, the handoff remains blocked. No browser `confirmed` flag bypasses the boundary, and BOPIS picker callbacks cannot directly switch native qualification. Account-default saving remains the separate `save-default-store` action.
 
-In native mode, legacy item-fulfillment and pickup-store update actions return HTTP 409 until confirmed switching is available. Single-item, set and bundle pickup adds must target the committed store and its validated inventory. Opening/closing the pickup picker does not run the legacy auto-apply callback; dismissing it keeps the basket unchanged. Selection failures show retryable toast feedback while store search results remain available. Native picker choices are disabled until the submission settles; failures retain the prior selection and enable retry. This prevents duplicate submissions in one picker, not concurrent commits across tabs or server instances. Write ordering for every native commit, including empty-basket select/clear, remains a confirmed-change integration dependency.
+Merchants using confirmed whole-basket switching route fulfillment changes through the shared locator. Other merchants retain their item/group controls. Single-item, set and bundle pickup adds validate the committed store and inventory where native qualification applies. Dismissing the picker keeps the basket unchanged; submission failures retain retryable feedback. Pending controls prevent duplicate submissions within one picker. Sequential native checks do not fence concurrent writes across tabs or server instances.
 
 ## Login and logout
 
 Password, magic-link/OTP, social and passkey completion share `completeRegisteredLogin`. Password registration and post-order registration also reach it through their automatic password login. It captures source-basket presence before exchanging credentials, then reconciles selection before existing basket transfer/merge. Token refresh uses `updateAuth` and never creates explicit-choice provenance or saves a default.
 
-Signup and post-order registration preserve reconciliation failures after account creation and authentication. Document login callbacks and page actions throw route responses so the error boundary renders recovery; resource actions return the original structured 409/503 handoff. All use private/no-store caching. These routes also trigger identity revalidation; the shared preview/apply integration still owns resolving pending basket consent.
+Signup and post-order registration preserve reconciliation failures after account creation and authentication. Document login callbacks and page actions throw route responses so the error boundary renders recovery; resource actions return the original structured 409/503 handoff. All use private/no-store caching. These routes also trigger identity revalidation; a fresh explicit selection still owns resolving pending basket consent.
 
 An explicit guest choice from `storeChoiceSession` wins at login. Otherwise read the site's native `preferredStoreId` with `getPreferredStoreId` (`getCustomer`, `expand=none`). A valid saved default becomes active; unset, malformed or deleted defaults return to the unselected entry state. Store/API/configuration failures remain errors. Account persistence is separate: reconciliation never calls `updatePreferredStoreId`, and neither does `set-selected-store`; only the explicit `save-default-store` action does (see the preferred-store doc).
 
-A different store, clear, or missing native qualification with source/destination product items returns the shared `STORE_CHANGE_CONFIRMATION_REQUIRED` handoff before transfer or selection publication, in both modes. Source-basket presence remains guarded after authentication, including profile-read failures and retries. Preview, consent, resuming transfer and durable transition coordination remain required before this path can complete. Authentication may already have succeeded when reconciliation returns an error; retrying must not treat that as an empty guest basket.
+A different store, clear, or missing native qualification with source/destination product items returns the shared `STORE_CHANGE_CONFIRMATION_REQUIRED` handoff before transfer or selection publication, in both modes. Source-basket presence remains guarded after authentication, including profile-read failures and retries. A different-store transfer still requires explicit consent and separate transition coordination before it can complete. Authentication may already have succeeded when reconciliation returns an error; retrying must not treat that as an empty guest basket.
 
 Native mode persists the source-basket barrier before credential exchange; a failed write leaves authentication unchanged. After a failed guest exchange, retry rechecks the actual basket so emptying it clears the old guard. Matching replica metadata can retain a missing denial, but cannot override newer native lineage.
 
@@ -85,15 +85,15 @@ With a nonempty source basket, login must retain the source USID. A response who
 
 Recovery pages offer a clean GET retry and sign-out, warning that existing logout clears the basket. Retry never replays credentials or callback tokens and never supplies consent. Sign-out retains store intent and discards the old transfer barrier. Same-account credential renewal retains the active store and avoids reads with the invalidated old credential; destination-basket checks use the new credential. Authentication and account creation are logged before reconciliation can fail.
 
-Successful identity reconciliation publishes a new context revision/identity epoch even for the same store. Basket transfer explicitly recalculates and replaces the request basket resource. Auth changes synchronously invalidate native helper, shopping-context and hydrated-basket snapshots; only an opaque basket lookup ID is retained for reauthorization by SCAPI with the new credential. This preserves the inherited basket during OTP registration without exposing old counts, prices or totals. Logout destroys the lookup hint as well. Native helpers and API read deduplication also vary by credential/identity. Comparisons from a previous identity must not be confirmed against the new revision/epoch.
+Successful identity reconciliation publishes a new context revision/identity epoch even for the same store. Basket transfer explicitly recalculates and replaces the request basket resource. Auth changes synchronously invalidate native helper, shopping-context and hydrated-basket snapshots; only an opaque basket lookup ID is retained for reauthorization by SCAPI with the new credential. This preserves the inherited basket during OTP registration without exposing old counts, prices or totals. Logout destroys the lookup hint as well. Native helpers and API read deduplication also vary by credential/identity. Commerce responses from a previous identity must not publish against the new revision/epoch.
 
 Logout remains available during failed reconciliation. It preserves the remembered store ID, removes explicit registered provenance, and keeps the existing auth/basket destruction. The next fresh guest request validates that ID and reconciles only store-owned qualification; registered eligibility and unrelated native qualifiers are not copied from the old session.
 
-The read helper is reused from the native preferred-store integration. Real `preferredStoreId` support on the target tenant and preview/apply integration are release dependencies; unit test doubles do not establish either capability. Store-specific open/closed/service rules are merchant policy; opt-in fulfillment-first entry currently follows BOPIS store/inventory validation.
+The read helper is reused from the native preferred-store integration. Verify native `preferredStoreId` support and the configured confirmed-change flow on the target tenant; unit test doubles do not establish those capabilities. Store-specific open/closed/service rules are merchant policy; opt-in fulfillment-first entry currently follows BOPIS store/inventory validation.
 
 ## Optional fulfillment-first entry and city search
 
-`features.storeEntry` is disabled by default. When enabled, `policy: 'soft'` (also the default when omitted) permits browsing and requests selection before a single-product add; its captured SKU, options and quantity resume after successful selection. Set `policy: 'required'` to require a committed store/mode before displaying shopping pages.
+`features.storeEntry` is disabled by default. When enabled, `policy: 'soft'` (also the default when omitted) permits browsing and requests selection before a single-product add; its captured SKU, options and quantity resume after successful selection. Positive fractional quantities are preserved; the add action still validates native catalog minimums and increments before writing the basket. Set `policy: 'required'` to require a committed store/mode before displaying shopping pages.
 
 Required entry gates the homepage, product/category/search, cart and checkout views, including initial server rendering, site-prefixed URLs, SEO URLs and the unprefixed root homepage alias. It keeps the normal header/footer and original URL, including query and fragment. Close, Escape or outside dismissal leaves a “Choose store to continue” view with a button to reopen the chooser. Success reveals the requested page and returns focus to its main content; arrival never creates an add intent. Help, legal and account routes remain accessible. Merchant routes can declare `handle.storeEntryRequired: true` or `false` to override the default route policy.
 
@@ -139,4 +139,74 @@ Limits:
 
 Changing the flag, removing mappings or deleting a browser cookie alone never clears native qualifiers. Renaming/removing owned keys also requires draining their old names first.
 
-Page Designer EDIT/PREVIEW page reads bypass selection reconciliation and do not publish a store. Native cart fulfillment switching and pickup-store changes are unavailable until the shared confirmed-change UI is integrated; server guards remain enforced. Locator failures retain results and provide distinct confirmation-required feedback, including the Luxury picker.
+Page Designer EDIT/PREVIEW page reads bypass selection reconciliation and do not publish a store. Merchants explicitly enabling `confirmedChanges` route whole-basket changes through the shared confirmed workflow. Otherwise, existing per-item and pickup-group controls remain available; native qualification integrity guards still apply. Locator failures retain results and provide distinct confirmation-required feedback, including the Luxury picker.
+
+## Whole-basket switching is an explicit opt-in
+
+| Configuration under `app` | Controls | Default |
+| --- | --- | --- |
+| `features.shopperContext.enabled` / `storeSelectionEnabled` | Native qualification / store ownership | Off |
+| `features.localInventory.enabled` | Selected-list browsing availability and assigned-list basket stock checks | Off |
+| `features.storeEntry.enabled` / `policy` | Entry prompting; `soft` permits browsing, `required` gates shopping pages | Off / `soft` |
+| `features.shopperContext.storeSelection.confirmedChanges` | Explicit whole-basket store/mode switching | Omitted |
+| `pages.cart.allowMixedFulfillment` | Allow pickup and delivery items together | `true`, including when omitted |
+
+Enabling qualification or local inventory does not hide per-item/group fulfillment controls or require the whole-basket workflow. An owned pickup chooser validates its target without changing global qualification; its caller then validates and updates the pickup group. Basket availability follows each native line's inventory assignment. Native context ownership, authentication recovery and unsafe qualification-change guards still apply.
+
+To enable the current whole-basket implementation, configure `confirmedChanges.strategy: 'sequential'` (the old `recoverable-sequential` spelling remains a compatibility alias), real `shippingMethodsByCurrency` IDs, native store selection, local inventory, and store entry. Set `pages.cart.allowMixedFulfillment: false`; mixed-enabled confirmed switching is rejected as an unsupported configuration. Server restrictions and the derived browser flag `features.shopperContext.confirmedChangesEnabled` use the same resolver. Do not set that derived flag yourself.
+
+## Upgrading customized routes
+
+Keep `withCommerceResponse` around customized PDP, category, search and checkout pages. It fences deferred content as well as critical prices when selection or shopper identity changes. Preserve the loader's `contextRevision` from the current verified shopping context; a cookie value or previous loader result cannot substitute for it.
+
+```tsx
+// Before
+export default ProductPage;
+
+// After (use the route's existing loading layout)
+export default withCommerceResponse(ProductPage, <ProductSkeleton />);
+```
+
+Import `withCommerceResponse` from `@/extensions/store-locator/providers/commerce-response`, inside the Store Locator extension markers when the route supports extension removal. Preserve the existing scope checks when merging customized fetcher consumers too. New ref/options arguments on cart controls and fetcher helpers are optional; their existing call signatures remain valid.
+
+## Shared shipment assignment
+
+Whole-basket switching is an explicit merchant opt-in. Configure trusted store/inventory mappings and native currency-specific shipping methods, and choose the cart’s mixed-fulfillment policy independently. When using another dataset, override `localInventory.inventoryListsBySite` and `shopperContext.storeSelection` together. Add native currency-specific shipping methods before enabling switching in another currency; no method is inferred. Native inventory-search verification remains a separate opt-in.
+
+Per-item BOPIS, pickup-group changes, multi-address checkout, consolidation and opted-in whole-basket changes use the same shared template assignment executor. The template resolves owned destinations, canonical store data, applicable methods and aggregate inventory demand, then uses the existing SDK SCAPI clients to create/configure groups, move existing native lines, request native recalculation and verify readback. Existing line IDs, options and quantities are preserved. A basket still collects from one pickup store; multiple delivery recipients remain supported.
+
+With the whole-basket policy enabled, item, ingredient-set and bundle adds inherit the server-verified committed store and mode. Before the first add, the same executor configures only the target group with its native method and, for pickup, the store address; existing lines are never reassigned. Configured groups need no additional setup writes. Policy-off BOPIS keeps its existing checkout-time initialization.
+
+Moving pickup to delivery reuses an unambiguous existing delivery group or creates an addressless delivery group. It never copies the pickup address. With multiple delivery recipients, the customer chooses an existing recipient or a new address. Normal checkout address-book prefill and address validation remain; there is no additional address-confirmation field or forced-entry rule. Empty groups can be removed only when they contain neither products (including bonus items) nor gift certificates; the native default `me` group remains.
+
+Cart and mini-cart substitution controls are shared by all commerce verticals. Known shortages use native site stock, explicit pickup inventory or a verified selected-store assessment; store selection and Shopper Context need not be enabled. The default replacement policy accepts the source product’s native primary category and its descendants, using native master categories when a variant has none. Secondary merchandising assignments alone do not qualify. Confirmation revalidates only the selected SKU, so changing search rank cannot reject an otherwise eligible choice. Category suggestions expand native master relationships into concrete, labeled variant SKUs. Configured-option replacement remains unsupported.
+
+An open cart reuses its scoped stock review for 30 seconds on tab return. Changes made in another tab can remain visually stale until that interval expires and the tab returns; basket/store/identity changes observed in this tab and explicit Retry invalidate immediately. This presentation interval never authorizes payment or checkout: each native payment/order write checks current basket, context and stock afresh. Only overlapping reads within the same request and cancellation scope share an assessment; settled assessments are never reused at a later boundary. Empty completed review reads show a retryable error instead of indefinite loading. A store-change inspection runs only after an explicit radio retry, not after unrelated actions.
+
+Single-address checkout consolidates only when purchased delivery items occupy multiple delivery groups. One ordinary delivery group needs no consolidation request; surviving native gift groups receive the submitted address separately. Failed required consolidation blocks address submission rather than writing an address to an unverified destination.
+
+Opt-in whole-basket switching changes native store qualification separately from these shipment assignments. Available lines receive the destination inventory; unavailable lines retain identity and quantity for explicit review. Suggestions, Swap, Remove and Keep use fresh owner, basket, selected-store, destination-group and aggregate-stock checks. A historical switch journal does not authorize item resolution.
+
+Native bundles move as whole families: component quantities already include the recipe quantity and share stock demand with loose items and other recipes. A component shortage retains the whole recipe, blocks checkout and offers whole-recipe removal or an explicit store selection. Ingredient substitutions and recipe Keep/quantity-repair controls are unavailable. Native prices and totals remain Commerce-owned. Configured-option replacement remains unsupported.
+
+Commerce recalculates bonus eligibility during switching. Existing eligible gifts move to the destination shipment/inventory; native calculation can remove gifts whose qualification is lost, with an accessible notice after verified completion. Gift demand shares stock with purchased duplicates. An unavailable chosen gift offers explicit removal and the existing native gift picker; automatic gifts require another store or a change to the qualifying items. Gifts never use ordinary substitute or Keep actions. A complete purchased-basket move can temporarily leave gifts on the old group while they are reconciled; payment and order guards continue checking every line.
+
+Existing basket payments stay guarded by default. A merchant may explicitly configure `confirmedChanges.unsubmittedCardProcessors`, for example `{ CREDIT_CARD: 'BASIC_CREDIT' }`, only after verifying that those method/processor combinations (including custom hooks) do not create provider sessions or authorize funds before order placement. A fresh native applicable-method read must match that policy. Only one masked card selection without provider/custom payment metadata can qualify. Wallets, authorization/provider references, gift-card tenders and split tenders remain guarded.
+
+For an eligible basket card, switching first returns a read-only confirmation. The shopper can keep the current store or explicitly clear the basket selection and switch; saved account cards are untouched. Confirmation uses the existing authenticated same-origin POST with an explicit acknowledgement and the reviewed native state version. The server rechecks shopper/site ownership, context revision, store/mode, current basket and merchant payment eligibility; changed state requires a fresh confirmation. The version is only a stale-state check, not write authorization. No additional signing secret or signed consent token is required, and SLAS credentials remain exclusively for authentication. The browser cannot supply payment IDs, totals or a mutation plan. The new Shopper Context is saved and verified before clearing the card. If that save fails, the card remains selected. Deletion is inspected once after uncertainty, never replayed. If reset or a later switch step fails, fresh-state inspection shows the actual basket; the prior card selection is not restored and no provider cancellation is attempted.
+
+## Uncertain writes and current-state inspection
+
+The executor inspects native state once after an uncertain response and never blindly replays or rolls back a write. A lost calculation response cannot publish verified completion. The current request publishes a completed store change only after matching Commerce calculation and context/basket verification. Status GET cannot recover an old completed result or resume a stored plan.
+
+After an interrupted request, shoppers see a short message and can select any eligible store radio again, including the checked store. That explicit choice inspects fresh native state, then submits a new operation for the selected store/mode using the observed version. There is no separate retry button. Payment reset still requires a separate explicit confirmation of the freshly reviewed state for that choice. Technical readback details stay out of selection feedback.
+
+Closing the chooser discards an in-flight inspection. Stale shopper/site/revision responses cannot trigger a retry, and financial presentation and pending adds remain blocked until verified completion. If another writer emptied the basket, the same button offers a fresh document read.
+
+Fresh reads detect observed conflicts; they do not fence concurrent native writers or provide a multi-resource transaction. Another tab or direct SCAPI writer can still change data between requests. Cross-USID login transfer recovery and external payment-session reconciliation retain their existing boundaries and are not supplied by this executor.
+
+Shared cart assessment, native shipment assignment and payment-consent helpers live in `src/lib/cart/store-cart/`. They use the existing SDK SCAPI clients; merchants own and can customize these helpers alongside fulfillment policy and UI. Browser-safe assessment types are separate from the `.server.ts` modules. `applyBasketAssignments` does not authorize a store switch: its caller must validate the shopper, current basket/version, eligibility and consent, and supply fresh validated reads. Treat unknown `StoreCartError.code` values as unverified state.
+
+When a basket card blocks a store change, **Review payment selection** can remove one native, unsubmitted `BASIC_CREDIT` selection after explicit confirmation. The server rereads ownership and the reviewed basket version before deleting the selection, then verifies purchased content and fulfillment. Saved account cards are untouched. Provider, tokenized, authorized and split payments stay protected. An uncertain response is inspected without replay; successful removal asks the shopper to select the store again. This does not enable automatic card clearing for merchants with an empty `unsubmittedCardProcessors` policy.
+
+Fallback document links carry `format=document` so they also work on hosts that do not forward the browser’s `Accept` header. The parameter selects HTML only; all authentication, revision and mutation checks still apply.

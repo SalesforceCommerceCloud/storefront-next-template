@@ -384,7 +384,9 @@ export const createReorderAction = () => async (args: ActionFunctionArgs) => {
         if (!payload.length) return data<ReorderActionResponse>({ success: true, skippedItems, adjustedItems: [] });
 
         // Validate the full SKU budget before any write, then use the trusted preparing list.
-        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload]);
+        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload], {
+            signal: request.signal,
+        });
         if (local)
             payload.forEach((item) => {
                 item.inventoryId = local.inventoryId;
@@ -401,7 +403,9 @@ export const createReorderAction = () => async (args: ActionFunctionArgs) => {
                 validateMergedBasket(basket);
                 if (!payload.length)
                     return data<ReorderActionResponse>({ success: true, skippedItems, adjustedItems: [] });
-                await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload]);
+                await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...payload], {
+                    signal: request.signal,
+                });
                 basketId = basket.basketId;
             }
         }

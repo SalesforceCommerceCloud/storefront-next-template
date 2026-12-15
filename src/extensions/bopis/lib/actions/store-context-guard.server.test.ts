@@ -24,16 +24,43 @@ import { action as updateItem } from '@/routes/action.cart-item-update';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getBasket } from '@/middlewares/basket.server';
 import { findOrCreatePickupShipment } from '@/extensions/bopis/lib/api/shipment.server';
+import { getCommittedAddFulfillment } from '@/extensions/store-locator/lib/initial-fulfillment.server';
 import { getStoreInventoryId } from '@/extensions/bopis/lib/api/stores.server';
 
-const mode = vi.hoisted(() => ({ enabled: true, storeSelectionEnabled: true }));
+const mode = vi.hoisted(() => ({ enabled: true, storeSelectionEnabled: true, localInventory: true }));
+const policy = vi.hoisted(() => ({ enabled: true }));
 vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
     ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
-    getConfig: () => ({ features: { shopperContext: mode } }),
+    getConfig: () => ({
+        pages: { cart: { allowMixedFulfillment: false } },
+        features: {
+            storeEntry: { enabled: true },
+            localInventory: { enabled: mode.localInventory },
+            shopperContext: {
+                ...mode,
+                storeSelection: {
+                    confirmedChanges: policy.enabled
+                        ? {
+                              strategy: 'recoverable-sequential',
+                              shippingMethodsByCurrency: { GBP: { pickup: 'pickup' } },
+                          }
+                        : undefined,
+                },
+            },
+        },
+    }),
+}));
+vi.mock('@/lib/product/local-inventory.server', async (original) => ({
+    ...(await original<typeof import('@/lib/product/local-inventory.server')>()),
+    getLocalInventoryContext: () => null,
 }));
 vi.mock('@/middlewares/auth.server', () => ({ getAuth: () => ({ customerId: 'customer-a' }) }));
 vi.mock('@/middlewares/basket.server', () => ({ getBasket: vi.fn(), updateBasketResource: vi.fn() }));
 vi.mock('@/lib/api-clients.server', () => ({ createApiClients: vi.fn() }));
+vi.mock('@/extensions/store-locator/lib/initial-fulfillment.server', () => ({
+    initializeSelectedFulfillment: vi.fn(),
+    getCommittedAddFulfillment: vi.fn(),
+}));
 vi.mock('@/extensions/bopis/lib/api/shipment.server', () => ({
     findOrCreatePickupShipment: vi.fn(),
     PickupShipmentStoreConflictError: class extends Error {},
@@ -52,10 +79,13 @@ const basket = {
 };
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getCommittedAddFulfillment).mockReturnValue(null);
+    policy.enabled = true;
     mode.enabled = true;
+    mode.localInventory = true;
     mode.storeSelectionEnabled = true;
     context = new RouterContextProvider();
-    context.set(selectedStoreContext, { id: 'A', inventoryId: 'inventory-a' });
+    context.set(selectedStoreContext, { id: 'A', inventoryId: 'inventory-a', fulfillmentMode: 'pickup' });
     vi.mocked(getBasket).mockResolvedValue({ current: basket, snapshot: null, hydrated: true });
     vi.mocked(createApiClients).mockReturnValue({
         shopperBasketsV2: { updateItemInBasket: update, addItemToBasket: add },
@@ -83,7 +113,6 @@ const endpoints = [
         method: 'PATCH',
         fields: { itemId: 'item-a', quantity: '1', deliveryOption: 'delivery' },
     },
-    { name: 'pickup single add', action: addItem, method: 'POST', fields: { productItem: JSON.stringify(item) } },
     { name: 'pickup set add', action: addSet, method: 'POST', fields: { productItems: JSON.stringify([item]) } },
     {
         name: 'pickup bundle add',
@@ -115,6 +144,11 @@ it.each(endpoints)('blocks $name before basket writes under native store A', asy
     );
 });
 it('permits adding pickup at the already committed store after inventory validation', async () => {
+    vi.mocked(getBasket).mockResolvedValue({
+        current: { ...basket, shipments: [{ shipmentId: 'me', c_fromStoreId: 'A' }] },
+        snapshot: null,
+        hydrated: true,
+    });
     products.mockResolvedValueOnce({
         data: { data: [{ id: 'sku', unit: 'ea', minOrderQuantity: 1, stepQuantity: 1 }] },
     });
@@ -135,15 +169,51 @@ it('permits adding pickup at the already committed store after inventory validat
 });
 it('leaves legacy fulfillment changes available when native context is disabled', () => {
     mode.enabled = false;
+    mode.localInventory = false;
     expect(rejectUnconfirmedStoreChange(context)).toBeNull();
     expect(rejectUnconfirmedStoreChange(context, 'B')).toBeNull();
 });
 
 it('keeps legacy fulfillment available when generic Shopper Context alone is enabled', () => {
     mode.storeSelectionEnabled = false;
+    mode.localInventory = false;
     expect(rejectUnconfirmedStoreChange(context)).toBeNull();
 });
 it('rejects a pickup add without a committed native store', () => {
     context.set(selectedStoreContext, null);
     expect(rejectUnconfirmedStoreChange(context, 'B')?.init?.status).toBe(409);
+});
+
+it('preserves the native-context confirmation boundary when whole-basket switching is off', () => {
+    policy.enabled = false;
+    expect(rejectUnconfirmedStoreChange(context)?.init?.status).toBe(409);
+    expect(rejectUnconfirmedStoreChange(context, 'B')?.init?.status).toBe(409);
+});
+
+it.each([
+    { name: 'set', action: addSet, fields: { productItems: JSON.stringify([{ productId: 'sku', quantity: 1 }]) } },
+    { name: 'bundle', action: addBundle, fields: { bundleItem: JSON.stringify({ ...item }), childSelections: '[]' } },
+])('routes $name adds to committed pickup even when browser identifiers are absent or foreign', async ({
+    action,
+    fields,
+}) => {
+    vi.mocked(getCommittedAddFulfillment).mockReturnValue({ storeId: 'A', inventoryId: 'inventory-a' });
+    vi.mocked(getBasket).mockResolvedValue({
+        current: { ...basket, productItems: [] },
+        snapshot: null,
+        hydrated: true,
+    });
+    vi.mocked(getStoreInventoryId).mockResolvedValue('inventory-a');
+    vi.mocked(findOrCreatePickupShipment).mockResolvedValue({ shipmentId: 'pickup' });
+    add.mockResolvedValue({ data: basket });
+    const body = new FormData();
+    for (const [key, value] of Object.entries(fields)) if (value !== undefined) body.set(key, value);
+    const result = await action(args(new Request('https://example.com/action/test', { method: 'POST', body })));
+    expect(result.data.success).toBe(true);
+    expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({
+            body: [expect.objectContaining({ inventoryId: 'inventory-a', shipmentId: 'pickup' })],
+        })
+    );
+    expect(getStoreInventoryId).toHaveBeenCalledWith(context, 'A');
 });

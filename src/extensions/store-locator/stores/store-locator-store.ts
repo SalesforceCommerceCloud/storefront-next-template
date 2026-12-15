@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { StoreChangeStatus } from '@/extensions/store-locator/lib/store-change';
+import type { CompletedStoreChange } from '@/extensions/store-locator/lib/completed-change';
 import type { PendingAddIntent } from '@/extensions/store-locator/lib/pending-add';
 import type { FulfillmentMode, StoreEntryEligibility } from '@/extensions/store-locator/lib/store-entry';
 
@@ -76,6 +78,8 @@ export type PickupContext = {
 };
 
 type StoreLocatorState = {
+    /** Explicit whole-basket policy; ordinary store preference changes retain their shopping shell. */
+    wholeBasketSwitchEnabled: boolean;
     fulfillmentMode: FulfillmentMode | null;
     returnFocusTarget: HTMLElement | null;
     pendingAddLoad: { owner: string } | null;
@@ -87,7 +91,10 @@ type StoreLocatorState = {
         resumeAfterSelection: () => void;
     } | null;
     identityScope?: string;
+    contextRevision?: string;
     selectionRevision: number;
+    completedChange: { revision: number; result: CompletedStoreChange } | null;
+    unverifiedStoreChange: StoreChangeStatus | null;
     /** Revision window of the last confirmed write: reads captured while it was pending (`from`) end at `to`. */
     selectionSettlement: { from: number; to: number } | null;
     generation: number;
@@ -96,6 +103,13 @@ type StoreLocatorState = {
     chooserOwner: string | null;
     confirmedSelection: ConfirmedStoreSelection | null;
     selectionPending: boolean;
+    /** Presentation and explicit retry intent only; the server freshly validates every cart mutation. */
+    selectionTarget?: {
+        storeId: string | null;
+        fulfillmentMode?: FulfillmentMode;
+        generation: number;
+        session: number;
+    };
     selectionIntent: 'set' | 'clear' | 'reconcile';
     selectionError: string | null;
     isOpen: boolean;
@@ -196,9 +210,12 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
     const initialState: StoreLocatorState = {
         fulfillmentMode: null,
         returnFocusTarget: null,
+        wholeBasketSwitchEnabled: false,
         pendingAdd: null,
         pendingAddLoad: null,
         selectionRevision: 0,
+        completedChange: null,
+        unverifiedStoreChange: null,
         selectionSettlement: null,
         generation: 0,
         session: 0,
@@ -228,7 +245,7 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
             store.setState({
                 fulfillmentMode,
                 shouldSearch: false,
-                searchParams: null,
+                // Keep the entered location; results must be searched again for the new mode.
                 searchResult: null,
                 geoError: false,
                 selectionError: null,
@@ -242,6 +259,12 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
         openChooser: (options) =>
             store.setState((state) => ({
                 isOpen: true,
+                returnFocusTarget:
+                    typeof document !== 'undefined' &&
+                    document.activeElement instanceof HTMLElement &&
+                    document.activeElement !== document.body
+                        ? document.activeElement
+                        : state.returnFocusTarget,
                 pendingAdd: null,
                 pendingAddLoad: null,
                 fulfillmentMode: state.selectedStoreInfo?.fulfillmentMode ?? state.fulfillmentMode,

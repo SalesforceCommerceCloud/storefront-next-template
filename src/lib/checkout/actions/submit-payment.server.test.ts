@@ -15,6 +15,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+// Shared preflight is stubbed in action unit tests; the native transport boundary has its own integration tests.
+vi.mock('@/extensions/store-locator/lib/store-cart-review/checkout.server', () => ({
+    assertStoreCartCheckout: vi.fn(() => Promise.resolve()),
+    createStoreCartCommerceGuard: vi.fn(() => ({})),
+}));
+beforeEach(() => {
+    vi.mocked(assertStoreCartCheckout).mockResolvedValue(undefined);
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { RouterContextProvider } from 'react-router';
 
 import { action } from './submit-payment.server';
@@ -199,6 +210,8 @@ describe('action.submit-payment.server', () => {
             error: { code: 'NOT_FOUND', message: 'errors:api.basketNotFound' },
             step: 'payment',
         });
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        expect(assertStoreCartCheckout).not.toHaveBeenCalled();
         expect(mockGetCustomerProfileForCheckout).not.toHaveBeenCalled();
         expect(mockGetPaymentMethodsForBasket).not.toHaveBeenCalled();
         expect(mockAddPaymentInstrumentToBasket).not.toHaveBeenCalled();
@@ -323,6 +336,19 @@ describe('action.submit-payment.server', () => {
             expect.objectContaining({ address1: 'Stale Store A' })
         );
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it('preserves the current payment instrument when cart review is required', async () => {
+        vi.mocked(assertStoreCartCheckout).mockRejectedValueOnce(
+            Response.json({ code: 'STORE_CART_REVIEW_REQUIRED' }, { status: 409 })
+        );
+        const response = await action(createSavedPaymentFormData(), mockContext);
+        expect(response.status).toBe(409);
+        expect(mockRemovePaymentInstrumentFromBasket).not.toHaveBeenCalled();
+        expect(mockAddPaymentInstrumentToBasket).not.toHaveBeenCalled();
+        expect(mockUpdateBillingAddressForBasket).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     describe('remove then add payment', () => {
         it('calls removePaymentInstrumentFromBasket then addPaymentInstrumentToBasket when basket has existing payment', async () => {

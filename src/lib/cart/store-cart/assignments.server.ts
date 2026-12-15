@@ -149,7 +149,7 @@ function addressMatches(
     actual: Shipment['shippingAddress'],
     expected: NonNullable<Shipment['shippingAddress']>
 ): boolean {
-    // Ecom can retain an empty address object/ID after PUT {}. Never use vacuous every({}) matching.
+    // Commerce can retain an empty address object/ID after PUT {}. Never use vacuous every({}) matching.
     return (
         addressFields.every((k) => (blank(expected[k]) ? blank(actual?.[k]) : actual?.[k] === expected[k])) &&
         Object.entries(custom(expected)).every(([k, v]) => actual?.[k] === v)
@@ -236,9 +236,9 @@ export function assertBasketAssignmentPlan({
  *
  * @remarks This is a native write primitive, not a confirmation endpoint. Never pass a browser plan
  * as authorization. The caller must verify owner, active basket/version, eligibility and any required
- * consent, and supply fresh bypass-cache reads that reject identity/context drift at each boundary.
- * The caller supplies ownership/eligibility checks in readBasket, destination policy, aggregate stock
- * preflight and any payment-state restrictions. This helper performs no pricing rules, Shopper Context,
+ * consent. Supply fresh bypass-cache basket reads that reject ownership/identity drift; check global
+ * context and eligibility before assignment and before publishing completion. The caller also owns
+ * destination policy, aggregate stock preflight and payment restrictions. This helper performs no pricing rules, Shopper Context,
  * payment, order or account writes and does not persist a resume journal. Fresh reads detect observed
  * conflicts, not concurrent-write fencing. A lost response is inspected once, never blindly replayed.
  * Logs attribute the operation to the native basket owner, which the caller must match to its session.
@@ -550,7 +550,7 @@ export async function applyBasketAssignments({
     return { basket: current, calculation: 'verified' };
 }
 
-/** Reconcile only Ecom-owned bonus lines after ordinary assignment/calculation. Never select a new gift.
+/** Reconcile only Commerce-owned bonus lines after ordinary assignment/calculation. Never select a new gift.
  * Native promotion calculation may add/remove bonus lines; purchased lines, coupons, payments and
  * shopper-entered basket data must remain unchanged. Unknown writes are inspected once, never replayed.
  */

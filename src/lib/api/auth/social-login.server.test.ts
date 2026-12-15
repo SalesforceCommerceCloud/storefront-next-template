@@ -503,9 +503,14 @@ describe('handleSocialLoginCallback', () => {
             const failure = await completion.catch((error: unknown) => error);
             if (!(failure instanceof Response)) throw new Error('Expected thrown route response');
             expect(failure.status).toBe(status);
+            let retryUrl = '/login';
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            if (code === 'STORE_CHANGE_CONFIRMATION_REQUIRED')
+                retryUrl = '/resource/store-change-status?format=document';
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
             expect(await failure.json()).toMatchObject({
                 code,
-                recovery: { retryUrl: '/login', logoutAction: '/logout' },
+                recovery: { retryUrl, logoutAction: '/logout' },
             });
             expect(mockAuthSocial.exchangeCode).toHaveBeenCalledOnce();
         });

@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { cartProductMetadataExpansions } from '@/lib/cart/product-metadata';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { fetchProductsByIds } from '@/lib/api/products.server';
@@ -88,7 +90,15 @@ describe('fetchProductsInBasket', () => {
                 allImages: true,
                 perPricebook: true,
                 currency: 'USD',
-                expand: ['availability', 'bundled_products', 'images', 'prices', 'promotions', 'variations'],
+                expand: [
+                    'availability',
+                    'bundled_products',
+                    'images',
+                    'prices',
+                    'promotions',
+                    'variations',
+                    ...cartProductMetadataExpansions,
+                ],
             })
         );
     });
@@ -168,7 +178,15 @@ describe('fetchProductsInBasket', () => {
             ['sku-1'],
             expect.objectContaining({
                 inventoryIds: ['inv-1'],
-                expand: ['availability', 'bundled_products', 'images', 'prices', 'promotions', 'variations'],
+                expand: [
+                    'availability',
+                    'bundled_products',
+                    'images',
+                    'prices',
+                    'promotions',
+                    'variations',
+                    ...cartProductMetadataExpansions,
+                ],
             })
         );
     });
@@ -185,4 +203,46 @@ describe('fetchProductsInBasket', () => {
 
         await expect(fetchProductsInBasket(context, basket)).rejects.toBe(apiError);
     });
+});
+
+test('keeps native mixed-cart inventory separate from the selected browsing list', async () => {
+    const context = createTestContext({ currency: 'USD' });
+    const config = context.get(appConfigContext);
+    context.set(appConfigContext, {
+        ...config,
+        features: {
+            ...config.features,
+            localInventory: { enabled: true },
+            shopperContext: { enabled: true, storeSelectionEnabled: true },
+        },
+    });
+    const basket = {
+        productItems: [
+            { itemId: 'delivery', productId: 'same-sku', quantity: 1, inventoryId: 'list-A', shipmentId: 'me' },
+            { itemId: 'pickup', productId: 'same-sku', quantity: 1, inventoryId: 'list-B', shipmentId: 'pickup' },
+        ],
+        shipments: [{ shipmentId: 'me' }, { shipmentId: 'pickup', c_fromStoreId: 'B' }],
+    };
+    vi.mocked(fetchProductsByIds).mockResolvedValue([
+        {
+            id: 'same-sku',
+            inventory: { id: 'site', ats: 100, orderable: true },
+            inventories: [
+                { id: 'list-A', ats: 3, stockLevel: 3, orderable: true },
+                { id: 'list-B', ats: 0, stockLevel: 0, orderable: false },
+            ],
+        },
+    ]);
+    const before = structuredClone(basket);
+    const result = await fetchProductsInBasket(context, basket);
+    expect(fetchProductsByIds).toHaveBeenCalledWith(
+        context,
+        ['same-sku', 'same-sku'],
+        expect.objectContaining({ inventoryIds: ['list-A', 'list-B'] }),
+        { inventorySource: 'native' }
+    );
+    expect(result.productsByItemId.delivery.inventory).toMatchObject({ id: 'list-A', orderable: true });
+    expect(result.productsByItemId.pickup.inventory).toMatchObject({ id: 'list-B', orderable: false });
+    expect(result.productsByItemId.delivery.c_localInventoryId).toBeUndefined();
+    expect(basket).toEqual(before);
 });

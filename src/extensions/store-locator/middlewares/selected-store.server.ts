@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { isStoreCartReviewRequest } from '@/extensions/store-locator/lib/store-change-recovery-path';
 import { isFulfillmentMode } from '@/extensions/store-locator/lib/store-entry';
 import { type MiddlewareFunction, createContext as createRouterContext } from 'react-router';
 import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
@@ -81,6 +83,7 @@ export const updateSelectedStore = (
  * Follows the same before/after pattern as authMiddleware.
  */
 export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
+    if (isStoreCartReviewRequest(request, getConfig(context).url?.prefix)) return next();
     const storeCookie = createSelectedStoreCookie(context);
 
     // Create storage for tracking updates

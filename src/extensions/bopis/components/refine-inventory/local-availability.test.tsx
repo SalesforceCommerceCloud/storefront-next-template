@@ -92,30 +92,11 @@ describe.each(['en-GB', 'fr-FR'] as const)('local availability in %s', (locale) 
         expect(params.get('q')).toBe('milk');
         expect(params.getAll('refine')).toEqual(['ilids=list-A', 'orderable_only=true']);
     });
-    it('announces an unavailable filtering service without changing the result set', async () => {
+    it('hides availability filtering when the native index has not been verified', () => {
         show(locale, false);
-        const checkbox = screen.getByRole('checkbox');
-        checkbox.focus();
-        await userEvent.setup().keyboard(' ');
-        expect(screen.getByRole('alert')).toHaveTextContent('Availability filtering');
-        expect(checkbox).toHaveAccessibleDescription(screen.getByRole('alert').textContent ?? '');
-        expect(checkbox).toBeChecked();
-        expect(checkbox).toHaveFocus();
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(state.navigate).not.toHaveBeenCalled();
-    });
-    it('clears the previous store error after switching or clearing selection', async () => {
-        const view = show(locale, false);
-        await userEvent.setup().click(screen.getByRole('checkbox'));
-        expect(screen.getByRole('alert')).toBeInTheDocument();
-        state.store = { id: 'B', inventoryId: 'list-B', name: 'Store B' };
-        view.refresh();
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-        await userEvent.setup().click(screen.getByRole('checkbox'));
-        expect(screen.getByRole('alert')).toBeInTheDocument();
-        state.store = null;
-        view.refresh();
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-        expect(screen.getByRole('checkbox')).toBeDisabled();
     });
     it('clears obsolete inventory filters after deselection and leaves the choose-store button keyboard accessible', async () => {
         state.store = null;

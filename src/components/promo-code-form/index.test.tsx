@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { useSyncExternalStore } from 'react';
+import type { ShopperBasketsV2 } from '@/scapi';
 import { describe, test, expect, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -49,6 +50,7 @@ const { t } = getTranslation();
 type CouponItemFixture = {
     couponItemId?: string;
     code: string;
+    valid?: boolean;
     statusCode?: 'applied' | 'adhoc' | 'no_applicable_promotion' | 'coupon_code_unknown';
 };
 
@@ -60,7 +62,11 @@ type CouponItemFixture = {
  * fetcher state, no mocked hook. Each test passes the action body it needs to
  * exercise success/error/in-flight behavior end-to-end.
  */
-type BasketFixture = { basketId?: string; couponItems?: CouponItemFixture[] };
+type BasketFixture = {
+    basketId?: string;
+    couponItems?: CouponItemFixture[];
+    bonusDiscountLineItems?: ShopperBasketsV2.schemas['Basket']['bonusDiscountLineItems'];
+};
 
 const renderWithFetcherActions = ({
     basket = { basketId: 'test-basket-id' },
@@ -354,6 +360,21 @@ describe('PromoCodeForm', () => {
         const couponBasket = (couponItems: CouponItemFixture[]) => ({
             basketId: 'test-basket-id',
             couponItems,
+        });
+
+        test('keeps an earned gift coupon visible and removable before the gift is selected', () => {
+            renderWithFetcherActions({
+                basket: {
+                    ...couponBasket([
+                        { couponItemId: 'ci-gift', code: 'GIFT', valid: true, statusCode: 'no_applicable_promotion' },
+                    ]),
+                    bonusDiscountLineItems: [
+                        { id: 'slot', promotionId: 'native-gift', couponCode: 'GIFT', maxBonusItems: 1 },
+                    ],
+                },
+            });
+            expect(screen.getByText('GIFT')).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: `${t('cart:promoCode.remove')} GIFT` })).toBeEnabled();
         });
 
         test('does not render coupons that were added but not applied (e.g. no_applicable_promotion)', () => {

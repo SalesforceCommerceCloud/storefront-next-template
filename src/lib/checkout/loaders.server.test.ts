@@ -324,6 +324,53 @@ describe('Checkout Loaders', () => {
             expect(await result.shippingMethodsMap).toEqual({});
         });
 
+        it('returns a legacy mixed basket to the localized cart before checkout writes', async () => {
+            const { getBasket } = await import('@/middlewares/basket.server');
+            const { getAuth } = await import('@/middlewares/auth.server');
+            const { isRegisteredCustomer } = await import('@/lib/api/customer.server');
+            vi.mocked(isRegisteredCustomer).mockReturnValue(false);
+            const { siteContext } = await import('@salesforce/storefront-next-runtime/site-context');
+            const args = createMockArgs();
+            const config = {
+                ...baseConfig.app,
+                pages: {
+                    ...baseConfig.app.pages,
+                    cart: {
+                        ...baseConfig.app.pages.cart,
+                        allowMixedFulfillment: false,
+                    },
+                },
+            };
+            mockGetConfig.mockReturnValue(config);
+            args.context.get.mockImplementation((key: unknown) =>
+                key === siteContext
+                    ? {
+                          site: { id: 'test-site' },
+                          locale: { id: 'en-GB' },
+                      }
+                    : undefined
+            );
+            vi.mocked(getAuth).mockReturnValue({ userType: 'guest' } as never);
+            vi.mocked(getBasket).mockResolvedValue({
+                current: {
+                    basketId: 'mixed',
+                    shipments: [{ shipmentId: 'me' }, { shipmentId: 'collect', c_fromStoreId: 'A' }],
+                    productItems: [{ shipmentId: 'me' }, { shipmentId: 'collect' }],
+                },
+            } as never);
+            const response = await loader(args).catch((error: unknown) => error);
+            const { getLogger } = await import('@/lib/logger.server');
+            const errors = vi
+                .mocked(getLogger)
+                .mock.results.flatMap((result) => vi.mocked(result.value.error).mock.calls);
+            expect(errors).toEqual([]);
+            expect(response).toBeInstanceOf(Response);
+            expect((response as Response).status).toBe(302);
+            expect((response as Response).headers.get('Location')).toContain('/cart');
+            const { updateBasketResource } = await import('@/middlewares/basket.server');
+            expect(updateBasketResource).not.toHaveBeenCalled();
+        });
+
         it('batches product IDs when the basket has more than 24 distinct products', async () => {
             // Regression for SCAPI's 24-ID getProducts cap: fetchProductsInBasket routes through
             // fetchProductsByIds so an oversized basket fans out into batches instead of a single
@@ -430,7 +477,7 @@ describe('Checkout Loaders', () => {
 
             vi.mocked(getBasket).mockRejectedValue(new Error('Basket error'));
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const result = await getServerShippingMethodsMapData(mockContext, null);
             expect(result).toEqual({});
         });
@@ -455,7 +502,7 @@ describe('Checkout Loaders', () => {
                 applicableShippingMethods: [{ id: 'standard', name: 'Standard' }],
             } as any);
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const authSession = { customerId: 'test-123', userType: 'registered' } as any;
 
             const result = await getServerShippingMethodsMapData(mockContext, authSession);
@@ -470,13 +517,13 @@ describe('Checkout Loaders', () => {
         });
 
         it('should return empty object when basket is null', async () => {
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const result = await fetchShippingMethodsMapForBasket(mockContext, null);
             expect(result).toEqual({});
         });
 
         it('should return empty object when basket has no basketId', async () => {
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 shipments: [{ shippingAddress: { address1: '123 Main St' } }],
             } as any;
@@ -486,7 +533,7 @@ describe('Checkout Loaders', () => {
         });
 
         it('should return empty object when basket has no shipments', async () => {
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: undefined,
@@ -497,7 +544,7 @@ describe('Checkout Loaders', () => {
         });
 
         it('should return empty object when basket has empty shipments array', async () => {
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [],
@@ -514,7 +561,7 @@ describe('Checkout Loaders', () => {
                 applicableShippingMethods: [{ id: 'standard', name: 'Standard' }],
             } as any);
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -534,7 +581,7 @@ describe('Checkout Loaders', () => {
         it('should skip shipments without shipmentId', async () => {
             const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -554,7 +601,7 @@ describe('Checkout Loaders', () => {
         it('should skip shipments with empty shipping address', async () => {
             const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -579,7 +626,7 @@ describe('Checkout Loaders', () => {
                 applicableShippingMethods: [{ id: 'standard', name: 'Standard' }],
             } as any);
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -601,7 +648,7 @@ describe('Checkout Loaders', () => {
         it('should skip a shipment with neither an address nor a pre-applied method (no regression)', async () => {
             const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -624,7 +671,7 @@ describe('Checkout Loaders', () => {
 
             vi.mocked(getShippingMethodsForShipment).mockRejectedValue(new Error('API Error'));
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -649,7 +696,7 @@ describe('Checkout Loaders', () => {
                 } as any)
                 .mockRejectedValueOnce(new Error('API Error'));
 
-            const mockContext = {} as any;
+            const mockContext = { get: () => ({ site: { supportedCurrencies: ['USD'] } }) } as any;
             const basket = {
                 basketId: 'test-basket',
                 shipments: [
@@ -702,6 +749,50 @@ describe('Checkout Loaders', () => {
             ).toBeNull();
         });
 
+        it('preserves normal saved-address prefill on a new delivery group after pickup', async () => {
+            const { getBasket } = await import('@/middlewares/basket.server');
+            const basket = {
+                basketId: 'b1',
+                customerInfo: { customerId: 'customer', email: 'shopper@example.com' },
+                shipments: [
+                    { shipmentId: 'me', c_fromStoreId: 'store-a', shippingAddress: { address1: 'Pickup store' } },
+                    { shipmentId: 'new-delivery' },
+                ],
+                productItems: [{ itemId: 'line', productId: 'p', quantity: 1, shipmentId: 'new-delivery' }],
+            };
+            const address = {
+                addressId: 'saved-home',
+                firstName: 'Jane',
+                lastName: 'Doe',
+                address1: 'Saved home',
+                city: 'London',
+                postalCode: 'SW1A 1AA',
+                countryCode: 'GB',
+            };
+            vi.mocked(getBasket).mockResolvedValue({ current: basket } as any);
+            mockShopperBasketsClient.updateShippingAddressForShipment.mockResolvedValue({
+                data: {
+                    ...basket,
+                    billingAddress: address,
+                    shipments: [
+                        basket.shipments[0],
+                        { shipmentId: 'new-delivery', shippingAddress: address, shippingMethod: { id: 'standard' } },
+                    ],
+                },
+            });
+            await initializeBasketForReturningCustomer(
+                {} as any,
+                {
+                    customer: { customerId: 'customer', email: 'shopper@example.com' },
+                    addresses: [address],
+                    paymentInstruments: [],
+                } as CustomerProfile
+            );
+            expect(mockShopperBasketsClient.updateShippingAddressForShipment).toHaveBeenCalledWith({
+                params: { path: { basketId: 'b1', shipmentId: 'new-delivery' } },
+                body: expect.objectContaining({ address1: 'Saved home' }),
+            });
+        });
         it('should prefill email and shipping address when missing from basket', async () => {
             const { getBasket, updateBasketResource } = await import('@/middlewares/basket.server');
             const mockBasket = {
@@ -1039,6 +1130,65 @@ describe('Checkout Loaders', () => {
             } as any);
         });
 
+        it.each([
+            false,
+            true,
+        ])('sets the method on the occupied delivery group when me is pickup=%s', async (pickup) => {
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        ...(pickup ? { c_fromStoreId: 'store-a' } : {}),
+                        shippingAddress: { address1: 'Old group address' },
+                    },
+                    { shipmentId: 'delivery-b', shippingAddress: { address1: 'Delivery address' } },
+                ],
+                productItems: [{ itemId: 'line', productId: 'p', quantity: 1, shipmentId: 'delivery-b' }],
+            };
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: basket });
+            await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }]);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith({
+                params: { path: { basketId: 'b1', shipmentId: 'delivery-b' } },
+                body: { id: 'standard' },
+            });
+        });
+        it('does not choose a recipient when multiple delivery groups are occupied', async () => {
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    { shipmentId: 'a', shippingAddress: { address1: 'A' } },
+                    { shipmentId: 'b', shippingAddress: { address1: 'B' } },
+                ],
+                productItems: [
+                    { itemId: 'a', shipmentId: 'a' },
+                    { itemId: 'b', shipmentId: 'b' },
+                ],
+            };
+            const result = await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }]);
+            expect(result).toBe(basket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
+        });
+
+        it('sets a default method on an explicitly addressed bonus-only secondary group', async () => {
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    { shipmentId: 'me', shippingAddress: { address1: 'Home' } },
+                    { shipmentId: 'bonus-secondary', shippingAddress: { address1: 'Home' } },
+                ],
+                productItems: [
+                    { itemId: 'regular', shipmentId: 'me' },
+                    { itemId: 'bonus', shipmentId: 'bonus-secondary', bonusProductLineItem: true },
+                ],
+            };
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: basket });
+            await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }], 'bonus-secondary');
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith({
+                params: { path: { basketId: 'b1', shipmentId: 'bonus-secondary' } },
+                body: { id: 'standard' },
+            });
+        });
         it('keeps the basket method unchanged when the current selection is still applicable', async () => {
             const basket = {
                 basketId: 'b1',

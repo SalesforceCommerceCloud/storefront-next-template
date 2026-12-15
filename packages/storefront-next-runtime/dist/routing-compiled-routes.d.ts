@@ -20,6 +20,8 @@ declare function matchCompiledRoute(routes: CompiledRoutes, pathname: string, ba
   metadata: CompiledRouteMetadata;
   params: react_router1.Params<string>;
 } | null;
+/** Allow a framework data request to load only its actual matched resource, never a document/ancestor loader. */
+declare function isSingleResourceLoaderRequest(routes: CompiledRoutes, request: Request, basename?: string): boolean;
 //#endregion
-export { CompiledRouteManifest, CompiledRouteMetadata, CompiledRoutes, matchCompiledRoute };
+export { CompiledRouteManifest, CompiledRouteMetadata, CompiledRoutes, isSingleResourceLoaderRequest, matchCompiledRoute };
 //# sourceMappingURL=routing-compiled-routes.d.ts.map

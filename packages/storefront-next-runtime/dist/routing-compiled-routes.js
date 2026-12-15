@@ -36,7 +36,16 @@ function matchCompiledRoute(routes, pathname, basename = "/") {
 		params: winner.params
 	};
 }
+/** Allow a framework data request to load only its actual matched resource, never a document/ancestor loader. */
+function isSingleResourceLoaderRequest(routes, request, basename = "/") {
+	if (request.method !== "GET") return false;
+	const url = new URL(request.url);
+	const selectors = url.searchParams.getAll("_routes");
+	if (selectors.length !== 1 || !selectors[0]) return false;
+	const matched = matchCompiledRoute(routes, url.pathname.replace(/\.data$/, ""), basename);
+	return matched?.metadata.isDocument === false && selectors[0] === matched.metadata.id;
+}
 
 //#endregion
-export { matchCompiledRoute };
+export { isSingleResourceLoaderRequest, matchCompiledRoute };
 //# sourceMappingURL=routing-compiled-routes.js.map

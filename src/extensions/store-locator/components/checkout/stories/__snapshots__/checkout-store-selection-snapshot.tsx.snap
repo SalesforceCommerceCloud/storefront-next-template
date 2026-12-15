@@ -29,6 +29,7 @@ exports[`CheckoutStoreSelection stories snapshot > Collection story renders and 
     class="inline-flex items-center justify-center gap-2 rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 hover:underline py-2 has-[>svg]:px-3 h-auto shrink-0 whitespace-normal px-0 text-end"
     data-size="default"
     data-slot="button"
+    data-store-selection-trigger="checkout-store-selection"
     data-variant="link"
     type="button"
   >
@@ -66,6 +67,7 @@ exports[`CheckoutStoreSelection stories snapshot > Delivery story renders and ma
     class="inline-flex items-center justify-center gap-2 rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 hover:underline py-2 has-[>svg]:px-3 h-auto shrink-0 whitespace-normal px-0 text-end"
     data-size="default"
     data-slot="button"
+    data-store-selection-trigger="checkout-store-selection"
     data-variant="link"
     type="button"
   >
@@ -105,6 +107,7 @@ exports[`CheckoutStoreSelection stories snapshot > LongStoreName story renders a
     class="inline-flex items-center justify-center gap-2 rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 hover:underline py-2 has-[>svg]:px-3 h-auto shrink-0 whitespace-normal px-0 text-end"
     data-size="default"
     data-slot="button"
+    data-store-selection-trigger="checkout-store-selection"
     data-variant="link"
     type="button"
   >
@@ -140,6 +143,7 @@ exports[`CheckoutStoreSelection stories snapshot > MissingSelection story render
     class="inline-flex items-center justify-center gap-2 rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 hover:underline py-2 has-[>svg]:px-3 h-auto shrink-0 whitespace-normal px-0 text-end"
     data-size="default"
     data-slot="button"
+    data-store-selection-trigger="checkout-store-selection"
     data-variant="link"
     type="button"
   >
@@ -177,6 +181,7 @@ exports[`CheckoutStoreSelection stories snapshot > USPickup story renders and ma
     class="inline-flex items-center justify-center gap-2 rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-primary underline-offset-4 hover:underline py-2 has-[>svg]:px-3 h-auto shrink-0 whitespace-normal px-0 text-end"
     data-size="default"
     data-slot="button"
+    data-store-selection-trigger="checkout-store-selection"
     data-variant="link"
     type="button"
   >

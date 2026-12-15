@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { registerCommerceGuards } from '@/lib/scapi/commerce-guards.server';
 import type { RouterContextProvider } from 'react-router';
 import {
     createCommerceApiClients,
@@ -1131,6 +1132,14 @@ export function createApiClients(
             }
         }
     };
+
+    // A host owns commerce policy; the transport preserves its early-rejection ordering.
+    registerCommerceGuards(context, activeClients, async (basketId, signal) => {
+        const { data: basket } = await createApiClients(context, {
+            readCache: 'bypass',
+        }).shopperBasketsV2.getBasket({ params: { path: { basketId } }, signal });
+        return basket;
+    });
 
     // Synthetic Page Designer responses must run before middleware that creates response cleanup state.
     applyRegistryPhase('synthetic');

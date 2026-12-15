@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { decodeBase64Url } from '@/lib/url';
 import { extractResponseError, getErrorMessage } from '@/lib/utils';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
@@ -143,6 +145,8 @@ export async function loader<
             options.params ??= {};
             options.params.query = { ...options.params.query, inventoryIds: [local.inventoryId] };
         }
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const contextRevision = context.get(shoppingContext)?.contextRevision;
         const result = (await client[methodName](options)) as Record<string, unknown>;
 
         // Extract data from the new response format
@@ -163,6 +167,8 @@ export async function loader<
         return {
             success: true,
             data,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            contextRevision,
         };
     } catch (reason) {
         logger.error('ApiClientResource: loader method call failed', {

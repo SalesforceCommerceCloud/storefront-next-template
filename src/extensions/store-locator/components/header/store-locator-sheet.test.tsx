@@ -76,3 +76,16 @@ describe('StoreLocatorSheet', () => {
         expect(screen.queryByTestId('mock-store-locator')).not.toBeInTheDocument();
     });
 });
+
+test('returns focus to the persistent header picker when a programmatic sheet closes', async () => {
+    render(
+        <>
+            <header>
+                <button data-store-selection-trigger="header">Header store</button>
+            </header>
+            <TestWrapper initialOpen />
+        </>
+    );
+    await userEvent.click(screen.getByRole('button', { name: /close/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Header store' })).toHaveFocus());
+});

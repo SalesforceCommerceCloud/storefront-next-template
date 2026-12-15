@@ -17,6 +17,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isSelectedDeliveryOptionValid, validateDeliveryOptionCompatibility } from './product-actions';
 import { createMockBasketWithPickupItems } from '@/extensions/bopis/tests/__mocks__/basket';
+import { RouterContextProvider } from 'react-router';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 vi.mock('@/lib/api-clients.server', () => ({
@@ -77,6 +79,27 @@ describe('validateDeliveryOptionCompatibility', () => {
         });
 
         expect(validateDeliveryOptionCompatibility(basket, 'store-456')).toEqual({ valid: true });
+    });
+});
+
+describe('configured mixed fulfillment restriction', () => {
+    it.each([undefined, true])('retains mixed add behavior when setting=%s', (setting) => {
+        vi.mocked(getConfig).mockReturnValue({ pages: { cart: { allowMixedFulfillment: setting } } } as never);
+        const basket = createMockBasketWithPickupItems([
+            { productId: 'product-1', inventoryId: 'inventory-1', storeId: 'store-123' },
+        ]);
+        expect(validateDeliveryOptionCompatibility(basket, null, new RouterContextProvider())).toEqual({ valid: true });
+    });
+    it('rejects an opposite-mode add with a localized explanation', () => {
+        vi.mocked(getConfig).mockReturnValue({ pages: { cart: { allowMixedFulfillment: false } } } as never);
+        const basket = createMockBasketWithPickupItems([
+            { productId: 'product-1', inventoryId: 'inventory-1', storeId: 'store-123' },
+        ]);
+        const { t } = getTranslation();
+        expect(validateDeliveryOptionCompatibility(basket, null, new RouterContextProvider())).toEqual({
+            valid: false,
+            errorMessage: t('cart:mixedFulfillmentRestricted'),
+        });
     });
 });
 

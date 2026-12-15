@@ -39,7 +39,7 @@ export const action = createBasketAction(
             return raw ? (JSON.parse(raw) as { itemId: string; quantity: number; productId?: string }[]) : null;
         },
     },
-    async ({ input, basket, context, basketId, clients, logger }) => {
+    async ({ input, basket, context, basketId, clients, logger, signal }) => {
         if (!input) {
             logger.warn('CartBundleUpdate: missing items data in form data');
             return data(
@@ -100,7 +100,7 @@ export const action = createBasketAction(
                     }),
                 };
             });
-            await assertLocalBasketStock(context, basket, nextItems);
+            await assertLocalBasketStock(context, basket, nextItems, { signal });
         }
 
         logger.debug('CartBundleUpdate: updating items', { itemCount: input.length, basketId });

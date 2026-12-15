@@ -13,8 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
+import { getBasketFulfillmentModes, wouldMixFulfillment } from '@/lib/cart/fulfillment-policy';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 import { type ReactElement, useCallback, useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { resourceRoutes } from '@/route-paths';
 import { useItemFetcher } from '@/hooks/use-item-fetcher';
@@ -62,16 +64,16 @@ export default function CartDeliveryOption({
 }: CartDeliveryOptionProps): ReactElement | null {
     const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
     const openStoreLocator = useStoreLocator((s) => s.openChooser);
-    const nativeStoreContextEnabled = isNativeStoreSelectionEnabled(useConfig().features.shopperContext);
+    const config = useConfig();
+    const confirmedSwitchEnabled = isStoreCartReviewEnabled(config, useSite().currency);
     const basketContext = useBasket();
     const fetcher = useItemFetcher({ itemId: product.itemId, componentName: 'cart-delivery-option' });
     const { addToast } = useToast();
     const { t: tExtBopis } = useTranslation('extBopis');
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-    const config = useConfig() as AppConfig;
-    const deliverySlotsEnabled = config.deliverySlots?.enabled ?? false;
+    const deliverySlotsEnabled = (config as AppConfig).deliverySlots?.enabled ?? false;
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-    const deliverySlotsMode = config.deliverySlots?.mode ?? 'address';
+    const deliverySlotsMode = (config as AppConfig).deliverySlots?.mode ?? 'address';
     const [panelOpen, setPanelOpen] = useState(false);
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     // Always defined: overrides basket-derived value until basket updates (null = use currentFulfillment).
@@ -91,6 +93,11 @@ export default function CartDeliveryOption({
           ? DELIVERY_OPTIONS.DELIVERY_SLOT
           : DELIVERY_OPTIONS.DELIVERY;
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    const [deliveryTarget, setDeliveryTarget] = useState('');
+    const activeIds = new Set(basketContext?.productItems?.map((item) => item.shipmentId));
+    const deliveryGroups = (basketContext?.shipments ?? []).filter(
+        (s) => !s.c_fromStoreId && activeIds.has(s.shipmentId)
+    );
     const currentStoreId =
         typeof currentShipment?.c_fromStoreId === 'string' ? currentShipment.c_fromStoreId : undefined;
     // A basket collects from one store, so a delivery item joins the existing pickup store rather than the
@@ -147,18 +154,23 @@ export default function CartDeliveryOption({
         const productName =
             (product as { name?: string }).name || (product as { productName?: string }).productName || '';
         const quantity = product?.quantity ?? 1;
-        const errorMessage = productName
-            ? tExtBopis('cart.deliveryOptionProductUnavailable', {
-                  productName,
-                  quantity,
-                  interpolation: { escapeValue: false },
-              })
-            : tExtBopis('cart.deliveryOptionChangeError', {
-                  error: result.error?.message || 'Unknown error',
-                  interpolation: { escapeValue: false },
-              });
+        const errorMessage =
+            config.pages.cart.allowMixedFulfillment === false &&
+            result.error?.code === 'CONFLICT' &&
+            result.error.message
+                ? result.error.message
+                : productName
+                  ? tExtBopis('cart.deliveryOptionProductUnavailable', {
+                        productName,
+                        quantity,
+                        interpolation: { escapeValue: false },
+                    })
+                  : tExtBopis('cart.deliveryOptionChangeError', {
+                        error: result.error?.message || 'Unknown error',
+                        interpolation: { escapeValue: false },
+                    });
         addToast(errorMessage, 'error');
-    }, [fetcher.data, fetcher.state, addToast, tExtBopis, product]);
+    }, [fetcher.data, fetcher.state, addToast, tExtBopis, product, config.pages.cart.allowMixedFulfillment]);
 
     const handleSubmitDeliveryOption = (option: string) => {
         // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
@@ -193,6 +205,11 @@ export default function CartDeliveryOption({
         formData.append('itemId', product.itemId || '');
         formData.append('quantity', String(product.quantity ?? 1));
         formData.append('deliveryOption', option);
+        if (option === DELIVERY_OPTIONS.DELIVERY && deliveryGroups.length > 1) {
+            if (!deliveryTarget) return;
+            if (deliveryTarget === '__new__') formData.append('deliveryDestination', 'new');
+            else formData.append('targetShipmentId', deliveryTarget);
+        }
         if (option === DELIVERY_OPTIONS.PICKUP) {
             const storeId = pickupStore?.id || '';
             const inventoryId = pickupStore?.inventoryId || '';
@@ -256,7 +273,7 @@ export default function CartDeliveryOption({
     }
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
-    if (nativeStoreContextEnabled) {
+    if (confirmedSwitchEnabled) {
         return (
             <span className="text-xs font-medium">
                 {tExtBopis(
@@ -268,13 +285,46 @@ export default function CartDeliveryOption({
         );
     }
 
+    const restrictOptions =
+        config.pages.cart.allowMixedFulfillment === false && getBasketFulfillmentModes(basketContext).size < 2;
     return (
-        <>
+        <div className="space-y-2">
+            {currentFulfillment === DELIVERY_OPTIONS.PICKUP && deliveryGroups.length > 1 && (
+                <label className="block text-sm">
+                    {tExtBopis('cart.deliveryDestination')}
+                    <select
+                        className="block w-full rounded border p-2"
+                        value={deliveryTarget}
+                        onChange={(event) => setDeliveryTarget(event.target.value)}>
+                        <option value="">{tExtBopis('cart.chooseDeliveryDestination')}</option>
+                        {deliveryGroups.map((group) => (
+                            <option key={group.shipmentId} value={group.shipmentId}>
+                                {[
+                                    group.shippingAddress?.firstName,
+                                    group.shippingAddress?.lastName,
+                                    group.shippingAddress?.address1,
+                                    group.shippingAddress?.postalCode,
+                                ]
+                                    .filter(Boolean)
+                                    .join(', ') || group.shipmentId}
+                            </option>
+                        ))}
+                        <option value="__new__">{tExtBopis('cart.newDeliveryDestination')}</option>
+                    </select>
+                </label>
+            )}
             <PickupOrDeliveryDropdown
                 value={(localFulfillment ?? currentFulfillment) as DeliveryOption}
                 onChange={handleSubmitDeliveryOption}
-                isPickupDisabled={isPickupOutOfStock}
-                isDeliveryDisabled={isDeliveryOutOfStock}
+                isPickupDisabled={
+                    isPickupOutOfStock ||
+                    (restrictOptions && wouldMixFulfillment(basketContext, 'pickup', product.itemId))
+                }
+                isDeliveryDisabled={
+                    isDeliveryOutOfStock ||
+                    (deliveryGroups.length > 1 && currentFulfillment === DELIVERY_OPTIONS.PICKUP && !deliveryTarget) ||
+                    (restrictOptions && wouldMixFulfillment(basketContext, 'delivery', product.itemId))
+                }
                 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
                 showDeliverySlot={deliverySlotsEnabled}
                 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
@@ -307,6 +357,6 @@ export default function CartDeliveryOption({
                 </Suspense>
             )}
             {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
-        </>
+        </div>
     );
 }

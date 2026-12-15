@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
 import { createTestContext } from '@/lib/test-utils';
-import { buildUrlFromContext, stripMrtBasePathFromUrl } from './url.server';
+import { buildUrlFromContext, buildResourceUrlFromContext, stripMrtBasePathFromUrl } from './url.server';
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -117,5 +117,28 @@ describe('stripMrtBasePathFromUrl', () => {
         expect(stripMrtBasePathFromUrl('/shopping/cart')).toBe('/shopping/cart');
         expect(stripMrtBasePathFromUrl('https://example.com/shop/cart')).toBe('https://example.com/shop/cart');
         expect(stripMrtBasePathFromUrl('//example.com/shop/cart')).toBe('//example.com/shop/cart');
+    });
+});
+
+describe('buildResourceUrlFromContext', () => {
+    it('excludes action/resource prefixes while retaining a deployment basename and page routing', () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        const context = createTestContext({
+            locale: 'en-US',
+            appConfig: {
+                url: {
+                    prefix: '/:siteId/:localeId',
+                    excludeRoutes: ['/action/**', '/resource/**'],
+                },
+            },
+        }) as RouterContextProvider;
+        expect(buildResourceUrlFromContext('/action/set-selected-store', context)).toBe(
+            '/shop/action/set-selected-store'
+        );
+        expect(buildResourceUrlFromContext('/resource/store-change-status', context)).toBe(
+            '/shop/resource/store-change-status'
+        );
+        expect(buildUrlFromContext('/cart', context)).toContain('/en-US/cart');
     });
 });

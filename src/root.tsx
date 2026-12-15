@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 import { type PropsWithChildren, Suspense, lazy, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 // React Router
@@ -707,6 +709,8 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     const rootData = useRouteLoaderData<typeof loader>('root');
     const authRecovery = useSyncExternalStore(subscribeAuthRecovery, getAuthRecovery, getServerAuthRecovery);
     const deploymentHomepageUrl = useHref('/');
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const deploymentCartUrl = useHref(routes.cart);
     const { trackingConsent } = useTrackingConsent();
 
     const language =
@@ -817,6 +821,42 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     // Recovery destinations come from server context, never the failed callback
     // URL: retry must not exchange an already-consumed token/code or repeat a POST.
     const failureData = isRouteErrorResponse(error) ? error.data : undefined;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    if (
+        ['STORE_CART_REVIEW_REQUIRED', 'STORE_CART_STALE', 'STORE_CART_UNVERIFIED', 'STORE_CART_NO_BASKET'].includes(
+            failureData?.code
+        )
+    ) {
+        const translate = (key: string, fallback: string) =>
+            i18nextInstance?.t(key, { ns: 'routeError', defaultValue: fallback }) ?? fallback;
+        const cartUrl = rootData?.site
+            ? buildUrl({
+                  to: routes.cart,
+                  urlConfig: rootData.appConfig.url,
+                  params: {
+                      siteId: rootData.site.alias ?? rootData.site.id,
+                      localeId: rootData.appConfig.localeAliasMap?.[rootData.locale.id] ?? rootData.locale.id,
+                  },
+              })
+            : deploymentCartUrl;
+        return (
+            <ErrorPageContent
+                status={status}
+                details={undefined}
+                stack={undefined}
+                homepageUrl={cartUrl}
+                title={translate('storeCartReview.title', 'Review your cart before checkout')}
+                message={translate(
+                    'storeCartReview.message',
+                    'Some items need attention or could not be verified for your selected store. Return to your cart to review them before paying.'
+                )}
+                goToHomepageLabel={translate('storeCartReview.returnToCart', 'Return to cart')}
+                allRightsReservedLabel={translate('allRightsReserved', 'All rights reserved.')}
+                skipToMainContentLabel={translate('storeCartReview.skipToContent', 'Skip to main content')}
+            />
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     const recovery = failureData?.recovery;
     const internalPath = (value: unknown): value is string =>
         typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !/[\\\r\n]/.test(value);
@@ -911,6 +951,7 @@ export default function App({
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
         homeStorePromptDismissed,
         selectedStoreResolution,
+        shoppingContext: committedShoppingContext,
         contextReadiness,
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     },
@@ -954,19 +995,31 @@ export default function App({
                 // site will drive the language/locale and currency
                 [SiteProvider, { site, locale, language: i18next.language, currency }],
                 // Auth and tracking consent live in Layout so errors and identity changes preserve local denial.
-                [BasketProvider, { snapshot: basketSnapshot }],
                 [CorrelationProvider, { value: correlationId }],
                 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
                 [
                     StoreLocatorProvider,
                     {
                         selectedStoreResolution,
+                        contextRevision: committedShoppingContext?.contextRevision,
                         entryEnabled: appConfig.features.storeEntry?.enabled,
+                        confirmedChangesEnabled: isStoreCartReviewEnabled(appConfig, currency),
+                        preserveContextForPickupChoices:
+                            appConfig.features.localInventory?.enabled === true ||
+                            (appConfig.features.shopperContext.enabled &&
+                                appConfig.features.shopperContext.storeSelectionEnabled === true),
                         homeStorePromptDismissed,
-                        identity: JSON.stringify([clientAuth?.userType, clientAuth?.customerId, clientAuth?.usid]),
+                        identity: JSON.stringify([
+                            clientAuth?.userType,
+                            clientAuth?.customerId,
+                            clientAuth?.usid,
+                            locale,
+                            currency,
+                        ]),
                     },
                 ],
                 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                [BasketProvider, { snapshot: basketSnapshot }],
             ] as const,
         [
             correlationId,
@@ -980,6 +1033,7 @@ export default function App({
             // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
             homeStorePromptDismissed,
             selectedStoreResolution,
+            committedShoppingContext,
             // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         ]
     );

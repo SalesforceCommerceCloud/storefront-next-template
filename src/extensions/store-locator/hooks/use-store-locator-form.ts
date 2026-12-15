@@ -22,11 +22,11 @@ import type { TFunction } from 'i18next';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import type { FormSearchParams } from '@/extensions/store-locator/stores/store-locator-store';
 
-const createFormSchema = (t: TFunction) => {
+const createFormSchema = (t: TFunction<'extStoreLocator'>) => {
     return z
         .object({
             searchType: z.enum(['postalCode', 'city']).optional(),
-            countryCode: z.string().min(1, t('extStoreLocator:storeLocator.form.selectCountryValidation')),
+            countryCode: z.string().min(1, t('storeLocator.form.selectCountryValidation')),
             postalCode: z.string().trim(),
         })
         .superRefine((value, context) => {
@@ -36,8 +36,8 @@ const createFormSchema = (t: TFunction) => {
                     path: ['postalCode'],
                     message: t(
                         value.searchType === 'city'
-                            ? 'extStoreLocator:storeLocator.entry.cityValidation'
-                            : 'extStoreLocator:storeLocator.form.postalCodeValidation'
+                            ? 'storeLocator.entry.cityValidation'
+                            : 'storeLocator.form.postalCodeValidation'
                     ),
                 });
         });
@@ -54,7 +54,7 @@ const createFormSchema = (t: TFunction) => {
  * return <form onSubmit={form.handleSubmit(onSubmit)}>...</form>
  */
 export function useStoreLocatorForm() {
-    const { t } = useTranslation();
+    const { t } = useTranslation('extStoreLocator');
     const searchByForm = useStoreLocator((s) => s.searchByForm);
     const storeSearchParams = useStoreLocator((s) => s.searchParams);
 

@@ -23,7 +23,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 
 /**
- * Reject legacy fulfillment switches while native context is enabled. Adds may
+ * Preserve native-context and local-inventory confirmation boundaries. Adds may
  * pass a pickup store ID to allow the already committed store; inventory is
  * still validated by the caller before any shipment or item write.
  */

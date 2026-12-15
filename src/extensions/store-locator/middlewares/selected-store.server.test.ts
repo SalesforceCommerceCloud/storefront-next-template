@@ -15,6 +15,8 @@
  */
 import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { type MiddlewareFunction, type RouterContextProvider } from 'react-router';
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
+import { mockConfig } from '@/test-utils/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createLoaderArgs } from '@/lib/test-utils';
 import {
@@ -35,7 +37,7 @@ vi.mock('@/lib/cookie-utils.server', () => ({
 }));
 
 const createContext = () => {
-    const values = new Map();
+    const values = new Map<unknown, unknown>([[appConfigContext, mockConfig]]);
     const context = {
         get: vi.fn((key) => values.get(key)),
         set: vi.fn((key, value) => values.set(key, value)),

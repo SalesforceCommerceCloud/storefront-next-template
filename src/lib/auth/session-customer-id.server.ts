@@ -15,6 +15,7 @@
  */
 import type { RouterContextProvider } from 'react-router';
 import { getAuth } from '@/middlewares/auth.server';
+import { hasUsableShopperSession } from '@/middlewares/auth.utils';
 import { createApiClients } from '@/lib/api-clients.server';
 
 /** Resolve a customer ID from the current server-authenticated shopper session. */
@@ -25,4 +26,16 @@ export function getSessionCustomerId(
     const session = getAuth(context);
     if (session.authMode !== 'client-context-token') return session.customerId;
     return session.usid ? (clients ?? createApiClients(context)).auth.normalizeUUID(session.usid) : undefined;
+}
+
+/** Check the server-authenticated session in either SLAS or CCT guest mode.
+ * CCT uses the middleware-verified signed USID, without a shopper access token or customerId.
+ * This does not authorize basket ownership; native requests must still verify their owner.
+ */
+export function hasCurrentShopperSession(context: Readonly<RouterContextProvider>): boolean {
+    const session = getAuth(context);
+    return (
+        !!session.usid &&
+        (session.authMode === 'client-context-token' ? session.userType === 'guest' : hasUsableShopperSession(session))
+    );
 }

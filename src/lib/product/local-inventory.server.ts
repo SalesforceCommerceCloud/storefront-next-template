@@ -17,7 +17,7 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import type { RouterContextProvider } from 'react-router';
 import { fetchInventoryRecords, hasUsableInventoryStock, type InventoryRecord, type ShopperProducts } from '@/scapi';
-import { createApiClients } from '@/lib/api-clients.server';
+import { createApiClients, type ApiClientOptions } from '@/lib/api-clients.server';
 import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
@@ -65,11 +65,17 @@ function assertInventoryList(context: Context, inventoryId: string | undefined):
 export async function readLocalInventory(
     context: Context,
     productIds: string[],
-    selection = getLocalInventoryContext(context)
+    selection = getLocalInventoryContext(context),
+    clientOptions: ApiClientOptions & { signal?: AbortSignal } = {}
 ) {
     if (!selection) return null;
     assertInventoryList(context, selection.inventoryId);
-    return fetchInventoryRecords(createApiClients(context).shopperAvailability, productIds, selection.inventoryId);
+    return fetchInventoryRecords(
+        createApiClients(context, clientOptions).shopperAvailability,
+        productIds,
+        selection.inventoryId,
+        { signal: clientOptions.signal }
+    );
 }
 
 /** Stock-only candidate read. Does not select a store or change native qualification. */

@@ -19,9 +19,16 @@ import { mockConfig } from '@/test-utils/config';
 import { RouterContextProvider } from 'react-router';
 import { ApiError, AuthTokenInvalidError } from '@/scapi';
 import { action } from './action.set-selected-store';
+import { applyConfirmedStoreChange } from '@/extensions/store-locator/lib/confirmed-store-change.server';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import { StoreChangePaymentResetRequired } from '@/lib/cart/store-change-payment.server';
 import type { Route } from './+types/action.set-selected-store';
 import { createActionArgs } from '@/lib/test-utils';
-import { selectStore, StoreSelectionError } from '@/extensions/store-locator/lib/store-selection.server';
+import {
+    selectStore,
+    validateSelectedStore,
+    StoreSelectionError,
+} from '@/extensions/store-locator/lib/store-selection.server';
 import { updatePreferredStoreId } from '@/extensions/store-locator/lib/api/preferred-store.server';
 import { getAuth } from '@/middlewares/auth.server';
 import {
@@ -32,6 +39,7 @@ import {
 vi.mock('@/extensions/store-locator/lib/store-selection.server', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/extensions/store-locator/lib/store-selection.server')>()),
     selectStore: vi.fn(),
+    validateSelectedStore: vi.fn(),
     getReconciledStoreSelectionEffects: () => ({ storeSelection: 'reconciled', nativeContext: 'reconciled' }),
 }));
 vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
@@ -44,6 +52,10 @@ vi.mock('@/lib/logger.server', () => ({
     getLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }));
 
+vi.mock('@/extensions/store-locator/lib/confirmed-store-change.server', async (original) => ({
+    ...(await original<typeof import('@/extensions/store-locator/lib/confirmed-store-change.server')>()),
+    applyConfirmedStoreChange: vi.fn(),
+}));
 /** Route-level contract. Selection, reconciliation and persistence semantics live in `store-selection.server.test.ts`. */
 describe('set-selected-store action', () => {
     let context: RouterContextProvider;
@@ -70,6 +82,244 @@ describe('set-selected-store action', () => {
         vi.mocked(selectStore).mockResolvedValue({ success: true, selectedStoreInfo: { id: 'Store-1' } } as never);
         vi.mocked(resolveSelectedStore).mockResolvedValue({ selectedStoreInfo: { id: 'Store-1' } } as never);
         vi.mocked(getAuth).mockReturnValue({ userType: 'guest' } as never);
+    });
+
+    const enablePaymentConfirmation = () => {
+        context.set(appConfigContext, {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...mockConfig.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup', 'delivery'] },
+                localInventory: { ...mockConfig.features.localInventory, enabled: true },
+                shopperContext: {
+                    ...mockConfig.features.shopperContext,
+                    enabled: true,
+                    storeSelectionEnabled: true,
+                    storeSelection: {
+                        qualifierKeys: ['store'],
+                        storesBySite: {},
+                        cleanup: false,
+                        confirmedChanges: { strategy: 'sequential', shippingMethodsByCurrency: {} },
+                    },
+                },
+            },
+        });
+        vi.mocked(selectStore).mockResolvedValue({
+            success: false,
+            code: 'STORE_CHANGE_CONFIRMATION_REQUIRED',
+            current: null,
+            candidate: null,
+        });
+    };
+    const confirmationForm = () =>
+        form({
+            intent: 'set',
+            storeId: 'Store-2',
+            fulfillmentMode: 'pickup',
+            operationId: 'f927d701-46ca-4dde-a980-a86d275ed641',
+            expectedRevision: 'old',
+            paymentResetConfirmed: 'true',
+            paymentResetVersion: 'reviewed-native-version',
+        });
+    test.each([
+        'duplicate-ack',
+        'duplicate-version',
+        'false',
+        'missing-ack',
+        'missing-version',
+        'empty-version',
+        'file',
+        'long-version',
+    ])('rejects malformed payment acknowledgement before the writer (%s)', async (kind) => {
+        enablePaymentConfirmation();
+        const body = confirmationForm();
+        if (kind === 'duplicate-ack') body.append('paymentResetConfirmed', 'true');
+        if (kind === 'duplicate-version') body.append('paymentResetVersion', 'another');
+        if (kind === 'false') body.set('paymentResetConfirmed', 'false');
+        if (kind === 'missing-ack') body.delete('paymentResetConfirmed');
+        if (kind === 'missing-version') body.delete('paymentResetVersion');
+        if (kind === 'empty-version') body.set('paymentResetVersion', '');
+        if (kind === 'long-version') body.set('paymentResetVersion', 'x'.repeat(257));
+        if (kind === 'file') body.set('paymentResetVersion', new File(['x'], 'version'));
+        const actionArgs = args(body);
+        if (kind === 'file') vi.spyOn(actionArgs.request, 'formData').mockResolvedValueOnce(body);
+        const result = await action(actionArgs);
+        expect(result.init?.status).toBe(400);
+        expect(result.data).toMatchObject({ code: 'INVALID_PAYMENT_CONFIRMATION' });
+        expect(applyConfirmedStoreChange).not.toHaveBeenCalled();
+    });
+    test('honors explicit document responses without forwarded browser negotiation headers', async () => {
+        const request = new Request('https://example.com/action/set-selected-store?format=document', {
+            method: 'POST',
+            headers: { Origin: 'https://example.com' },
+            body: form({ intent: 'set', storeId: 'B' }),
+        });
+        const response = await action(createActionArgs<Route.ActionArgs>(request, context, { pattern: '' })).catch(
+            (error: unknown) => error
+        );
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).status).toBe(303);
+        expect((response as Response).headers.get('Location')).toContain('/cart');
+    });
+    test('renders a document error without admitting a null-origin form post', async () => {
+        const result = await action(
+            args(form({ intent: 'set', storeId: 'B' }), {
+                Origin: 'null',
+                Accept: 'text/html',
+                'Sec-Fetch-Dest': 'document',
+            })
+        ).catch((error: unknown) => error);
+        expect(result).toBeInstanceOf(Response);
+        const response = result as Response;
+        expect(response.status).toBe(403);
+        expect(response.headers.get('Content-Type')).toContain('text/html');
+        expect(await response.text()).toContain('<a ');
+        expect(selectStore).not.toHaveBeenCalled();
+    });
+    test('forwards acknowledgement and reviewed version but never browser payment IDs or totals', async () => {
+        enablePaymentConfirmation();
+        vi.mocked(applyConfirmedStoreChange).mockRejectedValue(
+            new StoreChangePaymentResetRequired('fresh-version', 'Store 2')
+        );
+        const body = confirmationForm();
+        body.set('paymentInstrumentId', 'foreign-card');
+        body.set('amount', '0');
+        const result = await action(args(body));
+        expect(applyConfirmedStoreChange).toHaveBeenCalledWith(
+            expect.any(Request),
+            context,
+            expect.objectContaining({
+                paymentResetConfirmed: true,
+                paymentResetVersion: 'reviewed-native-version',
+                candidate: { id: 'Store-2', fulfillmentMode: 'pickup' },
+            })
+        );
+        const writtenInput = vi.mocked(applyConfirmedStoreChange).mock.calls[0][2];
+        expect(writtenInput).not.toHaveProperty('paymentInstrumentId');
+        expect(writtenInput).not.toHaveProperty('amount');
+        expect(result.data).toMatchObject({ paymentReset: { version: 'fresh-version', storeName: 'Store 2' } });
+        expect(result.data).not.toHaveProperty('paymentReset.token');
+    });
+    test('rejects a cross-origin payment acknowledgement before selection or any writer', async () => {
+        enablePaymentConfirmation();
+        const result = await action(args(confirmationForm(), { Origin: 'https://other.example' }));
+        expect(result.init?.status).toBe(403);
+        expect(selectStore).not.toHaveBeenCalled();
+        expect(applyConfirmedStoreChange).not.toHaveBeenCalled();
+    });
+    test.each([
+        false,
+        true,
+    ])('distinguishes stale preflight from a failure after dispatch (write attempted: %s)', async (attempted) => {
+        context.set(appConfigContext, {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...mockConfig.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup', 'delivery'] },
+                localInventory: { ...mockConfig.features.localInventory, enabled: true },
+                shopperContext: {
+                    ...mockConfig.features.shopperContext,
+                    enabled: true,
+                    storeSelectionEnabled: true,
+                    storeSelection: {
+                        qualifierKeys: ['store'],
+                        storesBySite: {},
+                        cleanup: false,
+                        confirmedChanges: { strategy: 'sequential', shippingMethodsByCurrency: {} },
+                    },
+                },
+            },
+        });
+        vi.mocked(selectStore).mockResolvedValue({
+            success: false,
+            code: 'STORE_CHANGE_CONFIRMATION_REQUIRED',
+            current: null,
+            candidate: null,
+        });
+        vi.mocked(applyConfirmedStoreChange).mockImplementation(async (_request, _context, input) => {
+            await Promise.resolve();
+            if (attempted) input.onWriteAttempt?.();
+            throw new StoreCartError('STORE_CART_STALE', 409);
+        });
+        const result = await action(
+            args(
+                form({
+                    intent: 'set',
+                    storeId: 'Store-2',
+                    fulfillmentMode: 'pickup',
+                    operationId: 'f927d701-46ca-4dde-a980-a86d275ed641',
+                    expectedRevision: 'old',
+                })
+            )
+        );
+        expect(result.init?.status).toBe(409);
+        expect(result.data).toMatchObject({ success: false, code: 'STORE_CART_STALE' });
+        if (attempted) expect(result.data).toMatchObject({ outcome: 'unknown', storeChange: { status: 'recovering' } });
+        else {
+            expect(result.data).not.toHaveProperty('outcome');
+            expect(result.data).not.toHaveProperty('storeChange');
+            expect(result.data).toHaveProperty('effects', { storeSelection: 'unchanged', nativeContext: 'unchanged' });
+        }
+    });
+    it('validates a pickup target without changing native context or preferred store', async () => {
+        vi.mocked(validateSelectedStore).mockResolvedValue({
+            id: 'Store-2',
+            inventoryId: 'inventory-2',
+            name: 'Store 2',
+        });
+        const result = await action(args(form({ intent: 'choose-pickup', storeId: 'Store-2' })));
+        expect(result.data).toMatchObject({
+            success: true,
+            pickupChoice: { id: 'Store-2', inventoryId: 'inventory-2' },
+        });
+        expect(validateSelectedStore).toHaveBeenCalledWith(context, { id: 'Store-2' }, { readCache: 'bypass' });
+        expect(selectStore).not.toHaveBeenCalled();
+        expect(updatePreferredStoreId).not.toHaveBeenCalled();
+        expect(invalidateSelectedStoreResolution).not.toHaveBeenCalled();
+    });
+    it('rejects mode injection on a read-only pickup target', async () => {
+        const result = await action(
+            args(form({ intent: 'choose-pickup', storeId: 'Store-2', fulfillmentMode: 'delivery' }))
+        );
+        expect(result.init?.status).toBe(400);
+        expect(validateSelectedStore).not.toHaveBeenCalled();
+        expect(selectStore).not.toHaveBeenCalled();
+    });
+
+    test('rejects unsupported intents before any selection read or write', async () => {
+        context.set(appConfigContext, {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...mockConfig.features,
+                storeEntry: {
+                    ...mockConfig.features.storeEntry,
+                    enabled: true,
+                    fulfillmentModes: ['pickup', 'delivery'],
+                },
+                localInventory: { ...mockConfig.features.localInventory, enabled: true },
+                shopperContext: {
+                    ...mockConfig.features.shopperContext,
+                    enabled: true,
+                    storeSelectionEnabled: true,
+                    storeSelection: {
+                        qualifierKeys: ['store'],
+                        storesBySite: {},
+                        cleanup: false,
+                        confirmedChanges: { strategy: 'sequential', shippingMethodsByCurrency: {} },
+                    },
+                },
+            },
+        });
+        const result = await action(args(form({ intent: 'resume' })));
+        expect(result.init?.status).toBe(400);
+        expect(result.data).toMatchObject({ success: false, code: 'INVALID_INTENT' });
+        expect(selectStore).not.toHaveBeenCalled();
+        expect(validateSelectedStore).not.toHaveBeenCalled();
+        expect(resolveSelectedStore).not.toHaveBeenCalled();
+        expect(updatePreferredStoreId).not.toHaveBeenCalled();
     });
 
     describe('account default', () => {
@@ -166,6 +416,7 @@ describe('set-selected-store action', () => {
             success: true,
             selectedStoreInfo: { id: 'Store-1' },
             effects: { storeSelection: 'reconciled', nativeContext: 'reconciled' },
+            shoppingContext: null,
         });
     });
 

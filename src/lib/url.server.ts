@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { RouterContextProvider } from 'react-router';
-import { buildUrl, siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { buildUrl, siteContext, isExcludedRoute } from '@salesforce/storefront-next-runtime/site-context';
 
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getBasePath, getSafeReturnUrl } from '@/lib/utils';
@@ -60,6 +60,17 @@ export function stripMrtBasePathFromUrl(to: string): string {
  * @returns The prefixed URL (e.g., '/shop/global/en-GB/login')
  */
 export function buildUrlFromContext(to: string, context: Readonly<RouterContextProvider>): string {
+    return buildContextUrl(to, context, false);
+}
+
+/** Build a resource/action URL using client fetcher prefix exclusions.
+ * @environment MRT_ENV_BASE_PATH - Optional deployment basename, for example `/shop`.
+ */
+export function buildResourceUrlFromContext(to: string, context: Readonly<RouterContextProvider>): string {
+    return buildContextUrl(to, context, true);
+}
+
+function buildContextUrl(to: string, context: Readonly<RouterContextProvider>, resource: boolean): string {
     const config = getConfig(context);
     const siteCtx = context.get(siteContext);
     const siteUrl =
@@ -67,7 +78,8 @@ export function buildUrlFromContext(to: string, context: Readonly<RouterContextP
             ? to
             : buildUrl({
                   to,
-                  urlConfig: config.url,
+                  urlConfig:
+                      resource && isExcludedRoute(to, config.url) ? { ...config.url, prefix: undefined } : config.url,
                   params: {
                       siteId: siteCtx.site.alias ?? siteCtx.site.id,
                       localeId: config.localeAliasMap?.[siteCtx.locale.id] ?? siteCtx.locale.id,

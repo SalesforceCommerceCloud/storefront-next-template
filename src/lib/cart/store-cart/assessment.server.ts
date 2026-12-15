@@ -38,7 +38,6 @@ export type StoreCartSnapshot = {
     /** Authoritative native eligibility/context state, checked again after stock reads. */
     nativeContext: unknown;
 };
-
 export type NativeStoreCartIdentity = { siteId: string; customerId: string; usid: string; userType: string };
 export type NativeStoreCartReadback = {
     /** Server-only personalization/context. Do not serialize to the browser. */
@@ -220,12 +219,3 @@ export function createStoreCartAssessmentReader(
         return result;
     };
 }
-
-export {
-    applyBasketAssignments,
-    reconcileBasketBonusAssignments,
-    assertBasketAssignmentPlan,
-    type BasketAssignmentPlan,
-    type BasketAssignmentDestination,
-    type BasketItemAssignment,
-} from '@/lib/cart/store-cart/assignments.server';

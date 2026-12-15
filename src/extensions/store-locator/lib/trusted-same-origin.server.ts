@@ -14,25 +14,7 @@
  * limitations under the License.
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
-import { getTrustedProxyPublicOrigin } from '@/lib/origin';
-
-/**
- * Same-origin check pinned to the trusted public origin; unlike the shared helper it ignores spoofable forwarded hosts outside production.
- * When no trusted proxy origin is configured it falls back to the request URL's own origin.
- */
-export function isTrustedSameOrigin(request: Request): boolean {
-    try {
-        const requestOrigin = new URL(request.url).origin;
-        const trusted = new URL(getTrustedProxyPublicOrigin(request) ?? request.url).origin;
-        const source = request.headers.get('origin') ?? request.headers.get('referer');
-        if (!source) return false;
-        const sourceOrigin = new URL(source).origin;
-        // The request's own origin is also accepted: Origin/Referer are browser-set, so this only admits same-origin page requests.
-        return sourceOrigin === trusted || sourceOrigin === requestOrigin;
-    } catch {
-        return false;
-    }
-}
+export { isTrustedSameOrigin } from '@/lib/origin';
 
 export function isValidStoreId(id: unknown): id is string {
     return (

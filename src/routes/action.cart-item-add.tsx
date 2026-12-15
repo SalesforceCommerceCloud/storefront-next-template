@@ -18,6 +18,10 @@ import { data } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
 import { parsePendingAdd } from '@/extensions/store-locator/lib/pending-add';
+import {
+    getCommittedAddFulfillment,
+    initializeSelectedFulfillment,
+} from '@/extensions/store-locator/lib/initial-fulfillment.server';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
@@ -51,7 +55,7 @@ export const action = createBasketAction(
             }
         },
     },
-    async ({ input, basket, context, basketId, clients, logger }) => {
+    async ({ input, basket, context, basketId, clients, logger, signal }) => {
         const parsed = cartItemAddSchema.safeParse(input);
         if (!parsed.success) {
             logger.warn('CartItemAdd: missing productItem in form data');
@@ -87,8 +91,10 @@ export const action = createBasketAction(
             }
             item = {
                 ...validIntent,
-                storeId: selection.fulfillmentMode === 'pickup' ? selection.id : null,
-                inventoryId: selection.fulfillmentMode === 'pickup' ? selection.inventoryId : null,
+                ...(getCommittedAddFulfillment(context, basket) ?? {
+                    storeId: selection.fulfillmentMode === 'pickup' ? selection.id : null,
+                    inventoryId: selection.fulfillmentMode === 'pickup' ? selection.inventoryId : null,
+                }),
             };
         }
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
@@ -176,11 +182,6 @@ export const action = createBasketAction(
             inventoryId: undefined as string | undefined,
         };
 
-        await assertLocalBasketStock(context, basket, [
-            ...(basket.productItems ?? []),
-            { productId: item.productId, quantity: item.quantity },
-        ]);
-
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         const deliveryValidation = validateDeliveryOptionCompatibility(basket, storeId, context);
         if (!deliveryValidation.valid) {
@@ -210,20 +211,38 @@ export const action = createBasketAction(
                 );
             }
         }
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        await assertLocalBasketStock(
+            context,
+            basket,
+            [
+                ...(basket.productItems ?? []),
+                {
+                    productId: item.productId,
+                    quantity: item.quantity,
+                    inventoryId: fulfillment.inventoryId ?? localInventoryId,
+                },
+            ],
+            { signal }
+        );
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
         if (storeId && fulfillment.inventoryId) {
             const pickupShipment = await findOrCreatePickupShipment(basket, context, storeId);
             fulfillment.shipmentId = pickupShipment.shipmentId;
         }
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        await initializeSelectedFulfillment(context, basket, fulfillment.shipmentId);
+
         const payload = {
             productId: item.productId,
             quantity: item.quantity,
             ...(item.optionItems ? { optionItems: item.optionItems } : {}),
-            ...(localInventoryId
-                ? { inventoryId: localInventoryId }
-                : fulfillment.inventoryId
-                  ? { inventoryId: fulfillment.inventoryId }
+            ...(fulfillment.inventoryId
+                ? { inventoryId: fulfillment.inventoryId }
+                : localInventoryId
+                  ? { inventoryId: localInventoryId }
                   : {}),
             shipmentId: fulfillment.shipmentId,
         };

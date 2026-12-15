@@ -84,6 +84,7 @@ function StoreLocatorBadgeContent({ selection }: { selection?: SelectedStoreInfo
 
     return (
         <Button
+            data-store-selection-trigger="header"
             variant="ghost"
             className={triggerClassName}
             onClick={() => openSelectedStoreLocator()}

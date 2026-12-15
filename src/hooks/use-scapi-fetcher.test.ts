@@ -567,6 +567,26 @@ describe('store-qualified retained data', () => {
         expect(result.current.data).toEqual({ price: 20 });
         expect(result.current.success).toBe(true);
     });
+    it.each([
+        false,
+        true,
+    ])('masks metadata during a store choice only with whole-basket switching enabled=%s', (enabled) => {
+        const store = createStoreLocatorStore();
+        store.setState({ selectionPending: true, wholeBasketSwitchEnabled: enabled });
+        const wrapper = ({ children }: PropsWithChildren) =>
+            createElement(StoreLocatorContext.Provider, { value: store }, children);
+        mockFetcher.state = 'idle';
+        mockFetcher.data = { success: true, data: { id: 'sku' } };
+        const { result } = renderHook(
+            () =>
+                useScapiFetcher('shopperProducts', 'getProduct', {
+                    params: { path: { id: 'sku' }, query: { expand: ['images'] } },
+                }),
+            { wrapper }
+        );
+        if (enabled) expect(result.current.data).toBeUndefined();
+        else expect(result.current.data).toEqual({ id: 'sku' });
+    });
     it('retains metadata-only data while it reloads', () => {
         mockFetcher.state = 'loading';
         mockFetcher.data = { success: true, data: { id: 'sku' } };

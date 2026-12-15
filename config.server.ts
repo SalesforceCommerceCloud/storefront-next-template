@@ -126,6 +126,7 @@ export default defineConfig<Config>(
                 cart: {
                     quantityUpdateDebounce: 750,
                     enableRemoveConfirmation: true,
+                    allowMixedFulfillment: true,
                     maxQuantityPerItem: 999,
                     enableSaveForLater: false,
                     removeAction: '/action/cart-item-remove',

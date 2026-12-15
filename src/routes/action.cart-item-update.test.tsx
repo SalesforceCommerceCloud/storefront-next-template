@@ -20,11 +20,47 @@ import { action } from './action.cart-item-update';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+const confirmed = vi.hoisted(() => ({ enabled: false }));
 vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
     ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
-    getConfig: () => ({ features: { shopperContext: { enabled: false } } }),
+    getConfig: () => {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        if (confirmed.enabled)
+            return {
+                pages: { cart: { allowMixedFulfillment: false } },
+                features: {
+                    storeEntry: { enabled: true },
+                    localInventory: { enabled: true },
+                    shopperContext: {
+                        enabled: true,
+                        storeSelectionEnabled: true,
+                        storeSelection: {
+                            confirmedChanges: {
+                                strategy: 'sequential',
+                                shippingMethodsByCurrency: { USD: { pickup: 'pickup', delivery: 'delivery' } },
+                            },
+                        },
+                    },
+                },
+            };
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        return { features: { shopperContext: { enabled: false } } };
+    },
 }));
 vi.mock('@/middlewares/basket.server');
+vi.mock('@/lib/product/local-inventory.server', async (original) => ({
+    ...(await original<typeof import('@/lib/product/local-inventory.server')>()),
+    getLocalInventoryContext: vi.fn(() => null),
+}));
+vi.mock('@/lib/cart/retained-substitution.server', () => ({
+    canResolveRetainedCartLine: vi.fn(() => Promise.resolve(true)),
+}));
+vi.mock('@/lib/cart/keep-retained-item.server', () => ({ keepRetainedCartItem: vi.fn() }));
+import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { canResolveRetainedCartLine } from '@/lib/cart/retained-substitution.server';
+import { keepRetainedCartItem } from '@/lib/cart/keep-retained-item.server';
+import { CartSubstitutionError } from '@/lib/cart/substitution-policy';
 
 const { createContext: reactCreateContext, actualReactRouter } = vi.hoisted(() => {
     // oxlint-disable-next-line @typescript-eslint/no-require-imports
@@ -56,6 +92,7 @@ import { resourceRoutes } from '@/route-paths';
 
 describe('action.cart-item-update', () => {
     const basketWithItem = {
+        currency: 'USD',
         basketId: 'test-basket-123',
         productItems: [{ itemId: 'item-1', productId: 'p-1', quantity: 1 }],
     };
@@ -75,6 +112,9 @@ describe('action.cart-item-update', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        confirmed.enabled = false;
+        vi.mocked(getLocalInventoryContext).mockReturnValue(null);
         vi.mocked(getBasket).mockResolvedValue({ current: basketWithItem, snapshot: null } as any);
         vi.mocked(updateBasketResource).mockImplementation(() => {});
         vi.mocked(createApiClients).mockReturnValue(mockClients as any);
@@ -85,6 +125,73 @@ describe('action.cart-item-update', () => {
         return action(createActionArgs(request, {} as any, { pattern: resourceRoutes.cartItemUpdate }));
     };
 
+    test('keeps the ordinary local-inventory assignment guard when switching is disabled', async () => {
+        const current = { ...basketWithItem, productItems: [{ ...basketWithItem.productItems[0], quantity: 5 }] };
+        vi.mocked(getBasket).mockResolvedValue({ current, snapshot: null } as never);
+        vi.mocked(getLocalInventoryContext).mockReturnValue({ storeId: 'store-b', inventoryId: 'B' });
+        const result = await runUpdate({ itemId: 'item-1', quantity: '3' });
+        expectStatus(result, 409);
+        expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
+        expect(keepRetainedCartItem).not.toHaveBeenCalled();
+        expect(canResolveRetainedCartLine).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('decreases an unassigned line normally with a selected destination', async () => {
+        confirmed.enabled = true;
+        const current = { ...basketWithItem, productItems: [{ ...basketWithItem.productItems[0], quantity: 5 }] };
+        vi.mocked(getBasket).mockResolvedValue({ current, snapshot: null } as never);
+        vi.mocked(getLocalInventoryContext).mockReturnValue({ storeId: 'store-b', inventoryId: 'B' });
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', minOrderQuantity: 1, stepQuantity: 1, unit: 'ea' }] },
+        });
+        mockClients.shopperBasketsV2.updateItemInBasket.mockResolvedValue({ data: current });
+        await runUpdate({ itemId: 'item-1', quantity: '3' });
+        expect(keepRetainedCartItem).not.toHaveBeenCalled();
+        expect(canResolveRetainedCartLine).not.toHaveBeenCalled();
+        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledWith(
+            expect.objectContaining({ body: { quantity: 3 } })
+        );
+    });
+    test.each([
+        'resolved',
+        'short',
+        'stale',
+    ])('reduces a retained shortage with %s fresh destination stock', async (outcome) => {
+        confirmed.enabled = true;
+        vi.mocked(canResolveRetainedCartLine).mockResolvedValue(true);
+        const retained = {
+            ...basketWithItem,
+            productItems: [{ ...basketWithItem.productItems[0], quantity: 5, inventoryId: 'A' }],
+        };
+        vi.mocked(getBasket).mockResolvedValue({ current: retained, snapshot: null } as never);
+        vi.mocked(getLocalInventoryContext).mockReturnValue({ storeId: 'store-b', inventoryId: 'B' });
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', minOrderQuantity: 1, stepQuantity: 1 }] },
+        });
+        const repaired = {
+            ...retained,
+            productItems: [{ ...retained.productItems[0], quantity: 3, inventoryId: 'B' }],
+        };
+        vi.mocked(keepRetainedCartItem).mockResolvedValue(repaired);
+        if (outcome !== 'resolved')
+            vi.mocked(keepRetainedCartItem).mockRejectedValue(
+                new CartSubstitutionError(
+                    outcome === 'short' ? 'CART_SUBSTITUTION_UNAVAILABLE' : 'CART_SUBSTITUTION_STALE',
+                    outcome === 'short' ? 422 : 409
+                )
+            );
+        mockClients.shopperBasketsV2.updateItemInBasket.mockResolvedValue({ data: retained });
+        const result = await runUpdate({ itemId: 'item-1', quantity: '3' });
+        expect(keepRetainedCartItem).toHaveBeenCalledWith(expect.anything(), 'item-1', undefined, {
+            quantity: 3,
+            expectedBasket: retained,
+        });
+        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledTimes(outcome === 'short' ? 1 : 0);
+        if (outcome === 'resolved') expect(result.data).toMatchObject({ success: true, basket: repaired });
+        if (outcome === 'stale') expectStatus(result, 409);
+    });
+
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     test('allows a quantity increase that stays within available stock', async () => {
         mockClients.shopperProducts.getProducts.mockResolvedValue({
             data: { data: [{ id: 'p-1', inventory: { ats: 5, orderable: true } }] },

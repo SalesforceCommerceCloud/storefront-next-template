@@ -17,6 +17,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import {
+    createCookie as createRouterCookie,
+    createRequestHandler,
+    UNSAFE_decodeViaTurboStream,
+    type ServerBuild,
     createStaticHandler,
     createStaticRouter,
     StaticRouterProvider,
@@ -24,7 +28,7 @@ import {
     type MiddlewareFunction,
 } from 'react-router';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { ApiError, AuthTokenInvalidError, type NativeShopperContext } from '@/scapi';
+import { ApiError, AuthTokenInvalidError, type NativeShopperContext, type ShopperBasketsV2 } from '@/scapi';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getContextReadiness } from '@/lib/auth/context-readiness.server';
 import { createApiClients } from '@/lib/api-clients.server';
@@ -38,6 +42,7 @@ import {
 } from '@/extensions/store-locator/middlewares/selected-store.server';
 import {
     getStoreSelectionEffects,
+    readVerifiedStoreCartContext,
     getReconciledStoreSelectionEffects,
     assertStoreSelectionLoginSession,
     prepareStoreSelectionForLogin,
@@ -46,6 +51,7 @@ import {
     storeSelectionMiddleware,
     selectStore,
     validateSelectedStore,
+    prepareConfirmedStoreMetadata,
     shoppingContext,
     STORE_SELECTION_QUALIFIER,
     StoreSelectionError,
@@ -53,7 +59,15 @@ import {
 } from './store-selection.server';
 import { action } from '@/extensions/store-locator/routes/action.set-selected-store';
 
+import shopperContextMiddleware from '@/middlewares/shopper-context.server';
+import { BASKET_COOKIE_NAME } from '@/lib/basket/cookie';
 import storeSelectionFixture from '@/extensions/store-locator/tests/fixtures/store-selection.json';
+import { loader as reviewLoader } from '@/extensions/store-locator/routes/resource.store-cart-review';
+import { loader as inspectionLoader } from '@/extensions/store-locator/routes/resource.store-change-status';
+import createBasketMiddleware from '@/middlewares/basket.server';
+import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
+import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
+import { setRecoveryManifest } from '@/test-utils/__mocks__/compiled-routes';
 import { processMetadata } from '@/lib/logger';
 
 vi.mock('@/lib/api-clients.server', () => ({ createApiClients: vi.fn() }));
@@ -77,10 +91,11 @@ const mappings: StoreSelectionConfig = storeSelectionFixture;
 let native: NativeShopperContext;
 let enabled: boolean;
 let cleanup: boolean;
-let items: { productId: string }[];
+let items: NonNullable<ShopperBasketsV2.schemas['Basket']['productItems']>;
 const patch = vi.fn();
 const create = vi.fn();
 const basketRead = vi.fn();
+const nativeBasketRead = vi.fn();
 const normalizeUUID = vi.fn(() => 'derived-customer');
 const storeRead = vi.fn();
 const defaultRead = vi.fn();
@@ -231,10 +246,20 @@ beforeEach(() => {
     basketRead.mockImplementation(() =>
         Promise.resolve({ data: { baskets: [{ basketId: 'basket', productItems: items }] } })
     );
+    nativeBasketRead.mockImplementation(() =>
+        Promise.resolve({
+            data: {
+                basketId: 'basket',
+                customerInfo: { customerId: getAuth(context()).customerId },
+                productItems: items,
+            },
+        })
+    );
     vi.mocked(getConfig).mockImplementation(
         () =>
             ({
                 url: { prefix: '/:siteId/:localeId' },
+                pages: { cart: { allowMixedFulfillment: false } },
                 features: {
                     shopperContext: { enabled, storeSelectionEnabled: true, storeSelection: { ...mappings, cleanup } },
                 },
@@ -245,6 +270,7 @@ beforeEach(() => {
         customerId: 'guest-customer',
         userType: 'guest',
         accessToken: 'guest-token',
+        accessTokenExpiry: Date.now() + 60000,
     } as ReturnType<typeof getAuth>);
     vi.mocked(createApiClients).mockReturnValue({
         auth: { normalizeUUID },
@@ -255,6 +281,7 @@ beforeEach(() => {
         },
         shopperStores: { getStores: storeRead },
         shopperCustomers: { getCustomerBaskets: basketRead, getCustomer: defaultRead, updateCustomer: defaultWrite },
+        shopperBasketsV2: { getBasket: nativeBasketRead },
     } as unknown as ReturnType<typeof createApiClients>);
 });
 
@@ -1401,6 +1428,356 @@ describe('native store selection', () => {
         expect(native.assignmentQualifiers?.store).toBeUndefined();
     });
 
+    it.each([
+        '/GroceryNext/en-US/resource/store-change-status',
+        '/resource/store-change-status.data?_routes=root',
+    ])('terminates status requests with missing lineage and no basket cookie: %s', async (path) => {
+        items = [{ productId: 'sku' }];
+        const cookie = await remembered();
+        const next = vi.fn(() => new Response('status'));
+        const { response, ctx } = await run(
+            next,
+            cookie,
+            new Request(`https://example.com${path}`, {
+                headers: { Cookie: cookie },
+            })
+        );
+        expect(response.status).toBe(503);
+        expect(next).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(basketRead).not.toHaveBeenCalled();
+        expect(ctx.get(shoppingContext)).toBeNull();
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+        // Reaching diagnostics must not make the next ordinary write safe.
+        const blocked = await runSelectionAction(null, cookie);
+        expect(blocked.response.status).toBe(409);
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        '/GroceryNext/en-US/resource/store-change-status?view=current',
+        '/resource/store-change-status.data?view=current&_routes=root',
+        '/GroceryNext/en-US/RESOURCE/store-change-status?view=current&choices=1',
+        '/resource/store-change-%73tatus.data?view=current&choices=1&_routes=root',
+    ])('reads native state through blocked reconciliation without publishing or replaying: %s', async (path) => {
+        items = [{ productId: 'sku' }];
+        native.assignmentQualifiers = { ...native.assignmentQualifiers, store: 'store-b', group: 'south' };
+        const basketCookie = await createRouterCookie(BASKET_COOKIE_NAME).serialize({
+            basketId: 'basket',
+            totalItemCount: 1,
+            uniqueProductCount: 1,
+            lastModified: '',
+        });
+        const cookie = `${await remembered('A')}; ${basketCookie}`;
+        const next = vi.fn(() => new Response('ordinary loader must not run'));
+        const { response, ctx } = await run(
+            next,
+            cookie,
+            new Request(`https://example.com${path}`, {
+                headers: { Cookie: cookie },
+            })
+        );
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            status: 'observed',
+            nativeStore: { id: 'B', inventoryId: 'inventory-b' },
+            assignmentsMatch: false,
+            calculation: 'unverified',
+            checkoutReady: false,
+            canMutate: false,
+        });
+        expect(next).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(defaultWrite).not.toHaveBeenCalled();
+        expect(basketRead).toHaveBeenCalledOnce();
+        expect(nativeBasketRead).toHaveBeenCalledOnce();
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+        expect(ctx.get(shoppingContext)).toBeNull();
+    });
+
+    it.each([
+        '/GroceryNext/en-US/cart',
+        '/GroceryNext/en-US/login',
+    ])('rejects conflicting current native qualification independently of unrelated merchant qualifiers: %s', async (path) => {
+        const chosen = await run(async (ctx) => {
+            await selectStore(ctx, { id: 'A' });
+        });
+        const current = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...current,
+            commerce: { api: { organizationId: 'org' } },
+            features: {
+                ...current.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup', 'delivery'] },
+                localInventory: { enabled: true },
+                shopperContext: {
+                    ...current.features.shopperContext,
+                    storeSelection: {
+                        ...mappings,
+                        confirmedChanges: {
+                            strategy: 'recoverable-sequential',
+                            shippingMethodsByCurrency: { USD: { pickup: 'pickup', delivery: 'delivery' } },
+                        },
+                    },
+                },
+            },
+        } as unknown as ReturnType<typeof getConfig>);
+        native = {
+            ...native,
+            assignmentQualifiers: { ...native.assignmentQualifiers, store: 'store-b', group: 'south' },
+            customQualifiers: { ...native.customQualifiers, merchantPreference: 'merchant-value' },
+        };
+        items = [{ productId: 'sku' }];
+        patch.mockClear();
+        create.mockClear();
+        const next = vi.fn();
+        const cookie = responseCookies(chosen.response);
+        const { response: failure } = await run(
+            next,
+            cookie,
+            new Request(`https://example.com${path}`, { headers: { Cookie: cookie } })
+        );
+        expect(failure.status).toBe(409);
+        expect(await failure.json()).toMatchObject({
+            code: 'NATIVE_STORE_CONTEXT_CONFLICT',
+            recovery: { retryUrl: '/resource/store-change-status?format=document' },
+        });
+        expect(next).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(patch.mock.calls.every(([arg]) => Object.keys(arg.body).length === 0)).toBe(true);
+    });
+
+    it('preserves unrelated merchant qualifiers for a valid current native selection', async () => {
+        const chosen = await run(async (ctx) => {
+            await selectStore(ctx, { id: 'A' });
+        });
+        native = {
+            ...native,
+            customQualifiers: { ...native.customQualifiers, merchantPreference: 'merchant-value' },
+        };
+        items = [{ productId: 'sku' }];
+        patch.mockClear();
+        create.mockClear();
+        const next = vi.fn();
+        const cookie = responseCookies(chosen.response);
+        const { response, ctx } = await run(
+            next,
+            cookie,
+            new Request('https://example.com/GroceryNext/en-US/cart', { headers: { Cookie: cookie } })
+        );
+        expect(response.status).toBe(200);
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(ctx.get(shoppingContext)?.preparingStoreId).toBe('A');
+        expect(create).not.toHaveBeenCalled();
+        expect(patch.mock.calls.every(([arg]) => Object.keys(arg.body).length === 0)).toBe(true);
+        expect(native.customQualifiers?.merchantPreference).toBe('merchant-value');
+    });
+
+    it.each([
+        ['fully assigned current destination after an unknown calculation', 'inventory-a', 8],
+        ['retained shortage in the current destination', 'inventory-b', 0],
+        ['old inventory that the destination can now supply', 'inventory-b', 8],
+    ] as const)('requires a fresh same-store apply for %s', async (_label, inventoryId, stock) => {
+        const initialConfig = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...initialConfig,
+            features: { ...initialConfig.features, storeEntry: { enabled: true, fulfillmentModes: ['pickup'] } },
+        } as unknown as ReturnType<typeof getConfig>);
+        await run(async (ctx) => {
+            await selectStore(ctx, { id: 'A', fulfillmentMode: 'pickup' });
+        });
+        const encoded = native.customQualifiers?.sfnextStoreSelection;
+        items = [{ itemId: 'line', productId: 'sku', quantity: 2, inventoryId, shipmentId: 'pickup' }];
+        const current = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...current,
+            features: {
+                ...current.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup'] },
+                localInventory: {
+                    enabled: true,
+                    inventoryListsBySite: { GroceryNext: ['inventory-a', 'inventory-b'] },
+                },
+                shopperContext: {
+                    ...current.features.shopperContext,
+                    storeSelection: {
+                        ...mappings,
+                        confirmedChanges: {
+                            strategy: 'sequential',
+                            shippingMethodsByCurrency: { USD: { pickup: 'pickup' } },
+                        },
+                    },
+                },
+            },
+        } as unknown as ReturnType<typeof getConfig>);
+        nativeBasketRead.mockImplementation(() =>
+            Promise.resolve({
+                data: {
+                    basketId: 'basket',
+                    currency: 'USD',
+                    customerInfo: { customerId: getAuth(context()).customerId },
+                    productItems: items,
+                    shipments: [{ shipmentId: 'pickup', c_fromStoreId: 'A', shippingMethod: { id: 'pickup' } }],
+                },
+            })
+        );
+        const clients = createApiClients(context());
+        vi.mocked(createApiClients).mockReturnValue({
+            ...clients,
+            shopperAvailability: {
+                getAvailability: vi.fn(() =>
+                    Promise.resolve({
+                        data: {
+                            data: [
+                                {
+                                    id: 'sku',
+                                    inventories: [
+                                        { id: 'inventory-a', stockLevel: stock, ats: stock, orderable: true },
+                                    ],
+                                },
+                            ],
+                        },
+                    })
+                ),
+            },
+        } as unknown as ReturnType<typeof createApiClients>);
+        patch.mockClear();
+        let result: unknown;
+        await run(async (ctx) => {
+            result = await selectStore(ctx, { id: 'A', fulfillmentMode: 'pickup' });
+        });
+        expect(result).toMatchObject({ success: false, code: 'STORE_CHANGE_CONFIRMATION_REQUIRED' });
+        expect(native.customQualifiers?.sfnextStoreSelection).toBe(encoded);
+        expect(patch.mock.calls.every(([arg]) => Object.keys(arg.body).length === 0)).toBe(true);
+    });
+
+    it('reloads a failed-after-context switch and requires a fresh same-B plan while source-A groups remain', async () => {
+        const chosen = await run(async (ctx) => {
+            await selectStore(ctx, { id: 'A', fulfillmentMode: 'pickup' });
+        });
+        const destination = { id: 'B', fulfillmentMode: 'pickup' as const };
+        let record = '';
+        await run((ctx) => {
+            record = prepareConfirmedStoreMetadata(ctx, destination, 'f927d701-46ca-4dde-a980-a86d275ed641');
+        }, responseCookies(chosen.response));
+        // Native Context committed B before the basket writer failed; no journal survives to authorize or block retry.
+        native = {
+            ...native,
+            assignmentQualifiers: { ...native.assignmentQualifiers, store: 'store-b', group: 'south' },
+            customQualifiers: { ...native.customQualifiers, sfnextStoreSelection: record },
+        };
+        items = [
+            { itemId: 'source', productId: 'sku', quantity: 1, inventoryId: 'inventory-a', shipmentId: 'pickup-a' },
+        ];
+        nativeBasketRead.mockImplementation(() =>
+            Promise.resolve({
+                data: {
+                    basketId: 'basket',
+                    currency: 'USD',
+                    customerInfo: { customerId: getAuth(context()).customerId },
+                    productItems: items,
+                    shipments: [{ shipmentId: 'pickup-a', c_fromStoreId: 'A', shippingMethod: { id: 'pickup' } }],
+                },
+            })
+        );
+        const current = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...current,
+            features: {
+                ...current.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup'] },
+                localInventory: {
+                    enabled: true,
+                    inventoryListsBySite: { GroceryNext: ['inventory-a', 'inventory-b'] },
+                },
+                shopperContext: {
+                    ...current.features.shopperContext,
+                    storeSelection: {
+                        ...mappings,
+                        confirmedChanges: {
+                            strategy: 'sequential',
+                            shippingMethodsByCurrency: { USD: { pickup: 'pickup' } },
+                        },
+                    },
+                },
+            },
+        } as unknown as ReturnType<typeof getConfig>);
+        patch.mockClear();
+        const reload = await run(undefined, responseCookies(chosen.response));
+        expect(reload.ctx.get(shoppingContext)?.preparingStoreId).toBe('B');
+        let result: unknown;
+        await run(async (ctx) => {
+            result = await selectStore(ctx, destination);
+        }, responseCookies(reload.response));
+        expect(result).toMatchObject({
+            success: false,
+            code: 'STORE_CHANGE_CONFIRMATION_REQUIRED',
+            candidate: destination,
+        });
+        // The real action now enters confirmed handling; without fresh operation consent it must not return a fake success.
+        const body = new FormData();
+        body.set('intent', 'set');
+        body.set('storeId', 'B');
+        body.set('fulfillmentMode', 'pickup');
+        const request = new Request('https://example.com/GroceryNext/en-US/action/set-selected-store', {
+            method: 'POST',
+            headers: { Origin: 'https://example.com' },
+            body,
+        });
+        const actionResult = await run(
+            async (ctx) => {
+                const response = await action({
+                    request,
+                    context: ctx,
+                    params: {},
+                    url: new URL(request.url),
+                    pattern: '/action/set-selected-store',
+                });
+                return Response.json(response.data, { status: response.init?.status });
+            },
+            responseCookies(reload.response),
+            request
+        );
+        expect(actionResult.response.status).toBe(400);
+        expect(await actionResult.response.json()).toMatchObject({ code: 'INVALID_OPERATION_ID' });
+        expect(native.customQualifiers?.sfnextStoreSelection).toBe(record);
+        expect(patch.mock.calls.every(([arg]) => Object.keys(arg.body).length === 0)).toBe(true);
+    });
+
+    it('still republishes native identity and shopping context during same-store registered login', async () => {
+        const chosen = await run(async (ctx) => {
+            await selectStore(ctx, { id: 'A' });
+        });
+        items = [{ productId: 'sku' }];
+        const current = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...current,
+            features: {
+                ...current.features,
+                shopperContext: {
+                    ...current.features.shopperContext,
+                    storeSelection: {
+                        ...mappings,
+                        confirmedChanges: { strategy: 'recoverable-sequential', shippingMethodsByCurrency: {} },
+                    },
+                },
+            },
+        } as unknown as ReturnType<typeof getConfig>);
+        const { ctx, response } = await run(async (requestContext) => {
+            vi.mocked(getAuth).mockReturnValue({
+                ...getAuth(requestContext),
+                customerId: 'registered-customer',
+                userType: 'registered',
+            });
+            await reconcileStoreAfterAuthentication(requestContext);
+        }, responseCookies(chosen.response));
+        expect(response.status).toBe(200);
+        expect(ctx.get(shoppingContext)).not.toBeNull();
+        expect(JSON.parse(String(native.customQualifiers?.sfnextStoreSelection)).userType).toBe('registered');
+    });
+
     it('repairs missing store keys when the committed native record still identifies the selection', async () => {
         await run(async (requestContext) => {
             await selectStore(requestContext, { id: 'A' });
@@ -1448,6 +1825,30 @@ describe('native store selection', () => {
 describe('legacy flag off selection', () => {
     beforeEach(() => {
         enabled = false;
+    });
+    it('preserves legacy selection for a nonempty local-inventory cart without whole-basket opt-in', async () => {
+        const config = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...config,
+            features: {
+                ...config.features,
+                localInventory: {
+                    enabled: true,
+                    inventoryListsBySite: { GroceryNext: ['inventory-a', 'inventory-b'] },
+                    nativeSearchVerified: false,
+                },
+            },
+        });
+        items = [{ productId: 'sku' }];
+        const { ctx } = await run(
+            async (requestContext) => {
+                const result = await selectStore(requestContext, { id: 'B' });
+                expect(result.success).toBe(true);
+            },
+            await remembered()
+        );
+        expect(ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(patch).not.toHaveBeenCalled();
     });
     it('validates restore, select/change/clear without native calls or basket-switch interference', async () => {
         items = [{ productId: 'pickup-sku' }];
@@ -1507,6 +1908,56 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         } as ReturnType<typeof getAuth>);
     beforeEach(() => {
         enabled = nativeEnabled;
+    });
+
+    it.each([
+        'inventory-b',
+        'inventory-a',
+    ])('resumes only existing matching local inventory (%s) without a native commit', async (inventoryId) => {
+        const config = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...config,
+            features: {
+                ...config.features,
+                localInventory: {
+                    enabled: true,
+                    inventoryListsBySite: { GroceryNext: ['inventory-a', 'inventory-b'] },
+                    nativeSearchVerified: false,
+                },
+            },
+        });
+        const targetItems = [{ itemId: 'line', productId: 'sku', quantity: 1, inventoryId }];
+        basketRead.mockImplementation(() =>
+            Promise.resolve({
+                data: {
+                    baskets: [
+                        {
+                            basketId: 'basket',
+                            productItems: getAuth(context()).userType === 'registered' ? targetItems : [],
+                        },
+                    ],
+                },
+            })
+        );
+        nativeBasketRead.mockResolvedValue({
+            data: {
+                basketId: 'basket',
+                customerInfo: { customerId: 'registered-customer' },
+                productItems: targetItems,
+            },
+        });
+        defaultRead.mockResolvedValue({ data: { preferredStoreId: 'B' } });
+        const { ctx, response } = await run(login);
+        expect(response.status).toBe(!nativeEnabled && inventoryId === 'inventory-b' ? 200 : 409);
+        if (response.status === 200) expect(ctx.get(selectedStoreContext)?.id).toBe('B');
+        if (!nativeEnabled) {
+            expect(patch).not.toHaveBeenCalled();
+            expect(create).not.toHaveBeenCalled();
+        }
+        expect(patch.mock.calls.some(([request]) => request.body.assignmentQualifiers?.store === 'store-b')).toBe(
+            false
+        );
+        expect(defaultWrite).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -2462,4 +2913,356 @@ describe('authoritative store-selection effects', () => {
             effects: { storeSelection: 'committed', nativeContext: 'committed' },
         });
     });
+});
+
+describe('fresh current-store cart scope', () => {
+    function entryEnabled() {
+        const config = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...config,
+            features: { ...config.features, storeEntry: { enabled: true, fulfillmentModes: ['pickup', 'delivery'] } },
+        });
+    }
+    it('uses the existing native selection record and makes no selection write during verification', async () => {
+        entryEnabled();
+        await run(async (ctx) => {
+            await selectStore(ctx, { id: 'B', fulfillmentMode: 'pickup' });
+            const priorWrites = patch.mock.calls.length;
+            vi.mocked(createApiClients).mockClear();
+            const value = await readVerifiedStoreCartContext(ctx);
+            expect(vi.mocked(createApiClients).mock.calls.every(([, options]) => options?.readCache === 'bypass')).toBe(
+                true
+            );
+            expect(value.shoppingContext.preparingStoreId).toBe('B');
+            expect(value.shoppingContext.fulfillmentMode).toBe('pickup');
+            expect(value.store.inventoryId).toBe('inventory-b');
+            expect(patch).toHaveBeenCalledTimes(priorWrites);
+        });
+    });
+    it('starts store validation and native verification together before either resolves', async () => {
+        entryEnabled();
+        await run(async (ctx) => {
+            await selectStore(ctx, { id: 'B', fulfillmentMode: 'pickup' });
+            let resolveStore!: (value: { data: { data: typeof stores } }) => void;
+            const pendingStore = new Promise<{ data: { data: typeof stores } }>((resolve) => {
+                resolveStore = resolve;
+            });
+            storeRead.mockReturnValueOnce(pendingStore);
+            const nativeRead = vi.mocked(createApiClients(ctx).shopperContext.getShopperContext);
+            nativeRead.mockClear();
+            const pending = readVerifiedStoreCartContext(ctx);
+            await vi.waitFor(() => expect(nativeRead).toHaveBeenCalledOnce());
+            resolveStore({ data: { data: stores } });
+            expect((await pending).store.id).toBe('B');
+        });
+    });
+    it.each([
+        'store',
+        'revision',
+        'identity',
+        'qualifiers',
+    ])('rejects native %s drift before assessment', async (change) => {
+        entryEnabled();
+        await run(async (ctx) => {
+            await selectStore(ctx, { id: 'B', fulfillmentMode: 'pickup' });
+            const raw = native.customQualifiers?.[STORE_SELECTION_QUALIFIER];
+            if (!raw) throw new Error('Missing native selection fixture');
+            const record = JSON.parse(raw) as Record<string, unknown>;
+            if (change === 'store') record.storeId = 'A';
+            if (change === 'revision') record.revision = 'another-revision';
+            if (change === 'identity') record.identityKey = 'another-shopper';
+            native = {
+                ...native,
+                customQualifiers: { ...native.customQualifiers, [STORE_SELECTION_QUALIFIER]: JSON.stringify(record) },
+            };
+            if (change === 'qualifiers')
+                native = {
+                    ...native,
+                    assignmentQualifiers: Object.fromEntries(
+                        Object.entries(native.assignmentQualifiers ?? {}).map(([key, value]) => [
+                            key,
+                            key === 'campaign' ? value : 'wrong-store',
+                        ])
+                    ),
+                };
+            await expect(readVerifiedStoreCartContext(ctx)).rejects.toThrow('NATIVE_STORE_CONTEXT_CONFLICT');
+        });
+    });
+});
+
+describe('read-only review through the request middleware', () => {
+    async function setup() {
+        const config = getConfig(context());
+        vi.mocked(getConfig).mockReturnValue({
+            ...config,
+            features: { ...config.features, storeEntry: { enabled: true, fulfillmentModes: ['pickup', 'delivery'] } },
+        });
+        await run(async (ctx) => {
+            await selectStore(ctx, { id: 'B', fulfillmentMode: 'pickup' });
+        });
+        patch.mockClear();
+        create.mockClear();
+        const cookie = (
+            await createRouterCookie(BASKET_COOKIE_NAME, { encode: (v) => v, decode: (v) => v }).serialize({
+                basketId: 'basket',
+                totalItemCount: 1,
+                uniqueProductCount: 1,
+                lastModified: 'v1',
+            })
+        ).split(';')[0];
+        items = [{ itemId: 'line', productId: 'sku', quantity: 1, inventoryId: 'inventory-b', shipmentId: 'me' }];
+        nativeBasketRead.mockImplementation(() =>
+            Promise.resolve({
+                data: {
+                    basketId: 'basket',
+                    lastModified: 'v1',
+                    currency: 'GBP',
+                    customerInfo: { customerId: getAuth(context()).customerId },
+                    productItems: items,
+                },
+            })
+        );
+        const clients = createApiClients(context());
+        vi.mocked(createApiClients).mockReturnValue({
+            ...clients,
+            shopperAvailability: {
+                getAvailability: vi.fn(() =>
+                    Promise.resolve({
+                        data: {
+                            data: [
+                                {
+                                    id: 'sku',
+                                    inventories: [{ id: 'inventory-b', ats: 10, stockLevel: 10, orderable: true }],
+                                },
+                            ],
+                        },
+                    })
+                ),
+            },
+        } as unknown as ReturnType<typeof createApiClients>);
+        return cookie;
+    }
+    async function request(
+        cookie: string,
+        path = '/resource/store-cart-review',
+        method = 'GET',
+        origin = 'https://example.com'
+    ) {
+        const ctx = context();
+        const req = new Request(`https://example.com${path}`, { method, headers: { Cookie: cookie, Origin: origin } });
+        const args = { request: req, context: ctx, params: {}, url: new URL(req.url), pattern: path.split('?')[0] };
+        const ordinary = vi.fn(() => Promise.resolve(new Response('ordinary loader must not run')));
+        const requireResponse = async (result: ReturnType<MiddlewareFunction<Response>>): Promise<Response> => {
+            const response = await result;
+            if (!(response instanceof Response)) throw new Error('Expected a middleware response');
+            return response;
+        };
+        const response = await selectedStoreMiddleware(args, () =>
+            requireResponse(
+                shopperContextMiddleware(args, () => requireResponse(storeSelectionMiddleware(args, ordinary)))
+            )
+        );
+        if (!(response instanceof Response)) throw new Error('Expected a terminal review response');
+        expect(ordinary).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(response.headers.has('Set-Cookie')).toBe(false);
+        return response;
+    }
+    it.each([
+        'guest',
+        'registered',
+    ] as const)('reads a valid %s selection without native or cookie writes', async (userType) => {
+        vi.mocked(getAuth).mockReturnValue({ ...getAuth(context()), userType });
+        const cookie = await setup();
+        const response = await request(cookie);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ success: true, assessment: { inventoryReady: true } });
+    });
+    it.each([
+        ['/resource/store-cart-review', 200],
+        ['/RESOURCE/store-cart-review', 200],
+        ['/resource/store-cart-%72eview', 200],
+        ['/GroceryNext/en-GB/resource/store-cart-review.data?_routes=root', 400],
+    ] as const)('returns the resource through React Router middleware without running root: %s', async (path, status) => {
+        const cookie = await setup();
+        const req = new Request(`https://example.com${path}`, {
+            headers: { Cookie: cookie, Origin: 'https://example.com' },
+        });
+        const ordinary = vi.fn(() => null);
+        const router = createStaticHandler([
+            {
+                id: 'root',
+                path: '*',
+                loader: ordinary,
+                middleware: [selectedStoreMiddleware, shopperContextMiddleware, storeSelectionMiddleware].map(
+                    (middleware) => (args, next) =>
+                        middleware(args, async () => {
+                            const response = await next();
+                            if (!(response instanceof Response)) throw new Error('Expected a middleware response');
+                            return response;
+                        })
+                ),
+            },
+        ]);
+        const response = await router.query(req, {
+            requestContext: context(),
+            generateMiddlewareResponse: async (query) => {
+                const result = await query(req);
+                return result instanceof Response ? result : new Response('ordinary loader ran');
+            },
+        });
+        if (!(response instanceof Response)) throw new Error('Expected a resource response');
+        expect(response.status).toBe(status);
+        expect(ordinary).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+        expect(response.headers.has('Set-Cookie')).toBe(false);
+    });
+    it.each([
+        { resource: 'store-cart-review', status: 200, query: '', referer: 'https://example.com/cart' },
+        {
+            resource: 'store-change-status',
+            status: 200,
+            query: '&view=current&choices=1',
+            referer: 'https://example.com/cart',
+        },
+        {
+            resource: 'store-cart-review',
+            status: 400,
+            query: '&basketId=untrusted',
+            referer: 'https://example.com/cart',
+        },
+        { resource: 'store-cart-review', status: 403, query: '', referer: 'https://other.example/cart' },
+    ])('encodes $resource ($status) through the framework without running root or publishing cookies', async ({
+        resource,
+        status,
+        query,
+        referer,
+    }) => {
+        setRecoveryManifest();
+        const cookie = await setup();
+        const routeId = `resource-resource/${resource}`;
+        const ordinary = vi.fn(() => null);
+        const leaf = resource === 'store-cart-review' ? reviewLoader : inspectionLoader;
+        const build = {
+            basename: '/',
+            publicPath: '/build/',
+            assetsBuildDirectory: 'public/build',
+            isSpaMode: false,
+            routeDiscovery: { mode: 'lazy', manifestPath: '/__manifest' },
+            ssr: true,
+            future: { v8_middleware: true, v8_passThroughRequests: false },
+            entry: { module: { default: () => new Response('document must not run') } },
+            assets: { version: 'test', url: '/build/manifest.js', routes: {} },
+            routes: {
+                root: {
+                    id: 'root',
+                    path: '',
+                    module: {
+                        default: () => null,
+                        loader: ordinary,
+                        middleware: [
+                            selectedStoreMiddleware,
+                            shopperContextMiddleware,
+                            storeSelectionMiddleware,
+                            createBasketMiddleware({ mode: 'eager' }),
+                            userTypeHintMiddleware,
+                            wishlistSessionMiddleware,
+                        ],
+                    },
+                },
+                [routeId]: { id: routeId, parentId: 'root', path: `resource/${resource}`, module: { loader: leaf } },
+            },
+        } as unknown as ServerBuild;
+        const handler = createRequestHandler(build, 'test');
+        const req = new Request(
+            `https://example.com/resource/${resource}.data?_routes=${encodeURIComponent(routeId)}${query}`,
+            { headers: { Cookie: cookie, Referer: referer } }
+        );
+        const response = await handler(req, context());
+        expect(response.status).toBe(status);
+        expect(response.headers.get('Content-Type')).toContain('text/x-script');
+        expect(response.headers.has('Set-Cookie')).toBe(false);
+        if (!response.body) throw new Error('Missing framework response body');
+        const decoded = await UNSAFE_decodeViaTurboStream(response.body, globalThis);
+        const payload = decoded.value as Record<
+            string,
+            { data: { success?: boolean; status?: string; code?: string } }
+        >;
+        if (status !== 200)
+            expect(payload[routeId]?.data.code).toBe(status === 400 ? 'INVALID_REQUEST' : 'FORBIDDEN_ORIGIN');
+        else if (resource === 'store-cart-review') expect(payload[routeId]?.data.success).toBe(true);
+        else expect(payload[routeId]?.data.status).toBe('observed');
+        expect(ordinary).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+    it.each(['identity', 'pending', 'missing'] as const)('rejects %s native metadata without repair', async (kind) => {
+        const cookie = await setup();
+        const record = JSON.parse(native.customQualifiers?.[STORE_SELECTION_QUALIFIER] ?? '{}');
+        if (kind === 'identity') record.identityKey = 'another-shopper';
+        if (kind === 'pending') record.pendingSourceBasket = true;
+        native.customQualifiers = {
+            ...native.customQualifiers,
+            [STORE_SELECTION_QUALIFIER]: kind === 'missing' ? null : JSON.stringify(record),
+        };
+        const response = await request(cookie);
+        expect(response.status).toBe(kind === 'missing' ? 503 : 409);
+    });
+    it('rejects a basket owned by another shopper without changing it', async () => {
+        const cookie = await setup();
+        nativeBasketRead.mockResolvedValue({
+            data: { basketId: 'basket', productItems: items, customerInfo: { customerId: 'other-shopper' } },
+        });
+        expect((await request(cookie)).status).toBe(503);
+    });
+    it('rejects missing qualifiers instead of repairing them, even with preference cookies', async () => {
+        const cookie = await setup();
+        delete native.assignmentQualifiers?.store;
+        const before = structuredClone(native);
+        const response = await request(`${cookie}; ${await clientPreferences('B')}`);
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ success: false, code: 'NATIVE_STORE_CONTEXT_CONFLICT' });
+        expect(native).toEqual(before);
+    });
+    it.each([
+        ['/resource/store-cart-review?deviceType=mobile&sourceCode=campaign', 'GET', 400],
+        ['/GroceryNext/en-GB/resource/store-cart-review.data?_routes=root', 'GET', 400],
+        ['/resource/store-cart-review?itemId=one&itemId=two', 'GET', 400],
+        ['/resource/store-cart-review', 'POST', 405],
+        ['/resource/store-cart-review', 'HEAD', 405],
+    ] as const)('rejects %s %s before inspecting native state', async (path, method, status) => {
+        const cookie = await setup();
+        const nativeRead = vi.mocked(createApiClients(context()).shopperContext.getShopperContext);
+        nativeRead.mockClear();
+        const response = await request(cookie, path, method);
+        expect(response.status).toBe(status);
+        expect(nativeRead).not.toHaveBeenCalled();
+    });
+    it('rejects and audits cross-origin requests before any native inspection', async () => {
+        const cookie = await setup();
+        const nativeRead = vi.mocked(createApiClients(context()).shopperContext.getShopperContext);
+        nativeRead.mockClear();
+        const response = await request(cookie, '/resource/store-cart-review', 'GET', 'https://untrusted.example');
+        expect(response.status).toBe(403);
+        expect(nativeRead).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            'Auth audit',
+            expect.objectContaining({ reason: 'forbidden-origin' })
+        );
+    });
+    it('leaves malformed store cookies untouched', async () => {
+        const cookie = await setup();
+        const malformed = (await createSelectedStoreCookie(context()).serialize('not-json')).split(';')[0];
+        expect((await request(`${cookie}; ${malformed}`)).status).toBe(200);
+    });
+});
+
+it('keeps native country and postcode for reopening the selected-store search without trusting submitted location data', async () => {
+    storeRead.mockResolvedValueOnce({
+        data: { data: [{ id: 'A', name: 'Store A', inventoryId: 'IA', countryCode: 'US', postalCode: '94105' }] },
+    });
+    const selected = await validateSelectedStore(context(), { id: 'A', countryCode: 'GB', postalCode: 'forged' });
+    expect(selected).toMatchObject({ countryCode: 'US', postalCode: '94105' });
 });

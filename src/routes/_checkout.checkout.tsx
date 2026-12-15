@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
 import { type ReactElement, Suspense, use, useLayoutEffect } from 'react';
 import { loader, type CheckoutPageData } from '@/lib/checkout/loaders.server';
 import { createPage, type RouteComponentProps } from '@/components/create-page';
@@ -185,4 +187,7 @@ function CheckoutPage(props: RouteComponentProps<CheckoutPageData>) {
     );
 }
 
-export default CheckoutPage;
+let ScopedCheckoutPage = CheckoutPage;
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+ScopedCheckoutPage = withCommerceResponse(CheckoutPage, <CheckoutSkeleton />);
+export default ScopedCheckoutPage;

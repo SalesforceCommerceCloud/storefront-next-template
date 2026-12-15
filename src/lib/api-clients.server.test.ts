@@ -1191,6 +1191,25 @@ describe('createApiClients', () => {
     });
 
     describe('Cloudflare routing', () => {
+        it('wires authoritative read bypass through the same configured platform transport', async () => {
+            const fetchScapi = vi.fn(() => Response.json({}));
+            registerRuntime(Runtime.CLOUDFLARE);
+            await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
+                createApiClients(mockContextProvider, { readCache: 'bypass' });
+                const fresh = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                    headers: { Authorization: 'Bearer fixture-token' },
+                });
+                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                    headers: { Authorization: 'Bearer fixture-token' },
+                });
+                expect(fetchScapi).toHaveBeenCalledTimes(2);
+                expect(fetchScapi).toHaveBeenLastCalledWith(
+                    expect.anything(),
+                    expect.objectContaining({ method: 'GET' })
+                );
+            });
+        });
         it('passes the same dedupedFetch to createCommerceApiClients and to every custom client built via createOpenApiFetchClient', () => {
             createApiClients(mockContextProvider);
 
@@ -2656,5 +2675,107 @@ describe('authoritative SCAPI reads', () => {
         expect(await (await cached(url)).json()).toEqual({ sequence: 1 });
         expect(network).toHaveBeenCalledTimes(3);
         expect(network).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ cache: 'no-store' }));
+    });
+
+    it.each([
+        'basket',
+        'context',
+    ])('rejects a concurrent native %s edit through the real read wrapper', async (changed) => {
+        const { readStoreCartAssessment } = await import('@/lib/cart/store-cart/assessment.server');
+        const ctx = makeContext();
+        let quantity = 1;
+        let store = 'B';
+        const network = vi.fn((input: RequestInfo | URL) => {
+            const url = input instanceof Request ? input.url : String(input);
+            return Promise.resolve(
+                Response.json(
+                    url.endsWith('/basket')
+                        ? {
+                              basketId: 'active',
+                              productItems: [{ itemId: 'line', productId: 'sku', quantity, inventoryId: 'B-stock' }],
+                          }
+                        : { assignmentQualifiers: { store } }
+                )
+            );
+        });
+        const fresh = createDedupedFetch(ctx, network, { readCache: 'bypass' });
+        const readSnapshot = async () => ({
+            basket: await (await fresh('https://api.example.com/basket')).json(),
+            nativeContext: await (await fresh('https://api.example.com/context')).json(),
+            identity: 'shopper',
+            selection: {
+                siteId: 'site',
+                storeId: 'B',
+                inventoryId: 'B-stock',
+                contextRevision: 'rev',
+                fulfillmentMode: 'pickup' as const,
+            },
+        });
+        const result = readStoreCartAssessment({
+            readSnapshot,
+            availability: {
+                getAvailability: () => {
+                    if (changed === 'basket') quantity = 7;
+                    else store = 'C';
+                    return Promise.resolve({
+                        data: {
+                            data: [
+                                { id: 'sku', inventories: [{ id: 'B-stock', orderable: true, stockLevel: 3, ats: 3 }] },
+                            ],
+                        },
+                    });
+                },
+            } as never,
+        });
+        await expect(result).rejects.toThrow('STORE_CART_STALE');
+        expect(network).toHaveBeenCalledTimes(4);
+    });
+
+    it('observes changed inventory on a later assessment in the same request', async () => {
+        const { readStoreCartAssessment } = await import('@/lib/cart/store-cart/assessment.server');
+        let stock = 3;
+        const network = vi.fn(() =>
+            Promise.resolve(
+                Response.json({
+                    data: [
+                        {
+                            id: 'sku',
+                            inventories: [{ id: 'B-stock', orderable: stock > 0, stockLevel: stock, ats: stock }],
+                        },
+                    ],
+                })
+            )
+        );
+        const fresh = createDedupedFetch(makeContext(), network, { readCache: 'bypass' });
+        const options = {
+            readSnapshot: () =>
+                Promise.resolve({
+                    basket: {
+                        basketId: 'active',
+                        productItems: [{ itemId: 'line', productId: 'sku', quantity: 1, inventoryId: 'B-stock' }],
+                    },
+                    nativeContext: {},
+                    identity: 'shopper',
+                    selection: {
+                        siteId: 'site',
+                        storeId: 'B',
+                        inventoryId: 'B-stock',
+                        contextRevision: 'rev',
+                        fulfillmentMode: 'pickup' as const,
+                    },
+                }),
+            availability: {
+                getAvailability: async () => ({
+                    data: await (await fresh('https://api.example.com/availability')).json(),
+                }),
+            } as never,
+        };
+        const first = await readStoreCartAssessment(options);
+        stock = 0;
+        const second = await readStoreCartAssessment(options);
+        expect(first.inventoryReady).toBe(true);
+        expect(second.inventoryReady).toBe(false);
+        expect(second.assessmentId).not.toBe(first.assessmentId);
+        expect(network).toHaveBeenCalledTimes(2);
     });
 });

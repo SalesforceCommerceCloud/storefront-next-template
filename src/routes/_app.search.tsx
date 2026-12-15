@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
+import { ProductTileSkeleton } from '@/components/category-skeleton';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAsyncError, useLocation, useNavigation } from 'react-router';
 import type { Route } from './+types/_app.search';
@@ -73,6 +78,8 @@ import {
 export class SearchPageMetadata {}
 
 export type SearchPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     searchTerm: string;
     searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     searchResultNonCritical: Promise<ShopperSearch.schemas['ProductSearchResult']>;
@@ -159,6 +166,8 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     void Promise.allSettled([searchResultNonCritical]);
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         searchTerm: q,
         searchResultCritical,
         searchResultNonCritical,
@@ -190,7 +199,7 @@ function ProductGridError() {
     );
 }
 
-export default function SearchPage({
+function SearchPage({
     loaderData: {
         searchTerm,
         searchResultCritical,
@@ -438,3 +447,9 @@ export default function SearchPage({
         </>
     );
 }
+
+let ScopedPage = SearchPage;
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+ScopedPage = withCommerceResponse(SearchPage, <ProductTileSkeleton />);
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+export default ScopedPage;

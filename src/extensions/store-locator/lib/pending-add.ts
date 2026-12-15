@@ -31,7 +31,7 @@ const identifier = (value: unknown): value is string =>
 
 /**
  * Validate and snapshot the small add-intent payload without loading form-schema machinery into the root store.
- * This checks shape only: the native basket action still validates the actual SKU, options and orderability.
+ * This checks shape only: the native basket action still validates native quantity minimums/increments, the actual SKU, options and orderability.
  */
 export function parsePendingAdd(value: unknown): PendingAddIntent | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -39,8 +39,10 @@ export function parsePendingAdd(value: unknown): PendingAddIntent | null {
     if (
         !identifier(input.productId) ||
         !input.productId.trim() ||
-        !Number.isSafeInteger(input.quantity) ||
-        (input.quantity as number) <= 0
+        typeof input.quantity !== 'number' ||
+        !Number.isFinite(input.quantity) ||
+        input.quantity <= 0 ||
+        input.quantity > Number.MAX_SAFE_INTEGER
     )
         return null;
     let optionItems: PendingAddIntent['optionItems'];
@@ -78,7 +80,8 @@ export function requestPendingAdd(
         state.pendingAdd ||
         state.pendingAddLoad ||
         state.selectionPending ||
-        state.selectionError === 'outcome_unknown'
+        state.selectionError === 'outcome_unknown' ||
+        !!state.unverifiedStoreChange
     )
         return false;
     const parsed = parsePendingAdd(intent);

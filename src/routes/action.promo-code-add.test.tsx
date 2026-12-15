@@ -87,6 +87,18 @@ describe('action.promo-code-add', () => {
         vi.mocked(createApiClients).mockReturnValue(mockClients as any);
     });
 
+    test('accepts an earned coupon-linked gift while native status awaits selection', async () => {
+        const basket = {
+            basketId: 'test-basket-123',
+            couponItems: [{ couponItemId: 'ci-1', code: 'GIFT', statusCode: 'no_applicable_promotion', valid: true }],
+            bonusDiscountLineItems: [{ id: 'slot', promotionId: 'native-gift', couponCode: 'GIFT', maxBonusItems: 1 }],
+        };
+        mockClients.shopperBasketsV2.addCouponToBasket.mockResolvedValue({ data: basket });
+        const result = await submit('GIFT');
+        expect(result.data).toEqual({ success: true, basket });
+        expect(updateBasketResource).toHaveBeenCalledWith(expect.anything(), basket);
+    });
+
     test('succeeds when SCAPI returns an applied coupon', async () => {
         mockClients.shopperBasketsV2.addCouponToBasket.mockResolvedValue({
             data: {

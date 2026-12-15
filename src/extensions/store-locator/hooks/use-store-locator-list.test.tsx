@@ -17,6 +17,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
 import { useStoreLocatorList, type SearchStoresResult } from './use-store-locator-list';
+import type { StoreLocatorStore } from '@/extensions/store-locator/stores/store-locator-store';
 import { mockConfig } from '@/test-utils/config';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import type { ShopperStores } from '@/scapi';
@@ -61,6 +62,10 @@ vi.mock('react', async () => {
 // Mock store state used by the hook
 const mockStore = {
     generation: 0,
+    session: 0,
+    selectionPending: false,
+    selectionError: null as string | null,
+    selectionTarget: undefined as StoreLocatorStore['selectionTarget'],
     fulfillmentMode: null as 'pickup' | 'delivery' | null,
     mode: 'input' as 'input' | 'device',
     searchParams: undefined as
@@ -88,13 +93,16 @@ vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
     useStoreLocator: (selector: any) => selector(mockStore),
 }));
 const mockSelect = vi.fn();
+const selectionPolicy = vi.hoisted(() => ({ confirmedChangesEnabled: false }));
 vi.mock('@/extensions/store-locator/providers/selection', () => ({
-    useStoreSelection: () => ({ select: mockSelect, retry: vi.fn() }),
+    useStoreSelection: () => ({ select: mockSelect, retry: vi.fn(), ...selectionPolicy }),
 }));
 
 describe('useStoreLocatorList', () => {
     beforeEach(() => {
         mockSelect.mockClear();
+        selectionPolicy.confirmedChangesEnabled = false;
+        mockStore.selectionError = null;
         mockSearchFetcher.state = 'idle';
         mockSearchFetcher.data = undefined;
         mockSearchFetcher.load.mockClear();
@@ -114,6 +122,9 @@ describe('useStoreLocatorList', () => {
         mockStore.selectedStoreInfo = null;
         mockStore.searchResult = null;
         mockStore.generation = 0;
+        mockStore.session = 0;
+        mockStore.selectionPending = false;
+        mockStore.selectionTarget = undefined;
         mockStore.fulfillmentMode = null;
     });
 
@@ -129,6 +140,36 @@ describe('useStoreLocatorList', () => {
             {children}
         </AllProvidersWrapper>
     );
+    test('keeps all eligible store choices available after an uncertain confirmed change while legacy recovery stays blocked', () => {
+        mockStore.selectionError = 'outcome_unknown';
+        selectionPolicy.confirmedChangesEnabled = true;
+        const { result, rerender } = renderHook(() => useStoreLocatorList(), { wrapper: AllProvidersWrapper });
+        expect(result.current.selectionBlocked).toBe(false);
+        mockStore.selectionPending = true;
+        rerender();
+        expect(result.current.selectionBlocked).toBe(true);
+        mockStore.selectionPending = false;
+        selectionPolicy.confirmedChangesEnabled = false;
+        rerender();
+        expect(result.current.selectionBlocked).toBe(true);
+    });
+    test('exposes only the pending target of the current identity generation and chooser session', () => {
+        mockStore.selectionPending = true;
+        mockStore.selectionTarget = { storeId: 'B', fulfillmentMode: 'pickup', generation: 0, session: 0 };
+        const { result, rerender } = renderHook(() => useStoreLocatorList(), { wrapper: entryWrapper });
+        expect(result.current.pendingSelection?.storeId).toBe('B');
+        mockStore.generation = 1;
+        rerender();
+        expect(result.current.pendingSelection).toBeUndefined();
+        mockStore.generation = 0;
+        mockStore.session = 1;
+        rerender();
+        expect(result.current.pendingSelection).toBeUndefined();
+        mockStore.session = 0;
+        mockStore.selectionPending = false;
+        rerender();
+        expect(result.current.pendingSelection).toBeUndefined();
+    });
     test('routes city entry to the extension parameter without treating it as a postcode', () => {
         mockStore.shouldSearch = true;
         mockStore.fulfillmentMode = 'pickup';

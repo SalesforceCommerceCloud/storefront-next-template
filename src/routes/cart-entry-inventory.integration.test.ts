@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
     stock: 3 as number | undefined,
     catalogStock: 3,
     localEnabled: true,
+    confirmedEnabled: false,
     orderItems: [{ productId: 'sku', quantity: 2 }],
     availability: vi.fn(),
     add: vi.fn(),
@@ -74,11 +75,31 @@ function context() {
         ...config,
         pages: {
             ...config.pages,
+            cart: { ...config.pages.cart, ...(state.confirmedEnabled ? { allowMixedFulfillment: false } : {}) },
             orderDetail: { ...config.pages.orderDetail, allowReorders: true },
         },
         features: {
             ...config.features,
             localInventory: { enabled: state.localEnabled, inventoryListsBySite: { [siteId]: ['list-A'] } },
+            ...(state.confirmedEnabled
+                ? {
+                      storeEntry: { enabled: true, fulfillmentModes: ['pickup'] as ('pickup' | 'delivery')[] },
+                      shopperContext: {
+                          ...config.features.shopperContext,
+                          enabled: true,
+                          storeSelectionEnabled: true,
+                          storeSelection: {
+                              qualifierKeys: [],
+                              storesBySite: {},
+                              cleanup: false,
+                              confirmedChanges: {
+                                  strategy: 'recoverable-sequential' as const,
+                                  shippingMethodsByCurrency: { USD: { pickup: 'pickup' }, GBP: { pickup: 'pickup' } },
+                              },
+                          },
+                      },
+                  }
+                : {}),
         },
     });
     ctx.set(selectedStoreContext, { id: 'A', inventoryId: 'list-A' });
@@ -98,6 +119,7 @@ beforeEach(() => {
     state.stock = 3;
     state.catalogStock = 3;
     state.localEnabled = true;
+    state.confirmedEnabled = false;
     state.orderItems = [{ productId: 'sku', quantity: 2 }];
     state.basket = {
         basketId: 'basket',
@@ -137,6 +159,7 @@ for (const [name, action] of [
             const response = await invoke();
             expect(response.data.success).toBe(true);
             expect(state.availability).toHaveBeenCalledWith({
+                signal: expect.any(AbortSignal),
                 params: { query: { productIds: ['sku'], inventoryIds: ['list-A'] } },
             });
             expect(state.add.mock.calls[0][0].body).toEqual([
@@ -159,6 +182,7 @@ for (const [name, action] of [
             expect(response.init?.status).toBe(422);
             expect(response.data.error?.code).toBe('OUT_OF_STOCK');
             expect(state.availability).toHaveBeenCalledWith({
+                signal: expect.any(AbortSignal),
                 params: { query: { productIds: ['sku'], inventoryIds: ['list-A'] } },
             });
             expect(state.add).not.toHaveBeenCalled();
@@ -172,6 +196,7 @@ for (const [name, action] of [
             expect(response.init?.status).toBe(422);
             expect(response.data.error?.code).toBe('OUT_OF_STOCK');
             expect(state.availability).toHaveBeenCalledWith({
+                signal: expect.any(AbortSignal),
                 params: { query: { productIds: ['sku'], inventoryIds: ['list-A'] } },
             });
             expect(state.add).not.toHaveBeenCalled();
@@ -190,7 +215,8 @@ for (const [name, action] of [
             expect(state.availability).not.toHaveBeenCalled();
             expect(state.add.mock.calls[0][0].body[0]).not.toHaveProperty('inventoryId');
         });
-        it('preserves the shared confirmation code for an incompatible basket', async () => {
+        it('preserves the shared confirmation code for a whole-basket workflow with incompatible assignments', async () => {
+            state.confirmedEnabled = true;
             state.basket.productItems = [
                 { itemId: 'old', productId: 'old-sku', quantity: 1, inventoryId: 'other-list' },
             ];

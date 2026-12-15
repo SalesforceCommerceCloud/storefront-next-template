@@ -119,3 +119,27 @@ describe('cart shouldRevalidate', () => {
         });
     });
 });
+
+test('rereads after substitution errors even when status-based default skips loaders', () => {
+    expect(
+        shouldRevalidate(
+            buildArgs({
+                formAction: resourceRoutes.cartItemSubstitute,
+                actionStatus: 502,
+                defaultShouldRevalidate: false,
+            })
+        )
+    ).toBe(true);
+});
+
+test('rereads after a prefixed replacement loses its response', () => {
+    expect(
+        shouldRevalidate(
+            buildArgs({
+                formAction: '/shop/en-GB/action/cart-item-substitute?__authContext=v1',
+                actionStatus: 502,
+                defaultShouldRevalidate: false,
+            })
+        )
+    ).toBe(true);
+});

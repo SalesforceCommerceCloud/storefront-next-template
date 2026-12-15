@@ -29,6 +29,8 @@ export interface BasketActionResponse extends ActionResponse {
     /** Existing commerce-context handoff code; no basket mutation occurred. */
     code?: string;
     basket?: ShopperBasketsV2.schemas['Basket'];
+    /** Fresh native readback after an incomplete mutation; display state only, never checkout authorization. */
+    basketRefreshed?: boolean;
 }
 
 /** Why a line item couldn't be added during a reorder. */

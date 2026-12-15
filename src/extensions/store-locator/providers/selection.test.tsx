@@ -15,9 +15,12 @@
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { memo, createContext } from 'react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import englishSelection from '@/extensions/store-locator/locales/en-GB/translations.json';
+import { memo, createContext, type PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import StoreLocatorProvider, { useStoreLocator } from './store-locator';
+import StoreLocatorProvider, { useStoreLocator, useStoreLocatorApi } from './store-locator';
 import { useStoreSelection } from './selection';
 import StoreLocator from '@/extensions/store-locator/components/store-locator';
 import { StoreLocatorLayoutProvider } from '@/extensions/store-locator/context/layout';
@@ -36,6 +39,18 @@ const mocks = vi.hoisted(() => ({
         isCurrentScope: vi.fn<(scope: object) => boolean>(),
         reconcile: vi.fn<(scope?: object) => Promise<undefined>>(),
     },
+}));
+vi.mock('@/components/link', () => ({
+    Link: ({
+        to,
+        children,
+        onClick,
+        className,
+    }: PropsWithChildren<{ to: string; onClick?: () => void; className?: string }>) => (
+        <a href={to} onClick={onClick} className={className}>
+            {children}
+        </a>
+    ),
 }));
 vi.mock('@/providers/basket', () => ({ useBasketReconciliation: () => mocks.reconciliation }));
 vi.mock('@/extensions/store-locator/components/store-locator/form', () => ({ default: () => null }));
@@ -61,7 +76,11 @@ vi.mock('react-router', async (importOriginal) => ({
         ...(key.startsWith('store-locator-selected-store:') ? mocks.preference : mocks.pickup),
     }),
 }));
-vi.mock('@salesforce/storefront-next-runtime/site-context', () => ({ useSite: () => ({ site: { id: mocks.site } }) }));
+vi.mock('@salesforce/storefront-next-runtime/site-context', () => ({
+    useSite: () => ({ site: { id: mocks.site } }),
+    buildUrl: ({ to }: { to: string }) => to,
+    isExcludedRoute: () => true,
+}));
 
 function Chooser() {
     const { select } = useStoreSelection();
@@ -96,6 +115,114 @@ function Observer() {
 }
 
 describe('mounted selection coordinator', () => {
+    it.each([
+        true,
+        false,
+    ])('updates whole-basket request policy when currency capability changes from %s', (initial) => {
+        const shell = (enabled: boolean) => (
+            <StoreLocatorProvider
+                contextRevision="opaque-A"
+                confirmedChangesEnabled={enabled}
+                identity={enabled ? 'GBP' : 'EUR'}>
+                <Chooser />
+            </StoreLocatorProvider>
+        );
+        const { rerender } = render(shell(initial));
+        rerender(shell(!initial));
+        fireEvent.click(screen.getByText('Save'));
+        const submitted = mocks.preference.submit.mock.lastCall?.[0] as FormData | undefined;
+        if (initial) expect(submitted?.get('operationId')).toBeNull();
+        else expect(submitted?.get('operationId')).toEqual(expect.any(String));
+    });
+
+    it('inspects an existing basket before the first confirmed selection without a revision', async () => {
+        Object.assign(mocks.pickup, { load: vi.fn(() => Promise.resolve()), reset: vi.fn() });
+        render(
+            <StoreLocatorProvider confirmedChangesEnabled>
+                <Chooser />
+            </StoreLocatorProvider>
+        );
+        fireEvent.click(screen.getByText('Save'));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect((mocks.pickup as typeof mocks.pickup & { load: ReturnType<typeof vi.fn> }).load).toHaveBeenCalledOnce();
+        expect(mocks.preference.submit).not.toHaveBeenCalled();
+    });
+    it.each([0, 2])('submits the first explicit store choice after inspecting a %s-line basket', async (lineCount) => {
+        mocks.preference.submit.mockClear();
+        Object.assign(mocks.pickup, {
+            state: 'idle',
+            data: {
+                status: 'observed',
+                lineCount,
+                ...(lineCount
+                    ? {
+                          choices: {
+                              expectedRevision: 'fresh-first-choice',
+                              stores: [{ id: 'new' }],
+                              modes: ['pickup'],
+                          },
+                      }
+                    : {}),
+            },
+            load: vi.fn(() => Promise.resolve()),
+            reset: vi.fn(),
+        });
+        function FirstChoice() {
+            const { select } = useStoreSelection();
+            return <button onClick={() => select({ id: 'new', fulfillmentMode: 'pickup' })}>First store</button>;
+        }
+        render(
+            <StoreLocatorProvider confirmedChangesEnabled>
+                <FirstChoice />
+            </StoreLocatorProvider>
+        );
+        fireEvent.click(screen.getByText('First store'));
+        await act(async () => {
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(mocks.preference.submit).toHaveBeenCalledOnce();
+        const submitted = mocks.preference.submit.mock.calls[0][0] as FormData;
+        expect(submitted.get('storeId')).toBe('new');
+        expect(submitted.get('fulfillmentMode')).toBe('pickup');
+        if (lineCount) expect(submitted.get('expectedRevision')).toBe('fresh-first-choice');
+    });
+    it('cancels first-choice inspection when the chooser closes and allows another explicit choice', async () => {
+        let finish: (() => void) | undefined;
+        const load = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        Object.assign(mocks.pickup, {
+            state: 'idle',
+            data: { status: 'observed', lineCount: 0 },
+            load,
+            reset: vi.fn(),
+        });
+        mocks.preference.submit.mockClear();
+        render(
+            <StoreLocatorProvider confirmedChangesEnabled>
+                <Chooser />
+                <Observer />
+            </StoreLocatorProvider>
+        );
+        fireEvent.click(screen.getByText('Open'));
+        fireEvent.click(screen.getByText('Save'));
+        expect(load).toHaveBeenCalledOnce();
+        fireEvent.click(screen.getByText('Close'));
+        await act(async () => {
+            finish?.();
+            await Promise.resolve();
+        });
+        expect(mocks.preference.submit).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('Open'));
+        fireEvent.click(screen.getByText('Save'));
+        expect(load).toHaveBeenCalledTimes(2);
+    });
     it('renders one account retry and suppresses the provider fallback', () => {
         const account = () => (
             <StoreLocatorProvider>
@@ -289,4 +416,128 @@ describe('mounted selection coordinator', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
         expect(mocks.preference.submit).toHaveBeenCalledTimes(2);
     });
+    it.each([
+        'en-GB',
+        'fr-FR',
+    ])('requires a separate accessible confirmation and supports cancellation with %s fallback', async (locale) => {
+        const i18n = createInstance();
+        await i18n.init({
+            lng: locale,
+            fallbackLng: 'en-GB',
+            initImmediate: false,
+            resources: { 'en-GB': { extStoreLocator: englishSelection }, 'fr-FR': { extStoreLocator: {} } },
+        });
+        const shell = () => (
+            <I18nextProvider i18n={i18n}>
+                <StoreLocatorProvider contextRevision="opaque-A" confirmedChangesEnabled>
+                    <Chooser />
+                    <Observer />
+                </StoreLocatorProvider>
+            </I18nextProvider>
+        );
+        const { rerender } = render(shell());
+        fireEvent.click(screen.getByText('Save'));
+        mocks.preference.data = {
+            success: false,
+            code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+            paymentReset: { version: 'reviewed-native-version', storeName: 'Store B' },
+        };
+        rerender(shell());
+        expect(await screen.findByRole('alertdialog')).toHaveAccessibleName('Switch to Store B and reset payment?');
+        expect(screen.getByText(/Saved cards in your account stay available/)).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Keep current store' }));
+        expect(mocks.preference.submit).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+        expect(screen.getByText('none')).toBeInTheDocument();
+    });
+    it('submits the server confirmation only after the explicit reset button is pressed', async () => {
+        const shell = () => (
+            <StoreLocatorProvider contextRevision="opaque-A" confirmedChangesEnabled>
+                <Chooser />
+                <Observer />
+            </StoreLocatorProvider>
+        );
+        const { rerender } = render(shell());
+        fireEvent.click(screen.getByText('Save'));
+        mocks.preference.data = {
+            success: false,
+            code: 'STORE_CHANGE_PAYMENT_RESET_REQUIRED',
+            paymentReset: { version: 'reviewed-native-version', storeName: 'Store B' },
+        };
+        rerender(shell());
+        fireEvent.click(await screen.findByRole('button', { name: 'Switch store and re-enter payment' }));
+        expect(mocks.preference.submit).toHaveBeenCalledTimes(2);
+        expect((mocks.preference.submit.mock.calls[1][0] as FormData).get('paymentResetConfirmed')).toBe('true');
+        expect((mocks.preference.submit.mock.calls[1][0] as FormData).get('paymentResetVersion')).toBe(
+            'reviewed-native-version'
+        );
+    });
+
+    it.each([
+        ['STORE_CHANGE_PAYMENT_BLOCKED', 'Your current payment selection prevents a store change.'],
+        ['STORE_CHANGE_MULTIPLE_DELIVERY_GROUPS', 'This basket has more than one delivery group.'],
+    ])('offers actionable checkout navigation for %s without clearing payment or retrying a write', async (code, text) => {
+        const i18n = createInstance();
+        await i18n.init({
+            lng: 'en-GB',
+            resources: { 'en-GB': { extStoreLocator: englishSelection } },
+            initImmediate: false,
+        });
+        const shell = () => (
+            <I18nextProvider i18n={i18n}>
+                <StoreLocatorProvider contextRevision="opaque-A" confirmedChangesEnabled>
+                    <Chooser />
+                    <Observer />
+                </StoreLocatorProvider>
+            </I18nextProvider>
+        );
+        const { rerender } = render(shell());
+        fireEvent.click(screen.getByText('Save'));
+        mocks.preference.data = { success: false, code };
+        rerender(shell());
+        const link = await screen.findByRole('link', { name: 'Return to checkout' });
+        expect(link).toHaveAttribute('href', '/checkout');
+        expect(screen.getByRole('alert')).toHaveTextContent(text);
+        expect(screen.queryByText(/cancel your current payment/i)).not.toBeInTheDocument();
+        expect(mocks.preference.submit).toHaveBeenCalledOnce();
+        fireEvent.click(screen.getByText('Save'));
+        expect(screen.queryByRole('link', { name: 'Return to checkout' })).not.toBeInTheDocument();
+    });
+});
+
+it('waits for the submission promise before treating an idle render without fresh data as a failed selection', async () => {
+    let finish!: () => void;
+    let api!: ReturnType<typeof useStoreLocatorApi>;
+    mocks.preference.submit.mockReturnValue(
+        new Promise<void>((resolve) => {
+            finish = resolve;
+        })
+    );
+    function State() {
+        api = useStoreLocatorApi();
+        return null;
+    }
+    const shell = () => (
+        <StoreLocatorProvider contextRevision="known" confirmedChangesEnabled>
+            <Chooser />
+            <State />
+        </StoreLocatorProvider>
+    );
+    const { rerender } = render(shell());
+    fireEvent.click(screen.getByText('Save'));
+    mocks.preference.state = 'submitting';
+    rerender(shell());
+    mocks.preference.state = 'idle';
+    rerender(shell());
+    expect(api.getState().selectionPending).toBe(true);
+    expect(api.getState().selectionError).toBeNull();
+    mocks.preference.data = { success: true, selectedStoreInfo: { id: 'new', inventoryId: 'native' } };
+    await act(async () => {
+        finish();
+        await Promise.resolve();
+    });
+    rerender(shell());
+    expect(api.getState().selectionPending).toBe(false);
+    expect(api.getState().selectionError).toBeNull();
+    expect(api.getState().selectedStoreInfo?.id).toBe('new');
 });

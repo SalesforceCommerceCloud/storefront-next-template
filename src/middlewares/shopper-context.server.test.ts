@@ -153,6 +153,28 @@ describe('shopper-context.server', () => {
     });
 
     describe('middleware execution flow', () => {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        test.each([
+            'store-change-status',
+            'STORE-change-status',
+            'store-change-%73tatus.data',
+            'store-cart-review',
+            'store-cart-review.data',
+        ])('%s remains read-only even with URL and cookie qualification inputs', async (resource) => {
+            const request = new Request(
+                `https://example.com/resource/${resource}?customerGroupIds=loyal&sourceCode=campaign`,
+                {
+                    headers: {
+                        Cookie: `shopperContext_${SITE_ID}=${encodeURIComponent(JSON.stringify({ couponCodes: ['SAVE'] }))}`,
+                    },
+                }
+            );
+            await shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext);
+            expect(mockNext).toHaveBeenCalledOnce();
+            expect(patchShopperContext).not.toHaveBeenCalled();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
         test('should call next() when feature flag is disabled', async () => {
             // Temporarily override getConfig to disable feature
             const configModule = await import('@salesforce/storefront-next-runtime/config');

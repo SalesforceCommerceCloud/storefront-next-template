@@ -125,8 +125,11 @@ const mockAuth = {
 };
 const mockGetBasket = vi.fn();
 
-vi.mock('@/lib/api-clients.server', async (importOriginal) => ({
-    BEARER_CONTEXT_HEADERS: (await importOriginal<typeof import('@/lib/api-clients.server')>()).BEARER_CONTEXT_HEADERS,
+vi.mock('@/lib/api-clients.server', () => ({
+    // Loading the actual client module here also loads the commerce guards and
+    // re-enters auth before this mock is installed. Keep this auth-unit fixture
+    // isolated from real clients and their network transport.
+    BEARER_CONTEXT_HEADERS: ['sfdc_usid', 'sfdc_dw_dnt', 'sfdc_shopper_context'] as const,
     createApiClients: vi.fn(() => ({
         auth: mockAuth,
         shopperBasketsV2: { getBasket: mockGetBasket },

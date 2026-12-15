@@ -237,6 +237,20 @@ Promotion copy, eligible products and basket discounts remain controlled by Comm
 
 ---
 
+### pages.cart.allowMixedFulfillment
+
+**Type:** `boolean` | **Default:** `true` (also when omitted).
+
+When `false`, a basket can contain pickup items or delivery items, but cannot check out with both. BOPIS remains available. Empty shipments do not count, and multiple delivery addresses are still supported. Cart additions and individual fulfillment changes cannot introduce a mix. Existing or login-merged mixed baskets retain their items and must be resolved before payment or order creation.
+
+When store entry is enabled and mixed fulfillment is disabled, PDP and quick-add use the committed store and fulfillment mode. Their Change link opens the shared whole-basket chooser; per-item fulfillment options remain available for stores that allow mixed fulfillment.
+
+```bash
+PUBLIC__app__pages__cart__allowMixedFulfillment=false
+```
+
+Set to `true` to remove this restriction. This policy does not enable fulfillment modes or change store-switch workflows. Shipment-specific inventory, addresses, calculation, and recovery in those integrations require separate validation before allowing mixed fulfillment. External payment integrations must read the current basket and call `assertBasketFulfillmentPolicy(context, basket)` before authorizing payment.
+
 ### pages.cart.quantityUpdateDebounce
 
 Type: `number` | Default: `750`

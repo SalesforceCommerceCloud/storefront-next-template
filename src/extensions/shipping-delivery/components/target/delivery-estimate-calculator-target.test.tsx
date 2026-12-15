@@ -37,8 +37,16 @@ import { useAuth } from '@/providers/auth';
 import { useOptionalProductView } from '@/providers/product-view';
 import { resourceRoutes } from '@/route-paths';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { mockConfig } from '@/test-utils/config';
+import {
+    StoreLocatorStateProvider,
+    useStoreLocatorApi,
+    type StoreLocatorStoreApi,
+} from '@/extensions/store-locator/providers/store-locator';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import DeliveryOptions from '@/components/fulfillment/delivery-options';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import DeliveryEstimateCalculatorTarget from './delivery-estimate-calculator-target';
 
 const useDeliveryDestination = vi.hoisted(() => vi.fn());
@@ -186,6 +194,43 @@ describe('DeliveryEstimateCalculatorTarget', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('hides delivery estimates for whole-basket collection and reveals them after committing delivery', async () => {
+        vi.mocked(useOptionalProductView).mockReturnValue(null);
+        let api!: StoreLocatorStoreApi;
+        function Capture() {
+            api = useStoreLocatorApi();
+            return <DeliveryEstimateCalculatorTarget displayStyle="summary" />;
+        }
+        const config = {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...mockConfig.features,
+                storeEntry: {
+                    enabled: true,
+                    fulfillmentModes: ['pickup', 'delivery'] as ('pickup' | 'delivery')[],
+                },
+            },
+        };
+        render(
+            <AllProvidersWrapper config={config}>
+                <StoreLocatorStateProvider
+                    selectedStoreInfo={{ id: 'A', inventoryId: 'stock-A', fulfillmentMode: 'pickup' }}>
+                    <ShippingDeliveryProvider productId="product-1">
+                        <Capture />
+                    </ShippingDeliveryProvider>
+                </StoreLocatorStateProvider>
+            </AllProvidersWrapper>
+        );
+        expect(screen.queryByTestId('delivery-estimate-calculator')).not.toBeInTheDocument();
+        act(() =>
+            api.getState().setSelectedStoreInfo({ id: 'A', inventoryId: 'stock-A', fulfillmentMode: 'delivery' })
+        );
+        expect(await screen.findByTestId('delivery-estimate-calculator')).toBeVisible();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('passes the product and saved postal code to the live calculator', async () => {
         vi.mocked(useOptionalProductView).mockReturnValue(null);

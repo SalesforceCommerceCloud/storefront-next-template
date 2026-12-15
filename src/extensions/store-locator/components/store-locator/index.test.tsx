@@ -16,6 +16,9 @@
 import { describe, test, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import StoreLocator from './index';
+import { mockConfig } from '@/test-utils/config';
+import { createStoreLocatorStore } from '@/extensions/store-locator/stores/store-locator-store';
+import { StoreLocatorContext } from '@/extensions/store-locator/providers/context';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 
 vi.mock('./form', () => ({ default: () => <div data-testid="mock-form">FORM</div> }));
@@ -25,6 +28,33 @@ vi.mock('@/extensions/store-locator/providers/chooser-feedback', () => ({
 }));
 
 describe('StoreLocator (composition)', () => {
+    test.each([
+        null,
+        '["pickup","cart","shipment"]',
+    ])('offers global fulfillment choices only outside an owned pickup chooser: %s', (owner) => {
+        const store = createStoreLocatorStore({ chooserOwner: owner, isOpen: true, fulfillmentMode: 'delivery' });
+        const config = {
+            ...mockConfig,
+            features: {
+                ...mockConfig.features,
+                storeEntry: {
+                    ...mockConfig.features.storeEntry,
+                    enabled: true,
+                    fulfillmentModes: ['delivery', 'pickup'] as ('delivery' | 'pickup')[],
+                },
+                shopperContext: { ...mockConfig.features.shopperContext, confirmedChangesEnabled: false },
+            },
+        };
+        render(
+            <AllProvidersWrapper config={config}>
+                <StoreLocatorContext.Provider value={store}>
+                    <StoreLocator />
+                </StoreLocatorContext.Provider>
+            </AllProvidersWrapper>
+        );
+        expect(screen.queryByRole('radiogroup') !== null).toBe(!owner);
+        expect(store.getState().fulfillmentMode).toBe(owner ? 'pickup' : 'delivery');
+    });
     test('renders form and list', () => {
         render(<StoreLocator />, { wrapper: AllProvidersWrapper });
         expect(screen.getByTestId('mock-form')).toBeInTheDocument();

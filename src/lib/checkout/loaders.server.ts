@@ -22,25 +22,34 @@
  * automatic fallbacks and optimized performance.
  */
 
-import type { LoaderFunctionArgs } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+import { projectAssignedInventory } from '@/lib/cart/local-inventory';
+import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
+import { violatesFulfillmentPolicy } from '@/lib/cart/fulfillment-policy';
+import { redirect, type LoaderFunctionArgs } from 'react-router';
+import { routes } from '@/route-paths';
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
 import type { AppConfig } from '@/types/config';
-import type {
-    ShopperBasketsV2,
-    ShopperProducts,
-    ShopperPromotions,
+import {
+    type ShopperBasketsV2,
+    type ShopperProducts,
+    type ShopperPromotions,
     // @sfdc-extension-line SFDC_EXT_BOPIS
-    ShopperStores,
+    type ShopperStores,
 } from '@/scapi';
 import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import type { SessionData } from '@/lib/api/types';
 import { getAuth } from '@/middlewares/auth.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { getCustomerProfileForCheckout, isRegisteredCustomer } from '@/lib/api/customer.server';
+import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
 import { getShippingMethodsForShipment } from '@/lib/api/shipping-methods.server';
 import { fetchProductsByIds, getDefaultProductExpansions } from '@/lib/api/products.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { buildUrl, siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getGcpApiKeyLazy } from '@salesforce/storefront-next-runtime/data-store';
 import { getLoginPreferences, LOGIN_PREFERENCES_FALLBACK } from '@/lib/login-preferences.server';
 import { getLogger } from '@/lib/logger.server';
@@ -61,6 +70,8 @@ import { isAddressEmpty, isOrderBillingAddressIncomplete } from '@/lib/address/a
  * Checkout page data type
  */
 export type CheckoutPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     /**
      * Pre-prefill basket snapshot from `getBasket()`. Enough to render the checkout shell
      * immediately without waiting on any SCAPI writes. Downstream consumers should read from
@@ -166,7 +177,14 @@ export async function fetchShippingMethodsMapForBasket(
         .map(async (shipment) => {
             try {
                 const methods = await getShippingMethodsForShipment(context, basketId, shipment.shipmentId);
-                shippingMethodsMap[shipment.shipmentId] = methods;
+                shippingMethodsMap[shipment.shipmentId] = {
+                    ...methods,
+                    applicableShippingMethods: methods.applicableShippingMethods?.filter((method) =>
+                        isShippingMethodForShipment(method, shipment, {
+                            pickupCurrencies: context.get(siteContext)?.site.supportedCurrencies,
+                        })
+                    ),
+                };
             } catch (error) {
                 const logger = getLogger(context);
                 logger.error('Checkout: failed to fetch shipping methods for shipment', {
@@ -218,26 +236,34 @@ async function fetchProductsInBasket(
     // Route through the shared helper so baskets with more than SCAPI's 24-ID getProducts
     // limit still load: fetchProductsByIds dedupes the IDs, splits them into batches of
     // SCAPI_GET_PRODUCTS_MAX_IDS, and merges the responses.
-    const products = (
-        await fetchProductsByIds(context, ids, {
-            allImages: true,
-            perPricebook: true,
-            expand: getDefaultProductExpansions(...getSeoSlugExpansion(config.url?.seoRoutes)),
-            ...(currency ? { currency } : {}),
-        })
-    ).reduce(
-        (acc, product) => {
-            acc[product.id] = product;
-            return acc;
-        },
-        {} as Record<string, ShopperProducts.schemas['Product']>
-    );
+    const nativeInventory =
+        config.features?.localInventory?.enabled && !resolveConfirmedStoreChangePolicy(config, currency);
+    const query = {
+        allImages: true,
+        perPricebook: true,
+        expand: getDefaultProductExpansions(...getSeoSlugExpansion(config.url?.seoRoutes)),
+        ...(currency ? { currency } : {}),
+        ...(nativeInventory
+            ? {
+                  inventoryIds: [
+                      ...new Set(productItems.flatMap((item) => (item.inventoryId ? [item.inventoryId] : []))),
+                  ],
+              }
+            : {}),
+    };
+    const documents = nativeInventory
+        ? await fetchProductsByIds(context, ids, query, { inventorySource: 'native' })
+        : await fetchProductsByIds(context, ids, query);
+    const products = Object.fromEntries(documents.map((product) => [product.id, product]));
 
     // Create productsByItemId mapping
     const productsByItemId: Record<string, ShopperProducts.schemas['Product']> = {};
     productItems.forEach((productItem) => {
         if (productItem?.productId && productItem.itemId && products[productItem.productId]) {
-            productsByItemId[productItem.itemId] = products[productItem.productId];
+            const product = products[productItem.productId];
+            productsByItemId[productItem.itemId] = nativeInventory
+                ? projectAssignedInventory(product, productItem.inventoryId)
+                : product;
         }
     });
     return productsByItemId;
@@ -371,9 +397,11 @@ function shouldPrefillBasket(
     const basketCustomerId = basket?.customerInfo?.customerId;
     const profileCustomerId = customerProfile.customer.customerId;
     const customerMismatch = !basketCustomerId || basketCustomerId !== profileCustomerId;
-    const missingShippingAddress = isAddressEmpty(basket?.shipments?.[0]?.shippingAddress);
+    const missingShippingAddress = isAddressEmpty(getSingleDeliveryShipment(basket)?.shippingAddress);
     const hasShippingAddressNoMethod =
-        !missingShippingAddress && basket?.shipments?.[0]?.shippingAddress && !basket?.shipments?.[0]?.shippingMethod;
+        !missingShippingAddress &&
+        getSingleDeliveryShipment(basket)?.shippingAddress &&
+        !getSingleDeliveryShipment(basket)?.shippingMethod;
     const missingPaymentInstrument = !basket?.paymentInstruments?.[0];
     const hasAddresses = !!customerProfile.addresses?.length;
 
@@ -559,8 +587,9 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set shipping address if missing
-        const shippingAddress = updatedBasket.shipments?.[0]?.shippingAddress;
-        if (isAddressEmpty(shippingAddress) && customerProfile.addresses?.length > 0) {
+        const deliveryShipment = getSingleDeliveryShipment(updatedBasket);
+        const shippingAddress = deliveryShipment?.shippingAddress;
+        if (deliveryShipment && isAddressEmpty(shippingAddress) && customerProfile.addresses?.length > 0) {
             const defaultAddress =
                 customerProfile.addresses.find((addr) => addr.preferred) || customerProfile.addresses[0];
 
@@ -585,7 +614,7 @@ export async function initializeBasketForReturningCustomer(
                     params: {
                         path: {
                             basketId,
-                            shipmentId: updatedBasket.shipments?.[0]?.shipmentId || 'me',
+                            shipmentId: deliveryShipment.shipmentId,
                         },
                     },
                     body: newShippingAddress,
@@ -597,7 +626,7 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set billing address if missing or only a stub (e.g. phone-only patch from contact step)
-        const shippingAddrForBilling = updatedBasket.shipments?.[0]?.shippingAddress;
+        const shippingAddrForBilling = getSingleDeliveryShipment(updatedBasket)?.shippingAddress;
         if (
             (!updatedBasket.billingAddress || isOrderBillingAddressIncomplete(updatedBasket.billingAddress)) &&
             hasUpdates &&
@@ -631,7 +660,10 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set default shipping method when shipment has address but no method (e.g. after prefill or address-only update)
-        if (updatedBasket.shipments?.[0]?.shippingAddress && !updatedBasket.shipments?.[0]?.shippingMethod) {
+        if (
+            getSingleDeliveryShipment(updatedBasket)?.shippingAddress &&
+            !getSingleDeliveryShipment(updatedBasket)?.shippingMethod
+        ) {
             updatedBasket = await applyDefaultShippingMethod(context, updatedBasket);
         }
         // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
@@ -712,7 +744,7 @@ export async function initializeBasketForReturningCustomer(
  *
  * IMPORTANT: Returns the updated basket (not the profile) because:
  * - The clientLoader needs the updated basket to check for shipping address
- * - After prefill, basket.shipments[0].shippingAddress is populated
+ * - After prefill, the active delivery shipment has its shippingAddress populated
  * - This allows clientLoader to correctly determine if shipping methods should be fetched
  *
  * @param context - Client loader context
@@ -774,6 +806,19 @@ async function handleBasketPrefill(
 
 /** Checkout route loader: fetches basket, profile (registered), shipping methods; returns promises for streaming. */
 export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData> {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    await assertStoreCartCheckout(args.context, undefined, args.request.signal);
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const contextRevision = args.context.get(shoppingContext)?.contextRevision;
+    const result = await loadCheckout(args);
+    return {
+        ...result,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision,
+    };
+}
+
+async function loadCheckout(args: LoaderFunctionArgs): Promise<CheckoutPageData> {
     try {
         const { context } = args;
         const logger = getLogger(context);
@@ -796,6 +841,24 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
         logger.debug('Checkout: loader starting', { userIsRegistered, hasBasket: Boolean(session.customerId) });
 
         const basket = (await getBasket(context)).current ?? null;
+        if (violatesFulfillmentPolicy(basket, getConfig(context).pages.cart.allowMixedFulfillment)) {
+            const config = getConfig(context);
+            const resolvedSite = context.get(siteContext);
+            if (!resolvedSite) throw new Error('Site context not initialized');
+            const { site, locale } = resolvedSite;
+            // Return to the cart's accessible resolution message before checkout prefill writes.
+            // oxlint-disable-next-line typescript/only-throw-error -- React Router consumes redirects as responses.
+            throw redirect(
+                buildUrl({
+                    to: routes.cart,
+                    urlConfig: config.url,
+                    params: {
+                        siteId: site.alias ?? site.id,
+                        localeId: config.localeAliasMap?.[locale.id] ?? locale.id,
+                    },
+                })
+            );
+        }
 
         const productMapPromise = fetchProductsInBasket(context, basket?.productItems ?? []);
 
@@ -900,6 +963,7 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
             ...(storesByStoreId && { storesByStoreId }),
         };
     } catch (error) {
+        if (error instanceof Response) throw error;
         const logger = getLogger(args.context);
         logger.error('Checkout: loader failed', { error });
         return {

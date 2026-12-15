@@ -139,6 +139,7 @@ This component handles the shipping address step of the checkout process. It ren
                 type: { summary: 'CheckoutActionData | undefined' },
             },
         },
+        // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
         enableMultiAddress: {
             control: 'boolean',
             description: 'Whether to show the "Deliver to multiple addresses" toggle button (extension feature)',
@@ -152,6 +153,7 @@ This component handles the shipping address step of the checkout process. It ren
                 type: { summary: '() => void | undefined' },
             },
         },
+        // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
     },
 };
 

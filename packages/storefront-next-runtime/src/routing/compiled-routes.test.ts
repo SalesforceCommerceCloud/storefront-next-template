@@ -15,7 +15,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { matchRoutes, type RouteObject } from 'react-router';
-import { matchCompiledRoute, type CompiledRouteMetadata } from './compiled-routes';
+import { isSingleResourceLoaderRequest, matchCompiledRoute, type CompiledRouteMetadata } from './compiled-routes';
 
 const tree: RouteObject[] = [
     {
@@ -89,5 +89,40 @@ describe('matchCompiledRoute', () => {
         expect(matchCompiledRoute(replaced, '/Changed')?.metadata.id).toBe('sensitive');
         expect(matchCompiledRoute(routes, '/Exact')?.metadata.id).toBe('sensitive');
         expect(matchCompiledRoute(routes, '/outside', '/base')).toBeNull();
+    });
+});
+
+describe('single resource loader dispatch', () => {
+    const manifest = flatten(tree);
+    it.each([
+        '/resource/review?_routes=resource',
+        '/resource/review.data?_routes=resource',
+        '/base/resource/review.data?_routes=resource',
+    ])('accepts the actual resource selector: %s', (path) => {
+        expect(
+            isSingleResourceLoaderRequest(
+                manifest,
+                new Request(`https://shop.test${path}`),
+                path.startsWith('/base') ? '/base' : '/'
+            )
+        ).toBe(true);
+    });
+    it.each([
+        '/resource/review?_routes=root',
+        '/resource/review?_routes=resource,root',
+        '/resource/review?_routes=resource&_routes=resource',
+        '/resource/review',
+        '/cart?_routes=fallback',
+        '/?_routes=home',
+    ])('rejects other loaders and ambiguous transport: %s', (path) => {
+        expect(isSingleResourceLoaderRequest(manifest, new Request(`https://shop.test${path}`))).toBe(false);
+    });
+    it('never delegates a write through the read-only resource boundary', () => {
+        expect(
+            isSingleResourceLoaderRequest(
+                manifest,
+                new Request('https://shop.test/resource/review?_routes=resource', { method: 'POST' })
+            )
+        ).toBe(false);
     });
 });

@@ -21,7 +21,15 @@ import { waitForStorybookReady } from '@storybook/test-utils';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
 import LocalAvailability from '@/extensions/bopis/components/refine-inventory/local-availability';
 
-function AvailabilityState({ children, hasStore }: { children: ReactNode; hasStore: boolean }) {
+function AvailabilityState({
+    children,
+    hasStore,
+    verified,
+}: {
+    children: ReactNode;
+    hasStore: boolean;
+    verified: boolean;
+}) {
     const config = useConfig();
     const setSelectedStoreInfo = useStoreLocator((state) => state.setSelectedStoreInfo);
     useEffect(() => {
@@ -31,7 +39,7 @@ function AvailabilityState({ children, hasStore }: { children: ReactNode; hasSto
         <ConfigProvider
             config={{
                 ...config,
-                features: { ...config.features, localInventory: { enabled: true, nativeSearchVerified: false } },
+                features: { ...config.features, localInventory: { enabled: true, nativeSearchVerified: verified } },
             }}>
             {children}
         </ConfigProvider>
@@ -44,7 +52,9 @@ const meta = {
     tags: ['autodocs', 'interaction', 'local-availability'],
     decorators: [
         (Story, context) => (
-            <AvailabilityState hasStore={context.parameters.selectedStore !== false}>
+            <AvailabilityState
+                hasStore={context.parameters.selectedStore !== false}
+                verified={context.parameters.verified !== false}>
                 <Story />
             </AvailabilityState>
         ),
@@ -71,13 +81,10 @@ export const SelectedStore: Story = {
 };
 
 export const FilteringUnavailable: Story = {
-    play: async ({ canvas, canvasElement, userEvent }) => {
+    parameters: { verified: false },
+    play: async ({ canvas, canvasElement }) => {
         await waitForStorybookReady(canvasElement);
-        const checkbox = await canvas.findByRole('checkbox', { name: 'Show unavailable products' });
-        checkbox.focus();
-        await userEvent.keyboard(' ');
-        await expect(checkbox).toHaveFocus();
-        await expect(checkbox).toBeChecked();
-        await expect(canvas.getByRole('alert')).toHaveTextContent('Availability filtering is temporarily unavailable');
+        await expect(canvas.queryByRole('checkbox')).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('alert')).not.toBeInTheDocument();
     },
 };

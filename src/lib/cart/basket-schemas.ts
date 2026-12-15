@@ -57,6 +57,8 @@ export const cartItemUpdateSchema = z.object({
     }, optionItemsSchema.optional()),
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     deliveryOption: z.enum(['delivery', 'pickup']).optional(),
+    targetShipmentId: z.string().min(1).max(256).optional(),
+    deliveryDestination: z.enum(['existing', 'new']).optional(),
     storeId: z.string().optional(),
     inventoryId: z.string().optional(),
     // @sfdc-extension-block-end SFDC_EXT_BOPIS

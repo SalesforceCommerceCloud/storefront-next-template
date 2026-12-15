@@ -15,7 +15,10 @@
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
 import manifest from 'virtual:storefront-next/compiled-routes';
-import { matchCompiledRoute } from '@salesforce/storefront-next-runtime/routing/compiled-routes';
+import {
+    isSingleResourceLoaderRequest,
+    matchCompiledRoute,
+} from '@salesforce/storefront-next-runtime/routing/compiled-routes';
 import { getBasePath } from '@/lib/utils';
 
 /** Match compiled SDK metadata using the deployment basename.
@@ -23,4 +26,9 @@ import { getBasePath } from '@/lib/utils';
  */
 export function matchRecoveryRoute(pathname: string) {
     return matchCompiledRoute(manifest.routes, pathname, getBasePath() || '/');
+}
+
+/** Recognize only the selected compiled resource, leaving framework serialization to React Router. */
+export function isResourceLoaderRequest(request: Request): boolean {
+    return isSingleResourceLoaderRequest(manifest.routes, request, getBasePath() || '/');
 }

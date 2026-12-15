@@ -122,6 +122,9 @@ export function BonusProductModal({
         }
 
         if (addToCartFetcher.state === 'idle' && addToCartFetcher.data) {
+            if (addToCartFetcher.data.basketRefreshed && addToCartFetcher.data.basket) {
+                updateBasket(addToCartFetcher.data.basket);
+            }
             if (addToCartFetcher.data.success && addToCartFetcher.data.basket) {
                 // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
                 // mutation handlers. Dedups by `lastModified`. Shape-safe: no basket read or mutation sets

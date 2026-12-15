@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-import { useStoreQualificationPending } from '@/extensions/store-locator/providers/context';
+import {
+    useStoreCommerceState,
+    getCommercePresentationScope,
+    useStoreQualificationPending,
+} from '@/extensions/store-locator/providers/context';
 import { readsQualifiedCommerce } from '@/lib/scapi/qualified-reads';
+import { reportStaleCommerceResponse } from '@/extensions/store-locator/lib/stale-response';
 import { isResourceLoaderAllowed } from '@/lib/scapi/resource-policy';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -214,20 +219,43 @@ export function useScapiFetcher(
           })
         : encodeResource(clientOrHelpers, methodOrNamespace, methodParams);
 
-    const fetcher = useFetcher<ApiResponse<unknown>>({ key: resource });
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     // Reuse the server's loader allowlist: display qualification must never hide mutation outcomes.
     const qualified =
         isResourceLoaderAllowed(clientOrHelpers, methodOrNamespace) &&
         readsQualifiedCommerce({ client: clientOrHelpers, method: methodOrNamespace, options: methodParams });
-    const selectionPending = useStoreQualificationPending(qualified);
+    // Inventory-only product expansions are scoped too, even when they contain no prices.
+    const scoped =
+        qualified ||
+        (clientOrHelpers === 'shopperProducts' &&
+            (methodOrNamespace === 'getProduct' || methodOrNamespace === 'getProducts'));
+    const commerce = useStoreCommerceState();
+    const scope = scoped ? getCommercePresentationScope(commerce) : undefined;
+    const pendingScoped = qualified || (scoped && commerce?.wholeBasketSwitchEnabled === true);
+    const selectionPending = useStoreQualificationPending(pendingScoped);
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    let fetcherKey = resource;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    if (scope) fetcherKey = JSON.stringify([resource, scope]);
+    const fetcher = useFetcher<ApiResponse<unknown>>({ key: fetcherKey });
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     // Registry reloads run independently of the selection action's route revalidation. React
     // Router retains the preceding data while loading; never publish that quote under a new store.
-    const qualificationPending = qualified && (selectionPending || fetcher.state === 'loading');
+    const revisionMismatch = !!(
+        pendingScoped &&
+        commerce?.contextRevision &&
+        fetcher.data?.contextRevision &&
+        commerce.contextRevision !== fetcher.data.contextRevision
+    );
+    const qualificationPending = selectionPending || revisionMismatch || (qualified && fetcher.state === 'loading');
+    useEffect(() => {
+        if (revisionMismatch) reportStaleCommerceResponse('fetcher', 'revision-mismatch');
+    }, [revisionMismatch, fetcher.data]);
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     // Fetcher registration
-    const registration = useMemo(() => createFetcherRegistration(resource), [resource]);
+    const registration = useMemo(() => createFetcherRegistration(resource, fetcherKey), [resource, fetcherKey]);
+    const loadedKey = useRef<string | null>(null);
     useEffect(() => registration.unregister, [registration]);
 
     /**
@@ -242,12 +270,23 @@ export function useScapiFetcher(
         // selectively reload it after a mutation. This is the only place where the fetcher's identity (`resource`) and its
         // `load` are both in scope. That `shouldRevalidate` is consulted without the evaluated fetcher's identity, so it
         // resolves each candidate through this registry instead.
+        loadedKey.current = fetcherKey;
         const href = `${RESOURCE_API_ROUTE}/${resource}`;
         registration.register(fetcher.load, href);
 
         // Invoke fetcher load method for loaders with the resource URL
         return fetcher.load(href);
-    }, [registration, fetcher, resource]);
+    }, [registration, fetcher, resource, fetcherKey]);
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    // An already-open panel reloads its new scope once. Unopened/lazy panels remain lazy.
+    useEffect(() => {
+        if (loadedKey.current && loadedKey.current !== fetcherKey && !selectionPending) {
+            reportStaleCommerceResponse('fetcher', 'scope-changed');
+            void load();
+        }
+    }, [fetcherKey, selectionPending, load]);
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     /**
      * Submit method for handling non-GET requests (PUT, POST, DELETE, etc.) using action/clientAction functions.

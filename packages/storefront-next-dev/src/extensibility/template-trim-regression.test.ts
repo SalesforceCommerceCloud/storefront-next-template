@@ -28,7 +28,8 @@ const fixtureRoots: string[] = [];
 const extensionConfig = {
     extensions: {
         SFDC_EXT_STORE_LOCATOR: { folder: 'store-locator' },
-        SFDC_EXT_BOPIS: { folder: 'bopis' },
+        SFDC_EXT_BOPIS: { folder: 'bopis', dependencies: ['SFDC_EXT_STORE_LOCATOR', 'SFDC_EXT_MULTISHIP'] },
+        SFDC_EXT_MULTISHIP: { folder: 'multiship' },
         SFDC_EXT_SHIPPING_DELIVERY: { folder: 'shipping-delivery' },
     },
 };
@@ -74,6 +75,8 @@ function createFixture(): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-trim-regression-'));
     fixtureRoots.push(root);
     const relativeFiles = [
+        'src/routes/action.basket-payment-selection.ts',
+        'src/routes/action.basket-payment-selection.test.ts',
         'src/middlewares/auth.server.ts',
         'src/middlewares/auth.utils.ts',
         'src/middlewares/site-context.server.ts',
@@ -89,6 +92,8 @@ function createFixture(): string {
         'src/components/fulfillment/fulfillment-option-picker.tsx',
         'src/components/fulfillment/cart-delivery-option.tsx',
         'src/components/checkout/checkout-form-page.tsx',
+        'src/lib/checkout/place-order-orchestration.server.ts',
+        'src/lib/checkout/actions/submit-payment.server.test.ts',
         'src/components/product-view/product-info.tsx',
         'src/components/product-view/product-info.test.tsx',
         'src/components/product-view/product-view.tsx',
@@ -454,15 +459,14 @@ function expectFulfillmentCompositionTestCoverage(
 
     const calculatorTargetTest = fs.readFileSync(path.join(root, deliveryEstimateCalculatorTargetTestFile), 'utf8');
     expectValidTypeScriptJsx(calculatorTargetTest);
-    if (bopisEnabled) {
+    if (bopisEnabled)
         expect(calculatorTargetTest).toContain(
             "import DeliveryOptions from '@/components/fulfillment/delivery-options'"
         );
-    } else {
+    else
         expect(calculatorTargetTest).not.toContain(
             "import DeliveryOptions from '@/components/fulfillment/delivery-options'"
         );
-    }
 }
 
 function expectFootwearCategoryRefinements(root: string, bopisEnabled: boolean): void {
@@ -499,7 +503,8 @@ describe('template extension trim regressions', () => {
         const config = {
             extensions: {
                 SFDC_EXT_STORE_LOCATOR: { folder: 'store-locator' },
-                SFDC_EXT_BOPIS: { folder: 'bopis' },
+                SFDC_EXT_BOPIS: { folder: 'bopis', dependencies: ['SFDC_EXT_STORE_LOCATOR', 'SFDC_EXT_MULTISHIP'] },
+                SFDC_EXT_MULTISHIP: { folder: 'multiship' },
                 SFDC_EXT_RATINGS_REVIEWS: { folder: 'ratings-reviews' },
                 SFDC_EXT_SHIPPING_DELIVERY: { folder: 'shipping-delivery' },
                 SFDC_EXT_PRODUCT_CONTENT: { folder: 'product-content' },
@@ -679,7 +684,7 @@ describe('template extension trim regressions', () => {
 
         await trimExtensions(
             root,
-            { SFDC_EXT_BOPIS: true, SFDC_EXT_SHIPPING_DELIVERY: false },
+            { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_BOPIS: true, SFDC_EXT_SHIPPING_DELIVERY: false },
             extensionConfig as never
         );
 
@@ -709,7 +714,7 @@ describe('template extension trim regressions', () => {
 
         await trimExtensions(
             root,
-            { SFDC_EXT_BOPIS: true, SFDC_EXT_SHIPPING_DELIVERY: true },
+            { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_BOPIS: true, SFDC_EXT_SHIPPING_DELIVERY: true },
             extensionConfig as never
         );
 
@@ -793,4 +798,37 @@ describe('template extension trim regressions', () => {
             expect(routeSource).not.toContain('ShippingDeliveryProvider');
         }
     });
+});
+
+it('removes whole multi-line checkout guards and their test references without Store Locator', async () => {
+    const root = createFixture();
+    await trimExtensions(root, { SFDC_EXT_STORE_LOCATOR: false }, extensionConfig as never);
+    const orchestration = fs.readFileSync(
+        path.join(root, 'src/lib/checkout/place-order-orchestration.server.ts'),
+        'utf8'
+    );
+    expectValidTypeScriptJsx(orchestration);
+    expect(orchestration).not.toContain('isStoreCartReviewEnabled(');
+    expect(orchestration).not.toContain('import { siteContext }');
+    const paymentTests = fs.readFileSync(
+        path.join(root, 'src/lib/checkout/actions/submit-payment.server.test.ts'),
+        'utf8'
+    );
+    expectValidTypeScriptJsx(paymentTests);
+    expect(paymentTests).not.toContain('assertStoreCartCheckout');
+});
+
+it('retains generic basket payment removal without a Store Locator dependency', async () => {
+    const root = createFixture();
+    await trimExtensions(root, { SFDC_EXT_STORE_LOCATOR: false }, extensionConfig as never);
+    for (const relativeFile of [
+        'src/routes/action.basket-payment-selection.ts',
+        'src/routes/action.basket-payment-selection.test.ts',
+    ]) {
+        const source = fs.readFileSync(path.join(root, relativeFile), 'utf8');
+        expectValidTypeScriptJsx(source);
+        expect(source).not.toContain('@/extensions/store-locator/');
+    }
+    const route = fs.readFileSync(path.join(root, 'src/routes/action.basket-payment-selection.ts'), 'utf8');
+    expect(route).toContain("import { isTrustedSameOrigin } from '@/lib/origin'");
 });

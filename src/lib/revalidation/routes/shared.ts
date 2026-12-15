@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isMatchingCompletedChange } from '@/extensions/store-locator/lib/completed-change';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { resourceRoutes, routes } from '@/route-paths';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -107,6 +109,13 @@ export function isUnsettledStoreSelection(
     actionPath: string,
     actionResult: ShouldRevalidateFunctionArgs['actionResult']
 ): boolean {
+    if (actionResult?.storeChange)
+        return (
+            actionResult.outcome === 'unknown' ||
+            actionResult.effects?.nativeContext === 'unknown' ||
+            actionResult.effects?.storeSelection === 'unknown' ||
+            !isMatchingCompletedChange(actionResult.storeChange, actionResult.selectedStoreInfo)
+        );
     return (
         actionPath === resourceRoutes.setSelectedStore &&
         (actionResult?.outcome === 'unknown' ||
@@ -120,6 +129,7 @@ export function getStoreSelectionRevalidation(
     actionPath: string,
     actionResult: ShouldRevalidateFunctionArgs['actionResult']
 ): boolean | undefined {
+    if (actionResult?.storeChange) return !isUnsettledStoreSelection(actionPath, actionResult);
     if (actionPath !== resourceRoutes.setSelectedStore) return undefined;
     if (isUnsettledStoreSelection(actionPath, actionResult)) return false;
     return (
@@ -132,6 +142,7 @@ export function isStoreQualificationMutation(
     actionPath: string,
     actionResult: ShouldRevalidateFunctionArgs['actionResult']
 ): boolean {
+    if (actionResult?.storeChange) return getStoreSelectionRevalidation(actionPath, actionResult) === true;
     if (actionPath !== resourceRoutes.setSelectedStore) return false;
     if (isUnsettledStoreSelection(actionPath, actionResult)) return false;
     // Uncertain writes were held above. Refresh committed/reconciled writes and custom contracts

@@ -30,6 +30,7 @@ vi.mock('react-router', async () => ({
         Form: (props: React.PropsWithChildren<Record<string, unknown>>) => <form {...props}>{props.children}</form>,
     }),
     useFetchers: () => [],
+    useRevalidator: () => ({ state: 'idle', revalidate: vi.fn() }),
     useNavigate: () => () => {},
     useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
     useNavigation: () => ({

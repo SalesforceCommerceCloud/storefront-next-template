@@ -46,6 +46,7 @@ vi.mock('@/extensions/store-locator/providers/selection', async (importOriginal)
 }));
 
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocatorApi: () => ({ getState: () => mockState, setState: vi.fn() }),
     useStoreLocator: (selector: (state: typeof mockState) => unknown) => selector(mockState),
 }));
 
@@ -139,7 +140,7 @@ describe('ChangeStoreButton', () => {
         const { rerender } = render(<ChangeStoreButton />);
         expect(screen.getByRole('button', { name: 'Change store' })).toBeDisabled();
         expect(screen.queryByRole('button', { name: 'Clear preferred store' })).not.toBeInTheDocument();
-        expect(screen.getByRole('status')).toHaveTextContent('Saving');
+        expect(screen.getByText(/Saving/)).toHaveAttribute('aria-live', 'polite');
         mockState.selectionPending = false;
         mockState.selectionError = 'persistence_failed';
         rerender(<ChangeStoreButton />);

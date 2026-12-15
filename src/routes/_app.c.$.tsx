@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
+
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { Suspense, use, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAsyncError, useLocation, useNavigation, useRouteLoaderData } from 'react-router';
 import type { loader as rootLoader } from '@/root';
@@ -102,6 +107,8 @@ import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/pr
 export class ProductListingPageMetadata {}
 
 type CategoryPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     category: ShopperProducts.schemas['Category'];
     searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     searchResultNonCritical: Promise<ShopperSearch.schemas['ProductSearchResult']>;
@@ -379,6 +386,8 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
     ]);
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         category: categoryData,
         searchResultCritical,
         searchResultNonCritical,
@@ -439,7 +448,7 @@ function CategoryJsonLd({
     return categorySchema ? <JsonLd data={categorySchema} id="category-schema" nonce={nonce} /> : null;
 }
 
-export default function CategoryPage({
+function CategoryPage({
     loaderData: {
         category,
         searchResultCritical,
@@ -935,3 +944,9 @@ export default function CategoryPage({
         </>
     );
 }
+
+let ScopedPage = CategoryPage;
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+ScopedPage = withCommerceResponse(CategoryPage, <ProductTileSkeleton />);
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+export default ScopedPage;

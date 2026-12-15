@@ -74,11 +74,12 @@ export const PromoCodeForm = ({ basket }: PromoCodeFormProps) => {
 
     const schema = useMemo(() => createPromoCodeFormSchema(t), [t]);
 
-    // Only render coupons that actually produced a discount. SCAPI keeps
-    // valid-but-ineligible coupons (e.g. statusCode 'no_applicable_promotion')
-    // on the basket so they auto-apply once a qualifying item is added, but
-    // they must not be presented to the shopper as applied.
-    const appliedCoupons = useMemo(() => basket?.couponItems?.filter(isCouponApplied) ?? [], [basket?.couponItems]);
+    // Keep earned gift coupons removable before selection. Parked coupons without a
+    // matching native gift entitlement still stay hidden until a discount applies.
+    const appliedCoupons = useMemo(
+        () => basket?.couponItems?.filter((item) => isCouponApplied(item, basket.bonusDiscountLineItems)) ?? [],
+        [basket?.couponItems, basket?.bonusDiscountLineItems]
+    );
 
     const form = useForm<PromoCodeFormData>({
         resolver: zodResolver(schema),

@@ -18,8 +18,10 @@ import type { ShopperBasketsV2 } from '@/scapi';
 
 type Basket = ShopperBasketsV2.schemas['Basket'];
 type Item = ShopperBasketsV2.schemas['ProductItem'];
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const sortContent = (items: unknown[]) => items.sort((a, b) => compare(fingerprint(a), fingerprint(b)));
 const ordered = (value: Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+    Object.fromEntries(Object.entries(value).sort(([a], [b]) => compare(a, b)));
 /** Bind native bundle children to the same shopper-owned content as their root, without financial fields. */
 function lineContent(item: Item, nested = false): unknown {
     return {
@@ -35,13 +37,13 @@ function lineContent(item: Item, nested = false): unknown {
         giftMessage: item.giftMessage,
         custom: ordered(Object.fromEntries(Object.entries(item).filter(([key]) => key.startsWith('c_')))),
         options: [...(item.optionItems ?? [])]
-            .sort((a, b) => a.optionId.localeCompare(b.optionId) || a.optionValueId.localeCompare(b.optionValueId))
+            .sort((a, b) => compare(a.optionId, b.optionId) || compare(a.optionValueId, b.optionValueId))
             .map((option) => ({
                 optionId: option.optionId,
                 optionValueId: option.optionValueId,
                 content: lineContent(option, true),
             })),
-        bundledProductItems: item.bundledProductItems?.map((child) => lineContent(child, true)),
+        bundledProductItems: sortContent((item.bundledProductItems ?? []).map((child) => lineContent(child, true))),
     };
 }
 /** Purchased content fingerprint for validating retained lines after native recalculation.
@@ -54,7 +56,7 @@ export function nativeCartContentVersion(basket: Basket): string {
         customerInfo: basket.customerInfo,
         items: (basket.productItems ?? [])
             .filter((item) => !item.bonusProductLineItem)
-            .sort((a, b) => (a.itemId ?? '').localeCompare(b.itemId ?? ''))
+            .sort((a, b) => compare(a.itemId ?? '', b.itemId ?? ''))
             .map((item) => lineContent(item)),
         coupons: (basket.couponItems ?? []).map((item) => item.code).sort(),
         shipments: (basket.shipments ?? [])
@@ -62,8 +64,8 @@ export function nativeCartContentVersion(basket: Basket): string {
                 shipmentId: shipment.shipmentId,
                 shippingAddress: shipment.shippingAddress,
             }))
-            .sort((a, b) => (a.shipmentId ?? '').localeCompare(b.shipmentId ?? '')),
+            .sort((a, b) => compare(a.shipmentId ?? '', b.shipmentId ?? '')),
         billingAddress: basket.billingAddress,
-        giftCertificateItems: basket.giftCertificateItems,
+        giftCertificateItems: sortContent([...(basket.giftCertificateItems ?? [])]),
     });
 }

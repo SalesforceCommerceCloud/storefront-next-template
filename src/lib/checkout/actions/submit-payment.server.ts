@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 import { getCheckoutBillingSourceShipment } from '@/lib/cart/shipments';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
 import type { ActionFunctionArgs } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
@@ -135,6 +137,15 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
             { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
         );
     }
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    try {
+        await assertStoreCartCheckout(context, basketId, undefined, 'payment');
+    } catch (error) {
+        if (error instanceof Response) return error;
+        throw error;
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     let paymentInfo;
 

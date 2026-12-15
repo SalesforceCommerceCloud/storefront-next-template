@@ -59,6 +59,8 @@ import itITTranslations from '@/locales/it-IT/translations.json';
 const itITRouteError = itITTranslations.routeError;
 import enGBTranslations from '@/locales/en-GB/translations.json';
 const enGBRouteError = enGBTranslations.routeError;
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import frFRTranslations from '@/locales/fr-FR/translations.json';
 
 const mockSite = {
     ...mockSiteObject,
@@ -828,6 +830,52 @@ describe('root.tsx', () => {
                 expect(getByText(/Signing out clears your current basket/)).toBeInTheDocument();
                 expect(queryByText(code)).not.toBeInTheDocument();
             });
+
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            it.each([
+                ['en-GB', enGBRouteError],
+                ['fr-FR', frFRTranslations.routeError],
+            ] as const)('offers cart recovery with fallback labels in %s', (locale, translations) => {
+                vi.mocked(useRouteLoaderData).mockReturnValue({
+                    errorTranslations: translations,
+                    appConfig: { ...mockConfig, i18n: { fallbackLng: locale } },
+                    locale: { id: locale },
+                    site: mockSite,
+                } as any);
+                const { getByRole, queryByText } = render(
+                    <ErrorBoundary
+                        error={{
+                            status: 409,
+                            statusText: '',
+                            internal: false,
+                            data: { code: 'STORE_CART_REVIEW_REQUIRED', detail: 'private native error' },
+                        }}
+                    />
+                );
+                expect(getByRole('heading', { name: enGBRouteError.storeCartReview.title })).toBeInTheDocument();
+                expect(getByRole('link', { name: enGBRouteError.storeCartReview.returnToCart })).toHaveAttribute(
+                    'href',
+                    expect.stringContaining('/cart')
+                );
+                expect(getByRole('link', { name: enGBRouteError.storeCartReview.skipToContent })).toHaveAttribute(
+                    'href',
+                    '#main-content'
+                );
+                expect(queryByText('private native error')).not.toBeInTheDocument();
+            });
+            it.each([
+                'STORE_CART_STALE',
+                'STORE_CART_UNVERIFIED',
+                'STORE_CART_NO_BASKET',
+            ])('offers cart recovery for %s before root data exists', (code) => {
+                vi.mocked(useRouteLoaderData).mockReturnValue(undefined);
+                const { getByRole } = render(
+                    <ErrorBoundary error={{ status: 503, statusText: '', internal: false, data: { code } }} />
+                );
+                expect(getByRole('heading', { name: 'Review your cart before checkout' })).toBeInTheDocument();
+                expect(getByRole('link', { name: 'Return to cart' })).toBeInTheDocument();
+            });
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
             it('rejects external recovery destinations', () => {
                 const { queryByRole } = render(

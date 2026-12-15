@@ -82,6 +82,8 @@ export function shouldRevalidate({
         const storeDecision = actionPath && getStoreSelectionRevalidation(actionPath, actionResult);
         if (typeof storeDecision === 'boolean') return storeDecision;
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        // A failed/lost replacement response may have committed; always reread the cart, never replay it.
+        if (actionPath?.endsWith(resourceRoutes.cartItemSubstitute)) return true;
         if (actionPath && WISHLIST_MUTATIONS.includes(actionPath)) {
             return false;
         }

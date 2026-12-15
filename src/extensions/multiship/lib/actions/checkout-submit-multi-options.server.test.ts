@@ -45,7 +45,9 @@ describe('checkout-submit-multi-options', () => {
         basketId: 'test-basket-123',
     } as ShopperBasketsV2.schemas['Basket'];
 
-    const mockContext = {} as ActionFunctionArgs['context'];
+    const mockContext = {
+        get: () => ({ site: { supportedCurrencies: ['GBP', 'USD'] } }),
+    } as unknown as ActionFunctionArgs['context'];
 
     let mockShopperBasketsV2: any;
     let sessionStorageMock: Storage;
@@ -54,6 +56,9 @@ describe('checkout-submit-multi-options', () => {
         vi.clearAllMocks();
 
         mockShopperBasketsV2 = {
+            getShippingMethodsForShipment: vi.fn().mockResolvedValue({
+                data: { applicableShippingMethods: ['method-1', 'method-2', 'method-3'].map((id) => ({ id })) },
+            }),
             updateShippingMethodForShipment: vi.fn(),
         };
 

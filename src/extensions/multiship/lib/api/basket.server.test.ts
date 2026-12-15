@@ -15,14 +15,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-    findOrCreateDeliveryShipment,
-    assignProductsToDefaultShipment,
-    removeEmptyShipments,
-    resolveEmptyShipments,
-} from './basket.server';
+import { assignProductsToDefaultShipment, removeEmptyShipments, resolveEmptyShipments } from './basket.server';
 import type { ShopperBasketsV2 } from '@/scapi';
 import type { RouterContextProvider } from 'react-router';
+
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
+vi.mock('@/lib/cart/fulfillment-change.server');
 
 // Mock the dependencies
 vi.mock('@/lib/api-clients.server', () => ({
@@ -36,153 +34,6 @@ vi.mock('@/lib/api/shipping-methods.server', () => ({
 import { createApiClients } from '@/lib/api-clients.server';
 import { getShippingMethodsForShipment } from '@/lib/api/shipping-methods.server';
 
-describe('findOrCreateDeliveryShipment', () => {
-    const mockContext = {} as Readonly<RouterContextProvider>;
-
-    let mockShopperBasketsV2: any;
-
-    beforeEach(() => {
-        vi.clearAllMocks();
-
-        mockShopperBasketsV2 = {
-            createShipmentForBasket: vi.fn(),
-            getBasket: vi.fn(),
-            updateShippingAddressForShipment: vi.fn(),
-        };
-
-        vi.mocked(createApiClients).mockReturnValue({
-            shopperBasketsV2: mockShopperBasketsV2,
-        } as any);
-    });
-
-    describe('validation', () => {
-        it('throws error when basket is missing basketId', async () => {
-            const basket = {} as ShopperBasketsV2.schemas['Basket'];
-
-            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toThrow('STORE_CART_NO_BASKET');
-        });
-    });
-
-    describe('delivery shipments', () => {
-        it('returns existing delivery shipment when no address specified', async () => {
-            const existingShipment = {
-                shipmentId: 'existing-shipment',
-                shippingAddress: { address1: '123 Main St' },
-            };
-            const basket = {
-                basketId: 'basket-123',
-                shipments: [existingShipment],
-            } as ShopperBasketsV2.schemas['Basket'];
-
-            const result = await findOrCreateDeliveryShipment(basket, mockContext);
-
-            expect(result).toBe(existingShipment);
-            expect(mockShopperBasketsV2.createShipmentForBasket).not.toHaveBeenCalled();
-        });
-
-        it('skips delivery shipments with store pickup flag', async () => {
-            const storePickupShipment = {
-                shipmentId: 'store-shipment',
-                c_fromStoreId: 'store-123',
-                shippingAddress: {
-                    address1: '789 Store St',
-                    city: 'Seattle',
-                    stateCode: 'WA',
-                    postalCode: '98101',
-                    countryCode: 'US',
-                },
-            };
-            const basket = {
-                basketId: 'basket-123',
-                shipments: [storePickupShipment],
-            } as any;
-
-            // Mock createShipmentForBasket to capture the shipmentId being created
-            let capturedShipmentId!: string;
-            mockShopperBasketsV2.createShipmentForBasket.mockImplementation(({ body }: any) => {
-                capturedShipmentId = body.shipmentId;
-                const newShipment = { shipmentId: capturedShipmentId };
-                return Promise.resolve({ data: { shipments: [storePickupShipment, newShipment] } });
-            });
-
-            const result = await findOrCreateDeliveryShipment(basket, mockContext);
-
-            expect(result.shipmentId).toBe(capturedShipmentId);
-            expect(mockShopperBasketsV2.createShipmentForBasket).toHaveBeenCalled();
-        });
-
-        it('creates new delivery shipment when none exist', async () => {
-            const basket = {
-                basketId: 'basket-123',
-                shipments: [],
-            } as ShopperBasketsV2.schemas['Basket'];
-
-            let capturedShipmentId!: string;
-            mockShopperBasketsV2.createShipmentForBasket.mockImplementation(({ body }: any) => {
-                capturedShipmentId = body.shipmentId;
-                const newShipment = { shipmentId: capturedShipmentId };
-                return Promise.resolve({ data: { shipments: [newShipment] } });
-            });
-
-            const result = await findOrCreateDeliveryShipment(basket, mockContext);
-
-            expect(mockShopperBasketsV2.createShipmentForBasket).toHaveBeenCalledWith({
-                params: { path: { basketId: 'basket-123' } },
-                body: { shipmentId: expect.stringContaining('Shipment_') },
-            });
-            expect(result.shipmentId).toBe(capturedShipmentId);
-        });
-
-        it('creates delivery shipment with address when address is provided', async () => {
-            const address: ShopperBasketsV2.schemas['OrderAddress'] = {
-                firstName: 'John',
-                lastName: 'Doe',
-                address1: '123 Main St',
-                city: 'Springfield',
-                stateCode: 'IL',
-                postalCode: '62701',
-                countryCode: 'US',
-            };
-
-            let capturedBody: any;
-            mockShopperBasketsV2.createShipmentForBasket.mockImplementation(({ body }: any) => {
-                capturedBody = body;
-                const newShipment = { shipmentId: body.shipmentId };
-                return Promise.resolve({ data: { shipments: [newShipment] } });
-            });
-
-            const { createDeliveryShipment } = await import('./basket.server');
-            const result = await createDeliveryShipment(mockContext, 'basket-123', address);
-
-            expect(mockShopperBasketsV2.createShipmentForBasket).toHaveBeenCalledWith({
-                params: { path: { basketId: 'basket-123' } },
-                body: {
-                    shipmentId: expect.stringContaining('Shipment_'),
-                    shippingAddress: address,
-                },
-            });
-            expect(capturedBody.shippingAddress).toEqual(address);
-            expect(result.shipmentId).toBe(capturedBody.shipmentId);
-        });
-
-        it('throws error when shipment not found after creation', async () => {
-            const basket = {
-                basketId: 'basket-123',
-                shipments: [],
-            } as ShopperBasketsV2.schemas['Basket'];
-
-            mockShopperBasketsV2.createShipmentForBasket.mockResolvedValue({
-                data: { shipments: [] }, // No shipments returned
-            });
-
-            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toMatchObject({
-                code: 'STORE_CART_UNVERIFIED',
-                status: 503,
-            });
-        });
-    });
-});
-
 describe('assign products to default shipment for single address checkout', () => {
     const mockContext = {} as Readonly<RouterContextProvider>;
 
@@ -190,6 +41,12 @@ describe('assign products to default shipment for single address checkout', () =
 
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(applyFulfillmentAssignments).mockImplementation((_context, input) =>
+            Promise.resolve({
+                basket: input.basket,
+                calculation: 'verified',
+            })
+        );
 
         mockShopperBasketsV2 = {
             updateItemsInBasket: vi.fn(),
@@ -259,7 +116,7 @@ describe('assign products to default shipment for single address checkout', () =
 
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
             expect(mockShopperBasketsV2.getBasket).toHaveBeenCalledWith({
                 params: { path: { basketId: 'basket-123' } },
             });
@@ -324,8 +181,9 @@ describe('assign products to default shipment for single address checkout', () =
                 ],
             };
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: basketAfterMove,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: basketAfterMove,
+                calculation: 'verified',
             });
 
             const latestBasket = {
@@ -339,25 +197,25 @@ describe('assign products to default shipment for single address checkout', () =
 
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: 'basket-123' },
-                },
-                body: [
-                    {
-                        itemId: 'item-2',
-                        productId: 'prod-2',
-                        quantity: 2,
-                        shipmentId: 'me',
-                    },
-                    {
-                        itemId: 'item-3',
-                        productId: 'prod-3',
-                        quantity: 3,
-                        shipmentId: 'me',
-                    },
-                ],
-            });
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: [
+                        {
+                            itemId: 'item-2',
+                            productId: 'prod-2',
+                            quantity: 2,
+                            shipmentId: 'me',
+                        },
+                        {
+                            itemId: 'item-3',
+                            productId: 'prod-3',
+                            quantity: 3,
+                            shipmentId: 'me',
+                        },
+                    ],
+                })
+            );
             expect(mockShopperBasketsV2.getBasket).toHaveBeenCalledWith({
                 params: { path: { basketId: 'basket-123' } },
             });
@@ -410,11 +268,43 @@ describe('assign products to default shipment for single address checkout', () =
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
             // Should not try to move items without itemId or shipmentId
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
             expect(result).toEqual(latestBasket);
         });
     });
 
+    it('consolidates ordinary roots while leaving bonus roots to native recalculation', async () => {
+        const basket = {
+            basketId: 'basket-123',
+            shipments: [{ shipmentId: 'me' }, { shipmentId: 'secondary' }],
+            productItems: [
+                { itemId: 'regular', productId: 'regular-product', quantity: 1, shipmentId: 'secondary' },
+                {
+                    itemId: 'bonus',
+                    productId: 'bonus-product',
+                    quantity: 1,
+                    shipmentId: 'secondary',
+                    bonusProductLineItem: true,
+                },
+            ],
+        } as ShopperBasketsV2.schemas['Basket'];
+        const nativeResult = {
+            ...basket,
+            productItems: basket.productItems?.map((item) =>
+                item.bonusProductLineItem ? item : { ...item, shipmentId: 'me' }
+            ),
+        };
+        vi.mocked(applyFulfillmentAssignments).mockResolvedValue({ basket: nativeResult, calculation: 'verified' });
+        mockShopperBasketsV2.getBasket.mockResolvedValue({ data: nativeResult });
+        const result = await assignProductsToDefaultShipment(basket, mockContext);
+        expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+            mockContext,
+            expect.objectContaining({
+                assignments: [{ itemId: 'regular', productId: 'regular-product', quantity: 1, shipmentId: 'me' }],
+            })
+        );
+        expect(result.productItems?.find((item) => item.itemId === 'bonus')?.shipmentId).toBe('secondary');
+    });
     describe('when default shipment does not exist', () => {
         it('uses first shipment when default shipment does not exist', async () => {
             const basket = {
@@ -462,8 +352,9 @@ describe('assign products to default shipment for single address checkout', () =
                 ],
             };
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: basketAfterMove,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: basketAfterMove,
+                calculation: 'verified',
             });
 
             const latestBasket = {
@@ -478,19 +369,19 @@ describe('assign products to default shipment for single address checkout', () =
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
             // Should move items to first shipment (ship-1) instead of 'me'
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: 'basket-123' },
-                },
-                body: [
-                    {
-                        itemId: 'item-2',
-                        productId: 'prod-2',
-                        quantity: 2,
-                        shipmentId: 'ship-1',
-                    },
-                ],
-            });
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: [
+                        {
+                            itemId: 'item-2',
+                            productId: 'prod-2',
+                            quantity: 2,
+                            shipmentId: 'ship-1',
+                        },
+                    ],
+                })
+            );
             expect(result).toEqual(latestBasket);
         });
 
@@ -574,8 +465,9 @@ describe('assign products to default shipment for single address checkout', () =
                 ],
             };
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: basketAfterMove,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: basketAfterMove,
+                calculation: 'verified',
             });
 
             const latestBasket = {
@@ -590,19 +482,19 @@ describe('assign products to default shipment for single address checkout', () =
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
             // Should only move item-2, not pickup item-3
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: 'basket-123' },
-                },
-                body: [
-                    {
-                        itemId: 'item-2',
-                        productId: 'prod-2',
-                        quantity: 2,
-                        shipmentId: 'me',
-                    },
-                ],
-            });
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: [
+                        {
+                            itemId: 'item-2',
+                            productId: 'prod-2',
+                            quantity: 2,
+                            shipmentId: 'me',
+                        },
+                    ],
+                })
+            );
             expect(result).toEqual(latestBasket);
         });
 
@@ -641,8 +533,9 @@ describe('assign products to default shipment for single address checkout', () =
                 ],
             };
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: basketAfterMove,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: basketAfterMove,
+                calculation: 'verified',
             });
 
             const latestBasket = {
@@ -657,7 +550,7 @@ describe('assign products to default shipment for single address checkout', () =
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
             // Should not move anything since item is already in target delivery shipment
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
             expect(result).toEqual(latestBasket);
         });
 
@@ -714,7 +607,7 @@ describe('assign products to default shipment for single address checkout', () =
 
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
             expect(result).toEqual(latestBasket);
         });
 
@@ -741,7 +634,7 @@ describe('assign products to default shipment for single address checkout', () =
 
             const result = await assignProductsToDefaultShipment(basket, mockContext);
 
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
             expect(result).toEqual(latestBasket);
         });
     });
@@ -805,6 +698,34 @@ describe('removeEmptyShipments', () => {
     });
 
     describe('removing empty shipments', () => {
+        it('keeps groups containing bonus or gift certificate lines and never deletes me', async () => {
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    { shipmentId: 'me' },
+                    { shipmentId: 'bonus' },
+                    { shipmentId: 'gift' },
+                    { shipmentId: 'empty' },
+                ],
+                productItems: [
+                    {
+                        itemId: 'bonus-line',
+                        productId: 'bonus-product',
+                        quantity: 1,
+                        shipmentId: 'bonus',
+                        bonusProductLineItem: true,
+                    },
+                ],
+                giftCertificateItems: [{ giftCertificateItemId: 'gift-line', shipmentId: 'gift' }],
+            } as ShopperBasketsV2.schemas['Basket'];
+            mockShopperBasketsV2.removeShipmentFromBasket.mockResolvedValue({
+                data: { ...basket, shipments: basket.shipments?.filter((group) => group.shipmentId !== 'empty') },
+            });
+            await removeEmptyShipments(mockContext, basket);
+            expect(mockShopperBasketsV2.removeShipmentFromBasket).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'b1', shipmentId: 'empty' } },
+            });
+        });
         it('does not remove the "me" shipment even if it has no items', async () => {
             const basket = {
                 basketId: 'basket-123',

@@ -81,7 +81,10 @@
             "changeToDeliveryError": "You already have an item in your cart marked for pickup.",
             "changeToPickupError": "You already have an item in your cart marked for delivery.",
             "mixedPickupDeliveryError": "Cannot mix pickup and delivery items in the same set."
-        }
+        },
+        "deliveryDestination": "Delivery destination",
+        "chooseDeliveryDestination": "Choose a delivery destination",
+        "newDeliveryDestination": "New delivery address"
     },
     "checkout": {
         "contactInfo": {

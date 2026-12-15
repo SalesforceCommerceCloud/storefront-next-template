@@ -38,7 +38,7 @@ function isAgentEntryUrl(url: string): boolean {
     return /\/login\/agent(?:\.data)?\/?$/.test(new URL(url).pathname);
 }
 
-/** Keep cookie-bound identity/version payloads private, including errors and the first fenced response. */
+/** Keep identity/version payloads private. Preserve explicit same-origin form policies so their POST origin remains usable. */
 export function applyAuthPrivacyHeaders(request: Request, headers: Headers): void {
     const lifecycle = isAgentLifecycleUrl(request.url);
     const setsProtectedCookie = headers.getSetCookie().some((cookie) => protectedCookieName.test(cookie));
@@ -46,6 +46,9 @@ export function applyAuthPrivacyHeaders(request: Request, headers: Headers): voi
     headers.set('Cache-Control', 'private, no-store');
     headers.set('CDN-Cache-Control', 'no-store');
     headers.set('Surrogate-Control', 'no-store');
-    headers.set('Referrer-Policy', isAgentEntryUrl(request.url) ? 'same-origin' : 'no-referrer');
+    headers.set(
+        'Referrer-Policy',
+        isAgentEntryUrl(request.url) || headers.get('Referrer-Policy') === 'same-origin' ? 'same-origin' : 'no-referrer'
+    );
     if (lifecycle) headers.set('X-Robots-Tag', 'noindex, nofollow');
 }

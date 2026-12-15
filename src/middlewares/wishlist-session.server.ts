@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 import type { MiddlewareFunction } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isStoreCartReviewRequest,
+    isStoreChangeStatusRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { randomUUID } from 'node:crypto';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getAuth } from '@/middlewares/auth.server';
@@ -21,7 +27,13 @@ import { createCookie } from '@/lib/cookie-utils.server';
 import { WISHLIST_SESSION_COOKIE } from '@/lib/wishlist/session-hint';
 
 /** Publish the non-authorizing hint only on auth transitions. */
-export const wishlistSessionMiddleware: MiddlewareFunction<Response> = async ({ context }, next) => {
+export const wishlistSessionMiddleware: MiddlewareFunction<Response> = async (args, next) => {
+    const { context } = args;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const prefix = getConfig(context).url?.prefix;
+    if (isStoreCartReviewRequest(args.request, prefix) || isStoreChangeStatusRequest(args.request, prefix))
+        return next();
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     if (!getConfig(context).auth.clientContextTokenEnabled) return next();
     const before = getAuth(context);
     const identity = (session: typeof before) =>

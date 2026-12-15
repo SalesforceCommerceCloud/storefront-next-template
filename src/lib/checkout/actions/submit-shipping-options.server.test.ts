@@ -16,8 +16,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stableHash } from '@/lib/stable-hash.server';
 import { RouterContextProvider } from 'react-router';
-import { getBasket } from '@/middlewares/basket.server';
+import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
+vi.mock('@/middlewares/basket.server');
+vi.mock('@/lib/api-clients.server');
+// @sfdc-extension-block-start SFDC_EXT_MULTISHIP
+vi.mock('@/extensions/multiship/lib/actions/checkout-submit-multi-options.server', () => ({
+    handleMultiShipShippingOptions: vi.fn(() => Promise.resolve(null)),
+}));
+// @sfdc-extension-block-end SFDC_EXT_MULTISHIP
+vi.mock('@/targets/action-hook.server', () => ({ ACTION_HOOK_IDS: {}, runHookSafe: vi.fn(() => Promise.resolve({})) }));
+vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({ getTranslation: () => ({ t: (key: string) => key }) }));
+const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock('@/lib/logger.server', () => ({ getLogger: () => logger }));
+beforeEach(() => vi.clearAllMocks());
 import type { ShopperBasketsV2 } from '@/scapi';
 import { action, mergeShippingOptionsBasketPreservingCustomerInfo } from './submit-shipping-options.server';
 
@@ -93,21 +105,143 @@ describe('mergeShippingOptionsBasketPreservingCustomerInfo', () => {
     });
 });
 
-vi.mock('@/middlewares/basket.server', () => ({ getBasket: vi.fn(), updateBasketResource: vi.fn() }));
-vi.mock('@/lib/api-clients.server', () => ({ createApiClients: vi.fn() }));
-vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({ getTranslation: () => ({ t: (key: string) => key }) }));
-const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
-vi.mock('@/lib/logger.server', () => ({ getLogger: () => logger }));
-beforeEach(() => vi.clearAllMocks());
-// @sfdc-extension-block-start SFDC_EXT_MULTISHIP
-vi.mock('@/extensions/multiship/lib/actions/checkout-submit-multi-options.server', () => ({
-    handleMultiShipShippingOptions: vi.fn(() => Promise.resolve(null)),
-}));
-// @sfdc-extension-block-end SFDC_EXT_MULTISHIP
-vi.mock('@/targets/action-hook.server', async (original) => ({
-    ...(await original<typeof import('@/targets/action-hook.server')>()),
-    runHookSafe: vi.fn(() => Promise.resolve({})),
-}));
+describe('shipping method continuation after a native delivery-group move', () => {
+    const updateMethod = vi.fn();
+    const getMethods = vi.fn();
+    const context = {
+        get: () => ({ site: { supportedCurrencies: ['GBP', 'USD'] } }),
+    } as unknown as RouterContextProvider;
+    let basket: ShopperBasketsV2.schemas['Basket'];
+    const submit = () => {
+        const form = new FormData();
+        form.set('shippingMethodId', 'express');
+        return action(form, context);
+    };
+    beforeEach(() => {
+        vi.clearAllMocks();
+        basket = {
+            basketId: 'basket',
+            shipments: [
+                { shipmentId: 'me', c_fromStoreId: 'store-a' },
+                {
+                    shipmentId: 'delivery-b',
+                    shippingAddress: { address1: 'Home', city: 'London', postalCode: 'SW1A 1AA', countryCode: 'GB' },
+                },
+            ],
+            productItems: [{ itemId: 'regular', productId: 'p', quantity: 1, shipmentId: 'delivery-b' }],
+        };
+        vi.mocked(getBasket).mockImplementation(() => Promise.resolve({ current: basket }) as never);
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperBasketsV2: {
+                updateShippingMethodForShipment: updateMethod,
+                getShippingMethodsForShipment: getMethods,
+            },
+        } as never);
+        updateMethod.mockImplementation(() => Promise.resolve({ data: basket }));
+        getMethods.mockResolvedValue({ data: { applicableShippingMethods: [{ id: 'express' }] } });
+    });
+    it('writes the selected method to the occupied delivery group and leaves pickup me unchanged', async () => {
+        const result = await submit();
+        expect(result.status).toBe(200);
+        expect(updateMethod).toHaveBeenCalledExactlyOnceWith({
+            params: { path: { basketId: 'basket', shipmentId: 'delivery-b' } },
+            body: { id: 'express' },
+        });
+        expect(updateBasketResource).toHaveBeenCalledWith(context, basket);
+    });
+    it('selects the ordinary delivery group when native bonus roots retain the same recipient', async () => {
+        basket = {
+            ...basket,
+            shipments: [
+                ...(basket.shipments ?? []),
+                { shipmentId: 'bonus-group', shippingAddress: basket.shipments?.[1].shippingAddress },
+            ],
+            productItems: [
+                ...(basket.productItems ?? []),
+                {
+                    itemId: 'bonus',
+                    productId: 'gift',
+                    quantity: 1,
+                    shipmentId: 'bonus-group',
+                    bonusProductLineItem: true,
+                },
+            ],
+        };
+        const result = await submit();
+        expect(result.status).toBe(200);
+        expect(updateMethod).toHaveBeenCalledWith(
+            expect.objectContaining({ params: { path: { basketId: 'basket', shipmentId: 'delivery-b' } } })
+        );
+        expect(updateMethod).toHaveBeenCalledWith(
+            expect.objectContaining({ params: { path: { basketId: 'basket', shipmentId: 'bonus-group' } } })
+        );
+        expect(getMethods).toHaveBeenCalledTimes(2);
+    });
+    it('requires multi-address selection for distinct delivery recipients', async () => {
+        basket = {
+            ...basket,
+            shipments: [
+                ...(basket.shipments ?? []),
+                {
+                    shipmentId: 'other',
+                    shippingAddress: {
+                        address1: 'Other home',
+                        city: 'London',
+                        postalCode: 'SW1A 2AA',
+                        countryCode: 'GB',
+                    },
+                },
+            ],
+            productItems: [
+                ...(basket.productItems ?? []),
+                { itemId: 'other-line', productId: 'q', quantity: 1, shipmentId: 'other' },
+            ],
+        };
+        const result = await submit();
+        expect(result.status).toBe(409);
+        expect(updateMethod).not.toHaveBeenCalled();
+    });
+    it('checks every same-recipient group before writing a method that one group cannot use', async () => {
+        basket = {
+            ...basket,
+            shipments: [
+                ...(basket.shipments ?? []),
+                { shipmentId: 'bonus-group', shippingAddress: basket.shipments?.[1].shippingAddress },
+            ],
+            productItems: [
+                ...(basket.productItems ?? []),
+                {
+                    itemId: 'bonus',
+                    productId: 'gift',
+                    quantity: 1,
+                    shipmentId: 'bonus-group',
+                    bonusProductLineItem: true,
+                },
+            ],
+        };
+        getMethods.mockImplementation(({ params }) =>
+            Promise.resolve({
+                data: {
+                    applicableShippingMethods: [
+                        { id: params.path.shipmentId === 'bonus-group' ? 'standard' : 'express' },
+                    ],
+                },
+            })
+        );
+        const result = await submit();
+        expect(result.status).toBe(409);
+        expect(getMethods).toHaveBeenCalledTimes(2);
+        expect(updateMethod).not.toHaveBeenCalled();
+    });
+    it('rejects a pickup method offered by SCAPI for an occupied delivery group', async () => {
+        getMethods.mockResolvedValue({
+            data: { applicableShippingMethods: [{ id: 'express', c_storePickupEnabled: true }] },
+        });
+        const result = await submit();
+        expect(result.status).toBe(409);
+        expect(updateMethod).not.toHaveBeenCalled();
+    });
+});
 
 it.each([
     false,

@@ -13,13 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_MULTISHIP
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import type { ActionFunctionArgs } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-cart-review/config';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { ensureBasketId, getBasket, updateBasketResource } from '@/middlewares/basket.server';
+import { getSingleDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
-import { getSingleDeliveryShipment } from '@/lib/cart/shipments';
 import { createShippingAddressSchema, parseShippingAddressFromFormData } from '@/lib/checkout/schemas';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { applyDefaultShippingMethod, fetchShippingMethodsMapForBasket } from '@/lib/checkout/loaders.server';
@@ -93,9 +99,75 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         countryCode: validatedAddress.countryCode || 'US',
     };
 
-    const basketBeforeShippingUpdate = (await getBasket(context)).current;
+    let basketBeforeShippingUpdate = (await getBasket(context)).current;
+    let coordinated = false;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    coordinated = isStoreCartReviewEnabled(getConfig(context), basketBeforeShippingUpdate?.currency);
+    // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
+    // A single-address submission explicitly consolidates delivery lines before changing their address.
+    // Pickup groups are excluded by the shared assignment service.
+    const deliveryGroupsBefore = getActiveDeliveryShipments(basketBeforeShippingUpdate);
+    const ordinaryDeliveryIds = new Set(
+        basketBeforeShippingUpdate?.productItems
+            ?.filter((item) => !item.bonusProductLineItem)
+            .map((item) => item.shipmentId)
+    );
+    // A single occupied ordinary delivery group needs no consolidation or extra native read.
+    // Bonus-only groups receive the explicit address below without moving native gifts.
+    if (
+        coordinated &&
+        basketBeforeShippingUpdate &&
+        deliveryGroupsBefore.filter((group) => ordinaryDeliveryIds.has(group.shipmentId)).length > 1
+    ) {
+        try {
+            basketBeforeShippingUpdate = await assignProductsToDefaultShipment(basketBeforeShippingUpdate, context);
+        } catch (error) {
+            logger.error('SubmitShippingAddress: failed to consolidate delivery items', { error });
+            return Response.json(
+                { success: false, error: createActionError({ error }), step: 'shippingAddress' },
+                { status: error instanceof StoreCartError ? error.status : 500 }
+            );
+        }
+    }
+    // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
+    const activeDeliveryGroups = getActiveDeliveryShipments(basketBeforeShippingUpdate);
+    const ordinaryGroupIds = new Set(
+        basketBeforeShippingUpdate?.productItems
+            ?.filter((item) => !item.bonusProductLineItem)
+            .map((item) => item.shipmentId)
+    );
+    const ordinaryDeliveryGroups = activeDeliveryGroups.filter((group) => ordinaryGroupIds.has(group.shipmentId));
+    // Native bonus items can remain in their original group after ordinary lines consolidate.
+    // A single-address submission explicitly addresses those surviving delivery groups too.
+    const deliveryShipment = coordinated
+        ? (getSingleDeliveryShipment(basketBeforeShippingUpdate) ??
+          (ordinaryDeliveryGroups.length <= 1 ? (ordinaryDeliveryGroups[0] ?? activeDeliveryGroups[0]) : undefined))
+        : (basketBeforeShippingUpdate?.shipments?.find((group) => group.shipmentId === 'me') ?? { shipmentId: 'me' });
+    const deliveryGroups = !coordinated
+        ? [deliveryShipment]
+        : activeDeliveryGroups.length
+          ? activeDeliveryGroups
+          : deliveryShipment
+            ? [deliveryShipment]
+            : [];
+    if (
+        coordinated &&
+        (!basketBeforeShippingUpdate || !deliveryShipment?.shipmentId || ordinaryDeliveryGroups.length > 1)
+    ) {
+        return Response.json(
+            {
+                success: false,
+                error: createActionError({
+                    code: ErrorCode.CONFLICT,
+                    message: t('checkout:shippingAddress.chooseDeliveryDestination'),
+                }),
+                step: 'shippingAddress',
+            },
+            { status: 409 }
+        );
+    }
     const existingBilling = basketBeforeShippingUpdate?.billingAddress;
-    const previousShipmentShipping = basketBeforeShippingUpdate?.shipments?.[0]?.shippingAddress;
+    const previousShipmentShipping = deliveryShipment?.shippingAddress;
 
     const billingComplete = Boolean(existingBilling && !isOrderBillingAddressIncomplete(existingBilling));
     // If billing already differs from shipment shipping, the shopper set a separate billing address — do not replace it when they edit shipping.
@@ -108,33 +180,36 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         );
     const useAsBilling = !shopperHasDistinctBillingVersusShipmentShipping;
 
-    let updatedBasket;
+    let updatedBasket = basketBeforeShippingUpdate ?? { basketId };
     try {
         const clients = createApiClients(context);
-        const { data } = await clients.shopperBasketsV2.updateShippingAddressForShipment({
-            params: {
-                path: {
-                    basketId,
-                    shipmentId: 'me',
+        for (const group of deliveryGroups) {
+            if (!group) continue;
+            const { data } = await clients.shopperBasketsV2.updateShippingAddressForShipment({
+                params: {
+                    path: {
+                        basketId,
+                        shipmentId: group.shipmentId,
+                    },
+                    query: {
+                        // Copy shipping to billing when billing is missing, incomplete, or still aligned with shipment shipping.
+                        useAsBilling: group.shipmentId === deliveryShipment?.shipmentId && useAsBilling,
+                    },
                 },
-                query: {
-                    // Copy shipping to billing when billing is missing, incomplete, or still aligned with shipment shipping.
-                    useAsBilling,
+                body: {
+                    address1: addressDataWithExtras.address1,
+                    address2: addressDataWithExtras.address2,
+                    city: addressDataWithExtras.city,
+                    countryCode: addressDataWithExtras.countryCode,
+                    firstName: addressDataWithExtras.firstName,
+                    lastName: addressDataWithExtras.lastName,
+                    phone: addressDataWithExtras.phone,
+                    postalCode: addressDataWithExtras.postalCode,
+                    stateCode: addressDataWithExtras.stateCode,
                 },
-            },
-            body: {
-                address1: addressDataWithExtras.address1,
-                address2: addressDataWithExtras.address2,
-                city: addressDataWithExtras.city,
-                countryCode: addressDataWithExtras.countryCode,
-                firstName: addressDataWithExtras.firstName,
-                lastName: addressDataWithExtras.lastName,
-                phone: addressDataWithExtras.phone,
-                postalCode: addressDataWithExtras.postalCode,
-                stateCode: addressDataWithExtras.stateCode,
-            },
-        });
-        updatedBasket = data;
+            });
+            updatedBasket = data;
+        }
     } catch (error) {
         logger.error('SubmitShippingAddress: failed', { error });
         return Response.json(
@@ -147,12 +222,16 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         );
     }
 
-    // sfdc-extension-line SFDC_EXT_MULTISHIP
-    try {
-        updatedBasket = await assignProductsToDefaultShipment(updatedBasket, context);
-    } catch (error) {
-        logger.error('SubmitShippingAddress: failed to assign products to default shipment', { error });
+    // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
+    // Ordinary single-address checkout retains its best-effort consolidation after saving.
+    if (!coordinated && updatedBasket) {
+        try {
+            updatedBasket = await assignProductsToDefaultShipment(updatedBasket, context);
+        } catch (error) {
+            logger.error('SubmitShippingAddress: failed to consolidate delivery items', { error });
+        }
     }
+    // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
 
     // Extension hook: address verification after shipping address is saved
     const addressHookResult = await runHookSafe({
@@ -168,7 +247,9 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
 
     // Preserve the contact-info phone that was stored on the billing address
     const contactPhone = existingBilling?.phone;
-    const shippingAddr = updatedBasket.shipments?.[0]?.shippingAddress;
+    const shippingAddr = updatedBasket.shipments?.find(
+        (group) => group.shipmentId === deliveryShipment?.shipmentId
+    )?.shippingAddress;
     const billingPhoneOverwritten =
         useAsBilling && contactPhone && contactPhone !== updatedBasket.billingAddress?.phone;
 
@@ -233,11 +314,9 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
 
     // For every shopper, swap an applied method that is not offerable for the entered address to the
     // first valid one (leaving the basket untouched when none are offerable).
-    const deliveryShipment = getSingleDeliveryShipment(updatedBasket);
-    if (deliveryShipment) {
-        const shipmentId = deliveryShipment.shipmentId;
-        const applicableMethods = shippingMethodsMap[shipmentId]?.applicableShippingMethods;
-        updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods, shipmentId);
+    for (const group of getActiveDeliveryShipments(updatedBasket)) {
+        const applicableMethods = shippingMethodsMap[group.shipmentId]?.applicableShippingMethods;
+        updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods, group.shipmentId);
     }
 
     // Extension hook: enrich or filter shipping methods after fetch

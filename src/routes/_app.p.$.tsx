@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
+import ProductContentSkeleton from '@/components/product-skeleton';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { loadProductPurchaseData } from '@/lib/product/purchase-data.server';
 import { Suspense, Fragment, lazy } from 'react';
 import { Await, useRouteLoaderData } from 'react-router';
@@ -116,6 +121,8 @@ const ChildProducts = lazy(() => import('@/components/product-view/child-product
 export class ProductPageMetadata {}
 
 export type ProductPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     purchaseData?: Awaited<ReturnType<typeof loadProductPurchaseData>>;
     // @sfdc-extension-line SFDC_EXT_BOPIS
     pickupInventory?: Promise<PdpPickupInventory>;
@@ -316,6 +323,8 @@ export async function loader(args: Route.LoaderArgs): Promise<ProductPageData> {
     ]);
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         ...(purchaseData !== undefined ? { purchaseData } : {}),
         product,
         page,
@@ -553,7 +562,7 @@ function ProductDetailView({ loaderData }: { loaderData: ProductPageData }) {
  * The page key ensures React only remounts when navigating to a different product, not variants.
  * @returns JSX element representing the product page with Suspense boundary
  */
-export default function ProductPage({ loaderData }: { loaderData: ProductPageData }) {
+function ProductPage({ loaderData }: { loaderData: ProductPageData }) {
     // Use pageKey from loaderData to force remount only when productId changes
     // This prevents showing skeleton when switching variants (pid parameter)
     const pageKey = loaderData.pageKey;
@@ -578,3 +587,9 @@ export default function ProductPage({ loaderData }: { loaderData: ProductPageDat
         </Fragment>
     );
 }
+
+let ScopedPage = ProductPage;
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+ScopedPage = withCommerceResponse(ProductPage, <ProductContentSkeleton />);
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+export default ScopedPage;

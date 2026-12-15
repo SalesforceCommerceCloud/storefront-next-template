@@ -16,7 +16,10 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { fetchProductsByIds } from '@/lib/api/products.server';
+import { cartProductMetadataExpansions } from '@/lib/cart/product-metadata';
+import { fetchProductsByIds, type FetchProductsByIdsOptions } from '@/lib/api/products.server';
+import { projectAssignedInventory } from '@/lib/cart/local-inventory';
+import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
@@ -76,13 +79,15 @@ export async function fetchProductsInBasket(
     const inventoryIds = getInventoryIdsFromPickupShipments(basket);
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
-    const productsList = await fetchProductsByIds(context, ids, {
+    const assignedInventory =
+        config.features?.localInventory?.enabled && !resolveConfirmedStoreChangePolicy(config, currency);
+    const options: FetchProductsByIdsOptions = {
         allImages: true,
         perPricebook: true,
         currency,
         // Scope expansions to only what cart UI consumes. Without an explicit expand, the SCAPI default
         // returns extra blocks (set_products, recommendations, links, options, custom_properties, validation)
-        // that the cart never reads.
+        // that the cart never reads. Merchant controls can opt in to additional metadata below.
         expand: [
             'availability',
             'bundled_products',
@@ -91,11 +96,19 @@ export async function fetchProductsInBasket(
             'promotions',
             ...getSeoSlugExpansion(config.url?.seoRoutes),
             'variations',
+            ...cartProductMetadataExpansions,
         ],
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         ...(inventoryIds.length > 0 ? { inventoryIds } : {}),
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
-    });
+    };
+    if (assignedInventory)
+        options.inventoryIds = [
+            ...new Set(productItems.flatMap((item) => (item.inventoryId ? [item.inventoryId] : []))),
+        ];
+    const productsList = assignedInventory
+        ? await fetchProductsByIds(context, ids, options, { inventorySource: 'native' })
+        : await fetchProductsByIds(context, ids, options);
 
     const products = productsList.reduce(
         (acc, product) => {
@@ -111,7 +124,8 @@ export async function fetchProductsInBasket(
             return;
         }
 
-        const product = products[productItem.productId];
+        const source = products[productItem.productId];
+        const product = assignedInventory ? projectAssignedInventory(source, productItem.inventoryId) : source;
 
         if (productItem.bundledProductItems && productItem.bundledProductItems.length > 0) {
             // Reconstruct bundledProducts using basket-line quantities (from bundledProductItems[].quantity)
@@ -122,7 +136,9 @@ export async function fetchProductsInBasket(
                     const childProduct = bundledItem.productId ? products[bundledItem.productId] : null;
                     if (!childProduct) return null;
                     return {
-                        product: childProduct,
+                        product: assignedInventory
+                            ? projectAssignedInventory(childProduct, bundledItem.inventoryId ?? productItem.inventoryId)
+                            : childProduct,
                         quantity: bundledItem.quantity ?? 1,
                     };
                 })

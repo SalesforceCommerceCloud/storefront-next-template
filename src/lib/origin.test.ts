@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { resolveRequestOrigin, getAppOrigin, getTrustedProxyPublicOrigin, isSameOrigin } from './origin';
+import {
+    resolveRequestOrigin,
+    getAppOrigin,
+    getTrustedProxyPublicOrigin,
+    isSameOrigin,
+    isTrustedSameOrigin,
+} from './origin';
 import { getRequestFromContext } from '@/middlewares/request-origin';
 
 vi.mock('@/middlewares/request-origin', () => ({
@@ -307,5 +313,18 @@ describe('isSameOrigin', () => {
             origin: 'https://shop.example.com',
         });
         expect(isSameOrigin(request)).toBe(true);
+    });
+});
+
+describe('strict same-origin mutations', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    it.each([
+        [{ Origin: 'https://store.example' }, true],
+        [{ Referer: 'https://store.example/cart' }, true],
+        [{ Origin: 'null' }, false],
+        [{ Origin: 'https://attacker.example', 'X-Forwarded-Host': 'attacker.example' }, false],
+    ] as const)('checks the trusted public request origin: %j', (headers, expected) => {
+        vi.stubEnv('NODE_ENV', 'development');
+        expect(isTrustedSameOrigin(new Request('https://store.example/action/test', { headers }))).toBe(expected);
     });
 });

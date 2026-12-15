@@ -33,7 +33,15 @@ import { getAuth } from '@/middlewares/auth.server';
 import { resolveRegisteredBasket } from '@/lib/auth/trusted-agent/basket.server';
 import { uncertainBasketHandoffContext } from '@/middlewares/auth.utils';
 import type { BasketRefreshResult } from '@/lib/basket/refresh';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { resourceRoutes } from '@/route-paths';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isStoreCartReviewRequest,
+    isStoreChangeStatusRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 // Types
 type Basket = ShopperBasketsV2.schemas['Basket'];
@@ -322,6 +330,14 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
             .replace(/\/$/, '')
             .endsWith(resourceRoutes.basketRefresh);
 
+        const readOnlyResource = [
+            backgroundRefresh,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            isStoreCartReviewRequest(request, getConfig(context).url?.prefix),
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            isStoreChangeStatusRequest(request, getConfig(context).url?.prefix),
+        ].some(Boolean);
+
         // Resolve currency: explicit config override → siteContext (set by site-context middleware)
         const currency = configCurrency ?? context.get(siteContext)?.currency ?? '';
         if (context.get(trustedAgentContext)?.lifecycleRoute) {
@@ -363,7 +379,7 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
             maxAge: undefined,
         });
         let recordNoBasket = false;
-        if (!backgroundRefresh && assisted && !snapshot && auth?.customerId) {
+        if (!readOnlyResource && assisted && !snapshot && auth?.customerId) {
             // Mutations always look up: the shopper may have created a basket elsewhere since the marker was set, and an
             // add-to-cart that skipped the lookup would create a second basket.
             const isRead = request.method === 'GET' || request.method === 'HEAD';
@@ -408,7 +424,7 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
             calculateSnapshot: calculateBasketSnapshot,
             currency,
             basketMarkedForDeletion: Boolean(assisted && cookiePresent && !snapshot),
-            skipSnapshotCookie: backgroundRefresh,
+            skipSnapshotCookie: readOnlyResource,
             ...(assisted && { assisted: true, allowCreation: request.method !== 'GET' && request.method !== 'HEAD' }),
         });
         const basketMetadata = context.get(basketMetadataContext);
@@ -428,7 +444,7 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
 
         // If the mode is eager we'll load the basket into the context. WARNING: If mode is eager, as long as there is a
         // valid basket id, it will be fetched from the API. This will add a non-trivial amount to total request time.
-        if (!backgroundRefresh && mode === 'eager' && (!assisted || snapshot)) {
+        if (!readOnlyResource && mode === 'eager' && (!assisted || snapshot)) {
             logger.debug('Basket: eager mode, loading basket');
             await getBasket(context, { ensureBasket: true });
         }

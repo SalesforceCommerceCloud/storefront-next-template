@@ -223,10 +223,16 @@ describe('CheckoutPickup', () => {
         expect(screen.getByText('storePickup.changePickupLocation')).toBeInTheDocument();
     });
 
-    test('disables native pickup-store switching while keeping checkout editing available', () => {
+    test.each([
+        false,
+        true,
+    ])('uses confirmed-switch opt-in (%s) while preserving checkout editing', (confirmedChangesEnabled) => {
         const config = {
             ...mockConfig,
-            features: { ...mockConfig.features, shopperContext: { enabled: true, storeSelectionEnabled: true } },
+            features: {
+                ...mockConfig.features,
+                shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+            },
         };
         render(
             <ConfigProvider config={config}>
@@ -241,7 +247,9 @@ describe('CheckoutPickup', () => {
             </ConfigProvider>,
             { wrapper }
         );
-        expect(screen.getByRole('button', { name: 'storePickup.changePickupLocation' })).toBeDisabled();
+        const change = screen.getByRole('button', { name: 'storePickup.changePickupLocation' });
+        if (confirmedChangesEnabled) expect(change).toBeDisabled();
+        else expect(change).toBeEnabled();
         expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
     });
 

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { vi, describe, test, expect, beforeEach } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
@@ -45,7 +45,11 @@ function renderWithRouter(ui: React.ReactElement) {
         [
             {
                 path: '*',
-                element: <AllProvidersWrapper>{ui}</AllProvidersWrapper>,
+                element: (
+                    <AllProvidersWrapper>
+                        <div data-testid="announcement-under-test">{ui}</div>
+                    </AllProvidersWrapper>
+                ),
             },
         ],
         { initialEntries: ['/'] }
@@ -65,7 +69,7 @@ describe('AnnouncementBanner', () => {
 
     test('renders with role="status" for accessibility', () => {
         renderWithRouter(<AnnouncementBanner message="Sale today" />);
-        expect(screen.getByRole('status')).toBeInTheDocument();
+        expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toBeInTheDocument();
     });
 
     test('renders CTA link when linkUrl and linkText provided', () => {
@@ -86,66 +90,83 @@ describe('AnnouncementBanner', () => {
 
     test('renders nothing when message is empty', () => {
         renderWithRouter(<AnnouncementBanner message="" />);
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('announcement-under-test')).queryByRole('status')).not.toBeInTheDocument();
     });
 
     test('uses bg-primary tokens by default', () => {
         renderWithRouter(<AnnouncementBanner message="Sale" />);
-        expect(screen.getByRole('status')).toHaveClass('bg-primary', 'text-primary-foreground');
+        expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+            'bg-primary',
+            'text-primary-foreground'
+        );
     });
 
     test('applies className alongside built-in classes', () => {
         renderWithRouter(<AnnouncementBanner message="Sale" className="custom-banner" />);
-        expect(screen.getByRole('status')).toHaveClass('custom-banner');
+        expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass('custom-banner');
     });
 
     describe('height', () => {
         test('defaults to medium density when no height is provided', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" />);
-            expect(screen.getByRole('status')).toHaveClass('py-3', 'text-sm');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'py-3',
+                'text-sm'
+            );
         });
 
         test('applies small density classes when height="sm"', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" height="sm" />);
-            expect(screen.getByRole('status')).toHaveClass('py-1.5', 'text-xs');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'py-1.5',
+                'text-xs'
+            );
         });
 
         test('applies large density classes when height="lg"', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" height="lg" />);
-            expect(screen.getByRole('status')).toHaveClass('py-5', 'text-base');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'py-5',
+                'text-base'
+            );
         });
 
         test('falls back to medium density for unknown height values', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" height="huge" />);
-            expect(screen.getByRole('status')).toHaveClass('py-3', 'text-sm');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'py-3',
+                'text-sm'
+            );
         });
     });
 
     describe('alignment', () => {
         test('defaults to center alignment when no alignment is provided', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" />);
-            const banner = screen.getByRole('status');
+            const banner = within(screen.getByTestId('announcement-under-test')).getByRole('status');
             expect(banner).toHaveClass('justify-center');
             expect(screen.getByText('Sale')).toHaveClass('text-center');
         });
 
         test('applies left alignment classes', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" alignment="left" />);
-            const banner = screen.getByRole('status');
+            const banner = within(screen.getByTestId('announcement-under-test')).getByRole('status');
             expect(banner).toHaveClass('justify-start');
             expect(screen.getByText('Sale')).toHaveClass('text-left');
         });
 
         test('applies right alignment classes', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" alignment="right" />);
-            const banner = screen.getByRole('status');
+            const banner = within(screen.getByTestId('announcement-under-test')).getByRole('status');
             expect(banner).toHaveClass('justify-end');
             expect(screen.getByText('Sale')).toHaveClass('text-right');
         });
 
         test('falls back to center for unknown alignment values', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" alignment="diagonal" />);
-            expect(screen.getByRole('status')).toHaveClass('justify-center');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'justify-center'
+            );
         });
     });
 
@@ -157,28 +178,39 @@ describe('AnnouncementBanner', () => {
 
     test('does not apply an inline style attribute', () => {
         renderWithRouter(<AnnouncementBanner message="Sale" />);
-        expect(screen.getByRole('status').getAttribute('style')).toBeNull();
+        expect(
+            within(screen.getByTestId('announcement-under-test')).getByRole('status').getAttribute('style')
+        ).toBeNull();
     });
 
     describe('colorScheme', () => {
         test('defaults to primary tokens', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" />);
-            expect(screen.getByRole('status')).toHaveClass('bg-primary', 'text-primary-foreground');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'bg-primary',
+                'text-primary-foreground'
+            );
         });
 
         test('applies secondary tokens when colorScheme="secondary"', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" colorScheme="secondary" />);
-            expect(screen.getByRole('status')).toHaveClass('bg-secondary', 'text-secondary-foreground');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'bg-secondary',
+                'text-secondary-foreground'
+            );
         });
 
         test('applies destructive tokens when colorScheme="destructive"', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" colorScheme="destructive" />);
-            expect(screen.getByRole('status')).toHaveClass('bg-destructive', 'text-white');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass(
+                'bg-destructive',
+                'text-white'
+            );
         });
 
         test('falls back to primary tokens for unknown colorScheme values', () => {
             renderWithRouter(<AnnouncementBanner message="Sale" colorScheme="rainbow" />);
-            expect(screen.getByRole('status')).toHaveClass('bg-primary');
+            expect(within(screen.getByTestId('announcement-under-test')).getByRole('status')).toHaveClass('bg-primary');
         });
     });
 
@@ -188,7 +220,7 @@ describe('AnnouncementBanner', () => {
 
             // On the live storefront an unconfigured banner still renders nothing — no authoring
             // prompt is shown to shoppers.
-            expect(screen.queryByRole('status')).not.toBeInTheDocument();
+            expect(within(screen.getByTestId('announcement-under-test')).queryByRole('status')).not.toBeInTheDocument();
             expect(screen.queryByText('Add your text here')).not.toBeInTheDocument();
             expect(container.querySelector('[data-slot="empty-state"]')).not.toBeInTheDocument();
         });
@@ -233,7 +265,7 @@ describe('AnnouncementBanner', () => {
         test('renders nothing when message is whitespace-only and design mode is disabled', () => {
             const { container } = renderWithRouter(<AnnouncementBanner message="   " />);
 
-            expect(screen.queryByRole('status')).not.toBeInTheDocument();
+            expect(within(screen.getByTestId('announcement-under-test')).queryByRole('status')).not.toBeInTheDocument();
             expect(container.querySelector('[data-slot="empty-state"]')).not.toBeInTheDocument();
         });
     });

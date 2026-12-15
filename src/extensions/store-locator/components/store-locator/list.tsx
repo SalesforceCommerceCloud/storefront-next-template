@@ -43,6 +43,7 @@ export default function StoreLocatorList(): ReactElement | null {
         chooserStoreInfo,
         selectedStoreInfo,
         selectionPending,
+        pendingSelection,
         selectionBlocked,
         setSelectedStoreInfo,
         geoError,
@@ -132,9 +133,14 @@ export default function StoreLocatorList(): ReactElement | null {
                 className="store-locator-square-radio-group"
                 name={`selectedStore-${instanceId}`}
                 value={
-                    !entry?.enabled || (chooserStoreInfo ?? selectedStoreInfo)?.fulfillmentMode === fulfillmentMode
-                        ? ((chooserStoreInfo === undefined ? selectedStoreInfo : chooserStoreInfo)?.id ?? '')
-                        : ''
+                    selectionPending &&
+                    pendingSelection &&
+                    (!entry?.enabled || pendingSelection.fulfillmentMode === fulfillmentMode)
+                        ? (pendingSelection.storeId ?? '')
+                        : !entry?.enabled ||
+                            (chooserStoreInfo ?? selectedStoreInfo)?.fulfillmentMode === fulfillmentMode
+                          ? ((chooserStoreInfo === undefined ? selectedStoreInfo : chooserStoreInfo)?.id ?? '')
+                          : ''
                 }
                 aria-disabled={selectionBlocked || undefined}
                 onValueChange={(value: string) => {

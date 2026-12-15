@@ -55,6 +55,10 @@ const mockSetSelectedStoreInfoRaw = vi.fn();
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
     StoreLocatorStateProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
     default: ({ children }: { children: ReactNode }) => <>{children}</>,
+    useStoreLocatorApi: () => ({
+        getState: () => ({ selectionPending: false, openSelectedStore: mockOpenStoreLocator }),
+        setState: vi.fn(),
+    }),
     useStoreLocator: vi.fn((selector: (store: any) => any) => {
         const mockStore = {
             selectedStoreInfo: mockSelectedStoreInfo(),
@@ -210,10 +214,16 @@ describe('CartPickup', () => {
             expect(mockOpenStoreLocator).toHaveBeenCalledWith(expect.objectContaining({ pickupContext: undefined }));
         });
 
-        it('disables native store switching until the confirmed-change flow is available', async () => {
+        it.each([
+            false,
+            true,
+        ])('uses confirmed-switch opt-in (%s) independently of native store selection', async (confirmedChangesEnabled) => {
             const nativeConfig = {
                 ...mockConfig,
-                features: { ...mockConfig.features, shopperContext: { enabled: true, storeSelectionEnabled: true } },
+                features: {
+                    ...mockConfig.features,
+                    shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+                },
             };
             mockSelectedStoreInfo.mockReturnValue({ id: 'other-store', inventoryId: 'other-inventory' });
             const view = (
@@ -222,9 +232,10 @@ describe('CartPickup', () => {
                 </AllProvidersWrapper>
             );
             const { rerender } = render(view);
-            expect(screen.getByRole('button', { name: 'Change Store' })).toBeDisabled();
+            const button = screen.getByRole('button', { name: 'Change Store' });
+            expect(button).toBeEnabled();
             await userEvent.click(screen.getByText('Change Store'));
-            expect(mockOpenStoreLocator).not.toHaveBeenCalled();
+            expect(mockOpenStoreLocator).toHaveBeenCalledTimes(1);
             expect(mockSetSelectedStoreInfoRaw).not.toHaveBeenCalled();
             rerender(view);
             expect(mockChangeStore).not.toHaveBeenCalled();

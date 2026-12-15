@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 import { type ReactElement } from 'react';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 import { useTranslation, Trans } from 'react-i18next';
 import type { ShopperStores } from '@/scapi';
 import { Store } from 'lucide-react';
@@ -23,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Typography } from '@/components/typography';
 import StoreAddress from '@/extensions/store-locator/components/store-locator/address';
 import type { PickupContext } from '@/extensions/store-locator/stores/store-locator-store';
+import { useStoreLocatorApi } from '@/extensions/store-locator/providers/store-locator';
 import { useConfirmedPickupStore } from '@/extensions/bopis/components/use-confirmed-pickup-store';
 
 interface CartPickupProps {
@@ -58,7 +60,8 @@ interface CartPickupProps {
  */
 export default function CartPickup({ store, pickupCount, totalCount, pickupContext }: CartPickupProps): ReactElement {
     const { t } = useTranslation('extBopis');
-    const nativeStoreContextEnabled = isNativeStoreSelectionEnabled(useConfig().features.shopperContext);
+    const confirmedSwitchEnabled = isStoreCartReviewEnabled(useConfig(), useSite().currency);
+    const locator = useStoreLocatorApi();
     const handleChangeStoreClick = useConfirmedPickupStore(
         'cart',
         store.id ? { ...store, id: store.id } : null,
@@ -96,7 +99,14 @@ export default function CartPickup({ store, pickupCount, totalCount, pickupConte
                 </div>
 
                 {/* Change Store Button */}
-                <Button variant="outline" onClick={handleChangeStoreClick} disabled={nativeStoreContextEnabled}>
+                <Button
+                    variant="outline"
+                    onClick={(event) => {
+                        if (!confirmedSwitchEnabled) return handleChangeStoreClick();
+                        if (!locator || locator.getState().selectionPending) return;
+                        locator.setState({ returnFocusTarget: event.currentTarget });
+                        locator.getState().openSelectedStore();
+                    }}>
                     {t('cart.pickupStoreInfo.changeStore')}
                 </Button>
             </div>

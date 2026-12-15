@@ -67,9 +67,12 @@ export default function StoreLocatorSheet({
                 onCloseAutoFocus={(event) => {
                     onCloseAutoFocus?.(event);
                     const origin = store?.getState().returnFocusTarget;
-                    if (!event.defaultPrevented && origin?.isConnected) {
+                    const target = origin?.isConnected
+                        ? origin
+                        : document.querySelector<HTMLElement>('header [data-store-selection-trigger]');
+                    if (!event.defaultPrevented && target?.isConnected) {
                         event.preventDefault();
-                        origin.focus();
+                        target.focus();
                     }
                     store?.setState({ returnFocusTarget: null });
                 }}>

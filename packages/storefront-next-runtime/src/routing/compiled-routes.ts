@@ -60,3 +60,13 @@ export function matchCompiledRoute(routes: CompiledRoutes, pathname: string, bas
     if (!winner?.route.id) return null;
     return { metadata: routes[winner.route.id], params: winner.params };
 }
+
+/** Allow a framework data request to load only its actual matched resource, never a document/ancestor loader. */
+export function isSingleResourceLoaderRequest(routes: CompiledRoutes, request: Request, basename = '/'): boolean {
+    if (request.method !== 'GET') return false;
+    const url = new URL(request.url);
+    const selectors = url.searchParams.getAll('_routes');
+    if (selectors.length !== 1 || !selectors[0]) return false;
+    const matched = matchCompiledRoute(routes, url.pathname.replace(/\.data$/, ''), basename);
+    return matched?.metadata.isDocument === false && selectors[0] === matched.metadata.id;
+}

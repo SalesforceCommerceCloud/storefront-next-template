@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId } from 'react';
 import { useLocation, useNavigation } from 'react-router';
 import { useNavigate } from '@/hooks/use-navigate';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
@@ -51,20 +51,12 @@ export default function LocalAvailability() {
     const navigation = useNavigation();
     const navigate = useNavigate();
     const id = useId();
-    const [error, setError] = useState(false);
     const search = navigation.location?.search ?? location.search;
     const showUnavailable = !new URLSearchParams(search).getAll('refine').includes('orderable_only=true');
 
-    useEffect(() => {
-        setError(false);
-    }, [store?.id, store?.inventoryId]);
-
+    const verified = config.features.localInventory?.nativeSearchVerified === true;
     const toggle = () => {
-        if (showUnavailable && !config.features.localInventory?.nativeSearchVerified) {
-            setError(true);
-            return;
-        }
-        setError(false);
+        if (!verified) return;
         const params = new URLSearchParams(search);
         const refines = params.getAll('refine').filter((value) => !value.startsWith('orderable_only='));
         params.delete('refine');
@@ -82,29 +74,20 @@ export default function LocalAvailability() {
             <SelectedStoreBoundary fallback={null} errorFallback={<></>}>
                 {(selection) => <InventorySearchNormalization selection={selection} />}
             </SelectedStoreBoundary>
-            <fieldset className="border border-border mb-4 p-4 rounded-ui" aria-busy={navigation.state !== 'idle'}>
-                <legend className="text-sm font-medium">{t('localAvailability.heading')}</legend>
-                <div className="flex items-center gap-2">
-                    <Checkbox
-                        id={id}
-                        checked={showUnavailable}
-                        disabled={!store}
-                        onCheckedChange={toggle}
-                        aria-describedby={error ? `${id}-error` : undefined}
-                    />
-                    <label htmlFor={id} className="text-sm">
-                        {t('localAvailability.showUnavailable')}
-                    </label>
-                </div>
-                <button type="button" onClick={() => open()} className="mt-2 underline text-sm">
-                    {store?.name || t('localAvailability.selectStore')}
-                </button>
-                {error && (
-                    <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-foreground">
-                        {t('localAvailability.filterUnavailable')}
-                    </p>
-                )}
-            </fieldset>
+            {verified && (
+                <fieldset className="border border-border mb-4 p-4 rounded-ui" aria-busy={navigation.state !== 'idle'}>
+                    <legend className="text-sm font-medium">{t('localAvailability.heading')}</legend>
+                    <div className="flex items-center gap-2">
+                        <Checkbox id={id} checked={showUnavailable} disabled={!store} onCheckedChange={toggle} />
+                        <label htmlFor={id} className="text-sm">
+                            {t('localAvailability.showUnavailable')}
+                        </label>
+                    </div>
+                    <button type="button" onClick={() => open()} className="mt-2 underline text-sm">
+                        {store?.name || t('localAvailability.selectStore')}
+                    </button>
+                </fieldset>
+            )}
         </>
     );
 }

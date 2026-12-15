@@ -20,6 +20,7 @@ import { createActionArgs, expectStatus } from '@/lib/test-utils';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { ApiError } from '@/scapi';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 
 vi.mock('@/middlewares/basket.server');
@@ -131,6 +132,14 @@ describe('createBasketAction', () => {
         expect(result.data).not.toHaveProperty('recovery');
         expect(result.init?.headers).toEqual({ 'Cache-Control': 'private, no-store' });
         expect(updateBasketResource).not.toHaveBeenCalled();
+    });
+
+    it.each([409, 503])('preserves a native group initialization error status %i', async (status) => {
+        const result = await postFormData(
+            buildAction(() => Promise.reject(new StoreCartError('STORE_CART_STALE', status)))
+        );
+        expectStatus(result, status);
+        expect(result.data).toMatchObject({ success: false, error: { code: 'STORE_CART_STALE' } });
     });
 
     /** Build an ApiError with the given HTTP status. */

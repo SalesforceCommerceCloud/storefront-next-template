@@ -95,6 +95,7 @@ export default function PreferredStore(): ReactElement {
     const activeStore = loaderData?.activeStore ?? null;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const defaultStore = loaderData?.defaultStore ?? null;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     let defaultStoreId: string | null = null;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     defaultStoreId = loaderData?.defaultStoreId ?? null;

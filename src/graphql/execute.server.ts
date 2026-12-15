@@ -21,7 +21,6 @@
 import type { RouterContextProvider } from 'react-router';
 import { createInProcessExecutor } from '@salesforce/storefront-next-runtime/graphql';
 import type { GraphqlServices } from './context/types';
-import { getGraphqlEngine } from './engine.server';
 import type { GraphqlEngine } from './types';
 
 /** GraphQL errors surface as the first error; aborts and transport failures as an `Error`. */
@@ -34,7 +33,9 @@ export function createExecutor(gql: GraphqlEngine) {
 let executor: ReturnType<typeof createExecutor> | undefined;
 
 /** Runs an operation in-process from a loader or action: `execute({ request, context }, { query, variables })`. */
-export const execute: ReturnType<typeof createExecutor> = (args, operation) => {
+export const execute: ReturnType<typeof createExecutor> = async (args, operation) => {
+    // Ordinary storefront routes do not need to initialize the schema or HTTP GraphQL server.
+    const { getGraphqlEngine } = await import('./engine.server');
     executor ??= createExecutor(getGraphqlEngine());
     return executor(args, operation);
 };

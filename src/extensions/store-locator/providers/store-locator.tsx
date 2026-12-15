@@ -59,6 +59,7 @@ type SelectionSource = {
     scope: string;
     generation: number;
     revision: number;
+    contextRevision?: string;
     adoptedRevision?: number;
 };
 const SelectionResolutionContext = createContext<SelectionSource | null>(null);
@@ -160,15 +161,19 @@ export const StoreLocatorStateProvider = ({
     selectedStoreResolution,
     homeStorePromptDismissed,
     identity = 'guest',
+    contextRevision,
     resolutionError = false,
     entryEnabled = false,
+    confirmedChangesEnabled = false,
 }: PropsWithChildren<{
     selectedStoreInfo?: SelectedStoreInfo | null;
     selectedStoreResolution?: Promise<SelectedStoreResolution>;
     homeStorePromptDismissed?: boolean;
     identity?: string;
+    contextRevision?: string;
     resolutionError?: boolean;
     entryEnabled?: boolean;
+    confirmedChangesEnabled?: boolean;
 }>) => {
     const { site } = useSite();
     const storeRef = useRef<StoreLocatorStoreApi | null>(null);
@@ -179,10 +184,16 @@ export const StoreLocatorStateProvider = ({
     if (storeRef.current === null) {
         storeRef.current = createStoreLocatorStore({
             identityScope: scope,
+            wholeBasketSwitchEnabled: confirmedChangesEnabled,
+            contextRevision,
             selectedStoreInfo: selectedStoreInfo ?? null,
             homeStorePromptDismissed: homeStorePromptDismissed ?? false,
         });
     }
+
+    useLayoutEffect(() => {
+        storeRef.current?.setState({ wholeBasketSwitchEnabled: confirmedChangesEnabled });
+    }, [confirmedChangesEnabled]);
 
     // A scope change cannot make an already-started read belong to the new shopper/site.
     if (sourceRef.current?.promise !== selectedStoreResolution) {
@@ -192,6 +203,7 @@ export const StoreLocatorStateProvider = ({
                   scope,
                   generation: storeRef.current.getState().generation + (scopeRef.current !== scope ? 1 : 0),
                   revision: storeRef.current.getState().selectionRevision,
+                  contextRevision,
               }
             : null;
     }
@@ -210,6 +222,7 @@ export const StoreLocatorStateProvider = ({
                 store.setState({
                     // Scope owns invalidation; keep the revision consumable by this scope's root/PDP seed.
                     identityScope: scope,
+                    contextRevision,
                     generation: store.getState().generation + 1,
                     session: store.getState().session + 1,
                     pendingAdd: null,
@@ -221,6 +234,8 @@ export const StoreLocatorStateProvider = ({
                     confirmedSelection: null,
                     selectionPending: false,
                     selectionSettlement: null,
+                    completedChange: null,
+                    unverifiedStoreChange: null,
                     selectionError: null,
                     searchResult: null,
                     searchParams: null,
@@ -236,7 +251,7 @@ export const StoreLocatorStateProvider = ({
         if (scopeChanged || (selectedStoreInfo !== undefined && !resolutionError))
             storeRef.current?.getState().setSelectedStoreInfo(selectedStoreInfo ?? null);
         storeRef.current?.getState().setHomeStorePromptDismissed(homeStorePromptDismissed ?? false);
-    }, [homeStorePromptDismissed, selectedStoreInfo, scope, resolutionError]);
+    }, [homeStorePromptDismissed, selectedStoreInfo, scope, resolutionError, contextRevision]);
 
     useLayoutEffect(() => {
         const store = storeRef.current;
@@ -253,12 +268,18 @@ export const StoreLocatorStateProvider = ({
                     state.generation === source.generation &&
                     state.selectionRevision === source.revision &&
                     !state.selectionPending &&
+                    !state.unverifiedStoreChange &&
                     !result.error &&
                     !result.authError
                 ) {
                     // Publication is a read, not a user mutation. PDP snapshots share this revision.
                     source.adoptedRevision = state.selectionRevision;
-                    state.setSelectedStoreInfo(result.selectedStoreInfo);
+                    store.setState({
+                        selectedStoreInfo: result.selectedStoreInfo,
+                        contextRevision: source.contextRevision,
+                        completedChange:
+                            source.contextRevision === state.contextRevision ? state.completedChange : null,
+                    });
                 }
             },
             () => {
@@ -334,11 +355,27 @@ export const useStoreLocator = <T,>(selector: (store: StoreLocatorStore) => T): 
     return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 };
 
-export default function StoreLocatorProvider({ children, ...props }: ComponentProps<typeof StoreLocatorStateProvider>) {
+export default function StoreLocatorProvider({
+    children,
+    confirmedChangesEnabled = false,
+    preserveContextForPickupChoices = false,
+    ...props
+}: ComponentProps<typeof StoreLocatorStateProvider> & {
+    confirmedChangesEnabled?: boolean;
+    preserveContextForPickupChoices?: boolean;
+}) {
     const router = useContext(UNSAFE_DataRouterContext);
     return (
-        <StoreLocatorStateProvider {...props}>
-            {router ? <StoreSelectionCoordinator>{children}</StoreSelectionCoordinator> : children}
+        <StoreLocatorStateProvider {...props} confirmedChangesEnabled={confirmedChangesEnabled}>
+            {router ? (
+                <StoreSelectionCoordinator
+                    confirmedChangesEnabled={confirmedChangesEnabled}
+                    preserveContextForPickupChoices={preserveContextForPickupChoices}>
+                    {children}
+                </StoreSelectionCoordinator>
+            ) : (
+                children
+            )}
         </StoreLocatorStateProvider>
     );
 }

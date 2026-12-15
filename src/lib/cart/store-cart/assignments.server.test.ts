@@ -558,7 +558,7 @@ function bonusFixture(stockLevel = 20) {
             }),
     };
 }
-describe('native bonus assignment after Ecom calculation', () => {
+describe('native bonus assignment after Commerce calculation', () => {
     it('limits legacy reconciliation to source gifts and preserves another recipient and site inventory demand', async () => {
         const f = bonusFixture(2);
         const gift = requireValue(f.get().productItems?.find((line) => line.itemId === 'gift'));

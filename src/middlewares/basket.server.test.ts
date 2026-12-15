@@ -387,6 +387,18 @@ describe('basket.server middleware', () => {
         expect(response.headers.get('Set-Cookie')).toContain('Expires=Thu, 01 Jan 1970');
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test.each([false, true])('keeps review resources read-only with eager mode and assisted=%s', async (assisted) => {
+        if (assisted) assist();
+        const request = new Request('https://example.com/resource/store-cart-review');
+        const middleware = createBasketMiddleware({ mode: 'eager' });
+        const response = await middleware(createArgs(request, mockContext), mockNext);
+        expect(createApiClients).not.toHaveBeenCalled();
+        expect(mockNext).toHaveBeenCalledOnce();
+        expect(response?.headers.has('Set-Cookie')).toBe(false);
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     test('eager mode loads basket and sets cookie', async () => {
         const basket = {
             basketId: 'basket-1',

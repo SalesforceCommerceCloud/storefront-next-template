@@ -18,7 +18,7 @@ export { SCAPI_GET_PRODUCTS_MAX_IDS } from './product-batches';
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperProducts } from '@/scapi';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { createApiClients } from '@/lib/api-clients.server';
+import { createApiClients, type ApiClientOptions } from '@/lib/api-clients.server';
 import { getLogger } from '@/lib/logger.server';
 import { applyLocalInventory, getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { isDegradedCatalogRead, safeProductQuery, projectDegradedProduct } from '@/lib/api/degraded-catalog.server';
@@ -29,6 +29,10 @@ type GetProductQuery = ShopperProducts.operations['getProduct']['parameters']['q
 export type ProductExpand = NonNullable<GetProductsQuery['expand']>[number];
 
 export type FetchProductsByIdsOptions = Partial<Omit<GetProductsQuery, 'ids' | 'siteId'>>;
+export type ProductReadOptions = ApiClientOptions & {
+    /** Native line/shipment inventory reads must not be projected onto the browsing store. */
+    inventorySource?: 'selected-store' | 'native';
+};
 export type FetchProductByIdOptions = Partial<Omit<GetProductQuery, 'siteId'>>;
 
 /**
@@ -67,12 +71,14 @@ export function getDefaultProductExpansions(...additionalExpansions: ProductExpa
  * @param context - Router context
  * @param ids - Array of product IDs (will be deduplicated and trimmed)
  * @param options - Additional query parameters
+ * @param clientOptions - Optional request read-cache and native/selected-store inventory projection policy.
  * @throws {NormalizedApiError} When the API request fails (including 404s, auth failures, network errors)
  */
 export async function fetchProductsByIds(
     context: LoaderFunctionArgs['context'],
     ids: string[],
-    options: FetchProductsByIdsOptions = {}
+    options: FetchProductsByIdsOptions = {},
+    clientOptions: ProductReadOptions = {}
 ): Promise<ShopperProducts.schemas['Product'][]> {
     const normalizedIds = Array.from(
         new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim()))
@@ -83,7 +89,7 @@ export async function fetchProductsByIds(
     }
 
     const degraded = isDegradedCatalogRead(context);
-    const local = degraded ? null : getLocalInventoryContext(context);
+    const local = degraded || clientOptions.inventorySource === 'native' ? null : getLocalInventoryContext(context);
     if (local)
         options = {
             ...options,
@@ -92,7 +98,7 @@ export async function fetchProductsByIds(
         };
     if (degraded) options = safeProductQuery(options) as FetchProductsByIdsOptions;
     const logger = getLogger(context);
-    const clients = createApiClients(context);
+    const clients = createApiClients(context, clientOptions);
 
     // Split into SCAPI-sized batches. A single chunk (the common case) issues exactly one request,
     // preserving prior behavior; larger lists fan out and merge.
@@ -114,19 +120,12 @@ export async function fetchProductsByIds(
         // SCAPI returns results in arbitrary order within each batch; restore the
         // caller's input order so callers that sort by ID position get correct results.
         const productMap = new Map(responses.flatMap(({ data }) => data?.data ?? []).map((p) => [p.id, p]));
-        if (degraded) {
-            return normalizedIds.flatMap((id) => {
-                const product = productMap.get(id);
-                return product ? [projectDegradedProduct(product)] : [];
-            });
-        }
-        return applyLocalInventory(
-            context,
-            normalizedIds.flatMap((id) => {
-                const product = productMap.get(id);
-                return product ? [product] : local ? [{ id, name: id }] : [];
-            })
-        );
+        const products = normalizedIds.flatMap((id) => {
+            const product = productMap.get(id);
+            return product ? [product] : local ? [{ id, name: id }] : [];
+        });
+        if (degraded) return products.map(projectDegradedProduct);
+        return local ? applyLocalInventory(context, products) : products;
     } catch (error) {
         logger.error('shopperProducts.getProducts failed', { ids: normalizedIds });
         throw new NormalizedApiError(error);

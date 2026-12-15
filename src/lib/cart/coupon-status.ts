@@ -18,30 +18,27 @@ import { ErrorCode } from '@/lib/error-codes';
 
 type CouponItem = NonNullable<ShopperBasketsV2.schemas['Basket']['couponItems']>[number];
 
-/**
- * SCAPI coupon statuses that mean a discount is actually on the basket.
- *
- * `addCouponToBasket` returns HTTP 200 and adds a coupon item even when the
- * code is valid but no promotion in the cart qualifies — it signals the real
- * outcome via `couponItems[].statusCode`, NOT via an error. Only `applied`
- * (a campaign promotion qualified) and `adhoc` (a coupon applied via a custom,
- * non-campaign price adjustment — SCAPI reports `adhoc` for coupon line items
- * not based on a campaign, i.e. `CouponLineItem.isBasedOnCampaign() === false`)
- * represent a coupon that took effect; every other status is a coupon that was
- * recognized but produced no price adjustment.
- *
- * Note: the `valid` field is NOT a substitute for this check — per the SCAPI
- * schema, `valid` is `true` for `no_applicable_promotion` too, so keying on
- * `valid` would reintroduce the false "applied" state.
- */
+type BonusDiscountLineItem = NonNullable<ShopperBasketsV2.schemas['Basket']['bonusDiscountLineItems']>[number];
+
 const APPLIED_COUPON_STATUSES = new Set<NonNullable<CouponItem['statusCode']>>(['applied', 'adhoc']);
 
 /**
- * Whether a coupon item reflects a discount actually applied to the basket.
- * Use this to decide which `couponItems` to present as applied in the UI.
+ * Recognize native discounts and earned gift selections. Before a shopper chooses a gift,
+ * Commerce may report no_applicable_promotion alongside a coupon-linked bonus entitlement.
+ * valid=true alone is insufficient: unrelated, expired and ineligible coupons stay rejected.
  */
-export const isCouponApplied = (item: Pick<CouponItem, 'statusCode'>): boolean =>
-    item.statusCode != null && APPLIED_COUPON_STATUSES.has(item.statusCode);
+export const isCouponApplied = (
+    item: Pick<CouponItem, 'statusCode'> & Partial<Pick<CouponItem, 'code' | 'valid'>>,
+    bonusDiscountLineItems: readonly BonusDiscountLineItem[] = []
+): boolean =>
+    (item.statusCode != null && APPLIED_COUPON_STATUSES.has(item.statusCode)) ||
+    (item.statusCode === 'no_applicable_promotion' &&
+        item.valid === true &&
+        !!item.code &&
+        bonusDiscountLineItems.some(
+            (bonus) =>
+                bonus.couponCode === item.code && !!bonus.id && !!bonus.promotionId && (bonus.maxBonusItems ?? 0) > 0
+        ));
 
 /** Action error code + i18n message key for a non-applied coupon status. */
 export interface CouponStatusError {

@@ -155,6 +155,7 @@ for (const operation of ['add', 'bundle-update', 'item-update'] as const) {
             expect(response.data.success).toBe(true);
             expect(write()).toHaveBeenCalledOnce();
             expect(state.availability).toHaveBeenCalledWith({
+                signal: expect.any(AbortSignal),
                 params: { query: { productIds: ['bundle', 'variant'], inventoryIds: ['list-A'] } },
             });
         });

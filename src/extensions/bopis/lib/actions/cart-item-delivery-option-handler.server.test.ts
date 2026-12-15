@@ -14,29 +14,27 @@
  * limitations under the License.
  */
 
-import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import type { RouterContextProvider } from 'react-router';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import { RouterContextProvider } from 'react-router';
 import { handleCartItemDeliveryOptionChange } from './cart-item-delivery-option-handler.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { findOrCreateDeliveryShipment } from '@/lib/cart/shipments.server';
-import {
-    findOrCreatePickupShipment,
-    PickupShipmentStoreConflictError,
-} from '@/extensions/bopis/lib/api/shipment.server';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
+import { preparePickupDestination } from '@/extensions/bopis/lib/api/pickup-destination.server';
 import { getStoreInventoryId } from '@/extensions/bopis/lib/api/stores.server';
 import { expectStatus } from '@/lib/test-utils/expect-status';
 import type { CartItemUpdateData } from '@/lib/cart/basket-schemas';
 
+const policy = vi.hoisted(() => ({ allowMixedFulfillment: undefined as boolean | undefined }));
 vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
     ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
-    getConfig: () => ({ features: { shopperContext: { enabled: false } } }),
+    getConfig: () => ({ features: { shopperContext: { enabled: false } }, pages: { cart: policy } }),
 }));
-vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({ getTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/middlewares/basket.server');
 vi.mock('@/lib/api-clients.server');
-vi.mock('@/lib/cart/shipments.server');
+vi.mock('@/lib/cart/fulfillment-change.server');
+vi.mock('@/extensions/bopis/lib/api/pickup-destination.server');
 vi.mock('@/extensions/bopis/lib/api/shipment.server');
 vi.mock('@/extensions/bopis/lib/api/stores.server', () => ({
     getStoreInventoryId: vi.fn(() => Promise.resolve('inv-1')),
@@ -67,31 +65,16 @@ describe('handleCartItemDeliveryOptionChange', () => {
         },
     };
 
-    const context = {} as Readonly<RouterContextProvider>;
-
-    test('returns a localized 409 when delivery requires an explicit recipient', async () => {
-        vi.mocked(findOrCreateDeliveryShipment).mockRejectedValueOnce(
-            new StoreCartError('DELIVERY_DESTINATION_REQUIRED', 409)
-        );
-        const result = await handleCartItemDeliveryOptionChange(
-            { itemId: 'item-1', productId: 'p-1', quantity: 1, deliveryOption: 'delivery' },
-            context
-        );
-        expect(result?.init?.status).toBe(409);
-        expect(result?.data.error).toMatchObject({
-            code: 'DELIVERY_DESTINATION_REQUIRED',
-            message: 'checkout:shippingAddress.chooseDeliveryDestination',
-        });
-        expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-    });
+    const context = new RouterContextProvider();
 
     beforeEach(() => {
         vi.clearAllMocks();
+        policy.allowMixedFulfillment = undefined;
         vi.mocked(getBasket).mockResolvedValue({ current: basketWithDeliveryItem, snapshot: null } as never);
         vi.mocked(updateBasketResource).mockImplementation(() => {});
         vi.mocked(createApiClients).mockReturnValue(mockClients as never);
-        vi.mocked(findOrCreatePickupShipment).mockResolvedValue({ shipmentId: 'ship-pickup' } as never);
-        vi.mocked(findOrCreateDeliveryShipment).mockResolvedValue({ shipmentId: 'ship-delivery' } as never);
+        vi.mocked(preparePickupDestination).mockResolvedValue({ shipmentId: 'pickup', create: true });
+        vi.mocked(applyFulfillmentAssignments).mockResolvedValue({ basket: refetchedBasket, calculation: 'verified' });
         vi.mocked(getStoreInventoryId).mockResolvedValue('inv-1');
         mockClients.shopperBasketsV2.getBasket.mockResolvedValue({ data: refetchedBasket });
     });
@@ -110,6 +93,25 @@ describe('handleCartItemDeliveryOptionChange', () => {
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
     });
 
+    test('rejects a line move that creates a mix before any shipment or item write', async () => {
+        policy.allowMixedFulfillment = false;
+        vi.mocked(getBasket).mockResolvedValue({
+            current: {
+                ...basketWithDeliveryItem,
+                shipments: [{ shipmentId: 'me' }],
+                productItems: [
+                    { itemId: 'item-1', productId: 'p-1', quantity: 3, shipmentId: 'me' },
+                    { itemId: 'item-2', productId: 'p-2', quantity: 1, shipmentId: 'me' },
+                ],
+            },
+        } as never);
+        const result = await run({ deliveryOption: 'pickup', storeId: 'store-9', inventoryId: 'inv-1' });
+        if (!result) throw new Error('Expected a policy rejection');
+        expectStatus(result, 409);
+        expect(preparePickupDestination).not.toHaveBeenCalled();
+        expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
+    });
+
     test('rejects an unknown cart item before it can create or retarget a shipment', async () => {
         const result = await run({
             itemId: 'missing-item',
@@ -123,8 +125,8 @@ describe('handleCartItemDeliveryOptionChange', () => {
         expect(result.data.error?.code).toBe('NOT_FOUND');
         expect(mockClients.shopperProducts.getProducts).not.toHaveBeenCalled();
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(findOrCreatePickupShipment).not.toHaveBeenCalled();
-        expect(findOrCreateDeliveryShipment).not.toHaveBeenCalled();
+        expect(preparePickupDestination).not.toHaveBeenCalled();
+        expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
     });
 
     test('rejects a pickup swap to a store that stocks fewer units than the line quantity', async () => {
@@ -160,7 +162,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
             })
         );
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(findOrCreatePickupShipment).not.toHaveBeenCalled();
+        expect(preparePickupDestination).not.toHaveBeenCalled();
     });
 
     test('rejects a pickup swap without both store and inventory IDs', async () => {
@@ -171,7 +173,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
         expect(result.data.error?.code).toBe('REQUIRED_FIELD');
         expect(mockClients.shopperProducts.getProducts).not.toHaveBeenCalled();
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(findOrCreatePickupShipment).not.toHaveBeenCalled();
+        expect(preparePickupDestination).not.toHaveBeenCalled();
     });
 
     test('rejects a pickup swap whose store and inventory IDs do not match', async () => {
@@ -184,7 +186,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
         expect(result.data.error?.code).toBe('INVALID_INPUT');
         expect(mockClients.shopperProducts.getProducts).not.toHaveBeenCalled();
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(findOrCreatePickupShipment).not.toHaveBeenCalled();
+        expect(preparePickupDestination).not.toHaveBeenCalled();
     });
 
     test('allows a pickup swap within store stock even when site stock is exhausted', async () => {
@@ -203,7 +205,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
         const result = await run({ deliveryOption: 'pickup', storeId: 'store-9', inventoryId: 'inv-1' });
 
         expect(result?.data.success).toBe(true);
-        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledTimes(1);
+        expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
     });
 
     test('rejects a delivery swap when site stock is below the line quantity', async () => {
@@ -222,7 +224,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
             })
         );
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(findOrCreateDeliveryShipment).not.toHaveBeenCalled();
+        expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
     });
 
     test('allows a delivery swap within site stock', async () => {
@@ -233,7 +235,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
         const result = await run({ deliveryOption: 'delivery' });
 
         expect(result?.data.success).toBe(true);
-        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledTimes(1);
+        expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
     });
 
     test('resolves the product from the submitted productId when swapping a variant', async () => {
@@ -274,7 +276,7 @@ describe('handleCartItemDeliveryOptionChange', () => {
         const result = await run({ deliveryOption: 'delivery' });
 
         expect(result?.data.success).toBe(true);
-        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledTimes(1);
+        expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
     });
 
     test('returns 409 when pickup would target a different store than an existing pickup line', async () => {
@@ -289,9 +291,16 @@ describe('handleCartItemDeliveryOptionChange', () => {
                 ],
             },
         });
-        vi.mocked(findOrCreatePickupShipment).mockRejectedValue(
-            new PickupShipmentStoreConflictError('Pickup shipment is assigned elsewhere')
-        );
+        vi.mocked(getBasket).mockResolvedValue({
+            current: {
+                ...basketWithDeliveryItem,
+                shipments: [{ shipmentId: 'pickup', c_fromStoreId: 'other-store' }],
+                productItems: [
+                    ...basketWithDeliveryItem.productItems,
+                    { itemId: 'item-2', productId: 'p-2', quantity: 1, shipmentId: 'pickup' },
+                ],
+            },
+        } as never);
 
         const result = await run({ deliveryOption: 'pickup', storeId: 'store-9', inventoryId: 'inv-1' });
 
@@ -301,12 +310,126 @@ describe('handleCartItemDeliveryOptionChange', () => {
         expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
     });
 
+    test('does not let an empty pickup group hide a conflicting occupied pickup store', async () => {
+        vi.mocked(getBasket).mockResolvedValue({
+            current: {
+                ...basketWithDeliveryItem,
+                shipments: [{ shipmentId: 'pickup' }, { shipmentId: 'other-pickup', c_fromStoreId: 'other-store' }],
+                productItems: [
+                    ...basketWithDeliveryItem.productItems,
+                    { itemId: 'other', productId: 'other-product', quantity: 1, shipmentId: 'other-pickup' },
+                ],
+            },
+        } as never);
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', inventories: [{ id: 'inv-1', stockLevel: 10, orderable: true }] }] },
+        });
+        const result = await run({ deliveryOption: 'pickup', storeId: 'store-9', inventoryId: 'inv-1' });
+        if (!result) throw new Error('Expected a conflict response');
+        expectStatus(result, 409);
+        expect(preparePickupDestination).not.toHaveBeenCalled();
+        expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
+    });
+
+    test('does not retarget unrelated delivery lines when pickup is a delivery group ID', async () => {
+        vi.mocked(getBasket).mockResolvedValue({
+            current: {
+                ...basketWithDeliveryItem,
+                shipments: [{ shipmentId: 'pickup' }],
+                productItems: [
+                    ...basketWithDeliveryItem.productItems,
+                    { itemId: 'other', productId: 'p-2', quantity: 1, shipmentId: 'pickup' },
+                ],
+            },
+        } as never);
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', inventories: [{ id: 'inv-1', stockLevel: 10, orderable: true }] }] },
+        });
+        const result = await run({ deliveryOption: 'pickup', storeId: 'store-9', inventoryId: 'inv-1' });
+        expect(result?.data.success).toBe(true);
+        expect(preparePickupDestination).toHaveBeenCalledWith(
+            context,
+            expect.objectContaining({ shipmentId: expect.stringMatching(/^Shipment_/), create: true })
+        );
+    });
+    test('returns stale verification as a conflict and does not publish a successful basket', async () => {
+        mockClients.shopperProducts.getProducts.mockResolvedValue({
+            data: { data: [{ id: 'p-1', inventory: { ats: 10, orderable: true } }] },
+        });
+        vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new StoreCartError('STORE_CART_STALE', 409));
+        const result = await run({ deliveryOption: 'delivery' });
+        if (!result) throw new Error('Expected a conflict response');
+        expectStatus(result, 409);
+        expect(result.data.success).toBe(false);
+        expect(updateBasketResource).not.toHaveBeenCalled();
+    });
     test('allows the swap when the availability lookup fails transiently', async () => {
         mockClients.shopperProducts.getProducts.mockRejectedValue(new Error('product service unavailable'));
 
         const result = await run({ deliveryOption: 'delivery' });
 
         expect(result?.data.success).toBe(true);
-        expect(mockClients.shopperBasketsV2.updateItemInBasket).toHaveBeenCalledTimes(1);
+        expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
+    });
+    describe('delivery recipient selection', () => {
+        const twoRecipients = {
+            ...basketWithDeliveryItem,
+            shipments: [
+                { shipmentId: 'recipient-a', shippingAddress: { address1: 'A' } },
+                { shipmentId: 'recipient-b', shippingAddress: { address1: 'B' } },
+                { shipmentId: 'pickup', c_fromStoreId: 'store-a' },
+            ],
+            productItems: [
+                { itemId: 'item-1', productId: 'p-1', quantity: 3, shipmentId: 'pickup' },
+                { itemId: 'item-2', productId: 'p-2', quantity: 1, shipmentId: 'recipient-a' },
+                { itemId: 'item-3', productId: 'p-3', quantity: 1, shipmentId: 'recipient-b' },
+            ],
+        };
+        beforeEach(() => {
+            vi.mocked(getBasket).mockResolvedValue({ current: twoRecipients } as never);
+            mockClients.shopperProducts.getProducts.mockResolvedValue({
+                data: { data: [{ id: 'p-1', inventory: { ats: 10, orderable: true } }] },
+            });
+        });
+        test('requires a destination when multiple active recipients exist', async () => {
+            const result = await run({ deliveryOption: 'delivery' });
+            if (!result) throw new Error('Expected a fulfillment response');
+            expectStatus(result, 409);
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
+        });
+        test('moves to the explicitly selected owned delivery group without replacing its address', async () => {
+            const result = await run({
+                deliveryOption: 'delivery',
+                targetShipmentId: 'recipient-b',
+                deliveryDestination: 'existing',
+            });
+            expect(result?.data.success).toBe(true);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                context,
+                expect.objectContaining({
+                    destinations: [{ shipmentId: 'recipient-b', create: false }],
+                    assignments: [expect.objectContaining({ itemId: 'item-1', shipmentId: 'recipient-b' })],
+                })
+            );
+        });
+        test.each([
+            'missing-group',
+            'pickup',
+        ])('rejects an invalid delivery destination %s', async (targetShipmentId) => {
+            const result = await run({ deliveryOption: 'delivery', targetShipmentId });
+            if (!result) throw new Error('Expected a fulfillment response');
+            expectStatus(result, 400);
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
+        });
+        test('creates an addressless delivery group only on explicit request', async () => {
+            const result = await run({ deliveryOption: 'delivery', deliveryDestination: 'new' });
+            expect(result?.data.success).toBe(true);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                context,
+                expect.objectContaining({
+                    destinations: [{ shipmentId: expect.stringMatching(/^Shipment_/), create: true }],
+                })
+            );
+        });
     });
 });

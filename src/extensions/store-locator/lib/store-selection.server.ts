@@ -40,7 +40,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { getSessionCustomerId } from '@/lib/auth/session-customer-id.server';
 import { getSLASAccessTokenClaims } from '@/middlewares/auth.utils';
 import { getLogger } from '@/lib/logger.server';
-import { createApiClients } from '@/lib/api-clients.server';
+import { createApiClients, type ApiClientOptions } from '@/lib/api-clients.server';
 import { getShopperContextHelpers } from '@/lib/api/shopper-context.server';
 import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
 import {
@@ -63,6 +63,17 @@ import { isPageDesignerMode } from '@/lib/shopper-context/server-utils.server';
 import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 export type { StoreSelectionConfig } from '@/types/config';
 import { isFulfillmentMode, type FulfillmentMode } from '@/extensions/store-locator/lib/store-entry';
+import {
+    isStoreChangeStatusRequest,
+    isStoreCartReviewRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+import { isResourceLoaderRequest } from '@/lib/auth/recovery-routes.server';
+import { getStoreChangeDiagnosticResponse } from '@/extensions/store-locator/lib/store-change-status.server';
+import { isBasketAssignedToStore } from '@/lib/cart/local-inventory';
+import {
+    isStoreCartFulfillmentMode,
+    resolveConfirmedStoreChangePolicy,
+} from '@/lib/shopper-context/store-change-policy';
 
 export type ShoppingContext = {
     siteId: string;
@@ -231,8 +242,9 @@ function getSelectionConfig(context: Context): StoreSelectionConfig {
 export async function validateSelectedStore(
     context: Context,
     candidate: SelectedStoreInfo,
-    { useCache = false }: { useCache?: boolean } = {}
+    { useCache = false, readCache, signal }: { useCache?: boolean; signal?: AbortSignal } & ApiClientOptions = {}
 ): Promise<SelectedStoreInfo> {
+    signal?.throwIfAborted();
     const config = getConfig(context);
     const api = config.commerce?.api;
     const site = context.get(siteContext);
@@ -258,19 +270,26 @@ export async function validateSelectedStore(
                   mapping,
               ])
             : null;
-    const cached = key && useCache && ttl > 0 ? validatedStores.get(key) : undefined;
+    const cached = key && useCache && readCache !== 'bypass' && ttl > 0 ? validatedStores.get(key) : undefined;
     const age = cached ? Date.now() - cached.validatedAt : -1;
     let canonical = cached?.value && age >= 0 && age < ttl ? { ...cached.value } : undefined;
     if (!canonical) {
         // Replace before reading so failed refreshes never fall back to an older successful value.
         const entry: { value?: SelectedStoreInfo; validatedAt: number } = { validatedAt: 0 };
         if (key) validatedStores.set(key, entry);
-        const { data } = await createApiClients(context).shopperStores.getStores({
+        const { data } = await createApiClients(context, { readCache }).shopperStores.getStores({
             params: { query: { ids: candidate.id } },
+            ...(signal ? { signal } : {}),
         });
         const store = data.data?.find((item) => item.id === candidate.id);
         if (!store) throw new StoreSelectionError('INVALID_STORE');
-        canonical = { id: store.id, name: store.name || store.id, inventoryId: store.inventoryId };
+        canonical = {
+            id: store.id,
+            name: store.name || store.id,
+            inventoryId: store.inventoryId,
+            ...(store.countryCode ? { countryCode: store.countryCode } : {}),
+            ...(store.postalCode ? { postalCode: store.postalCode } : {}),
+        };
         // A later refresh owns its entry; an older completion cannot replace it.
         if (
             key &&
@@ -391,11 +410,141 @@ async function hasBasketItems(context: Context): Promise<boolean> {
     return data.baskets?.some((basket) => (basket.productItems?.length ?? 0) > 0) ?? false;
 }
 
+/** Restore a display preference for an already assigned registered basket. This path performs no
+ * context/basket writes and cannot approve a store/mode change, native repair or guest transfer.
+ * Checkout separately revalidates current native inventory, including unavailable retained lines.
+ */
+async function canResumeAssignedLocalStore(context: Context, store: SelectedStoreInfo | null, sourceHasItems: boolean) {
+    const features = getConfig(context).features;
+    if (
+        !store?.inventoryId ||
+        store.fulfillmentMode !== undefined ||
+        sourceHasItems ||
+        features.storeEntry?.enabled ||
+        !features.localInventory?.enabled ||
+        isNativeStoreSelectionEnabled(features.shopperContext) ||
+        context.get(selectionState)?.requiresRecovery ||
+        getAuth(context).userType !== 'registered'
+    )
+        return false;
+    const identity = () => {
+        const auth = getAuth(context);
+        return JSON.stringify([auth.customerId, auth.usid, auth.userType]);
+    };
+    const original = identity();
+    const customerId = getAuth(context).customerId;
+    if (!customerId) return false;
+    const clients = createApiClients(context, { readCache: 'bypass' });
+    const { data } = await clients.shopperCustomers.getCustomerBaskets({ params: { path: { customerId } } });
+    const regular = (data.baskets ?? []).filter((basket) => !basket.temporaryBasket);
+    if (regular.length !== 1 || !regular[0].basketId || !regular[0].productItems?.length) return false;
+    const { data: basket } = await clients.shopperBasketsV2.getBasket({
+        params: { path: { basketId: regular[0].basketId } },
+    });
+    return (
+        identity() === original &&
+        basket.basketId === regular[0].basketId &&
+        !basket.temporaryBasket &&
+        basket.customerInfo?.customerId === customerId &&
+        !!basket.productItems?.length &&
+        isBasketAssignedToStore(basket, { id: store.id, inventoryId: store.inventoryId })
+    );
+}
+
 /** A cleared key must be absent: a persisted null slot can still break dependent native reads. */
 function matchesStoreQualifiers(native: NativeShopperContext, expected: Record<string, string | null>) {
     const current = native.assignmentQualifiers ?? {};
     return Object.entries(expected).every(([key, value]) =>
         value === null ? !Object.hasOwn(current, key) : current[key] === value
+    );
+}
+
+/** Fresh native read for cart assessment/checkout consumers; uses the existing selection record/mapping.
+ * A successful read is a snapshot only, not a writer fence. It never repairs or commits a selection.
+ */
+export async function readVerifiedStoreCartContext(context: Context, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    getReconciledStoreSelectionEffects(context);
+    const current = context.get(shoppingContext);
+    const session = getAuth(context);
+    if (
+        !current?.preparingStoreId ||
+        !current.inventoryId ||
+        current.siteId !== context.get(siteContext)?.site.id ||
+        !isStoreCartFulfillmentMode(current.fulfillmentMode) ||
+        !session.usid
+    )
+        throw new StoreSelectionError('STORE_CONTEXT_NOT_READY', 503);
+    const [store, { data: native }] = await Promise.all([
+        validateSelectedStore(
+            context,
+            {
+                id: current.preparingStoreId,
+                inventoryId: current.inventoryId,
+                fulfillmentMode: current.fulfillmentMode,
+            },
+            { readCache: 'bypass', ...(signal ? { signal } : {}) }
+        ),
+        createApiClients(context, { readCache: 'bypass' }).shopperContext.getShopperContext({
+            params: { path: { usid: session.usid } },
+            ...(signal ? { signal } : {}),
+        }),
+    ]);
+    const mapping = getMapping(context, store);
+    const record = readRecord(native);
+    const now = getAuth(context);
+    if (
+        now.usid !== session.usid ||
+        now.customerId !== session.customerId ||
+        now.userType !== session.userType ||
+        !record ||
+        record.storeId !== current.preparingStoreId ||
+        record.revision !== current.contextRevision ||
+        record.fulfillmentMode !== current.fulfillmentMode ||
+        record.identityEpoch !== current.identityEpoch ||
+        record.identityKey !== identityKey(context) ||
+        !matchesStoreQualifiers(native, mapping.assignmentQualifiers)
+    )
+        throw new StoreSelectionError('NATIVE_STORE_CONTEXT_CONFLICT', 409);
+    return { shoppingContext: { ...current, fulfillmentMode: current.fulfillmentMode }, store, nativeContext: native };
+}
+
+/** Metadata for a server-owned confirmed operation. Does not publish or perform a native write. */
+export function prepareConfirmedStoreMetadata(context: Context, store: SelectedStoreInfo, operationId: string): string {
+    return JSON.stringify({ ...selectionRecord(context, store, true), revision: operationId });
+}
+
+/** Publish only after the operation owner verified native calculation and persisted this exact record.
+ * Returns a preference-session cookie only when recovery started without the original middleware state.
+ */
+export async function publishConfirmedStoreSelection(
+    context: Context,
+    store: SelectedStoreInfo,
+    native: NativeShopperContext,
+    encodedRecord: string
+): Promise<string | null> {
+    if (native.customQualifiers?.[STORE_SELECTION_QUALIFIER] !== encodedRecord)
+        throw new StoreSelectionError('NATIVE_STORE_CONTEXT_CONFLICT', 409);
+    const record = readRecord(native);
+    if (
+        !record ||
+        record.identityKey !== identityKey(context) ||
+        record.storeId !== store.id ||
+        record.fulfillmentMode !== store.fulfillmentMode ||
+        !matchesStoreQualifiers(native, qualifierPatch(context, store))
+    )
+        throw new StoreSelectionError('NATIVE_STORE_CONTEXT_CONFLICT', 409);
+    const state = context.get(selectionState);
+    const sessionId = record.sessionId ?? state?.sessionId ?? randomUUID();
+    context.set(selectionState, { native, record, sessionId, sessionHeader: null, requiresRecovery: false });
+    publish(context, store, record, sessionId);
+    context.get(selectedStoreStorageContext)?.set('refreshCookies', true);
+    setSelectionEffects(context, { storeSelection: 'committed', nativeContext: 'committed' });
+    if (state?.sessionId === sessionId) return null;
+    return createCookie<string>('storeChoiceSession', getCookieConfig({ httpOnly: true }, context), context).serialize(
+        encodeURIComponent(
+            JSON.stringify({ version: 1, siteId: context.get(siteContext)?.site.id, sessionId, issuedAt: Date.now() })
+        )
     );
 }
 
@@ -730,7 +879,73 @@ function isSelectionAction(request: Request, context: Context): boolean {
     return isActionRoute(request, context, resourceRoutes.setSelectedStore);
 }
 
-export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
+/** Bootstrap request-local inspection from native metadata. Never repair qualifiers or preference cookies. */
+async function prepareStoreCartReview(context: Context): Promise<void> {
+    if (!isNativeStoreSelectionEnabled(getConfig(context).features.shopperContext))
+        throw new StoreSelectionError('STORE_CONTEXT_NOT_READY', 503);
+    const session = getAuth(context);
+    if (!session.usid) throw new StoreSelectionError('STORE_CONTEXT_AUTH_REQUIRED', 401);
+    const key = identityKey(context);
+    const { data: native } = await createApiClients(context, { readCache: 'bypass' }).shopperContext.getShopperContext({
+        params: { path: { usid: session.usid } },
+    });
+    const record = readRecord(native);
+    if (!record?.storeId || !isStoreCartFulfillmentMode(record.fulfillmentMode))
+        throw new StoreSelectionError('STORE_CONTEXT_NOT_READY', 503);
+    if (record.identityKey !== key || identityKey(context) !== key || getAuth(context).usid !== session.usid)
+        throw new StoreSelectionError('NATIVE_STORE_CONTEXT_CONFLICT', 409);
+    if (record.pendingSourceBasket) throw new StoreSelectionError('STORE_CHANGE_CONFIRMATION_REQUIRED', 409);
+    const mapping = getConfiguredMapping(context, record.storeId);
+    if (!matchesStoreQualifiers(native, mapping.assignmentQualifiers))
+        throw new StoreSelectionError('NATIVE_STORE_CONTEXT_CONFLICT', 409);
+    const siteId = context.get(siteContext)?.site.id;
+    if (!siteId) throw new StoreSelectionError('SITE_CONTEXT_REQUIRED', 503);
+    context.set(selectionState, { native, record, sessionId: '', sessionHeader: null });
+    context.set(selectedStoreContext, {
+        id: record.storeId,
+        inventoryId: mapping.inventoryId,
+        fulfillmentMode: record.fulfillmentMode,
+    });
+    context.set(shoppingContext, {
+        siteId,
+        preparingStoreId: record.storeId,
+        inventoryId: mapping.inventoryId,
+        fulfillmentMode: record.fulfillmentMode,
+        contextRevision: record.revision,
+        selectionOrigin: 'remembered',
+        committedAt: record.committedAt,
+        identityEpoch: record.identityEpoch,
+    });
+}
+
+export const storeSelectionMiddleware: MiddlewareFunction<Response> = async (args, next) => {
+    const { request, context } = args;
+    if (isStoreCartReviewRequest(request, getConfig(context).url?.prefix)) {
+        const [{ getStoreCartReviewResponse, storeCartReviewPreparation }, { createBasketMiddleware }] =
+            await Promise.all([
+                import('@/extensions/store-locator/lib/store-cart-review/resource.server'),
+                import('@/middlewares/basket.server'),
+            ]);
+        if (isResourceLoaderRequest(request)) {
+            // Only this resource's compiled ID may reach next(); React Router owns .data encoding.
+            context.set(storeCartReviewPreparation, () => prepareStoreCartReview(context));
+            return next();
+        }
+        return createBasketMiddleware()(args, () =>
+            getStoreCartReviewResponse(request, context, () => prepareStoreCartReview(context))
+        );
+    }
+    if (isStoreChangeStatusRequest(request, getConfig(context).url?.prefix)) {
+        if (isResourceLoaderRequest(request)) return next();
+        // Terminate here: a forged .data?_routes=root must not use this exemption
+        // to execute ordinary loaders without context reconciliation.
+        // Inspection runs before the ordinary basket middleware. Initialize only the
+        // read-only session pointer; this path skips hydration, repair and cookie writes.
+        const { createBasketMiddleware } = await import('@/middlewares/basket.server');
+        return createBasketMiddleware()(args, () =>
+            Promise.resolve(getStoreChangeDiagnosticResponse(request, context))
+        );
+    }
     if ((request.method === 'GET' || request.method === 'HEAD') && isPageDesignerMode(new URL(request.url))) {
         context.set(selectedStoreContext, null);
         return next();
@@ -761,6 +976,18 @@ export const storeSelectionMiddleware: MiddlewareFunction<Response> = async ({ r
             context.get(selectedStoreStorageContext)?.set('selectionRecord', JSON.stringify(record));
             context.set(shoppingContext, null);
             if (state) context.set(selectionState, { ...state, native: {}, record });
+            sessionHeader = state?.sessionHeader ?? null;
+        } else if (
+            isSelectionAction(request, context) &&
+            getConfig(context).features.storeEntry?.enabled &&
+            isNativeStoreSelectionEnabled(getConfig(context).features.shopperContext) &&
+            resolveConfirmedStoreChangePolicy(getConfig(context), context.get(siteContext)?.currency) !== null
+        ) {
+            // Only the existing action runs; it enforces origin, input and fresh native state.
+            // This exemption cannot authorize basket edits or ordinary commerce loaders.
+            context.set(shoppingContext, null);
+            context.set(selectedStoreContext, null);
+            if (state) context.set(selectionState, { ...state, requiresRecovery: true });
             sessionHeader = state?.sessionHeader ?? null;
         } else if (
             error instanceof StoreSelectionError &&
@@ -879,6 +1106,16 @@ async function applyStoreSelection(
               fulfillmentMode: state.record.fulfillmentMode,
           }
         : context.get(selectedStoreContext);
+    if (
+        enabled &&
+        resolveConfirmedStoreChangePolicy(getConfig(context), context.get(siteContext)?.currency) &&
+        !authentication &&
+        (await hasBasketItems(context))
+    ) {
+        // Matching Context or assignments cannot attest a previous calculation. Every explicit
+        // nonempty-cart choice obtains fresh consent and executes the request-local writer again.
+        return { success: false, code: 'STORE_CHANGE_CONFIRMATION_REQUIRED', current, candidate: store };
+    }
     if (enabled) qualifierPatch(context, store);
     const requiresNativeRepair =
         enabled &&
@@ -894,7 +1131,10 @@ async function applyStoreSelection(
             current?.fulfillmentMode !== store?.fulfillmentMode ||
             requiresNativeRepair
         ) {
-            if (authentication?.sourceHasItems || (await hasBasketItems(context))) {
+            if (
+                (authentication?.sourceHasItems || (await hasBasketItems(context))) &&
+                !(authentication && (await canResumeAssignedLocalStore(context, store, authentication.sourceHasItems)))
+            ) {
                 return { success: false, code: 'STORE_CHANGE_CONFIRMATION_REQUIRED', current, candidate: store };
             }
         }
@@ -1012,7 +1252,7 @@ export async function reconcileStoreAfterAuthentication(context: Context, source
         context.set(selectionState, { ...state, native });
         // The source guest basket can become inaccessible with the new credential.
         // Persist only its guard, before any profile read can fail. This metadata
-        // never permits a store transition or replaces a preview/consent record.
+        // never authorizes a store transition or replaces fresh basket/context validation.
         const separateSource = nativeRecord && nativeRecord.revision !== state.record?.revision;
         if (sourceHasItems && state.record && (!nativeRecord?.pendingSourceBasket || separateSource)) {
             // A different USID can already own another selection. Its record

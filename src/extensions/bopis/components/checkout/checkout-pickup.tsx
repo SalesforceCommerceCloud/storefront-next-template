@@ -13,9 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 import { useMemo } from 'react';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
 import { Typography } from '@/components/typography';
 import { Button } from '@/components/ui/button';
@@ -100,7 +100,7 @@ export default function CheckoutPickup({
     const store = getFirstPickupStore(cart, pickupContext?.pickupStores);
     // Get currency from context (automatically derived from locale)
     const { currency } = useSite();
-    const nativeStoreContextEnabled = isNativeStoreSelectionEnabled(useConfig().features.shopperContext);
+    const confirmedSwitchEnabled = isStoreCartReviewEnabled(useConfig(), useSite().currency);
     const handleChangePickupLocation = useConfirmedPickupStore(
         'checkout',
         store?.id ? { ...store, id: store.id } : null
@@ -155,7 +155,7 @@ export default function CheckoutPickup({
                                     variant="link"
                                     size="sm"
                                     onClick={handleChangePickupLocation}
-                                    disabled={nativeStoreContextEnabled}
+                                    disabled={confirmedSwitchEnabled}
                                     className="ml-auto h-auto p-0 text-muted-foreground hover:text-foreground font-normal">
                                     {tBopis('storePickup.changePickupLocation')}
                                 </Button>

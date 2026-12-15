@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 import { data } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    getCommittedAddFulfillment,
+    initializeSelectedFulfillment,
+} from '@/extensions/store-locator/lib/initial-fulfillment.server';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
@@ -45,7 +51,7 @@ export const action = createBasketAction(
                 : null;
         },
     },
-    async ({ input, basketId, basket, context, clients, logger }) => {
+    async ({ input, basketId, basket, context, clients, logger, signal }) => {
         if (!input) {
             logger.warn('CartSetAdd: missing productItems in form data');
             return data(
@@ -60,14 +66,21 @@ export const action = createBasketAction(
             );
         }
 
-        logger.debug('CartSetAdd: starting addMultipleItemsToCart', { itemCount: input.length });
+        const items = (() => {
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            const committedFulfillment = getCommittedAddFulfillment(context, basket);
+            if (committedFulfillment) return input.map((item) => ({ ...item, ...committedFulfillment }));
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            return input;
+        })();
+
+        logger.debug('CartSetAdd: starting addMultipleItemsToCart', { itemCount: items.length });
 
         const localInventoryId = getLocalInventoryContext(context)?.inventoryId;
         const fulfillment = { shipmentId: 'me', inventoryId: undefined as string | undefined };
 
-        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...input]);
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
-        const fulfillmentItems = input.map((item) => ({
+        const fulfillmentItems = items.map((item) => ({
             storeId: item.storeId?.trim(),
             inventoryId: item.inventoryId?.trim(),
             hasPickupIdentifiers: item.storeId != null || item.inventoryId != null,
@@ -77,7 +90,7 @@ export const action = createBasketAction(
         );
         const pickupItems = fulfillmentItems.filter((item) => item.storeId && item.inventoryId);
 
-        if (hasIncompletePickupItem || (pickupItems.length > 0 && pickupItems.length !== input.length)) {
+        if (hasIncompletePickupItem || (pickupItems.length > 0 && pickupItems.length !== items.length)) {
             return data(
                 {
                     success: false,
@@ -142,23 +155,43 @@ export const action = createBasketAction(
                     { status: 400 }
                 );
             }
-            const pickupShipment = await findOrCreatePickupShipment(basket, context, pickupStoreId);
-            fulfillment.shipmentId = pickupShipment.shipmentId;
             fulfillment.inventoryId = storeInventoryId;
         }
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        await assertLocalBasketStock(
+            context,
+            basket,
+            [
+                ...(basket.productItems ?? []),
+                ...items.map((item) => ({
+                    productId: item.productId,
+                    quantity: item.quantity,
+                    inventoryId: fulfillment.inventoryId ?? localInventoryId,
+                })),
+            ],
+            { signal }
+        );
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+        if (pickupStoreId && fulfillment.inventoryId) {
+            const pickupShipment = await findOrCreatePickupShipment(basket, context, pickupStoreId);
+            fulfillment.shipmentId = pickupShipment.shipmentId;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        await initializeSelectedFulfillment(context, basket, fulfillment.shipmentId);
 
         const { data: updatedBasket } = await clients.shopperBasketsV2.addItemToBasket({
             params: {
                 path: { basketId },
             },
-            body: input.map((item) => ({
+            body: items.map((item) => ({
                 productId: item.productId,
                 quantity: item.quantity,
-                ...(localInventoryId
-                    ? { inventoryId: localInventoryId }
-                    : fulfillment.inventoryId
-                      ? { inventoryId: fulfillment.inventoryId }
+                ...(fulfillment.inventoryId
+                    ? { inventoryId: fulfillment.inventoryId }
+                    : localInventoryId
+                      ? { inventoryId: localInventoryId }
                       : {}),
                 shipmentId: fulfillment.shipmentId,
             })),

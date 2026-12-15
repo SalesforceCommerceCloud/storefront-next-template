@@ -101,3 +101,15 @@ describe('outer authentication privacy policy', () => {
         expect(result.headers.get('Cache-Control')).toBe('max-age=2');
     });
 });
+
+it('preserves an explicit same-origin form policy under cookie-bound privacy headers', () => {
+    const headers = new Headers({ 'Referrer-Policy': 'same-origin' });
+    applyAuthPrivacyHeaders(
+        new Request('https://store.example/resource/store-change-status', {
+            headers: { cookie: 'cc-auth-fence-2-id_Site=active' },
+        }),
+        headers
+    );
+    expect(headers.get('Cache-Control')).toBe('private, no-store');
+    expect(headers.get('Referrer-Policy')).toBe('same-origin');
+});

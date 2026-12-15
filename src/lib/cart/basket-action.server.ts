@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { data, type ActionFunctionArgs } from 'react-router';
 import { LocalInventoryError } from '@/lib/product/local-inventory.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
@@ -51,6 +52,8 @@ interface BaseHandlerParams {
     basket: Basket;
     /** React Router context for accessing middleware state. */
     context: ActionFunctionArgs['context'];
+    /** Cancellation from the current request; never proof that a dispatched write failed. */
+    signal?: AbortSignal;
     /** Pre-configured Commerce API clients. */
     clients: AppClients;
     /** Request-scoped logger. */
@@ -176,6 +179,7 @@ export function createBasketAction<TInput>(
 
         try {
             const result = await handler({
+                signal: request.signal,
                 basketId: basket.basketId,
                 basket,
                 context,
@@ -213,7 +217,7 @@ export function createBasketAction<TInput>(
             const status =
                 error instanceof InventoryQuantityError
                     ? 400
-                    : error instanceof LocalInventoryError
+                    : error instanceof LocalInventoryError || error instanceof StoreCartError
                       ? error.status
                       : error instanceof ApiError && error.status >= 400 && error.status < 500
                         ? error.status

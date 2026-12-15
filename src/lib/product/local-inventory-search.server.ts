@@ -27,7 +27,11 @@ type Query = Partial<ShopperSearch.operations['productSearch']['parameters']['qu
 export function redirectLocalInventorySearch(context: Context, url: URL) {
     if (!getConfig(context).features?.localInventory?.enabled) return;
     const local = getLocalInventoryContext(context);
-    const next = normalizeLocalInventorySearch(url.searchParams, local?.inventoryId, local?.storeId);
+    // Old bookmarked availability filters must not strand shoppers after filtering is disabled.
+    const inventoryId = getConfig(context).features.localInventory?.nativeSearchVerified
+        ? local?.inventoryId
+        : undefined;
+    const next = normalizeLocalInventorySearch(url.searchParams, inventoryId, local?.storeId);
     if (next.toString() !== url.searchParams.toString()) {
         // oxlint-disable-next-line @typescript-eslint/only-throw-error -- React Router expects a thrown redirect Response.
         throw redirect(getSafeReturnUrl(`${url.pathname}${next.size ? `?${next}` : ''}`), {

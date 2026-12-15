@@ -59,6 +59,13 @@ export function shouldRevalidate({
     actionResult,
     defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs): boolean {
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    // A verified operation wins even when the shopper toggled a panel during its response.
+    if (formMethod && formMethod !== 'GET' && actionResult?.storeChange) {
+        const path = getActionPath(formAction, currentUrl.origin);
+        if (path) return isStoreQualificationMutation(path, actionResult);
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // Client-only param toggles (filters panel, pending action)
     const clientOnlyParamsChanged =
         currentUrl.pathname === nextUrl.pathname &&

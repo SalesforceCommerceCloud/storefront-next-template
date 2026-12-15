@@ -24,6 +24,12 @@ import {
 import { getLogger } from '@/lib/logger.server';
 import { getHttpAuthErrorStatus } from '@/lib/api/normalized-api-error';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isStoreChangeStatusRequest,
+    isStoreCartReviewRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 /**
  * Server-side middleware to update shopper context based on URL query parameters and cookies.
  * Runs after auth middleware to ensure USID is available.
@@ -34,6 +40,13 @@ const shopperContextMiddleware: MiddlewareFunction<Response> = async ({ request,
     const logger = getLogger(context);
     const url = new URL(request.url);
     const config = getConfig(context);
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    if (
+        isStoreChangeStatusRequest(request, config.url?.prefix) ||
+        isStoreCartReviewRequest(request, config.url?.prefix)
+    )
+        return next();
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     let response: Response | undefined;
 
     // Check feature flag - skip if shopper context is disabled

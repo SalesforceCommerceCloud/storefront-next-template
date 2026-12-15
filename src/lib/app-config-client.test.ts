@@ -107,3 +107,28 @@ describe('extractClientConfig', () => {
         expect(stripped.extension).toEqual({ vendorOne: { apiKey: '' } });
     });
 });
+
+it('exposes only the opt-in confirmed-switch flag, never its native shipping policy', () => {
+    const input = {
+        pages: { cart: { allowMixedFulfillment: false } },
+        features: {
+            localInventory: { enabled: true },
+            storeEntry: { enabled: true },
+            shopperContext: {
+                enabled: true,
+                storeSelectionEnabled: true,
+                storeSelection: {
+                    confirmedChanges: {
+                        strategy: 'recoverable-sequential',
+                        shippingMethodsByCurrency: { GBP: { pickup: 'merchant-private-method' } },
+                    },
+                },
+            },
+        },
+    } as unknown as AppConfig;
+    const client = extractClientConfig(input);
+    expect(client.features.shopperContext.confirmedChangesEnabled).toBe(true);
+    expect(JSON.stringify(client)).not.toContain('merchant-private-method');
+    input.features.shopperContext.enabled = false;
+    expect(extractClientConfig(input).features.shopperContext.confirmedChangesEnabled).toBe(false);
+});

@@ -69,9 +69,19 @@ export function useStoreLocatorList() {
         };
     }, [entry, locatorConfig, i18n.language]);
     const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
-    const { select: setSelectedStoreInfo, retry: retrySelection } = useStoreSelection();
+    const { select: setSelectedStoreInfo, retry: retrySelection, confirmedChangesEnabled } = useStoreSelection();
     const selectionPending = useStoreLocator((s) => s.selectionPending);
-    const selectionBlocked = useStoreLocator((s) => s.selectionPending || s.selectionError === 'outcome_unknown');
+    const pendingSelection = useStoreLocator((s) =>
+        s.selectionPending &&
+        s.selectionTarget &&
+        s.selectionTarget.generation === s.generation &&
+        s.selectionTarget.session === s.session
+            ? s.selectionTarget
+            : undefined
+    );
+    const selectionBlocked = useStoreLocator(
+        (s) => s.selectionPending || (!confirmedChangesEnabled && s.selectionError === 'outcome_unknown')
+    );
     const selectionError = useStoreLocator((s) => s.selectionError);
     const chooserStoreInfo = useStoreLocator((s) => (s.isOpen ? s.chooserStoreInfo : s.selectedStoreInfo));
     const geoError = useStoreLocator((s) => s.geoError);
@@ -224,6 +234,7 @@ export function useStoreLocatorList() {
         selectedStoreInfo,
         chooserStoreInfo,
         selectionPending,
+        pendingSelection,
         selectionBlocked,
         selectionError,
         retrySelection,

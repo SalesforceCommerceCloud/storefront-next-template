@@ -365,6 +365,29 @@ describe('preparing-store inventory', () => {
     });
     it('hands mixed-store baskets to the existing confirmed-switch boundary', async () => {
         const context = setup();
+        const config = context.get(appConfigContext);
+        context.set(appConfigContext, {
+            ...config,
+            pages: { ...config.pages, cart: { ...config.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...config.features,
+                storeEntry: { enabled: true, fulfillmentModes: ['pickup'] },
+                shopperContext: {
+                    ...config.features.shopperContext,
+                    enabled: true,
+                    storeSelectionEnabled: true,
+                    storeSelection: {
+                        qualifierKeys: [],
+                        storesBySite: {},
+                        cleanup: false,
+                        confirmedChanges: {
+                            strategy: 'recoverable-sequential',
+                            shippingMethodsByCurrency: { USD: { pickup: 'pickup' }, GBP: { pickup: 'pickup' } },
+                        },
+                    },
+                },
+            },
+        });
         await expect(
             assertLocalBasketStock(context, {
                 productItems: [{ productId: 'sku', quantity: 1, inventoryId: 'list-B' }],
@@ -530,6 +553,22 @@ describe('complete native result windows', () => {
     });
 });
 
+it('does not project an explicit native basket read onto the selected browsing store', async () => {
+    const context = setup();
+    const products = await fetchProductsByIds(
+        context,
+        ['sku'],
+        { inventoryIds: ['list-B'] },
+        { inventorySource: 'native' }
+    );
+    expect(products[0].inventory?.id).toBe('site');
+    expect(products[0].c_localInventoryId).toBeUndefined();
+    expect(api.products).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { query: expect.objectContaining({ inventoryIds: ['list-B'] }) } })
+    );
+    expect(api.availability).not.toHaveBeenCalled();
+});
+
 describe('inventory search redirect paths', () => {
     it.each(['/c/50%-off', '/caf%E9', '/search'])('preserves %s while normalizing inventory parameters', (path) => {
         const url = new URL(`${path}?q=milk&inventoryStore=old&offset=48`, 'https://shop.example');
@@ -544,4 +583,23 @@ describe('inventory search redirect paths', () => {
             expect(response.headers.get('Cache-Control')).toBe('private, no-store');
         }
     });
+});
+
+it('clears bookmarked orderable-only filters when the native index is unverified', () => {
+    const url = new URL(
+        'https://shop.example/search?q=milk&refine=c_brand=Coop&refine=ilids=list-A&refine=orderable_only=true&inventoryStore=A&offset=48'
+    );
+    let response: unknown;
+    try {
+        redirectLocalInventorySearch(setup(), url);
+    } catch (error) {
+        response = error;
+    }
+    expect(response).toBeInstanceOf(Response);
+    const location = new URL((response as Response).headers.get('Location') ?? '', url);
+    expect(location.searchParams.getAll('refine')).toEqual(['c_brand=Coop']);
+    expect(location.searchParams.get('q')).toBe('milk');
+    expect(location.searchParams.get('inventoryStore')).toBe('A');
+    expect(location.searchParams.has('offset')).toBe(false);
+    expect(() => redirectLocalInventorySearch(setup(), location)).not.toThrow();
 });

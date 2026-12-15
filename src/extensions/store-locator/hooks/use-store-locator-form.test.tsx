@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import enGB from '@/extensions/store-locator/locales/en-GB/translations.json';
 
 // System under test
 import { useStoreLocatorForm } from './use-store-locator-form';
@@ -53,4 +57,36 @@ describe('useStoreLocatorForm', () => {
             expect(result.current.form.getValues()).toEqual({ countryCode: 'CA', postalCode: 'M5H 2N2' });
         });
     });
+});
+
+test('uses only the loaded locator namespace when the search form first mounts', async () => {
+    mockStore.searchParams = undefined;
+    const i18n = createInstance();
+    const pending: Array<() => void> = [];
+    const read = vi.fn((_language: string, _namespace: string, done: (error: null, data: object) => void) => {
+        pending.push(() => done(null, {}));
+    });
+    i18n.use({ type: 'backend' as const, read });
+    await i18n.init({
+        lng: 'en-GB',
+        load: 'currentOnly',
+        fallbackLng: false,
+        defaultNS: 'translation',
+        ns: ['extStoreLocator'],
+        partialBundledLanguages: true,
+        resources: { 'en-GB': { extStoreLocator: enGB } },
+        react: { useSuspense: true },
+    });
+    try {
+        const { result } = renderHook(() => useStoreLocatorForm(), {
+            wrapper: ({ children }) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>,
+        });
+        expect(result.current?.form.getValues()).toEqual({ countryCode: '', postalCode: '' });
+        expect(read).not.toHaveBeenCalled();
+    } finally {
+        await act(async () => {
+            pending.forEach((done) => done());
+            await i18n.loadNamespaces([]);
+        });
+    }
 });

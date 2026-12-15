@@ -14,15 +14,18 @@
  * limitations under the License.
  */
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-import { getGraphqlEngine } from '@/graphql/engine.server';
-import { createGraphqlServer } from '@/graphql/graphql.server';
+import type { createGraphqlServer } from '@/graphql/graphql.server';
 import routes from '@/extensions/graphql-transport-http/lib/routes';
 import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server';
 
 let server: ReturnType<typeof createGraphqlServer> | undefined;
 
 /** The HTTP server of the storefront's engine, created on first use. Pass options to `createGraphqlServer` here to customize it, e.g. `persistedOperations`. */
-function getGraphqlServer() {
+async function getGraphqlServer() {
+    const [{ getGraphqlEngine }, { createGraphqlServer }] = await Promise.all([
+        import('@/graphql/engine.server'),
+        import('@/graphql/graphql.server'),
+    ]);
     server ??= createGraphqlServer(getGraphqlEngine(), { endpoint: routes.graphql });
     return server;
 }
@@ -39,9 +42,9 @@ function getGraphqlServer() {
  * POST /api/graphql
  */
 export async function loader({ request, context }: LoaderFunctionArgs): Promise<Response> {
-    return noStore(await getGraphqlServer().fetch(request, { routerContext: context }));
+    return noStore(await (await getGraphqlServer()).fetch(request, { routerContext: context }));
 }
 
 export async function action({ request, context }: ActionFunctionArgs): Promise<Response> {
-    return noStore(await getGraphqlServer().fetch(request, { routerContext: context }));
+    return noStore(await (await getGraphqlServer()).fetch(request, { routerContext: context }));
 }
