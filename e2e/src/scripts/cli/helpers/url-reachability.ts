@@ -22,8 +22,8 @@
  * service (which owns dev-server process lifecycle). Both the local server
  * health check and the remote pre-flight readiness check build on them.
  */
-import { get as httpGet } from 'http';
-import { get as httpsGet } from 'https';
+import { get as httpGet } from 'node:http';
+import { get as httpsGet } from 'node:https';
 import { log } from '../../../../utils/logger';
 
 /** Milliseconds between each reachability attempt. */
