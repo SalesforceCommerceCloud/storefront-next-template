@@ -23,27 +23,35 @@ export { hasInventoryStock, hasUsableInventoryStock, type InventoryRecord } from
  * Missing products/records stay absent; a response for another list is a configuration error.
  * Native invalid-list responses can omit inventories even though the schema requires the field.
  * Batches respect the native 24-product limit with at most four requests in flight.
+ * An optional signal cancels in-flight requests and prevents later batches.
  */
 export async function fetchInventoryRecords(
     client: Clients['shopperAvailability'],
     productIds: string[],
-    inventoryId: string
+    inventoryId: string,
+    options: { signal?: AbortSignal } = {}
 ): Promise<Map<string, InventoryRecord>> {
+    options.signal?.throwIfAborted();
     if (!inventoryId.trim() || inventoryId.length > 256 || /[,|\r\n]/.test(inventoryId)) {
         throw new TypeError('INVALID_INVENTORY_LIST');
     }
     const ids = [...new Set(productIds)];
     const records = new Map<string, InventoryRecord>();
     for (let start = 0; start < ids.length; start += 24 * 4) {
+        options.signal?.throwIfAborted();
         const batches: string[][] = [];
         for (let offset = start; offset < Math.min(ids.length, start + 24 * 4); offset += 24) {
             batches.push(ids.slice(offset, offset + 24));
         }
         const responses = await Promise.all(
             batches.map((batch) =>
-                client.getAvailability({ params: { query: { productIds: batch, inventoryIds: [inventoryId] } } })
+                client.getAvailability({
+                    params: { query: { productIds: batch, inventoryIds: [inventoryId] } },
+                    ...(options.signal ? { signal: options.signal } : {}),
+                })
             )
         );
+        options.signal?.throwIfAborted();
         for (const { data } of responses) {
             // Native responses omit data when every requested product is offline or absent.
             // Accept only the explicit zero-result shape; malformed responses remain errors.

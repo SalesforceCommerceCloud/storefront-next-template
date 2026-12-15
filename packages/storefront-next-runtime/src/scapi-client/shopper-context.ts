@@ -19,6 +19,17 @@ import type { ShopperContext } from './types';
 
 export type NativeShopperContext = ShopperContext.schemas['ShopperContext'];
 
+/** Recognize only the native missing-context problem, including separately bundled API errors. */
+export function isShopperContextNotFoundError(error: unknown): boolean {
+    if (!(error instanceof ApiError) && !(error instanceof Error && error.name === 'ApiError')) return false;
+    const problem = error as Partial<ApiError>;
+    return (
+        problem.status === 404 &&
+        typeof problem.body?.type === 'string' &&
+        problem.body.type.endsWith('/shopper-context-not-found')
+    );
+}
+
 /**
  * Request-scoped native context access. PATCH merges individual qualifier keys;
  * null removes one key. Never replace existing native context from a cookie replica.
@@ -36,12 +47,7 @@ export function createShopperContextHelpers({ client, usid }: { client: Clients[
             const { data } = await client.updateShopperContext({ params: { path: { usid } }, body });
             return data;
         } catch (error) {
-            if (
-                !(error instanceof ApiError) ||
-                error.status !== 404 ||
-                !error.body?.type?.endsWith('/shopper-context-not-found')
-            )
-                throw error;
+            if (!isShopperContextNotFoundError(error)) throw error;
             if (Object.keys(body).length === 0) return {};
             // Only an explicit native missing-context fault permits creation. Never
             // replace an existing context from cookies, or retry an unknown write.

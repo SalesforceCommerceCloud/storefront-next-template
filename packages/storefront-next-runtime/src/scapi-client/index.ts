@@ -98,6 +98,7 @@ export {
 
 export {
     createShopperContextHelpers,
+    isShopperContextNotFoundError,
     type NativeShopperContext,
     type ConfirmedContextChangeRequired,
 } from './shopper-context';

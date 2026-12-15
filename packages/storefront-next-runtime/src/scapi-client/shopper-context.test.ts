@@ -15,7 +15,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './ApiError';
-import { createShopperContextHelpers } from './shopper-context';
+import { createShopperContextHelpers, isShopperContextNotFoundError } from './shopper-context';
 import type { Clients } from './createClients';
 
 function fault(status: number, type = 'shopper-context-not-found') {
@@ -159,5 +159,40 @@ describe('native context helpers', () => {
         client.updateShopperContext.mockRejectedValueOnce(fault(404));
         client.createShopperContext.mockRejectedValueOnce(fault(403));
         await expect(helpers.update({ assignmentQualifiers: { store: 'A' } })).rejects.toMatchObject({ status: 403 });
+    });
+});
+
+describe('missing shopper context classification', () => {
+    it('recognizes native faults across separate SDK bundles', () => {
+        expect(isShopperContextNotFoundError(fault(404))).toBe(true);
+        const separatelyBundled = Object.assign(new Error('missing'), {
+            name: 'ApiError',
+            status: 404,
+            body: fault(404).body,
+        });
+        expect(separatelyBundled).not.toBeInstanceOf(ApiError);
+        expect(isShopperContextNotFoundError(separatelyBundled)).toBe(true);
+    });
+    it.each([
+        undefined,
+        null,
+        42,
+        false,
+        {},
+        [],
+        { type: 42 },
+        { type: {} },
+    ])('rejects malformed missing-context bodies without masking the original failure: %s', (body) => {
+        const error = Object.assign(new Error('native failure'), { name: 'ApiError', status: 404, body });
+        expect(isShopperContextNotFoundError(error)).toBe(false);
+    });
+    it.each([
+        undefined,
+        {},
+        fault(403),
+        fault(404, 'organization-not-found'),
+        new Error('missing'),
+    ])('does not swallow unrelated errors: %s', (error) => {
+        expect(isShopperContextNotFoundError(error)).toBe(false);
     });
 });

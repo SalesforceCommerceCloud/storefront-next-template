@@ -228,3 +228,34 @@ describe('explicit inventory', () => {
         await expect(fetchInventoryRecords(client, ['sku'], 'a|b')).rejects.toThrow('INVALID_INVENTORY_LIST');
     });
 });
+
+it('forwards cancellation to all in-flight inventory batches and starts no later wave', async () => {
+    const controller = new AbortController();
+    const getAvailability = vi.fn(
+        ({ signal }: { signal?: AbortSignal }) =>
+            new Promise<never>((_, reject) => {
+                signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+            })
+    );
+    const pending = fetchInventoryRecords(
+        { getAvailability } as unknown as Clients['shopperAvailability'],
+        Array.from({ length: 100 }, (_, i) => `sku-${i}`),
+        'inventory',
+        { signal: controller.signal }
+    );
+    expect(getAvailability).toHaveBeenCalledTimes(4);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getAvailability).toHaveBeenCalledTimes(4);
+});
+it('makes no inventory request when already cancelled', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const getAvailability = vi.fn();
+    await expect(
+        fetchInventoryRecords({ getAvailability } as unknown as Clients['shopperAvailability'], ['sku'], 'inventory', {
+            signal: controller.signal,
+        })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getAvailability).not.toHaveBeenCalled();
+});
