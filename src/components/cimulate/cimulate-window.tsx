@@ -70,6 +70,8 @@ type CimulateLinkReason = 'widget-ready' | 'resumed-conversation' | 'identity-ch
 
 interface CimulateWindowProps {
     config: CimulateConfig;
+    /** Canonical active storefront locale, used when the merchant does not set `cc_locale`. */
+    storefrontLocale?: string;
     /** Non-sensitive shopper-identity snapshot, used only to detect login/logout/account-switch/guest-rotation. */
     identity?: CimulateIdentitySnapshot;
 }
@@ -78,7 +80,7 @@ interface CimulateWindowProps {
  * Renders the Commerce Client (Cimulate) messaging widget.
  * Loads the UMD bundle and injects the widget into a container element.
  */
-export function CimulateWindow({ config, identity }: CimulateWindowProps) {
+export function CimulateWindow({ config, storefrontLocale, identity }: CimulateWindowProps) {
     const [scriptLoaded, setScriptLoaded] = useState(false);
     const [quarantined, setQuarantined] = useState(logoutQuarantined);
     const hasInjectedRef = useRef(false);
@@ -100,8 +102,8 @@ export function CimulateWindow({ config, identity }: CimulateWindowProps) {
 
     // Config → widget-option mapping lives in buildMessagingWidgetOptions (unit-testable, no DOM).
     const widgetOptions = useMemo(
-        () => buildMessagingWidgetOptions(config, { headerText, disclaimerMarkdown }),
-        [config, headerText, disclaimerMarkdown]
+        () => buildMessagingWidgetOptions(config, storefrontLocale, { headerText, disclaimerMarkdown }),
+        [config, storefrontLocale, headerText, disclaimerMarkdown]
     );
 
     const storageKeys = useMemo(

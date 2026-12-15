@@ -27,14 +27,43 @@ Optional keys: `enabled`, `commerceClientDisplayMode`, `commerceClientPanelWidth
 Optional `cc_`-prefixed widget options. The `cc_` prefix is stripped when the config is mapped to the widget's option names.
 
 - **Defaulted when omitted:** `cc_capabilitiesVersion` (`"65"`), `cc_enableDownloadTranscript` (`true`), `cc_enableEscalationToAgent` (`false`), `cc_isOpen` (`false`), `cc_widgetPosition` (`"bottom-right"`), `cc_dialogFullHeight` (`true`).
-- **Forwarded only when set** (otherwise the widget's own default applies): `cc_messageAlignment`, `cc_autoScroll`, `cc_openLinksInNewTab`, `cc_showProductDescription`, `cc_showProductCaptions`, `cc_headerConfig`, `cc_suggestionButtonConfig`, `cc_promptsConfig`, `cc_progressStepsLimit`, and the mutually-exclusive component overrides `cc_overrides` (inline map — wins) / `cc_overridesUrl` (hosted HTTPS script).
+- **Forwarded only when set** (otherwise the widget's own default applies): `cc_messageAlignment`, `cc_autoScroll`, `cc_openLinksInNewTab`, `cc_showProductDescription`, `cc_showProductCaptions`, `cc_headerConfig`, `cc_suggestionButtonConfig`, `cc_promptsConfig`, `cc_progressStepsLimit`, `cc_locale`, `cc_translations`, `cc_translationOverrides`, and the mutually-exclusive component overrides `cc_overrides` (inline map — wins) / `cc_overridesUrl` (hosted HTTPS script).
+
+### Widget localization
+
+Use Commerce Client widget **1.62.1 or newer** to automatically load the translation catalog for the active storefront locale.
+
+The Shopper Agent automatically uses the active Storefront Next locale. Locale identifiers are normalized from
+POSIX form (for example, `fr_FR`) to the BCP-47 form expected by the widget (`fr-FR`). Merchants can customize
+this behavior with three optional fields:
+
+- `cc_locale` — Explicit BCP-47 widget locale. When present, it takes precedence over the storefront locale and
+  lets the widget fetch its matching catalog from the CDN.
+- `cc_translations` — Full or partial translation catalog supplied directly to the widget. When present, the widget
+  uses it instead of fetching the locale catalog from the CDN.
+- `cc_translationOverrides` — Brand-specific strings layered over the active catalog, whether that catalog came
+  from the CDN or `cc_translations`.
+
+```json
+{
+  "cc_locale": "fr-FR",
+  "cc_translationOverrides": {
+    "searchBar": {
+      "placeholder": "Parlez-nous"
+    }
+  }
+}
+```
+
+Leave `cc_translations` and `cc_translationOverrides` unset when they are not needed. The storefront omits unset
+catalogs from the widget options so they do not prevent automatic locale loading.
 
 ### Example
 
 ```json
 {
   "provider": "commerce-client",
-  "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.39.0/messaging.umd.js",
+  "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.62.1/messaging.umd.js",
   "scrt2Url": "https://your-org.salesforce-scrt.com",
   "salesforceOrgId": "00Dxx0000000001",
   "esDeveloperName": "My_Embedded_Service",
@@ -97,7 +126,7 @@ Add `disabledPathPatterns` to the shopper-agent JSON to hide the widget on selec
 ```json
 {
   "provider": "commerce-client",
-  "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.39.0/messaging.umd.js",
+  "commerceClientScriptSourceUrl": "https://cdn.search.cimulate.ai/copilot-widget/1.62.1/messaging.umd.js",
   "scrt2Url": "https://your-org.salesforce-scrt.com",
   "salesforceOrgId": "00Dxx0000000001",
   "esDeveloperName": "My_Embedded_Service",

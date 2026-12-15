@@ -83,6 +83,7 @@ function useAgentProductLinkRouting(): void {
  */
 export default function CimulateUI({ cimulateConfiguration, identity }: CimulateUIProps) {
     useAgentProductLinkRouting();
+    const { locale } = useSite();
 
     if (!validateCimulateConfig(cimulateConfiguration)) {
         return null;
@@ -90,7 +91,7 @@ export default function CimulateUI({ cimulateConfiguration, identity }: Cimulate
 
     return (
         <div data-testid="cimulate-agent">
-            <CimulateWindow config={cimulateConfiguration} identity={identity} />
+            <CimulateWindow config={cimulateConfiguration} storefrontLocale={locale.id} identity={identity} />
         </div>
     );
 }

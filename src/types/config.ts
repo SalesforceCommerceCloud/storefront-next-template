@@ -143,6 +143,12 @@ export type ShopperAgentConfig = {
     cc_headerConfig?: Record<string, unknown>;
     cc_suggestionButtonConfig?: Record<string, unknown>;
     cc_promptsConfig?: Record<string, unknown>;
+    /** BCP-47 widget locale. Defaults to the active storefront locale when omitted. */
+    cc_locale?: string;
+    /** Optional full or partial widget translation catalog; bypasses the locale CDN fetch. */
+    cc_translations?: Record<string, unknown>;
+    /** Merchant string overrides layered over the active widget translation catalog. */
+    cc_translationOverrides?: Record<string, unknown>;
     cc_overridesUrl?: string;
     cc_overrides?: Record<string, unknown>;
     cc_progressStepsLimit?: string | number;

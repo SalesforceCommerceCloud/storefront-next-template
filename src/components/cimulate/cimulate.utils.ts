@@ -109,6 +109,9 @@ export interface CimulateConfig {
     cc_headerConfig?: Record<string, unknown>;
     cc_suggestionButtonConfig?: Record<string, unknown>;
     cc_promptsConfig?: Record<string, unknown>;
+    cc_locale?: string;
+    cc_translations?: Record<string, unknown>;
+    cc_translationOverrides?: Record<string, unknown>;
     cc_overridesUrl?: string;
     cc_overrides?: Record<string, unknown>;
     cc_progressStepsLimit?: string | number;
@@ -215,6 +218,20 @@ export interface MessagingWidgetOptions {
     openLinksInNewTab?: boolean;
     showProductDescription?: boolean;
     progressStepsLimit?: number;
+    locale?: string;
+    translations?: Record<string, unknown>;
+    translationOverrides?: Record<string, unknown>;
+}
+
+/** Normalize SFCC-style POSIX locale identifiers to the BCP-47 form used by widget locale catalogs. */
+export function normalizeCimulateLocale(locale: unknown): string | undefined {
+    if (typeof locale !== 'string') return undefined;
+    const normalized = locale.trim().replaceAll('_', '-');
+    return normalized || undefined;
+}
+
+function isTranslationCatalog(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -226,12 +243,20 @@ export interface MessagingWidgetOptions {
  * `labels` is the translated `shopperAgent:headerText` / `shopperAgent:disclaimerMarkdown` text,
  * used only when the config (env var) doesn't set `headerText` / `disclaimerMarkdown`.
  */
+interface MessagingWidgetLabels {
+    headerText?: string;
+    disclaimerMarkdown?: string;
+}
+
 export function buildMessagingWidgetOptions(
     config: CimulateConfig,
-    labels: { headerText?: string; disclaimerMarkdown?: string } = {}
+    storefrontLocaleOrLabels?: string | MessagingWidgetLabels,
+    labels: MessagingWidgetLabels = {}
 ): MessagingWidgetOptions {
-    const headerText = config.headerText || labels.headerText;
-    const disclaimerMarkdown = config.disclaimerMarkdown || labels.disclaimerMarkdown;
+    const storefrontLocale = typeof storefrontLocaleOrLabels === 'string' ? storefrontLocaleOrLabels : undefined;
+    const translatedLabels = typeof storefrontLocaleOrLabels === 'object' ? storefrontLocaleOrLabels : labels;
+    const headerText = config.headerText || translatedLabels.headerText;
+    const disclaimerMarkdown = config.disclaimerMarkdown || translatedLabels.disclaimerMarkdown;
     const {
         scrt2Url,
         salesforceOrgId,
@@ -259,6 +284,9 @@ export function buildMessagingWidgetOptions(
         cc_headerConfig,
         cc_suggestionButtonConfig,
         cc_promptsConfig,
+        cc_locale,
+        cc_translations,
+        cc_translationOverrides,
         cc_progressStepsLimit,
     } = config;
 
@@ -312,6 +340,12 @@ export function buildMessagingWidgetOptions(
     const openLinksInNewTab = toWidgetBoolean(cc_openLinksInNewTab);
     const showProductDescription = toWidgetBoolean(cc_showProductDescription);
     const progressStepsLimit = toWidgetNumber(cc_progressStepsLimit);
+    // An explicit merchant locale wins; otherwise keep the widget synchronized with the
+    // canonical active storefront locale. Supplying translations makes the widget skip its
+    // locale CDN fetch, so omit invalid/unset catalogs instead of forwarding null-like values.
+    const locale = normalizeCimulateLocale(cc_locale) ?? normalizeCimulateLocale(storefrontLocale);
+    const translations = isTranslationCatalog(cc_translations) ? cc_translations : undefined;
+    const translationOverrides = isTranslationCatalog(cc_translationOverrides) ? cc_translationOverrides : undefined;
 
     return {
         elementId: commerceClientElementId,
@@ -333,6 +367,9 @@ export function buildMessagingWidgetOptions(
         isDevelopment: isDevelopment === 'true',
         componentConfig,
         theme: resolveWidgetTheme(commerceClientTheme),
+        ...(locale ? { locale } : {}),
+        ...(translations ? { translations } : {}),
+        ...(translationOverrides ? { translationOverrides } : {}),
         ...resolveCimulateOverrideOptions(config),
         // Forwarded only when set.
         ...(cc_headerConfig && typeof cc_headerConfig === 'object' ? { headerConfig: cc_headerConfig } : {}),

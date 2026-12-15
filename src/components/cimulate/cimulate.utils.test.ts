@@ -18,6 +18,7 @@ import {
     buildMessagingWidgetOptions,
     flushPendingCimulateActions,
     hasDynamicShopperAgentFields,
+    normalizeCimulateLocale,
     openAgentWidgetAndSendMessage,
     resolveShopperAgentConfig,
     SHOPPER_AGENT_DEFAULTS,
@@ -313,6 +314,50 @@ describe('buildMessagingWidgetOptions', () => {
                 dialogWidth: '420px',
             },
         });
+        expect(options).not.toHaveProperty('locale');
+        expect(options).not.toHaveProperty('translations');
+        expect(options).not.toHaveProperty('translationOverrides');
+    });
+
+    it('uses the active storefront locale when cc_locale is unset', () => {
+        expect(buildMessagingWidgetOptions(populated, 'fr-FR').locale).toBe('fr-FR');
+    });
+
+    it('normalizes locale identifiers and gives an explicit cc_locale precedence', () => {
+        const options = buildMessagingWidgetOptions({ ...populated, cc_locale: 'pt_BR' }, 'fr_FR');
+        expect(options.locale).toBe('pt-BR');
+        expect(normalizeCimulateLocale(' zh_Hant_TW ')).toBe('zh-Hant-TW');
+    });
+
+    it('falls back to the storefront locale when cc_locale is empty or invalid', () => {
+        expect(buildMessagingWidgetOptions({ ...populated, cc_locale: '  ' }, 'de_DE').locale).toBe('de-DE');
+        expect(buildMessagingWidgetOptions({ ...populated, cc_locale: 42 as unknown as string }, 'it-IT').locale).toBe(
+            'it-IT'
+        );
+    });
+
+    it('forwards valid translation catalogs without manufacturing unset values', () => {
+        const translations = { common: { close: 'Fermer' } };
+        const translationOverrides = { searchBar: { placeholder: 'Parlez-nous' } };
+        const options = buildMessagingWidgetOptions({
+            ...populated,
+            cc_translations: translations,
+            cc_translationOverrides: translationOverrides,
+        });
+
+        expect(options.translations).toBe(translations);
+        expect(options.translationOverrides).toBe(translationOverrides);
+    });
+
+    it('omits null-like and non-object translation catalogs so auto-locale can fetch from the CDN', () => {
+        const options = buildMessagingWidgetOptions({
+            ...populated,
+            cc_translations: null as unknown as Record<string, unknown>,
+            cc_translationOverrides: [] as unknown as Record<string, unknown>,
+        });
+
+        expect(options).not.toHaveProperty('translations');
+        expect(options).not.toHaveProperty('translationOverrides');
     });
 
     it('does not set routingAttributes or showProductCaptions on messagingConfig when unset', () => {

@@ -19,6 +19,7 @@ import CimulateUI from './cimulate-ui';
 
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
+    cimulateWindow: vi.fn(),
     appConfig: { url: { prefix: '/:siteId/:localeId' } },
 }));
 
@@ -29,7 +30,12 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
     ...(await importOriginal<object>()),
     useSite: () => ({ site: { id: 'RefArch' }, locale: { id: 'en-US' } }),
 }));
-vi.mock('./cimulate-window', () => ({ CimulateWindow: () => null }));
+vi.mock('./cimulate-window', () => ({
+    CimulateWindow: (props: unknown) => {
+        mocks.cimulateWindow(props);
+        return null;
+    },
+}));
 
 const config = {
     enabled: true,
@@ -83,6 +89,14 @@ describe('CimulateUI product-link routing', () => {
         document.body.innerHTML = '';
         vi.clearAllMocks();
         vi.unstubAllGlobals();
+    });
+
+    it('passes the canonical active storefront locale to the widget', () => {
+        render(<CimulateUI cimulateConfiguration={config} />);
+
+        expect(mocks.cimulateWindow).toHaveBeenCalledWith(
+            expect.objectContaining({ config, storefrontLocale: 'en-US' })
+        );
     });
 
     it('points an agent product link at the storefront product page, site and locale included', async () => {

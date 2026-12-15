@@ -1911,6 +1911,9 @@ Set as a single JSON string. The agent is enabled once the four required fields 
 | `disclaimerMarkdown`            | `string` (optional)                         | Widget disclaimer. Default: `shopperAgent.disclaimerMarkdown` translation. |
 | `commerceClientTheme`           | `object` (optional)                         | Theme overrides (primaryColor, fontFamily, etc.).                    |
 | `routingAttributes`             | `object` (optional)                         | Routing attributes for agent assignment.                             |
+| `cc_locale`                     | `string` (optional)                         | Explicit BCP-47 widget locale. Defaults to the active storefront locale; POSIX underscores are normalized to hyphens. |
+| `cc_translations`               | `object` (optional)                         | Full or partial widget translation catalog. When set, the widget uses it instead of fetching a locale catalog from the CDN. |
+| `cc_translationOverrides`       | `object` (optional)                         | Merchant string overrides layered over the active widget translation catalog. |
 | `disabledPathPatterns`          | `string[]` (optional)                       | Regex strings. On each navigation the code takes the URL's path (e.g. `/global/en-GB/category/gift-certificates`) and asks each regex "do you match anywhere in this path?" — if any says yes, the widget is hidden. Example: `["/category/gift-certificates(/\|$)"]`. |
 
 Shopper Agent identity linking also requires the server-only `AGENT_MYDOMAIN` environment variable. See `src/components/cimulate/README.md` for the AuthLink and Token Bridge flow.
