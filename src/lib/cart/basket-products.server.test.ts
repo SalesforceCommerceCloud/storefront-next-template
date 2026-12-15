@@ -36,6 +36,16 @@ vi.mock('@/extensions/bopis/lib/basket-utils', () => ({
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
 describe('fetchProductsInBasket', () => {
+    function ordinaryCartContext() {
+        const context = createTestContext({ currency: 'USD' });
+        const config = context.get(appConfigContext);
+        context.set(appConfigContext, {
+            ...config,
+            features: { ...config.features, localInventory: { enabled: false } },
+        });
+        return context;
+    }
+
     beforeEach(() => {
         vi.clearAllMocks();
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
@@ -44,7 +54,7 @@ describe('fetchProductsInBasket', () => {
     });
 
     test('returns empty maps when basket is null', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
 
         const result = await fetchProductsInBasket(context, null);
 
@@ -53,7 +63,7 @@ describe('fetchProductsInBasket', () => {
     });
 
     test('returns empty maps when basket has no productItems and no bonusDiscountLineItems', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = { basketId: 'b1' } as ShopperBasketsV2.schemas['Basket'];
 
         const result = await fetchProductsInBasket(context, basket);
@@ -63,7 +73,7 @@ describe('fetchProductsInBasket', () => {
     });
 
     test('returns productsByItemId keyed by itemId for simple items', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = {
             basketId: 'b1',
             productItems: [
@@ -104,7 +114,7 @@ describe('fetchProductsInBasket', () => {
     });
 
     test('reconstructs bundledProducts using basket-line quantities', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = {
             basketId: 'b1',
             productItems: [
@@ -138,7 +148,7 @@ describe('fetchProductsInBasket', () => {
     });
 
     test('returns separate bonusProductsById map for bonusDiscountLineItems', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = {
             basketId: 'b1',
             productItems: [{ itemId: 'item-1', productId: 'sku-1', quantity: 1 }],
@@ -163,7 +173,7 @@ describe('fetchProductsInBasket', () => {
 
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     test('passes inventoryIds to fetchProductsByIds when BOPIS pickup shipments are present', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = {
             basketId: 'b1',
             productItems: [{ itemId: 'item-1', productId: 'sku-1', quantity: 1 }],
@@ -193,7 +203,7 @@ describe('fetchProductsInBasket', () => {
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
     test('propagates NormalizedApiError when fetchProductsByIds rejects', async () => {
-        const context = createTestContext({ currency: 'USD' });
+        const context = ordinaryCartContext();
         const basket = {
             basketId: 'b1',
             productItems: [{ itemId: 'item-1', productId: 'sku-1', quantity: 1 }],
