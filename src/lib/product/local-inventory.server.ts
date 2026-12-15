@@ -95,7 +95,12 @@ export async function readCandidateStoreInventory(
 }
 
 /** Replace every availability signal with the explicit selected-list result, leaving prices/offers untouched. */
-export async function applyLocalInventory(context: Context, products: ShopperProducts.schemas['Product'][]) {
+export async function applyLocalInventory(
+    context: Context,
+    products: ShopperProducts.schemas['Product'][],
+    clientOptions: ApiClientOptions & { signal?: AbortSignal } = {}
+) {
+    clientOptions.signal?.throwIfAborted();
     const selection = getLocalInventoryContext(context);
     if (!selection || !products.length) return products;
     const ids = new Set<string>();
@@ -106,7 +111,7 @@ export async function applyLocalInventory(context: Context, products: ShopperPro
         product.setProducts?.forEach(collect);
     };
     products.forEach(collect);
-    const records = await readLocalInventory(context, [...ids], selection);
+    const records = await readLocalInventory(context, [...ids], selection, clientOptions);
     if (!records) throw new LocalInventoryError('STORE_CONTEXT_REQUIRED');
     const empty = (): InventoryRecord => ({ id: selection.inventoryId, ats: 0, stockLevel: 0, orderable: false });
     const inventory = (id: string) => {

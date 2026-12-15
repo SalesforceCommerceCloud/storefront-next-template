@@ -21,11 +21,7 @@ import { mockConfig } from '@/test-utils/config';
 import { RouterContextProvider } from 'react-router';
 import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { assessCurrentStoreCart } from '@/extensions/store-locator/lib/store-cart-review/service.server';
-import { suggestStoreCartReplacements } from '@/extensions/store-locator/lib/store-cart-review/suggestions.server';
-import {
-    reviewFixture,
-    suggestionsFixture,
-} from '@/extensions/store-locator/components/store-cart-review/review.fixture';
+import { reviewFixture } from '@/extensions/store-locator/components/store-cart-review/review.fixture';
 import { loggerContext } from '@/lib/logger.server';
 import { loader, action } from './resource.store-cart-review';
 vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
@@ -33,15 +29,11 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
     getConfig: vi.fn(),
 }));
 vi.mock('@/extensions/store-locator/lib/store-cart-review/service.server', () => ({ assessCurrentStoreCart: vi.fn() }));
-vi.mock('@/extensions/store-locator/lib/store-cart-review/suggestions.server', () => ({
-    suggestStoreCartReplacements: vi.fn(),
-}));
 beforeEach(() => {
     vi.clearAllMocks();
     setRecoveryManifest();
     vi.mocked(getConfig).mockReturnValue(mockConfig);
     vi.mocked(assessCurrentStoreCart).mockResolvedValue(reviewFixture());
-    vi.mocked(suggestStoreCartReplacements).mockResolvedValue(suggestionsFixture(reviewFixture()));
 });
 const read = (query = '', origin = 'http://localhost:5277') =>
     loader({
@@ -53,15 +45,13 @@ const read = (query = '', origin = 'http://localhost:5277') =>
         url: new URL(`http://localhost:5277/resource/store-cart-review${query}`),
         pattern: '/resource/store-cart-review',
     } as Parameters<typeof loader>[0]);
-it('returns server assessment and same-store suggestions with private/no-store and no cookies', async () => {
+it('returns server assessment with private/no-store and no cookies', async () => {
     const result = await read();
     expect(result.data.success).toBe(true);
     expect('assessment' in result.data).toBe(true);
     const headers = new Headers(result.init?.headers);
     expect(headers.get('Cache-Control')).toBe('private, no-store');
     expect(headers.has('Set-Cookie')).toBe(false);
-    const suggestions = await read('?itemId=line-0');
-    expect('suggestions' in suggestions.data).toBe(true);
 });
 it.each([
     'basketId=other',
@@ -70,6 +60,7 @@ it.each([
     'storeId=A',
     'itemId=x&itemId=y',
     'itemId=',
+    'itemId=line-0',
 ])('rejects untrusted selector/plan %s', async (query) => {
     expect((await read(`?${query}`)).init?.status).toBe(400);
     expect(assessCurrentStoreCart).not.toHaveBeenCalled();
@@ -98,9 +89,9 @@ it('accepts the standard auth-context transport parameter without accepting bask
 
 it('accepts only configured site/locale query routing keys alongside item/auth transport', async () => {
     vi.mocked(getConfig).mockReturnValue({ ...mockConfig, url: { search: '?site=:siteId&lng=:localeId' } });
-    const result = await read('?site=shop&lng=fr-FR&itemId=line-0&__authContext=current');
+    const result = await read('?site=shop&lng=fr-FR&__authContext=current');
     expect(result.data.success).toBe(true);
-    expect('suggestions' in result.data).toBe(true);
+    expect('assessment' in result.data).toBe(true);
     expect((await read('?site=shop&lng=fr-FR&inventoryId=other')).init?.status).toBe(400);
     expect((await read('?site=shop&lng=fr-FR&lng=en-GB')).init?.status).toBe(400);
 });

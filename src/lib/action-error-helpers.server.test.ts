@@ -52,6 +52,16 @@ vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
 }));
 
 describe('shared assignment errors', () => {
+    test('keeps the diagnostic cause out of the shopper error response', () => {
+        const cause = new Error('Private upstream discovery details');
+        const error = Object.assign(new StoreCartError('STORE_CART_UNVERIFIED', 503), { cause });
+        expect(error.cause).toBe(cause);
+        expect(createActionError({ error })).toEqual({
+            code: 'STORE_CART_UNVERIFIED',
+            message: 'localized:errors:cart.storeCartUnverified',
+        });
+    });
+
     test.each([
         ['STORE_CART_STALE', 409, 'errors:cart.storeCartChanged'],
         ['STORE_CART_UNVERIFIED', 409, 'errors:cart.storeCartUnverified'],

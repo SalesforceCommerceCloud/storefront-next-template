@@ -619,6 +619,12 @@ export type AppConfig = {
             enableRemoveConfirmation: boolean;
             /** Allow pickup and delivery items in one basket. Missing means true. */
             allowMixedFulfillment?: boolean;
+            /** Enable unrelated-product item PATCH only after verifying this tenant's native behavior.
+             * Missing/false limits replacement to variations of the same native master product.
+             */
+            nativeCrossProductReplacementVerified?: boolean;
+            /** Enable shared cart shortage and substitution controls. Missing means false. */
+            enableSubstitutions?: boolean;
             maxQuantityPerItem: number;
             enableSaveForLater: boolean;
             removeAction: string;

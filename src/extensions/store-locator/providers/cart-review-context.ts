@@ -16,12 +16,8 @@
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
 import { createContext, useContext } from 'react';
 import type { StoreCartAssessment } from '@/lib/cart/store-cart/assessment';
-import type { StoreCartSuggestions } from '@/extensions/store-locator/lib/store-cart-review/suggestions.server';
 
-export type CartReviewResponse =
-    | { success: true; assessment: StoreCartAssessment }
-    | { success: true; suggestions: StoreCartSuggestions }
-    | { success: false; code: string };
+export type CartReviewResponse = { success: true; assessment: StoreCartAssessment } | { success: false; code: string };
 
 export type CartReviewState = {
     storeName: string;
@@ -29,13 +25,9 @@ export type CartReviewState = {
     loading: boolean;
     error?: 'unverified' | 'stale';
     inventoryBlocked: boolean;
-    suggestions?: StoreCartSuggestions;
-    loadingSuggestionsFor?: string;
-    suggestionErrorFor?: string;
     mutationPending: boolean;
     retry: () => void;
     keepItem?: (itemId: string) => void;
-    findReplacements: (itemId: string) => void;
 };
 export const CartReviewContext = createContext<CartReviewState | null>(null);
 export const useCartReview = () => useContext(CartReviewContext);

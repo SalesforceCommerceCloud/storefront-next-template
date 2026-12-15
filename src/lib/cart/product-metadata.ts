@@ -16,4 +16,4 @@
 import type { ProductExpand } from '@/lib/api/products.server';
 
 /** Additional native product metadata required by merchant cart controls. */
-export const cartProductMetadataExpansions: ProductExpand[] = [];
+export const cartProductMetadataExpansions: ProductExpand[] = ['options'];

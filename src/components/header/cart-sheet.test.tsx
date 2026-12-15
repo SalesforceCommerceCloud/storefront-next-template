@@ -16,8 +16,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { PropsWithChildren } from 'react';
+import { createElement, type ComponentType, type PropsWithChildren } from 'react';
+// These behavior assertions describe the canonical design; the dialog contract below also tests the resolved overlay.
 import CartSheet from './cart-sheet';
+import ResolvedCartSheet from '@/components/header/cart-sheet';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 import { setMiniCartOpen } from '@/hooks/mini-cart-store';
 import cartSheetStyles from '@/theme/overrides/cart-sheet.css?raw';
@@ -79,6 +81,16 @@ const buildDefaultMiniCartData = () => ({
 });
 
 let miniCartDataFactory: () => unknown = buildDefaultMiniCartData;
+let mockSwapping = false;
+vi.mock('@/components/cart/mini-cart-review', () => ({
+    default: ({ children }: import('@/components/cart/mini-cart-review').MiniCartReviewProps) =>
+        children({
+            unavailableItemIds: new Set(),
+            checkoutBlocked: false,
+            swapping: mockSwapping,
+            progress: mockSwapping ? <p role="status">Updating your basket…</p> : undefined,
+        }),
+}));
 
 vi.mock('@/hooks/use-mini-cart-data', () => ({
     useMiniCartData: () => miniCartDataFactory(),
@@ -126,28 +138,51 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-vi.mock('@/components/ui/sheet', () => ({
-    Sheet: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetTrigger: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetContent: ({
-        children,
-        onOpenAutoFocus: _onOpenAutoFocus,
-        ...props
-    }: PropsWithChildren<Record<string, unknown>>) => (
-        <div data-slot="sheet-content" {...props}>
-            {children}
-            <button>Close</button>
-        </div>
-    ),
-    SheetHeader: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetTitle: ({ children }: PropsWithChildren) => <h2>{children}</h2>,
-    SheetFooter: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetClose: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
-        <button data-slot="sheet-close" {...props}>
-            {children}
-        </button>
-    ),
-}));
+let useRealSheet = false;
+vi.mock('@/components/ui/sheet', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/components/ui/sheet')>();
+    const doubles = {
+        Sheet: ({ children }: PropsWithChildren) => <div>{children}</div>,
+        SheetTrigger: ({ children }: PropsWithChildren) => <div>{children}</div>,
+        SheetContent: ({
+            children,
+            onOpenAutoFocus: _onOpenAutoFocus,
+            ...props
+        }: PropsWithChildren<Record<string, unknown>>) => (
+            <div data-slot="sheet-content" {...props}>
+                {children}
+                <button>Close</button>
+            </div>
+        ),
+        SheetHeader: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <div {...props}>{children}</div>
+        ),
+        SheetDescription: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <p {...props}>{children}</p>
+        ),
+        SheetTitle: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <h2 {...props}>{children}</h2>
+        ),
+        SheetFooter: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <div {...props}>{children}</div>
+        ),
+        SheetClose: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <button data-slot="sheet-close" {...props}>
+                {children}
+            </button>
+        ),
+    };
+    return Object.fromEntries(
+        Object.entries(doubles).map(([name, Double]) => [
+            name,
+            (props: PropsWithChildren<Record<string, unknown>>) =>
+                createElement(
+                    (useRealSheet ? actual[name as keyof typeof actual] : Double) as ComponentType<typeof props>,
+                    props
+                ),
+        ])
+    );
+});
 
 vi.mock('@/components/ui/button', () => ({
     Button: ({ children, onClick }: PropsWithChildren<{ onClick?: () => void }>) => (
@@ -722,5 +757,65 @@ describe('CartSheet focus visibility (W-23325700)', () => {
 
         const checkoutLink = screen.getByRole('link', { name: /checkout/i });
         expect(scrollRegion?.contains(checkoutLink)).toBe(false);
+    });
+});
+
+it('makes mini-cart controls inert during a swap and releases them after completion', () => {
+    mockSwapping = true;
+    setMiniCartOpen(true);
+    const ui = (
+        <CartSheet>
+            <button>open</button>
+        </CartSheet>
+    );
+    const { rerender } = render(ui);
+    const panel = screen.getByTestId('mini-cart-flyout');
+    expect(panel).toHaveAttribute('data-swap-pending', 'true');
+    expect(panel.querySelectorAll('[inert]')).toHaveLength(3);
+    expect(panel.querySelector('[data-slot="sheet-close"]')).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Updating your basket…');
+    expect(screen.getByRole('status').closest('[inert]')).toBeNull();
+    mockSwapping = false;
+    rerender(
+        <CartSheet>
+            <button>open</button>
+        </CartSheet>
+    );
+    expect(panel.querySelector('[inert]')).toBeNull();
+    expect(panel.querySelector('[data-slot="sheet-close"]')).toBeEnabled();
+    setMiniCartOpen(false);
+});
+
+describe('CartSheet accessible dialog name', () => {
+    afterEach(() => {
+        useRealSheet = false;
+        miniCartDataFactory = buildDefaultMiniCartData;
+        setMiniCartOpen(false);
+    });
+
+    it('keeps the actual Radix dialog named and title focused through loading and loaded states', async () => {
+        useRealSheet = true;
+        setMiniCartOpen(true);
+        miniCartDataFactory = () => ({ ...buildDefaultMiniCartData(), isLoading: true });
+        const ui = (
+            <ResolvedCartSheet>
+                <button>open-mini-cart</button>
+            </ResolvedCartSheet>
+        );
+        const { rerender } = render(ui);
+        const dialog = await screen.findByRole('dialog', { name: /cartTitle/ });
+        const title = screen.getByRole('heading', { name: /cartTitle/ });
+        expect(dialog).toHaveAccessibleName(title.textContent ?? '');
+        expect(title).toHaveFocus();
+        const titleId = title.id;
+        expect(titleId).not.toBe('');
+        miniCartDataFactory = buildDefaultMiniCartData;
+        rerender(
+            <ResolvedCartSheet>
+                <button>open-mini-cart</button>
+            </ResolvedCartSheet>
+        );
+        expect(screen.getByRole('dialog', { name: /cartTitle/ })).toHaveAttribute('aria-labelledby', titleId);
+        expect(document.querySelectorAll(`[id="${titleId}"]`)).toHaveLength(1);
     });
 });

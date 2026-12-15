@@ -486,6 +486,21 @@ describe('BonusProductSelection', () => {
             expect(mockUpdateBasket).not.toHaveBeenCalled();
         });
 
+        test('publishes native readback after an incomplete gift assignment while showing the error', async () => {
+            const basket = { basketId: 'basket-1', lastModified: '2026-12-08T22:00:00Z' };
+            mockRequiresVariantSelection.mockReturnValue(false);
+            mockFetcher.state = 'idle';
+            mockFetcher.data = {
+                success: false,
+                basketRefreshed: true,
+                basket,
+                error: { message: 'Assignment failed' },
+            };
+            renderWithRouter(<BonusProductSelection {...getDefaultProps()} />);
+            await waitFor(() => expect(mockUpdateBasket).toHaveBeenCalledWith(basket));
+            expect(mockAddToast).toHaveBeenCalledWith(expect.any(String), 'error');
+        });
+
         test('does not publish a basket on a failed direct add', async () => {
             mockRequiresVariantSelection.mockReturnValue(false);
             mockFetcher.state = 'idle';

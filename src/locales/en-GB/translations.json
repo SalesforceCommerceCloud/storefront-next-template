@@ -561,7 +561,7 @@
             "bonusChoiceRetained": "This gift is unavailable. Remove it to choose another eligible gift, or choose another store.",
             "bonusAutoRetained": "This automatic promotional gift is unavailable. Choose another store or review the qualifying items."
         },
-        "mutationUnconfirmed": "We could not confirm your cart update. Refresh your cart before making further changes. Your request will not be repeated automatically."
+        "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically."
     },
     "checkout": {
         "contactInfo": {
@@ -1798,7 +1798,9 @@
         "saved": "Saved {{amount}}",
         "free": "Free",
         "closeAriaLabel": "Close",
-        "each": "each"
+        "each": "each",
+        "description": "Review your items, make changes, or continue to checkout.",
+        "checkoutBlocked": "Review your basket and wait for any updates to finish before checkout."
     },
     "trackingConsent": {
         "title": "Tracking Consent",

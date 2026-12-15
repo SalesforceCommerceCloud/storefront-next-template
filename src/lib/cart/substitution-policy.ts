@@ -25,6 +25,21 @@ type Basket = ShopperBasketsV2.schemas['Basket'];
 type Line = ShopperBasketsV2.schemas['ProductItem'];
 type Product = Partial<ShopperProducts.schemas['Product']>;
 
+/** The portable item PATCH contract covers variations of one native master.
+ * Unrelated products require explicit merchant verification of the target tenant's behavior.
+ */
+export function canPatchCartReplacement(source: Product, candidate: Product, crossProductVerified = false): boolean {
+    return (
+        crossProductVerified ||
+        !!(
+            source.type?.variant &&
+            candidate.type?.variant &&
+            source.master?.masterId &&
+            source.master.masterId === candidate.master?.masterId
+        )
+    );
+}
+
 /** Keep site delivery aligned with native ATS/orderability; explicit local lists require physical stock. */
 export function hasSubstitutionStock(
     inventory: ShopperProducts.schemas['Inventory'] | null | undefined,

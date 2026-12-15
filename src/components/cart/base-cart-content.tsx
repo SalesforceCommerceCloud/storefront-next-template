@@ -19,6 +19,7 @@ import {
     useEffect,
     useLayoutEffect,
     useMemo,
+    useRef,
     lazy,
     Suspense,
     type ReactElement,
@@ -32,8 +33,17 @@ import type { ShopperBasketsV2, ShopperProducts, ShopperPromotions, ShopperSearc
 import ProductItemsList from '@/components/product-items-list';
 import { RemoveItemButtonWithConfirmation } from '@/components/buttons/remove-item-button-with-confirmation';
 import { CartItemEditButton } from '@/components/cart/cart-item-edit-button';
-import CartEmpty from './cart-empty';
-import CartTitle from './cart-title';
+import CartEmpty from '@/components/cart/cart-empty';
+import { CartSwapBoundary } from '@/providers/cart-swap';
+import { useCartSwapPending } from '@/hooks/use-cart-swap-pending';
+import CartSwapProgress from '@/components/cart/cart-swap-progress';
+import { hasCartStockShortage } from '@/lib/cart/substitution-policy';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { useStoreCommerceState } from '@/extensions/store-locator/providers/context';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
+import CartTitle from '@/components/cart/cart-title';
 import OrderSummary from '@/components/order-summary';
 import { OrderSummaryMobileAccordion } from '@/components/order-summary/mobile-heading';
 import { Link } from '@/components/link';
@@ -44,6 +54,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Typography } from '@/components/typography';
 import { useTranslation } from 'react-i18next';
+import { violatesFulfillmentPolicy } from '@/lib/cart/fulfillment-policy';
 import { useBasketUpdater } from '@/providers/basket';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import CartDeliveryOption from '@/components/fulfillment/cart-delivery-option';
@@ -55,23 +66,31 @@ import { usePickup } from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
 import CartDeliverySlot from '@/extensions/delivery-slots/components/CartDeliverySlot';
 import { readPreSelectedSlot } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
-import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { AppConfig } from '@/types/config';
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 import { UITarget } from '@/targets/ui-target';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useCartReview } from '@/extensions/store-locator/providers/cart-review-context';
+import StoreCartReview from '@/extensions/store-locator/components/store-cart-review';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 // utils
 import {
     isStandardProduct,
     isBonusProduct,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    getBonusProductType,
     isRuleBasedPromotion,
     type EnrichedProductItem,
 } from '@/lib/product/product-utils';
 import { useCartInventoryValidation } from '@/lib/cart/inventory-validation';
 import { getBonusDiscountSlotsForPromotion, getPromotionCalloutTextFromProduct } from '@/lib/cart/bonus-product-utils';
-import { CartInventoryErrorBanner } from './cart-inventory-error-banner';
+import { CartInventoryErrorBanner } from '@/components/cart/cart-inventory-error-banner';
 import { routes } from '@/route-paths';
 
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+const LazyCartSubstitutionButton = lazy(() => import('@/components/cart/cart-substitution-button'));
+const UnavailableGroup = lazy(() => import('@/components/cart/unavailable-group'));
 const LazyBonusProductSelection = lazy(() => import('@/components/cart/bonus-product-selection'));
 const LazyBonusProductModal = lazy(() =>
     import('@/components/bonus-product-modal').then((m) => ({ default: m.BonusProductModal }))
@@ -116,7 +135,14 @@ interface CartContentProps {
  * @param props - Component props
  * @returns JSX element representing the cart content
  */
-export default function CartContent({
+export default function CartContent(props: CartContentProps) {
+    return (
+        <CartSwapBoundary basket={props.basket}>
+            <CartContentBody {...props} />
+        </CartSwapBoundary>
+    );
+}
+function CartContentBody({
     basket,
     productsByItemId,
     bonusProductsById,
@@ -126,6 +152,84 @@ export default function CartContent({
     ruleBasedBonusProductsPromise,
 }: CartContentProps): ReactElement {
     const { t } = useTranslation('cart');
+    const swapping = useCartSwapPending();
+    const config = useConfig();
+    const selected: { inventoryId?: string; retainedIds?: Set<string>; assessedShortageIds?: Set<string> } = {};
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const commerce = useStoreCommerceState();
+    const review = useCartReview();
+    selected.assessedShortageIds = new Set(
+        review?.assessment?.lines
+            .filter(
+                (line) =>
+                    (line.components?.length ||
+                        basket?.productItems?.some(
+                            (item) => item.itemId === line.itemId && item.bonusProductLineItem
+                        )) &&
+                    ['unavailable', 'insufficient-quantity'].includes(line.status)
+            )
+            .map((line) => line.itemId) ?? []
+    );
+    selected.retainedIds = new Set(
+        review?.assessment?.lines
+            .filter((line) => !line.inventoryMatches && ['unavailable', 'insufficient-quantity'].includes(line.status))
+            .map((line) => line.itemId) ?? []
+    );
+    selected.inventoryId = isStoreCartReviewEnabled(config, basket?.currency)
+        ? commerce?.selectedStoreInfo?.inventoryId
+        : undefined;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    const unavailable = (config.pages.cart.enableSubstitutions === true ? (basket?.productItems ?? []) : []).flatMap(
+        (item) => {
+            const product = item.itemId ? productsByItemId[item.itemId] : undefined;
+            return product &&
+                (selected.assessedShortageIds?.has(item.itemId ?? '') ||
+                    (!isBonusProduct(item) &&
+                        hasCartStockShortage(
+                            basket ?? {},
+                            item,
+                            product,
+                            selected.inventoryId,
+                            selected.retainedIds?.has(item.itemId ?? '') ?? false
+                        )))
+                ? [{ ...product, ...item }]
+                : [];
+        }
+    );
+    const unavailableIds = new Set(unavailable.map((item) => item.itemId));
+    // Load only after a shortage appears, then retain the picker owner while its assessment
+    // is invalidated by submission/revalidation. Unmounting it can lose an in-flight sheet.
+    const shortageMounted = useRef({ basketId: basket?.basketId, needed: false });
+    if (shortageMounted.current.basketId !== basket?.basketId)
+        shortageMounted.current = { basketId: basket?.basketId, needed: false };
+    if (unavailableIds.size > 0) shortageMounted.current.needed = true;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    // The shortage warning already owns Swap/Remove for these lines. Keep the shared review for
+    // recovery, quantity/assignment resolution and errors without rendering each shortage twice.
+    const unresolved = review?.assessment?.lines.filter((line) => line.status !== 'available') ?? [];
+    const warningOwnsReview =
+        review?.assessment?.status === 'needs-attention' &&
+        !review.loading &&
+        !review.error &&
+        !review.mutationPending &&
+        unresolved.length > 0 &&
+        unresolved.every((line) => unavailableIds.has(line.itemId));
+    const { t: tReview } = useTranslation('extStoreLocator');
+    const removeControls = useRef(new Map<string, HTMLButtonElement>());
+    const editControls = useRef(new Map<string, HTMLButtonElement>());
+    const openCartControl = (controls: Map<string, HTMLButtonElement>, itemId: string) => {
+        const control = controls.get(itemId);
+        control?.focus();
+        control?.click();
+    };
+    const reviewBlockedReason = review?.inventoryBlocked
+        ? tReview('storeLocator.cartReview.checkoutBlocked')
+        : undefined;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+    const fulfillmentBlockedReason = violatesFulfillmentPolicy(basket, config.pages.cart.allowMixedFulfillment)
+        ? t('mixedFulfillmentRestricted')
+        : undefined;
 
     // Calculate total item count for page heading
     const totalItems = countCartItems(basket?.productItems);
@@ -144,7 +248,7 @@ export default function CartContent({
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     const pickup = usePickup();
     const store = getFirstPickupStore(basket, pickup?.pickupStores);
-    const pickupItems = filterPickupProductItems(basket);
+    const pickupItems = filterPickupProductItems(basket).filter((item) => !unavailableIds.has(item.itemId));
     // Scope the "Change Store" picker to the item being collected so an inventory-aware picker can pre-disable
     // boutiques that don't stock it. Only a single-item pickup group gives an accurate signal — for a mixed group
     // one product's stock can't stand in for the others, so leave the picker unscoped.
@@ -179,6 +283,16 @@ export default function CartContent({
 
     // Validate cart-wide inventory for checkout button state
     const inventoryValidation = useCartInventoryValidation(basket, productsByItemId);
+    let showExpressCheckout = !inventoryValidation.hasInventoryIssues && !fulfillmentBlockedReason;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    showExpressCheckout = showExpressCheckout && !reviewBlockedReason;
+    const reviewCheckoutState: { reason?: string } = {
+        reason: unavailable.length ? t('substitutes.checkoutBlocked') : undefined,
+    };
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    reviewCheckoutState.reason = reviewCheckoutState.reason ?? reviewBlockedReason;
+    reviewCheckoutState.reason = reviewCheckoutState.reason ?? fulfillmentBlockedReason;
+    showExpressCheckout = showExpressCheckout && !reviewCheckoutState.reason;
 
     // Per-BLI slot rows for the currently-selected promotion. Gated on `selectedBonusProduct` so the basket walk
     // only runs after the user opens the modal — the modal is null for the overwhelming majority of cart sessions.
@@ -327,20 +441,42 @@ export default function CartContent({
         return <CartEmpty />;
     }
 
-    const deliveryItemsState = { value: basket.productItems };
+    const deliveryItemsState = { value: basket.productItems.filter((item) => !unavailableIds.has(item.itemId)) };
 
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     // Only filter pickup items from delivery if we have a store to render them in the pickup section
     // If no store exists, render all items as delivery items
     const pickupShipmentId = new Set(basket?.shipments?.filter((s) => s.c_fromStoreId).map((s) => s.shipmentId));
     deliveryItemsState.value = store
-        ? basket.productItems.filter((item) => item.shipmentId && !pickupShipmentId.has(item.shipmentId))
+        ? deliveryItemsState.value.filter((item) => item.shipmentId && !pickupShipmentId.has(item.shipmentId))
         : deliveryItemsState.value;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const deliveryItems = deliveryItemsState.value;
 
     // TEMPORARY: Logic to facilitate bonus product modal - extract bonus product data
     const bonusDiscountItems = basket?.bonusDiscountLineItems || [];
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const reviewVisibleItems = [...deliveryItems, ...unavailable];
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    if (store) reviewVisibleItems.push(...pickupItems);
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    const reviewLineActions = Object.fromEntries(
+        reviewVisibleItems
+            .filter((item) => item.itemId)
+            .map((item) => {
+                const bonusType = getBonusProductType(item, bonusDiscountItems);
+                return [
+                    String(item.itemId),
+                    {
+                        remove: bonusType !== 'auto',
+                        keep: !bonusType,
+                        changeQuantity:
+                            !bonusType && !unavailableIds.has(item.itemId) && !!productsByItemId[String(item.itemId)],
+                    },
+                ];
+            })
+    );
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     // TEMPORARY: Handler to facilitate bonus product modal - open modal with selected product
     const handleBonusProductSelect = (
@@ -357,19 +493,43 @@ export default function CartContent({
     // Render prop function for cart-specific secondary actions
     const cartSecondaryActions = (product: EnrichedProductItem) => {
         // Return undefined if no itemId - this will hide the buttons in the UI
-        if (!product.itemId) {
+        const itemId = product.itemId;
+        if (!itemId) {
             return undefined;
         }
 
         const isBonusProd = isBonusProduct(product);
         const isStandardProd = isStandardProduct(product);
-        const shouldShowEditButton = !isStandardProd && !isBonusProd;
+        let showStandardEdit = false;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        showStandardEdit = !!review && !!productsByItemId[itemId];
+        const shouldShowEditButton = (!isStandardProd || showStandardEdit) && !isBonusProd;
         const shouldShowWishlist = !isBonusProd;
 
         return (
-            <div className="flex gap-2">
-                <RemoveItemButtonWithConfirmation itemId={product.itemId} className="pl-0" />
-                {shouldShowEditButton && <CartItemEditButton product={product} className="pl-0" />}
+            <div className="flex flex-wrap gap-2">
+                <RemoveItemButtonWithConfirmation
+                    itemId={itemId}
+                    className="pl-0"
+                    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                    buttonRef={(element) => {
+                        if (element) removeControls.current.set(itemId, element);
+                        else removeControls.current.delete(itemId);
+                    }}
+                    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                />
+                {shouldShowEditButton && (
+                    <CartItemEditButton
+                        product={product}
+                        className="pl-0"
+                        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                        buttonRef={(element) => {
+                            if (element) editControls.current.set(itemId, element);
+                            else editControls.current.delete(itemId);
+                        }}
+                        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                    />
+                )}
                 {shouldShowWishlist && (
                     <Suspense fallback={null}>
                         <LazyCartItemAddToWishlistButton
@@ -429,19 +589,54 @@ export default function CartContent({
     return (
         <div
             className="flex-1 min-h-screen bg-background mb-10 md:mb-10 pb-[var(--cart-mobile-summary-spacer,8rem)] md:pb-0"
-            data-testid="sf-cart-container">
-            <div className="section-container">
-                <Typography variant="h1" as="h1" className="mb-6">
+            data-testid="sf-cart-container"
+            data-swap-pending={swapping || undefined}>
+            <CartSwapProgress active={swapping} />
+            <div
+                inert={swapping || undefined}
+                aria-busy={swapping || undefined}
+                className="section-container inert:opacity-60">
+                <Typography
+                    variant="h1"
+                    as="h1"
+                    tabIndex={-1}
+                    data-cart-heading
+                    className="mb-6 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4">
                     {pageHeading}
                 </Typography>
+
+                {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
+                {review && !warningOwnsReview && (
+                    <div className="mb-6" data-testid="store-cart-review">
+                        <StoreCartReview
+                            {...review}
+                            storeName={review.storeName || tReview('storeLocator.cartReview.selectedStore')}
+                            lineActions={reviewLineActions}
+                            coveredItemIds={unavailableIds}
+                            onRetry={review.retry}
+                            onKeep={review.keepItem}
+                            renderSubstitutionTrigger={(itemId) => {
+                                const item = basket.productItems?.find((entry) => entry.itemId === itemId);
+                                const product = productsByItemId[itemId];
+                                return item && product ? (
+                                    <Suspense fallback={null}>
+                                        <LazyCartSubstitutionButton basket={basket} product={{ ...product, ...item }} />
+                                    </Suspense>
+                                ) : null;
+                            }}
+                            onRemove={(itemId) => openCartControl(removeControls.current, itemId)}
+                            onChangeQuantity={(itemId) => openCartControl(editControls.current, itemId)}
+                        />
+                    </div>
+                )}
+                {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
 
                 {/* Mobile Order Summary - visible only on mobile */}
                 <div className="md:hidden mb-3">
                     <div
                         ref={syncMobileSummarySpacer}
                         data-testid="sf-cart-mobile-summary-panel"
-                        className="bg-background border-t border-border fixed left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
-                        style={{ bottom: 'var(--tab-bar-height, 0px)' }}>
+                        className="bg-background border-t border-border fixed bottom-[var(--tab-bar-height,0px)] left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
                         <OrderSummaryMobileAccordion
                             basket={basket}
                             defaultExpanded={false}
@@ -459,20 +654,36 @@ export default function CartContent({
                         </OrderSummaryMobileAccordion>
                         <div className="px-[var(--cart-summary-px)] py-4">
                             {/* Inventory error banner */}
+                            {fulfillmentBlockedReason && (
+                                <p id="cart-fulfillment-error-mobile" role="alert" className="text-sm text-destructive">
+                                    {fulfillmentBlockedReason}
+                                </p>
+                            )}
                             <CartInventoryErrorBanner
                                 issues={inventoryValidation.itemsExceedingInventory}
                                 className="mb-3"
                                 id="cart-inventory-error-mobile"
                             />
+                            {reviewCheckoutState.reason && (
+                                <p id="store-cart-review-mobile-block" role="status" className="mb-3 text-sm">
+                                    {reviewCheckoutState.reason}
+                                </p>
+                            )}
                             <Button
-                                asChild={!inventoryValidation.hasInventoryIssues}
+                                asChild={!(inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason)}
                                 className="w-full text-sm"
-                                disabled={inventoryValidation.hasInventoryIssues}
-                                aria-disabled={inventoryValidation.hasInventoryIssues}
+                                disabled={inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason}
+                                aria-disabled={inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason}
                                 aria-describedby={
-                                    inventoryValidation.hasInventoryIssues ? 'cart-inventory-error-mobile' : undefined
+                                    fulfillmentBlockedReason
+                                        ? 'cart-fulfillment-error-mobile'
+                                        : reviewCheckoutState.reason
+                                          ? 'store-cart-review-mobile-block'
+                                          : inventoryValidation.hasInventoryIssues
+                                            ? 'cart-inventory-error-mobile'
+                                            : undefined
                                 }>
-                                {inventoryValidation.hasInventoryIssues ? (
+                                {inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason ? (
                                     <span>{t('checkout.continueToCheckout')}</span>
                                 ) : (
                                     <Link to={routes.checkout} onClick={() => getOrCreateCheckoutCorrelationId()}>
@@ -480,7 +691,7 @@ export default function CartContent({
                                     </Link>
                                 )}
                             </Button>
-                            <UITarget targetId="sfcc.cart.payments.expressCheckout" />
+                            {showExpressCheckout && <UITarget targetId="sfcc.cart.payments.expressCheckout" />}
                         </div>
                     </div>
                     <UITarget targetId="sfcc.cart.bnpl.message" />
@@ -489,6 +700,35 @@ export default function CartContent({
                 <div className="grid grid-cols-1 lg:grid-cols-[66%_1fr] lg:gap-11">
                     <div className="md:order-2 lg:order-1">
                         <UITarget targetId="sfcc.cart.promotions.approachingDiscounts" />
+                        {config.pages.cart.enableSubstitutions === true && shortageMounted.current.needed && (
+                            <Suspense fallback={null}>
+                                <UnavailableGroup
+                                    basket={basket}
+                                    products={basket.productItems.flatMap((item) => {
+                                        const product = item.itemId ? productsByItemId[item.itemId] : undefined;
+                                        return product ? [{ ...product, ...item }] : [];
+                                    })}
+                                    unavailableIds={unavailableIds}
+                                    renderRemove={(product) => {
+                                        const itemId = product.itemId;
+                                        if (!itemId) return null;
+                                        return (
+                                            <RemoveItemButtonWithConfirmation
+                                                itemId={itemId}
+                                                productName={product.productName || product.name || product.productId}
+                                                className="px-0 font-bold text-foreground"
+                                                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                                                buttonRef={(element) => {
+                                                    if (element) removeControls.current.set(itemId, element);
+                                                    else removeControls.current.delete(itemId);
+                                                }}
+                                                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                                            />
+                                        );
+                                    }}
+                                />
+                            </Suspense>
+                        )}
                         {/* @sfdc-extension-block-start SFDC_EXT_BOPIS */}
                         {/* Group store info cards with their product items */}
                         {pickupItems.length > 0 && store && (
@@ -550,6 +790,7 @@ export default function CartContent({
                             showPromoCodeForm={true}
                             showCheckoutAction={true}
                             inventoryValidation={inventoryValidation}
+                            checkoutBlockedReason={reviewCheckoutState.reason}
                         />
                         <UITarget targetId="sfcc.cart.bnpl.message" />
                     </div>

@@ -41,6 +41,7 @@ vi.mock('react-router', async () => ({
     useFetcher: () => fetcherMock,
     useFormAction: () => '.',
     useFetchers: () => [],
+    useRevalidator: () => ({ state: 'idle', revalidate: vi.fn() }),
     useNavigate: () => vi.fn(),
     useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
     useNavigation: () => ({

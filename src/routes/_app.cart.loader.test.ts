@@ -17,9 +17,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-review/load.server';
 import { loader } from './_app.cart';
 import { createTestContext, ROUTE_PATTERN } from '@/lib/test-utils';
 import type { Route } from './+types/_app.cart';
+
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+vi.mock('@/extensions/store-locator/lib/store-cart-review/load.server', () => ({ loadStoreCartReview: vi.fn() }));
 
 vi.mock('@/middlewares/basket.server', () => ({
     getBasket: vi.fn(),
@@ -90,6 +95,8 @@ describe('Cart route loader', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        vi.mocked(loadStoreCartReview).mockResolvedValue(undefined);
         // Reset to canonical default — the gating test mutates this.
         uiConfig.pages.cart.showRecommendations = true;
         vi.mocked(getBasket).mockResolvedValue({ current: mockBasket } as any);
@@ -112,6 +119,41 @@ describe('Cart route loader', () => {
         vi.mocked(fetchStoresForBasket).mockResolvedValue(new Map());
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('streams stock review independently so cart items resolve while checkout review is pending', async () => {
+        let finish!: (value: undefined) => void;
+        const pending = new Promise<undefined>((resolve) => {
+            finish = resolve;
+        });
+        vi.mocked(loadStoreCartReview).mockReturnValueOnce(pending);
+        const result = loader(createLoaderArgs());
+        const body = await result.basketDataPromise;
+        expect(body.productsByItemId['item-1']).toBeDefined();
+        expect(body.storeCartReview).toBe(pending);
+        finish(undefined);
+        await body.storeCartReview;
+    });
+
+    test('observes an early review failure while preserving the original rejected stream', async () => {
+        const failure = new Error('Review failed before the product read completed');
+        const review = Promise.reject(failure);
+        vi.mocked(loadStoreCartReview).mockReturnValueOnce(review);
+        let finishProducts!: () => void;
+        vi.mocked(fetchProductsInBasket).mockReturnValueOnce(
+            new Promise((resolve) => {
+                finishProducts = () => resolve({ productsByItemId: {}, bonusProductsById: {} });
+            })
+        );
+        const result = loader(createLoaderArgs());
+        // Cross an event-loop turn while product reads remain pending: an unobserved rejection fails this test.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        finishProducts();
+        const body = await result.basketDataPromise;
+        expect(body.storeCartReview).toBe(review);
+        await expect(body.storeCartReview).rejects.toBe(failure);
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('returns basketDataPromise, wishlistProductIdsPromise, basketSnapshot, and pageUrl', () => {
         const result = loader(createLoaderArgs()) as any;

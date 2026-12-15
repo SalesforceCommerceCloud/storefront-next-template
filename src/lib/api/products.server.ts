@@ -30,6 +30,8 @@ export type ProductExpand = NonNullable<GetProductsQuery['expand']>[number];
 
 export type FetchProductsByIdsOptions = Partial<Omit<GetProductsQuery, 'ids' | 'siteId'>>;
 export type ProductReadOptions = ApiClientOptions & {
+    /** Cancel native product and selected-store inventory reads together. */
+    signal?: AbortSignal;
     /** Native line/shipment inventory reads must not be projected onto the browsing store. */
     inventorySource?: 'selected-store' | 'native';
 };
@@ -88,6 +90,7 @@ export async function fetchProductsByIds(
         return [];
     }
 
+    clientOptions.signal?.throwIfAborted();
     const degraded = isDegradedCatalogRead(context);
     const local = degraded || clientOptions.inventorySource === 'native' ? null : getLocalInventoryContext(context);
     if (local)
@@ -106,6 +109,7 @@ export async function fetchProductsByIds(
         const responses = await Promise.all(
             getProductIdBatches(normalizedIds).map((chunk) =>
                 clients.shopperProducts.getProducts({
+                    signal: clientOptions.signal,
                     params: {
                         query: {
                             ids: chunk,
@@ -125,8 +129,9 @@ export async function fetchProductsByIds(
             return product ? [product] : local ? [{ id, name: id }] : [];
         });
         if (degraded) return products.map(projectDegradedProduct);
-        return local ? applyLocalInventory(context, products) : products;
+        return local ? applyLocalInventory(context, products, clientOptions) : products;
     } catch (error) {
+        clientOptions.signal?.throwIfAborted();
         logger.error('shopperProducts.getProducts failed', { ids: normalizedIds });
         throw new NormalizedApiError(error);
     }

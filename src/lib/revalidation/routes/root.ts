@@ -50,6 +50,7 @@ const ROOT_IRRELEVANT_MUTATIONS: readonly string[] = [
     resourceRoutes.cartItemAdd,
     resourceRoutes.cartItemRemove,
     resourceRoutes.cartItemUpdate,
+    resourceRoutes.cartItemSubstitute,
     resourceRoutes.cartBundleAdd,
     resourceRoutes.cartBundleUpdate,
     resourceRoutes.cartSetAdd,

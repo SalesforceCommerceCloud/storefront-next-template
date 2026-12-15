@@ -33,6 +33,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
+import { useAuth } from '@/providers/auth';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
 import type { loader as basketProductsLoader } from '@/routes/resource.basket-products';
@@ -41,6 +43,11 @@ import { findImageGroupBy } from '@/lib/product/image-groups-utils';
 import { useBasket, useBasketSnapshot, useBasketUpdater } from '@/providers/basket';
 import { resourceRoutes } from '@/route-paths';
 import { markMiniCartPanelMounted, markMiniCartPanelUnmounted } from '@/hooks/mini-cart-store';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { getCommercePresentationScope, useStoreCommerceState } from '@/extensions/store-locator/providers/context';
+import { useMiniCartReviewPrefetch } from '@/extensions/store-locator/hooks/use-mini-cart-review-prefetch';
+import type { CartReviewResponse } from '@/extensions/store-locator/providers/cart-review-context';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 /**
  * Identity key for a basket, derived from the fields the cookie snapshot carries (`basketId`, total item quantity,
@@ -164,7 +171,13 @@ interface UseMiniCartDataResult {
     productItems: BasketItemWithProduct[];
     productsById: ProductsWithPromotionsMap;
     isLoading: boolean;
+    /** Cached data needs a refresh, including the frame before the fetcher starts loading. */
+    isStale: boolean;
     error: Error | null;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    storeCartReview?: CartReviewResponse;
+    storeCartReviewLoading?: boolean;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 }
 
 // Shared React Router fetcher key for the basket-products resource. Both useMiniCartData (mounted by the cart
@@ -172,6 +185,27 @@ interface UseMiniCartDataResult {
 // — a prefetch in flight is reused by the cart sheet rather than dispatched a second time.
 const MINI_CART_FETCHER_KEY = 'basket-products';
 const MINI_CART_RESOURCE_URL = resourceRoutes.basketProducts;
+
+/**
+ * Keep hover and panel on one current-scope fetcher. A scope change detaches both consumers from the old request,
+ * so its entire response (basket, products and review) cannot be adopted through a newly scoped updater.
+ * React Router releases unused keys, including old requests after they settle; this is not a persistent scope cache.
+ */
+function useMiniCartFetcher() {
+    const authVersion = useAuth()?.authContextVersion;
+    const { site, locale, currency } = useSite();
+    const snapshot = useBasketSnapshot();
+    const scope = [
+        authVersion,
+        site?.id,
+        locale?.id,
+        currency,
+        snapshot?.basketId,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        getCommercePresentationScope(useStoreCommerceState()),
+    ];
+    return useFetcher<typeof basketProductsLoader>({ key: `${MINI_CART_FETCHER_KEY}:${JSON.stringify(scope)}` });
+}
 
 /**
  * Imperative loader for the mini-cart resource. Returns a reference-stable callback that dispatches a load when the
@@ -189,7 +223,7 @@ const MINI_CART_RESOURCE_URL = resourceRoutes.basketProducts;
  * a cross-tab add, but the next loader run reconciles via the basket middleware.
  */
 export function useMiniCartDataLoader(): () => void {
-    const fetcher = useFetcher<typeof basketProductsLoader>({ key: MINI_CART_FETCHER_KEY });
+    const fetcher = useMiniCartFetcher();
     const snapshot = useBasketSnapshot();
     const referenceBasket = useBasket();
 
@@ -204,7 +238,10 @@ export function useMiniCartDataLoader(): () => void {
 
     return useCallback(() => {
         const f = fetcherRef.current;
-        if (f.state === 'idle' && needsMiniCartLoad(snapshotRef.current, f.data?.basket, referenceBasketRef.current)) {
+        const basketStale = needsMiniCartLoad(snapshotRef.current, f.data?.basket, referenceBasketRef.current);
+        // Review expiry does not invalidate basket/product enrichment. The open panel refreshes review separately.
+        const stale = basketStale;
+        if (f.state === 'idle' && stale) {
             void f.load(MINI_CART_RESOURCE_URL);
         }
     }, []);
@@ -254,7 +291,7 @@ export function useMiniCartData(): UseMiniCartDataResult {
     // Shared fetcher key so prefetch (e.g. on cart-badge hover via useMiniCartDataLoader) and the cart-sheet
     // panel observe the same fetcher state — avoids a duplicate request when click follows a hover prefetch. We can't
     // delegate to useMiniCartDataLoader here because this hook reads fetcher state/data for the merge logic.
-    const fetcher = useFetcher<typeof basketProductsLoader>({ key: MINI_CART_FETCHER_KEY });
+    const fetcher = useMiniCartFetcher();
     const { state: fetcherState, data: fetcherData, load: loadMiniCart } = fetcher;
     const snapshot = useBasketSnapshot();
     const snapshotBasketId = snapshot?.basketId;
@@ -278,7 +315,26 @@ export function useMiniCartData(): UseMiniCartDataResult {
     // landed while the fetcher was idle. After a load this hook publishes the fetched basket into the same context the
     // reference reads from, so the two converge — no reload loop. `needsMiniCartLoad` is pure, so the derived boolean is
     // a value-stable effect dep (true on a stale or cold cache, false when current).
-    const needsLoad = needsMiniCartLoad(snapshot, fetcherData?.basket, referenceBasket);
+    const basketNeedsLoad = needsMiniCartLoad(snapshot, fetcherData?.basket, referenceBasket);
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const reviewPolicy = useMiniCartReviewPrefetch();
+    const prefetchedReview = fetcherData?.storeCartReviewPrefetch;
+    // Adopt only a recent response for this scope. Once open, ordinary basket/context invalidation and
+    // focus refresh belong to CartReviewProvider; elapsed time alone must not restart its read on every render.
+    const acceptedReview = useRef({
+        scope: reviewPolicy.scope,
+        entry: prefetchedReview,
+        response: reviewPolicy.isFresh(prefetchedReview) ? prefetchedReview?.response : undefined,
+    });
+    if (acceptedReview.current.scope !== reviewPolicy.scope || acceptedReview.current.entry !== prefetchedReview)
+        acceptedReview.current = {
+            scope: reviewPolicy.scope,
+            entry: prefetchedReview,
+            response: reviewPolicy.isFresh(prefetchedReview) ? prefetchedReview?.response : undefined,
+        };
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+    const needsLoad = basketNeedsLoad;
 
     // Load when the fetcher is idle and the cached data is stale for the current basket — a cold open (no data yet) or
     // a mutation that landed while the panel was closed and revalidation was suppressed. When the data is current it is
@@ -411,6 +467,11 @@ export function useMiniCartData(): UseMiniCartDataResult {
         productItems: enriched.productItems,
         productsById,
         isLoading,
+        isStale: needsLoad,
         error: enriched.error,
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        storeCartReview: acceptedReview.current.response,
+        storeCartReviewLoading: reviewPolicy.enabled && (isLoading || needsLoad),
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     };
 }

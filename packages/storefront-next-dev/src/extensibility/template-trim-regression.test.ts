@@ -18,6 +18,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { parse } from '@babel/parser';
+import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import trimExtensions from './trim-extensions';
 import { spawnSync } from 'node:child_process';
@@ -75,6 +76,10 @@ function createFixture(): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-trim-regression-'));
     fixtureRoots.push(root);
     const relativeFiles = [
+        'src/components/header/cart-sheet.tsx',
+        'src/hooks/use-mini-cart-data.ts',
+        'src/providers/basket.tsx',
+        'src/extensions/store-locator/components/product-store-selection.tsx',
         'src/routes/action.basket-payment-selection.ts',
         'src/routes/action.basket-payment-selection.test.ts',
         'src/middlewares/auth.server.ts',
@@ -94,6 +99,7 @@ function createFixture(): string {
         'src/components/checkout/checkout-form-page.tsx',
         'src/lib/checkout/place-order-orchestration.server.ts',
         'src/lib/checkout/actions/submit-payment.server.test.ts',
+        'src/routes/_app.cart.loader.test.ts',
         'src/components/product-view/product-info.tsx',
         'src/components/product-view/product-info.test.tsx',
         'src/components/product-view/product-view.tsx',
@@ -142,6 +148,112 @@ function createFixture(): string {
 function expectValidTypeScriptJsx(source: string): void {
     expect(() => parse(source, { sourceType: 'module', plugins: ['typescript', 'jsx', 'decorators'] })).not.toThrow();
 }
+
+it('typechecks the actual stripped mini-cart consumer against its stripped hook', async () => {
+    const root = createFixture();
+    const config: ExtensionConfig = JSON.parse(
+        fs.readFileSync(path.join(templateRoot, 'src/extensions/config.json'), 'utf8')
+    );
+    const removed = resolveDependents('SFDC_EXT_STORE_LOCATOR', config);
+    await trimExtensions(
+        root,
+        Object.fromEntries(Object.keys(config.extensions).map((key) => [key, !removed.includes(key)])),
+        config
+    );
+    fs.symlinkSync(path.join(templateRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+    // Check the real stripped consumer against the real stripped hook, rather than just inspecting marker strings.
+    const consumerFile = path.join(root, 'src/components/header/cart-sheet.tsx');
+    const program = ts.createProgram([consumerFile], {
+        noEmit: true,
+        skipLibCheck: true,
+        jsx: ts.JsxEmit.Preserve,
+        target: ts.ScriptTarget.ESNext,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        allowSyntheticDefaultImports: true,
+        strict: true,
+        baseUrl: root,
+        paths: { '@/*': ['./src/*', path.join(templateRoot, 'src/*')] },
+        types: [],
+    });
+    const consumer = program.getSourceFile(consumerFile);
+    if (!consumer) throw new Error('Missing stripped cart-sheet source');
+    const checker = program.getTypeChecker();
+    const declarations: ts.VariableDeclaration[] = [];
+    function visitConsumer(node: ts.Node) {
+        if (
+            ts.isVariableDeclaration(node) &&
+            ts.isObjectBindingPattern(node.name) &&
+            node.initializer &&
+            ts.isCallExpression(node.initializer) &&
+            node.initializer.expression.getText(consumer) === 'useMiniCartData'
+        ) {
+            declarations.push(node);
+        }
+        ts.forEachChild(node, visitConsumer);
+    }
+    visitConsumer(consumer);
+    expect(declarations).toHaveLength(1);
+    const declaration = declarations[0];
+    if (!declaration?.initializer || !ts.isObjectBindingPattern(declaration.name))
+        throw new Error('Missing mini-cart hook consumer');
+    const hookType = checker.getTypeAtLocation(declaration.initializer);
+    expect(hookType.getProperty('basket')).toBeDefined(); // A failed import resolving to any must not silently pass.
+    expect(hookType.getProperty('storeCartReviewLoading')).toBeUndefined();
+    for (const binding of declaration.name.elements) {
+        const name = (binding.propertyName ?? binding.name).getText(consumer);
+        expect(hookType.getProperty(name), `Stripped hook is missing consumer field ${name}`).toBeDefined();
+    }
+    const contractErrors = program
+        .getSemanticDiagnostics(consumer)
+        .filter(
+            (diagnostic) =>
+                diagnostic.start !== undefined &&
+                diagnostic.start >= declaration.getStart(consumer) &&
+                diagnostic.start < declaration.getEnd()
+        );
+    expect(contractErrors.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))).toEqual(
+        []
+    );
+}, 30000);
+
+it('lints the retained store-selection component after BOPIS removal', async () => {
+    const root = createFixture();
+    const config: ExtensionConfig = JSON.parse(
+        fs.readFileSync(path.join(templateRoot, 'src/extensions/config.json'), 'utf8')
+    );
+    const removed = resolveDependents('SFDC_EXT_BOPIS', config);
+    await trimExtensions(
+        root,
+        Object.fromEntries(Object.keys(config.extensions).map((key) => [key, !removed.includes(key)])),
+        config
+    );
+    const file = 'src/extensions/store-locator/components/product-store-selection.tsx';
+    expect(fs.existsSync(path.join(root, file))).toBe(true);
+    const lintConfig = path.join(root, 'stripped-lint.oxlintrc.json');
+    fs.writeFileSync(
+        lintConfig,
+        JSON.stringify({
+            categories: { correctness: 'off' },
+            rules: { 'prefer-const': 'error', 'no-unused-vars': 'error' },
+        })
+    );
+    const lint = spawnSync(
+        process.execPath,
+        [
+            path.join(templateRoot, 'node_modules/oxlint/bin/oxlint'),
+            '--disable-nested-config',
+            '--config',
+            lintConfig,
+            '--max-warnings',
+            '0',
+            file,
+        ],
+        { cwd: root, encoding: 'utf8', timeout: 60000 }
+    );
+    expect(lint.error, lint.stderr).toBeUndefined();
+    expect(lint.status, `${lint.stdout}\n${lint.stderr}`).toBe(0);
+});
 
 it('executes stripped auth/site middleware and retained core login coverage after dependent removal', async () => {
     // Windows temp paths may use an 8.3 alias (RUNNER~1). Vite resolves long paths,
@@ -202,6 +314,9 @@ it('executes stripped auth/site middleware and retained core login coverage afte
             '--ignore-pattern',
             '**/*.test.ts',
             'src/middlewares',
+            'src/providers/basket.tsx',
+            'src/hooks/use-mini-cart-data.ts',
+            'src/components/header/cart-sheet.tsx',
         ],
         { cwd: root, encoding: 'utf8', timeout: 60000 }
     );
@@ -459,14 +574,10 @@ function expectFulfillmentCompositionTestCoverage(
 
     const calculatorTargetTest = fs.readFileSync(path.join(root, deliveryEstimateCalculatorTargetTestFile), 'utf8');
     expectValidTypeScriptJsx(calculatorTargetTest);
-    if (bopisEnabled)
-        expect(calculatorTargetTest).toContain(
-            "import DeliveryOptions from '@/components/fulfillment/delivery-options'"
-        );
-    else
-        expect(calculatorTargetTest).not.toContain(
-            "import DeliveryOptions from '@/components/fulfillment/delivery-options'"
-        );
+    const deliveryOptionsImport =
+        /import\s+DeliveryOptions\s+from\s+['"]@\/components\/fulfillment\/delivery-options['"]/;
+    if (bopisEnabled) expect(calculatorTargetTest).toMatch(deliveryOptionsImport);
+    else expect(calculatorTargetTest).not.toMatch(deliveryOptionsImport);
 }
 
 function expectFootwearCategoryRefinements(root: string, bopisEnabled: boolean): void {
@@ -486,6 +597,36 @@ afterEach(() => {
 });
 
 describe('template extension trim regressions', () => {
+    it('keeps delivery initialization coverage after removing the optional pickup dependency', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-initial-fulfillment-trim-'));
+        fixtureRoots.push(root);
+        const files = [
+            'src/extensions/store-locator/lib/initial-fulfillment.server.ts',
+            'src/extensions/store-locator/lib/initial-fulfillment.server.test.ts',
+        ];
+        for (const file of files) {
+            const destination = path.join(root, file);
+            fs.mkdirSync(path.dirname(destination), { recursive: true });
+            fs.copyFileSync(path.join(templateRoot, file), destination);
+        }
+        fs.writeFileSync(path.join(root, 'src/extensions/config.json'), JSON.stringify(extensionConfig));
+        await trimExtensions(
+            root,
+            { SFDC_EXT_STORE_LOCATOR: true, SFDC_EXT_BOPIS: false, SFDC_EXT_SHIPPING_DELIVERY: true },
+            extensionConfig as never
+        );
+        for (const file of files) {
+            const source = fs.readFileSync(path.join(root, file), 'utf8');
+            expectValidTypeScriptJsx(source);
+            expect(source).not.toContain('@/extensions/bopis');
+            expect(source).not.toContain('preparePickupDestination');
+        }
+        const tests = fs.readFileSync(path.join(root, files[1]), 'utf8');
+        expect(tests).toContain('initializes addressless delivery');
+        expect(tests).toContain('rejects a foreign basket');
+        expect(tests).not.toContain('configures only pickup target');
+    });
+
     it.each([
         'src/root.tsx',
         'src/lib/api/auth/complete-registered-login.server.ts',
@@ -816,6 +957,9 @@ it('removes whole multi-line checkout guards and their test references without S
     );
     expectValidTypeScriptJsx(paymentTests);
     expect(paymentTests).not.toContain('assertStoreCartCheckout');
+    const cartLoaderTest = fs.readFileSync(path.join(root, 'src/routes/_app.cart.loader.test.ts'), 'utf8');
+    expectValidTypeScriptJsx(cartLoaderTest);
+    expect(cartLoaderTest).not.toContain('loadStoreCartReview');
 });
 
 it('retains generic basket payment removal without a Store Locator dependency', async () => {

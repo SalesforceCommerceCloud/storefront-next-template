@@ -24,7 +24,6 @@ import { AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
 import { isSameOrigin } from '@/lib/origin';
 import { StoreSelectionError } from '@/extensions/store-locator/lib/store-selection-error';
 import { assessCurrentStoreCart } from '@/extensions/store-locator/lib/store-cart-review/service.server';
-import { suggestStoreCartReplacements } from '@/extensions/store-locator/lib/store-cart-review/suggestions.server';
 
 /** Set only by the read-only middleware before the framework invokes this resource's loader. */
 export const storeCartReviewPreparation = createContext<(() => Promise<void>) | null>(null);
@@ -61,21 +60,13 @@ export async function readStoreCartReview(
     if (
         [...query.keys()].some(
             (key) =>
-                !['itemId', AUTH_CONTEXT_QUERY, ...routingKeys, ...transportKeys].includes(key) ||
-                query.getAll(key).length !== 1
+                ![AUTH_CONTEXT_QUERY, ...routingKeys, ...transportKeys].includes(key) || query.getAll(key).length !== 1
         )
     )
-        return failure('INVALID_REQUEST', 400);
-    const itemId = query.get('itemId');
-    if (itemId !== null && (!itemId || itemId.length > 256 || /[\r\n]/.test(itemId)))
         return failure('INVALID_REQUEST', 400);
     try {
         await (prepare ?? context.get(storeCartReviewPreparation))?.();
         const assessment = await assessCurrentStoreCart(context, request.signal);
-        if (itemId) {
-            const suggestions = await suggestStoreCartReplacements(context, request, assessment, itemId);
-            return data({ success: true as const, suggestions }, { headers });
-        }
         return data({ success: true as const, assessment }, { headers });
     } catch (error) {
         if (error instanceof Response || (error instanceof Error && error.name === 'AuthTokenInvalidError'))

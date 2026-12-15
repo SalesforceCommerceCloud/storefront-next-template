@@ -251,6 +251,12 @@ PUBLIC__app__pages__cart__allowMixedFulfillment=false
 
 Set to `true` to remove this restriction. This policy does not enable fulfillment modes or change store-switch workflows. Shipment-specific inventory, addresses, calculation, and recovery in those integrations require separate validation before allowing mixed fulfillment. External payment integrations must read the current basket and call `assertBasketFulfillmentPolicy(context, basket)` before authorizing payment.
 
+### pages.cart.enableSubstitutions
+
+Default: `false`. Enables shared cart and mini-cart shortage groups and explicit substitution controls, independently of whole-basket store switching. Without it, existing cart presentation and mini-cart checkout behavior remain unchanged. Coordinated store-switch checkout verification still applies.
+
+Discovery starts from the source product's native variants. Set `pages.cart.nativeCrossProductReplacementVerified: true` only after verifying unrelated-product native item updates on your tenant; that additionally enables category-based replacements. Prices, stock and replacement eligibility are rechecked server-side.
+
 ### pages.cart.quantityUpdateDebounce
 
 Type: `number` | Default: `750`

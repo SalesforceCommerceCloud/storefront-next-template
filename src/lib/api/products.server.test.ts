@@ -191,6 +191,18 @@ describe('fetchProductsByIds', () => {
         mockLoggerError.mockClear();
     });
 
+    test('forwards cancellation to native reads and rejects pre-aborted work', async () => {
+        const controller = new AbortController();
+        mockGetProducts.mockResolvedValue({ data: { data: [{ id: 'sku' }] } });
+        await fetchProductsByIds(mockContext, ['sku'], {}, { signal: controller.signal, inventorySource: 'native' });
+        expect(mockGetProducts).toHaveBeenCalledWith(expect.objectContaining({ signal: controller.signal }));
+        mockGetProducts.mockClear();
+        controller.abort();
+        await expect(fetchProductsByIds(mockContext, ['sku'], {}, { signal: controller.signal })).rejects.toMatchObject(
+            { name: 'AbortError' }
+        );
+        expect(mockGetProducts).not.toHaveBeenCalled();
+    });
     test('returns empty array for empty input', async () => {
         const result = await fetchProductsByIds(mockContext, []);
         expect(result).toEqual([]);

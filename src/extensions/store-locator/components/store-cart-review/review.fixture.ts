@@ -15,7 +15,6 @@
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
 import type { StoreCartAssessment } from '@/lib/cart/store-cart/assessment';
-import type { StoreCartSuggestions } from '@/extensions/store-locator/lib/store-cart-review/suggestions.server';
 /** Presentation double. Native evidence is separate; no prices or stock are calculated by this fixture. */
 export function reviewFixture(count = 3): StoreCartAssessment {
     return {
@@ -44,17 +43,6 @@ export function reviewFixture(count = 3): StoreCartAssessment {
         })),
     };
 }
-export function suggestionsFixture(assessment: StoreCartAssessment, currency = 'GBP'): StoreCartSuggestions {
-    return {
-        assessmentId: assessment.assessmentId,
-        basketId: assessment.basketId,
-        contextRevision: assessment.selection.contextRevision,
-        itemId: 'line-0',
-        source: 'category',
-        products: [{ productId: 'replacement-variant', name: 'Fresh pears', unitPrice: 3.75, currency }],
-    };
-}
-
 /** A native recipe family presentation double; every ingredient quantity is already extended. */
 export function recipeReviewFixture(): StoreCartAssessment {
     const assessment = reviewFixture(1);

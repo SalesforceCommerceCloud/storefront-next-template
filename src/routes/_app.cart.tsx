@@ -13,6 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-review/load.server';
+import type { CartReviewResponse } from '@/extensions/store-locator/providers/cart-review-context';
+import { CartReviewProvider } from '@/extensions/store-locator/providers/cart-review';
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { useCommerceResponseCurrent } from '@/extensions/store-locator/providers/commerce-response';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { type ReactElement, Suspense, useState } from 'react';
 
 // React Router
@@ -21,6 +28,7 @@ import type { Route } from './+types/_app.cart';
 
 // Revalidation policy — see lib/revalidation/routes/cart.ts.
 export { shouldRevalidate } from '@/lib/revalidation/routes/cart';
+export { default as ErrorBoundary } from '@/components/cart/cart-mutation-error';
 
 // Commerce SDK
 import {
@@ -102,8 +110,12 @@ export const meta: Route.MetaFunction = () => [];
  * When BOPIS is stripped, `storesByStoreId` is always `{}`.
  */
 type CartPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     basketDataPromise: Promise<{
         basket: ShopperBasketsV2.schemas['Basket'];
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        storeCartReview?: Promise<CartReviewResponse | undefined>;
         productsByItemId: Record<string, ShopperProducts.schemas['Product']>;
         bonusProductsById: Record<string, ShopperProducts.schemas['Product']>;
         promotions: Record<string, ShopperPromotions.schemas['Promotion']>;
@@ -152,6 +164,12 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         }
         // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
+        // Review streams independently; unresolved stock keeps checkout guarded without delaying cart items.
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const storeCartReview = basket.productItems?.length ? loadStoreCartReview(context, request.signal) : undefined;
+        // Observe early rejection while other cart reads run; preserve the original promise for router error handling.
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        void storeCartReview?.catch(() => undefined);
         const [
             { productsByItemId, bonusProductsById },
             promotions,
@@ -166,6 +184,8 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
 
         return {
             basket,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            storeCartReview,
             productsByItemId,
             bonusProductsById,
             promotions,
@@ -232,6 +252,8 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         .catch((): Record<string, ShopperSearch.schemas['ProductSearchHit'][]> => ({}));
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         basketDataPromise,
         wishlistProductIdsPromise,
         cartMayAlsoLikePromise,
@@ -263,6 +285,8 @@ export default function Cart(): ReactElement {
     const { t } = useTranslation('cart');
     const { t: tProduct } = useTranslation('product');
     const pageData = useLoaderData<typeof loader>();
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const commerceCurrent = useCommerceResponseCurrent(pageData.contextRevision, pageData);
 
     // Pin the wishlist promise to its first reference for the lifetime of this component
     // instance. The wishlist seed is a one-shot init value (cart-line wishlist hooks track
@@ -324,6 +348,9 @@ export default function Cart(): ReactElement {
             recommendationsSlot={recommendationsSkeleton}
         />
     );
+
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    if (!commerceCurrent) return basketLoadingFallback;
 
     return (
         <>
@@ -405,6 +432,13 @@ function CartBody({
     );
 
     const wrappers: ((children: ReactElement) => ReactElement)[] = [(children) => children];
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    wrappers.push((children) => (
+        <CartReviewProvider basket={basketData.basket} initialReviewPromise={basketData.storeCartReview}>
+            {children}
+        </CartReviewProvider>
+    ));
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     wrappers.push((children) => (
         <PickupProvider

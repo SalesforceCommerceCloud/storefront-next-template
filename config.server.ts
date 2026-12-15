@@ -127,6 +127,8 @@ export default defineConfig<Config>(
                     quantityUpdateDebounce: 750,
                     enableRemoveConfirmation: true,
                     allowMixedFulfillment: true,
+                    enableSubstitutions: false,
+                    nativeCrossProductReplacementVerified: false,
                     maxQuantityPerItem: 999,
                     enableSaveForLater: false,
                     removeAction: '/action/cart-item-remove',

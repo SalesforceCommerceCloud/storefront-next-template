@@ -210,3 +210,11 @@ Shared cart assessment, native shipment assignment and payment-consent helpers l
 When a basket card blocks a store change, **Review payment selection** can remove one native, unsubmitted `BASIC_CREDIT` selection after explicit confirmation. The server rereads ownership and the reviewed basket version before deleting the selection, then verifies purchased content and fulfillment. Saved account cards are untouched. Provider, tokenized, authorized and split payments stay protected. An uncertain response is inspected without replay; successful removal asks the shopper to select the store again. This does not enable automatic card clearing for merchants with an empty `unsubmittedCardProcessors` policy.
 
 Fallback document links carry `format=document` so they also work on hosts that do not forward the browser’s `Accept` header. The parameter selects HTML only; all authentication, revision and mutation checks still apply.
+
+### Native cross-product substitution capability
+
+`pages.cart.nativeCrossProductReplacementVerified` defaults to `false` in every vertical. Discovery and submission then permit only concrete variations of the same native master. The documented item-update API does not establish support for unrelated products.
+
+A merchant may enable this setting only for a tenant where cross-product PATCH and its hooks have been verified. The verified merchant deployment has earlier live evidence; that evidence does not enable the source default or establish a portable platform guarantee. The setting can be supplied as `PUBLIC__app__pages__cart__nativeCrossProductReplacementVerified=true`. Replacement still revalidates category, quantity, stock, ownership and native readback. No add/remove fallback or automatic retry is used.
+
+Cart shortage and substitution controls require `pages.cart.enableSubstitutions: true` (default: false). This setting is independent of whole-basket switching; its checkout guards remain active without substitution controls. Same-master variants use the native item update contract. Unrelated category replacements additionally require `pages.cart.nativeCrossProductReplacementVerified: true` after verifying that behavior on the merchant’s tenant.

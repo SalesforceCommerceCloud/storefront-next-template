@@ -59,7 +59,7 @@ it.each([
     );
     render(<RouterProvider router={router} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Update cart' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('We could not confirm your cart update.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('We could not load your cart.');
     expect(screen.getByRole('alert')).not.toHaveTextContent('replacement');
     expect(screen.getByRole('alert')).toHaveTextContent('Your request will not be repeated automatically');
     expect(screen.getByRole('link', { name: 'Refresh cart' })).toHaveAttribute('href', '/global/en-GB/cart');

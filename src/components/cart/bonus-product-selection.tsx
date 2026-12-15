@@ -120,7 +120,7 @@ export default function BonusProductSelection({
             if (processedDataRef.current !== addToCartFetcher.data) {
                 processedDataRef.current = addToCartFetcher.data;
 
-                if (addToCartFetcher.data.success) {
+                if (addToCartFetcher.data.success || addToCartFetcher.data.basketRefreshed) {
                     // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
                     // mutation handlers. Dedups by `lastModified`. Shape-safe: no basket read or mutation sets
                     // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
@@ -128,7 +128,8 @@ export default function BonusProductSelection({
                     if (responseBasket) {
                         updateBasket(responseBasket);
                     }
-                } else {
+                }
+                if (!addToCartFetcher.data.success) {
                     addToast(
                         t('product:bonusProducts.failedToAdd', {
                             error: addToCartFetcher.data.error?.message || t('product:unknownError'),

@@ -143,3 +143,12 @@ it('shares overlapping reads only inside a single request and refreshes later bo
     await assessCurrentStoreCart(context());
     expect(stockRead).toHaveBeenCalledTimes(3);
 });
+
+it('cancels native context, basket and inventory reads with the requesting consumer', async () => {
+    const ctx = context();
+    const { signal } = new AbortController();
+    await assessCurrentStoreCart(ctx, signal);
+    expect(readVerifiedStoreCartContext).toHaveBeenCalledWith(ctx, signal);
+    expect(basketRead).toHaveBeenCalledWith(expect.objectContaining({ signal }));
+    expect(stockRead).toHaveBeenCalledWith(expect.objectContaining({ signal }));
+});

@@ -87,6 +87,7 @@ describe('rootShouldRevalidate', () => {
             { label: 'add-to-cart', formMethod: 'POST', formAction: resourceRoutes.cartItemAdd },
             { label: 'a cart-item remove', formMethod: 'POST', formAction: resourceRoutes.cartItemRemove },
             { label: 'a cart-item update', formMethod: 'PATCH', formAction: resourceRoutes.cartItemUpdate },
+            { label: 'a cart substitution', formMethod: 'POST', formAction: resourceRoutes.cartItemSubstitute },
             { label: 'a cart-bundle add', formMethod: 'POST', formAction: resourceRoutes.cartBundleAdd },
             { label: 'a cart-bundle update', formMethod: 'PATCH', formAction: resourceRoutes.cartBundleUpdate },
             { label: 'a cart-set add', formMethod: 'POST', formAction: resourceRoutes.cartSetAdd },
