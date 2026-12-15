@@ -21,9 +21,17 @@ import { useShippingOptions } from './use-shipping-options';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { mockAltSiteObject } from '@/test-utils/config';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import { MemoryRouter } from 'react-router';
 
 const render = (ui: React.ReactElement, options?: RenderOptions) =>
-    rtlRender(ui, { wrapper: AllProvidersWrapper, ...options });
+    rtlRender(ui, {
+        wrapper: ({ children }) => (
+            <MemoryRouter>
+                <AllProvidersWrapper>{children}</AllProvidersWrapper>
+            </MemoryRouter>
+        ),
+        ...options,
+    });
 
 vi.mock('@/providers/basket', () => ({ useBasket: vi.fn() }));
 vi.mock('@/hooks/checkout/use-customer-profile', () => ({
@@ -35,6 +43,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
         ...actual,
         useSite: vi.fn(() => ({
             site: { id: mockAltSiteObject.id, defaultLocale: mockAltSiteObject.defaultLocale },
+            locale: { id: mockAltSiteObject.defaultLocale },
             language: mockAltSiteObject.defaultLocale,
             currency: mockAltSiteObject.defaultCurrency,
         })),
@@ -148,6 +157,36 @@ describe('useShippingOptions', () => {
         );
         const { result } = renderShippingHook();
         expect(result.current.summaryMethod).toBeUndefined();
+    });
+
+    test.each([
+        false,
+        true,
+    ])('never auto-submits an applied method outside the shared choices (registered=%s)', async (registered) => {
+        const onSubmit = vi.fn();
+        useCustomerProfile.mockReturnValue(registered ? { customer: { customerId: 'c1' } } : null);
+        useBasket.mockReturnValue(
+            createMockBasket({
+                shipments: [{ shipmentId: 's1', shippingMethod: { id: 'express' } }],
+            })
+        );
+        const { result } = renderShippingHook({
+            onSubmit,
+            shippingMethods: {
+                applicableShippingMethods: [
+                    {
+                        id: 'standard',
+                        name: 'Standard',
+                        price: 5.99,
+                        shippingPromotions: [{ promotionId: 'native-promotion' }],
+                    },
+                ],
+                defaultShippingMethodId: 'express',
+            },
+        });
+        expect(result.current.defaultShippingMethodId).toBe('standard');
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+        expect((onSubmit.mock.calls[0][0] as FormData).get('shippingMethodId')).toBe('standard');
     });
 
     describe('confirmed-method predicates (isUpcomingStep / hideChangeForGuest)', () => {
@@ -548,6 +587,54 @@ describe('ShippingOptions Component', () => {
         useCustomerProfile.mockReturnValue(null);
     });
 
+    test.each([true, false])('explains unavailable methods and offers cart recovery (editing: %s)', (isEditing) => {
+        const onSubmit = vi.fn();
+        render(
+            <ShippingOptions
+                {...createDefaultProps({
+                    onSubmit,
+                    isEditing,
+                    shippingMethods: { applicableShippingMethods: [] },
+                })}
+            />
+        );
+
+        expect(screen.getByRole('alert')).toHaveTextContent('No shipping methods available');
+        expect(screen.getByRole('alert')).toHaveTextContent('Try another shipping address');
+        expect(screen.getByRole('link', { name: /Review (cart|basket)/ })).toHaveAttribute(
+            'href',
+            expect.stringMatching(/\/cart$/)
+        );
+        expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+        if (isEditing) expect(screen.getByRole('button', { name: /Continue to Payment/ })).toBeDisabled();
+        expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    test('does not announce unavailable methods before they have loaded', () => {
+        render(<ShippingOptions {...createDefaultProps({ shippingMethods: undefined })} />);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('selects an offerable radio when the previously applied method is excluded', () => {
+        useBasket.mockReturnValue(
+            createMockBasket({
+                shipments: [{ shipmentId: 's1', shippingMethod: { id: 'express' } }],
+            })
+        );
+        render(
+            <ShippingOptions
+                {...createDefaultProps({
+                    shippingMethods: {
+                        applicableShippingMethods: [{ id: 'standard', name: 'Standard', price: 5.99 }],
+                        defaultShippingMethodId: 'express',
+                    },
+                })}
+            />
+        );
+        expect(screen.getByRole('radio', { name: /Standard/ })).toBeChecked();
+        expect(screen.queryByRole('radio', { name: /Express/ })).not.toBeInTheDocument();
+    });
+
     test('renders "Free" instead of $0.00 for zero-price methods', () => {
         const methods: ShopperBasketsV2.schemas['ShippingMethodResult'] = {
             applicableShippingMethods: [
@@ -685,7 +772,7 @@ describe('ShippingOptions Component', () => {
             />
         );
 
-        expect(screen.getByText(/complete previous steps to continue/i)).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('No shipping methods available');
         expect(screen.queryByRole('button', { name: /edit/i })).toBeNull();
     });
 
@@ -716,7 +803,7 @@ describe('ShippingOptions Component', () => {
             />
         );
 
-        expect(screen.getByText(/complete previous steps to continue/i)).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('No shipping methods available');
         expect(screen.queryByRole('button', { name: /edit/i })).toBeNull();
     });
 

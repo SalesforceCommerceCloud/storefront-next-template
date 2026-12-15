@@ -19,6 +19,7 @@ import { act, type ReactNode, type ComponentProps } from 'react';
 import i18next from 'i18next';
 import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import CheckoutFormPage from './checkout-form-page';
+import type { ShopperBasketsV2 } from '@/scapi';
 
 // Type definitions for mock components
 interface MockButtonProps extends ComponentProps<'button'> {
@@ -357,8 +358,12 @@ vi.mock('./components/shipping-address', () => ({
     default: () => <div data-testid="shipping-address">Shipping Address Form</div>,
 }));
 
+let capturedShippingMethods: ShopperBasketsV2.schemas['ShippingMethodResult'] | undefined;
 vi.mock('./components/shipping-options', () => ({
-    default: () => <div data-testid="shipping-options">Shipping Options Form</div>,
+    default: ({ shippingMethods }: { shippingMethods?: typeof capturedShippingMethods }) => {
+        capturedShippingMethods = shippingMethods;
+        return <div data-testid="shipping-options">Shipping Options Form</div>;
+    },
 }));
 
 let mockPaymentFormDataGetter: (() => Record<string, unknown>) | null = null;
@@ -1882,6 +1887,47 @@ describe('CheckoutFormPage', () => {
             expect(mockSubmitPayment).toHaveBeenCalled();
             expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
         });
+    });
+
+    test.each([
+        { bonusMethod: 'common', expected: ['common'] },
+        { bonusMethod: 'bonus-only', expected: [] },
+    ])('offers only native methods shared with $bonusMethod in a same-recipient group', async ({
+        bonusMethod,
+        expected,
+    }) => {
+        mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.SHIPPING_OPTIONS }));
+        const address = {
+            firstName: 'A',
+            lastName: 'B',
+            address1: '1 Main',
+            city: 'London',
+            postalCode: 'SW1A 1AA',
+            countryCode: 'GB',
+        };
+        mockUseBasket.mockReturnValue({
+            basketId: 'owned',
+            shipments: [
+                { shipmentId: 'bonus', shippingAddress: address },
+                { shipmentId: 'ordinary', shippingAddress: address },
+            ],
+            productItems: [
+                { itemId: 'gift', productId: 'gift', quantity: 1, shipmentId: 'bonus', bonusProductLineItem: true },
+                { itemId: 'paid', productId: 'paid', quantity: 1, shipmentId: 'ordinary' },
+            ],
+        });
+        await renderCheckoutPage({
+            shippingMethodsMapPromise: Promise.resolve({
+                bonus: { applicableShippingMethods: [{ id: bonusMethod }] },
+                ordinary: {
+                    applicableShippingMethods: [{ id: 'ordinary-only' }, { id: 'common' }],
+                    defaultShippingMethodId: 'ordinary-only',
+                },
+            }),
+        });
+        await screen.findByTestId('shipping-options');
+        expect(capturedShippingMethods?.applicableShippingMethods?.map((method) => method.id)).toEqual(expected);
+        expect(capturedShippingMethods?.defaultShippingMethodId).toBeUndefined();
     });
 
     describe('No shipping methods toast', () => {

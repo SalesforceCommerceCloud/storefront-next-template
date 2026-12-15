@@ -131,6 +131,69 @@ describe('usePayment hook', () => {
         useCustomerProfile.mockReturnValue(null);
     });
 
+    test('defaults billing to an occupied delivery recipient when addresses differ', () => {
+        const address = createMockBasket().shipments[0].shippingAddress;
+        useBasket.mockReturnValue(
+            createMockBasket({
+                shipments: [
+                    {
+                        shipmentId: 'old',
+                        c_fromStoreId: 'old-store',
+                        shippingAddress: { ...address, address1: 'Old store' },
+                    },
+                    { shipmentId: 'a', shippingAddress: address },
+                    { shipmentId: 'b', shippingAddress: { ...address, address1: 'Another home' } },
+                ],
+                productItems: [
+                    { itemId: 'a', shipmentId: 'a' },
+                    { itemId: 'b', shipmentId: 'b' },
+                ],
+            })
+        );
+        const { result } = renderHook(() => usePayment(createDefaultParams()));
+        expect(result.current.shippingAddress?.address1).toBe(address.address1);
+        expect(result.current.form.getValues('billingAddress1')).toBe(address.address1);
+    });
+
+    test('uses the occupied pickup B group after a delivery round trip', () => {
+        useBasket.mockReturnValue(
+            createMockBasket({
+                shipments: [
+                    { shipmentId: 'me', c_fromStoreId: 'A', shippingAddress: { address1: 'Stale Store A' } },
+                    { shipmentId: 'delivery', shippingAddress: { address1: 'Old home' } },
+                    {
+                        shipmentId: 'pickup-b',
+                        c_fromStoreId: 'B',
+                        shippingAddress: {
+                            ...createMockBasket().shipments[0].shippingAddress,
+                            address1: 'Current Store B',
+                        },
+                    },
+                ],
+                productItems: [{ itemId: 'regular', shipmentId: 'pickup-b' }],
+            })
+        );
+        const { result } = renderHook(() => usePayment(createDefaultParams()));
+        expect(result.current.shippingAddress?.address1).toBe('Current Store B');
+    });
+    test.each(['delivery', 'pickup'])('opens billing fields when an occupied %s address is incomplete', (mode) => {
+        const address = createMockBasket().shipments[0].shippingAddress;
+        useBasket.mockReturnValue(
+            createMockBasket({
+                shipments: [
+                    {
+                        shipmentId: 'occupied',
+                        ...(mode === 'pickup' ? { c_fromStoreId: 'A' } : {}),
+                        shippingAddress: { ...address, postalCode: '' },
+                    },
+                ],
+                productItems: [{ shipmentId: 'occupied' }],
+            })
+        );
+        const { result } = renderHook(() => usePayment(createDefaultParams()));
+        expect(result.current.shippingAddress).toBeUndefined();
+        expect(result.current.form.getValues('useDifferentBilling')).toBe(true);
+    });
     describe('payment method selection', () => {
         test('defaults to "new" when no saved payment methods', () => {
             const { result } = renderHook(() => usePayment(createDefaultParams()));

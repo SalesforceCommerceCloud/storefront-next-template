@@ -68,3 +68,37 @@ describe('findOrCreateDeliveryShipment', () => {
         expect(result.shipmentId).toMatch(/^Shipment_/);
     });
 });
+
+test('requires an explicit choice among occupied delivery groups using a typed error', async () => {
+    await expect(
+        findOrCreateDeliveryShipment(
+            {
+                basketId: 'owned',
+                shipments: [{ shipmentId: 'a' }, { shipmentId: 'b' }],
+                productItems: [{ shipmentId: 'a' }, { shipmentId: 'b' }],
+            },
+            {} as RouterContextProvider
+        )
+    ).rejects.toMatchObject({ code: 'DELIVERY_DESTINATION_REQUIRED', status: 409 });
+});
+
+test('reuses the ordinary-item group when multiple groups share a complete recipient', async () => {
+    const address = {
+        firstName: 'A',
+        lastName: 'B',
+        address1: '1 Main',
+        city: 'London',
+        postalCode: 'SW1A 1AA',
+        countryCode: 'GB',
+    };
+    const ordinary = { shipmentId: 'ordinary', shippingAddress: address };
+    const basket = {
+        basketId: 'owned',
+        shipments: [{ shipmentId: 'bonus', shippingAddress: { ...address, phone: '123' } }, ordinary],
+        productItems: [
+            { itemId: 'gift', shipmentId: 'bonus', bonusProductLineItem: true },
+            { itemId: 'paid', shipmentId: 'ordinary' },
+        ],
+    };
+    await expect(findOrCreateDeliveryShipment(basket, {} as RouterContextProvider)).resolves.toBe(ordinary);
+});

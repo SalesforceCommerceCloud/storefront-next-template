@@ -73,3 +73,12 @@ export function getPickupShippingMethodId(
     const pickupMethod = methods.find((m) => isPickupShippingMethod(m, opts));
     return pickupMethod?.id ?? null;
 }
+
+/** Shipping methods must agree with the recipient's native fulfillment mode. */
+export function isShippingMethodForShipment(
+    method: PickupCompatibleShippingMethod,
+    shipment: { shipmentId?: string; c_fromStoreId?: unknown } | undefined,
+    opts: { pickupCurrencies?: string[] } = {}
+): boolean {
+    return isPickupShippingMethod(method, opts) === Boolean(shipment?.c_fromStoreId);
+}

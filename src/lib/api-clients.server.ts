@@ -86,6 +86,11 @@ type ActiveClient = {
 
 type ContextLike = RouterContextProvider | Readonly<RouterContextProvider>;
 
+export type ApiClientOptions = {
+    /** Bypass the request-local GET/HEAD registry for authoritative rereads. Not a native writer fence. */
+    readCache?: 'request' | 'bypass';
+};
+
 /** Header name for SFCC Session ID */
 const DWSID_HEADER = 'sfdc_dwsid';
 
@@ -266,8 +271,13 @@ export function getMrtRequestTimeoutMs(): number | null {
  *
  * @param context - React Router request context, used as the per-request cache key (WeakMap).
  * @param baseFetch - The underlying `fetch` implementation to call when a cache miss occurs.
+ * @param options - `readCache: 'bypass'` skips both settled and in-flight read entries and requests no HTTP caching.
  */
-export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch): typeof fetch {
+export function createDedupedFetch(
+    context: ContextLike,
+    baseFetch: typeof fetch,
+    { readCache = 'request' }: ApiClientOptions = {}
+): typeof fetch {
     if (!AUTH_INVALIDATION_REGISTERED.has(context)) {
         AUTH_INVALIDATION_REGISTERED.add(context);
         onAuthenticationChange(context, () => REGISTRIES.delete(context));
@@ -305,6 +315,12 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
             // oxlint-disable-next-line @typescript-eslint/no-empty-function
             result.finally(() => REGISTRIES.get(context)?.clear()).catch(() => {});
             return abortable(result, callerSignal);
+        }
+
+        // Authoritative rereads must neither reuse nor populate the shared request snapshot.
+        // Keep the same authentication, platform transport, timeout and health-observation layers.
+        if (readCache === 'bypass') {
+            return abortable(baseFetch(effectiveInput, { ...effectiveInit, cache: 'no-store' }), callerSignal);
         }
 
         const map = getRegistry(context);
@@ -552,7 +568,7 @@ export type ScapiAuthentication =
 export type ApiClients = AppClients & { stats: ApiClientStats };
 
 /** Options that configure the clients and their outgoing SCAPI requests. */
-export interface ScapiRequestOptions {
+export interface ScapiRequestOptions extends ApiClientOptions {
     /** Parent request signal. Aborting it aborts every network call the clients make. */
     signal?: AbortSignal;
 }
@@ -575,7 +591,10 @@ export interface ScapiRequestOptions {
  *
  * Because the wrapper sits at the `fetch` layer, it covers every SCAPI request — including those issued via the
  * SDK's `clients.auth.*` and `clients.basket.*` helpers. See `createDedupedFetch` for the full behavior, including
- * caveats around middleware on cache hits.
+ * caveats around middleware on cache hits. Successful reads remain cached for this request, not just while in flight.
+ * Use `{readCache: 'bypass'}` for authoritative basket/context/inventory rereads: every GET/HEAD reaches the
+ * underlying transport without reading or populating the registry, with the same middleware and no-store fetch
+ * policy. This does not override backend cache policy, establish an atomic snapshot or protect a later write.
  *
  * # Hard timeout (opt-in)
  *
@@ -617,6 +636,7 @@ export interface ScapiRequestOptions {
  *
  * @param context - React Router context provider
  * @param requestOptions - Transport options applied to every SCAPI operation issued by the created clients
+ * @param requestOptions.readCache - Set to 'bypass' for authoritative rereads.
  * @param requestOptions.signal - Parent request signal. Aborting it aborts every network call the clients make
  * @returns Configured commerce API clients, with `stats` for the calls they send to the network
  */
@@ -721,7 +741,8 @@ export function createApiClients(
         };
         return createDedupedFetch(
             context,
-            createTimeoutFetch(context, createHealthObserverFetch(context, originBoundFetch), getMrtRequestTimeoutMs())
+            createTimeoutFetch(context, createHealthObserverFetch(context, originBoundFetch), getMrtRequestTimeoutMs()),
+            requestOptions
         );
     };
     // The custom-API clients below use the very fetch the built-ins use.

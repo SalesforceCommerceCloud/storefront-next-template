@@ -380,6 +380,10 @@
             "clientSecretMissing": "MARKETING_CLOUD_CLIENT_SECRET isn't set in the environment variables.",
             "subdomainMissing": "MARKETING_CLOUD_SUBDOMAIN isn't set in the environment variables.",
             "templateIdMissing": "MARKETING_CLOUD_PASSWORDLESS_LOGIN_TEMPLATE isn't set in the environment variables."
+        },
+        "cart": {
+            "storeCartChanged": "Your cart changed. Review the latest items and try again.",
+            "storeCartUnverified": "We couldn't check your items for this store. Try again."
         }
     },
     "quantitySelector": {
@@ -581,7 +585,8 @@
             "confirmed": "Shipping address confirmed",
             "notProvided": "Shipping address not provided yet",
             "completePreviousSteps": "Complete previous steps to continue",
-            "changeLabel": "Edit"
+            "changeLabel": "Edit",
+            "chooseDeliveryDestination": "Choose a delivery address for this item."
         },
         "addressForm": {
             "firstNameLabel": "First Name",
@@ -620,7 +625,8 @@
             "priceAndMethod": "{{price}} | {{methodName}}",
             "free": "FREE",
             "noMethodsAvailable": "No shipping methods available",
-            "noMethodsAvailableHelp": "Make sure your shipping address is complete and try again.",
+            "noMethodsAvailableHelp": "Try another shipping address or review the items in your cart.",
+            "reviewCart": "Review cart",
             "deliveryWindow": "Arrives {{window}}"
         },
         "payment": {

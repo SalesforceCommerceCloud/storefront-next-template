@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getCheckoutDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import {
     useCallback,
     useEffect,
@@ -86,6 +87,7 @@ import {
 } from './utils/checkout-context-types';
 import {
     hasValidShippingMethodForEveryShipment,
+    getCommonDeliveryShippingMethods,
     // @sfdc-extension-line SFDC_EXT_BOPIS
     handlePickupContinueAction,
 } from './utils/checkout-utils';
@@ -1223,21 +1225,18 @@ export default function CheckoutFormPage({
         }
     }, [paymentFetcher.state, paymentFetcher.data, submitPlaceOrder]);
 
-    // Reload-only: pin to Shipping Address when basket already has an address but no valid delivery methods.
-    // Skipped when there's an active submission so the post-submit effect is the single toast source.
-    // Waits for `shippingMethodsResolved` so we don't fire while the streamed promise is still pending.
-    const reloadPinDoneRef = useRef(false);
+    // Keep reload and post-submit failures on Shipping Address, with one toast per result.
+    const noMethodsToastShownRef = useRef<unknown>(null);
     useEffect(() => {
-        if (reloadPinDoneRef.current || !cart || !basketHydrated) return;
-        if (!shippingMethodsResolved) return;
-        if (shippingAddressFetcher.state !== 'idle' || shippingAddressFetcher.data) return;
-        const hasAddress = cart.shipments?.some((s) => s.shippingAddress && !isAddressEmpty(s.shippingAddress));
-        if (!hasAddress) return;
-        if (!hasValidShippingMethodForEveryShipment(shippingMethodsMap)) {
-            reloadPinDoneRef.current = true;
-            pinToStep?.(STEPS.SHIPPING_ADDRESS);
-            showToast?.(tErrors('checkout.noShippingMethodsForAddress'), 'error');
-        }
+        if (!cart || !basketHydrated || !shippingMethodsResolved || shippingAddressFetcher.state !== 'idle') return;
+        const result = shippingAddressFetcher.data;
+        if (result ? !result.success : !cart.shipments?.some((s) => !isAddressEmpty(s.shippingAddress))) return;
+        const source = result ?? cart.basketId;
+        if (noMethodsToastShownRef.current === source || hasValidShippingMethodForEveryShipment(shippingMethodsMap))
+            return;
+        noMethodsToastShownRef.current = source;
+        showToast?.(tErrors('checkout.noShippingMethodsForAddress'), 'error');
+        pinToStep?.(STEPS.SHIPPING_ADDRESS);
     }, [
         cart,
         basketHydrated,
@@ -1245,32 +1244,6 @@ export default function CheckoutFormPage({
         shippingMethodsResolved,
         shippingAddressFetcher.state,
         shippingAddressFetcher.data,
-        pinToStep,
-        STEPS,
-        showToast,
-        tErrors,
-    ]);
-
-    // After each shipping-address submit with no delivery methods: toast + pin to Shipping Address.
-    // The noShippingMethodsRef guard in useCheckoutActions prevents the flash when the action
-    // response includes shipping methods. This pinToStep call is still needed as a fallback when
-    // the shipping methods map updates via loader revalidation after the guard has already fired.
-    // Also waits for `shippingMethodsResolved` so a pending stream doesn't trigger a false toast.
-    const noMethodsToastShownRef = useRef<unknown>(null);
-    useEffect(() => {
-        if (shippingAddressFetcher.state !== 'idle' || !shippingAddressFetcher.data?.success) return;
-        if (noMethodsToastShownRef.current === shippingAddressFetcher.data) return;
-        if (!shippingMethodsResolved) return;
-        if (!hasValidShippingMethodForEveryShipment(shippingMethodsMap)) {
-            noMethodsToastShownRef.current = shippingAddressFetcher.data;
-            showToast?.(tErrors('checkout.noShippingMethodsForAddress'), 'error');
-            pinToStep?.(STEPS.SHIPPING_ADDRESS);
-        }
-    }, [
-        shippingAddressFetcher.state,
-        shippingAddressFetcher.data,
-        shippingMethodsMap,
-        shippingMethodsResolved,
         showToast,
         tErrors,
         pinToStep,
@@ -1307,7 +1280,12 @@ export default function CheckoutFormPage({
             {...shippingAddressState}
         />
     );
-    const defaultShipmentId = cart?.shipments?.[0]?.shipmentId ?? 'me';
+    const defaultShipmentId = getCheckoutDeliveryShipment(cart)?.shipmentId ?? 'me';
+    const singleRecipientShippingMethods = getCommonDeliveryShippingMethods(
+        shippingMethodsMap,
+        defaultShipmentId,
+        getActiveDeliveryShipments(cart).map((group) => group.shipmentId)
+    );
     const shippingAddressSubmittedThisSession = shippingAddressFetcher.data?.success === true;
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
     // Address mode: slot summary is shown inline under the gateway radio via DeliverySlotMethodExpansion.
@@ -1325,7 +1303,7 @@ export default function CheckoutFormPage({
                 onAutoSubmit={handleShippingOptionsAutoSubmit}
                 isLoading={isSubmitting('shipping-options')}
                 actionData={shippingOptionsFetcher.data}
-                shippingMethods={shippingMethodsMap?.[defaultShipmentId]}
+                shippingMethods={singleRecipientShippingMethods}
                 validationError={shippingMethodValidationError}
                 justEnteredAddress={shippingAddressSubmittedThisSession}
                 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS

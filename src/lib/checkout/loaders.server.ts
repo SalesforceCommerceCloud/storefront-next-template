@@ -44,6 +44,7 @@ import { siteContext, type SiteContext } from '@salesforce/storefront-next-runti
 import { getGcpApiKeyLazy } from '@salesforce/storefront-next-runtime/data-store';
 import { getLoginPreferences, LOGIN_PREFERENCES_FALLBACK } from '@/lib/login-preferences.server';
 import { getLogger } from '@/lib/logger.server';
+import { getSingleDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
@@ -402,17 +403,20 @@ function shouldPrefillBasket(
 }
 
 /**
- * Ensures the first shipment carries a valid delivery shipping method, filtering out BOPIS.
+ * Ensures the active delivery shipment carries a valid delivery shipping method, filtering out BOPIS.
  *
  * @param applicableShippingMethods Optional pre-fetched list.
  */
 export async function applyDefaultShippingMethod(
     context: LoaderFunctionArgs['context'],
     basket: ShopperBasketsV2.schemas['Basket'],
-    applicableShippingMethods?: ShopperBasketsV2.schemas['ShippingMethod'][]
+    applicableShippingMethods?: ShopperBasketsV2.schemas['ShippingMethod'][],
+    targetShipmentId?: string
 ): Promise<ShopperBasketsV2.schemas['Basket']> {
     const logger = getLogger(context);
-    const shipment = basket.shipments?.[0];
+    const shipment = targetShipmentId
+        ? getActiveDeliveryShipments(basket).find((group) => group.shipmentId === targetShipmentId)
+        : getSingleDeliveryShipment(basket);
     if (!shipment?.shippingAddress || isAddressEmpty(shipment.shippingAddress) || !basket.basketId) {
         return basket;
     }

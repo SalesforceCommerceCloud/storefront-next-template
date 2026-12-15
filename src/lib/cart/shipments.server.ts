@@ -16,14 +16,17 @@
 
 import type { RouterContextProvider } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { createApiClients } from '@/lib/api-clients.server';
+import {
+    getActiveDeliveryShipments,
+    getSingleDeliveryShipment,
+    getCheckoutDeliveryShipment,
+} from '@/lib/cart/shipments';
+export { getActiveDeliveryShipments, getSingleDeliveryShipment, getCheckoutDeliveryShipment };
 
 function generateShipmentId(): string {
     return `Shipment_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e8).toString(36)}`;
-}
-
-function isDeliveryShipment(shipment: ShopperBasketsV2.schemas['Shipment']): boolean {
-    return !shipment.c_fromStoreId;
 }
 
 export async function findOrCreateDeliveryShipment(
@@ -31,10 +34,12 @@ export async function findOrCreateDeliveryShipment(
     context: Readonly<RouterContextProvider>
 ): Promise<ShopperBasketsV2.schemas['Shipment']> {
     if (!basket.basketId) {
-        throw new Error('Basket is missing a basketId');
+        throw new StoreCartError('STORE_CART_NO_BASKET', 404);
     }
 
-    const existingShipment = basket.shipments?.find(isDeliveryShipment);
+    const existingShipment = getCheckoutDeliveryShipment(basket) ?? getSingleDeliveryShipment(basket);
+    if (!existingShipment && getActiveDeliveryShipments(basket).length > 1)
+        throw new StoreCartError('DELIVERY_DESTINATION_REQUIRED', 409);
     if (existingShipment) {
         return existingShipment;
     }
@@ -47,7 +52,7 @@ export async function findOrCreateDeliveryShipment(
     });
     const createdShipment = updatedBasket.shipments?.find((shipment) => shipment.shipmentId === shipmentId);
     if (!createdShipment) {
-        throw new Error('Shipment was not created');
+        throw new StoreCartError('STORE_CART_UNVERIFIED', 503);
     }
 
     return createdShipment;

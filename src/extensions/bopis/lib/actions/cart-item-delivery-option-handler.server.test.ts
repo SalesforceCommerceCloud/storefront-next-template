@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import { handleCartItemDeliveryOptionChange } from './cart-item-delivery-option-handler.server';
@@ -32,6 +33,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
     ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
     getConfig: () => ({ features: { shopperContext: { enabled: false } } }),
 }));
+vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({ getTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/middlewares/basket.server');
 vi.mock('@/lib/api-clients.server');
 vi.mock('@/lib/cart/shipments.server');
@@ -66,6 +68,22 @@ describe('handleCartItemDeliveryOptionChange', () => {
     };
 
     const context = {} as Readonly<RouterContextProvider>;
+
+    test('returns a localized 409 when delivery requires an explicit recipient', async () => {
+        vi.mocked(findOrCreateDeliveryShipment).mockRejectedValueOnce(
+            new StoreCartError('DELIVERY_DESTINATION_REQUIRED', 409)
+        );
+        const result = await handleCartItemDeliveryOptionChange(
+            { itemId: 'item-1', productId: 'p-1', quantity: 1, deliveryOption: 'delivery' },
+            context
+        );
+        expect(result?.init?.status).toBe(409);
+        expect(result?.data.error).toMatchObject({
+            code: 'DELIVERY_DESTINATION_REQUIRED',
+            message: 'checkout:shippingAddress.chooseDeliveryDestination',
+        });
+        expect(mockClients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
+    });
 
     beforeEach(() => {
         vi.clearAllMocks();

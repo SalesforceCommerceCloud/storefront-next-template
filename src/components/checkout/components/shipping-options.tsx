@@ -25,6 +25,8 @@ import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { formatCurrency } from '@/lib/currency';
 import { useShippingOptions, type ShippingMethod } from './use-shipping-options';
 import { formatDeliveryWindow } from '@/lib/date-utils';
+import { Link } from '@/components/link';
+import { routes } from '@/route-paths';
 
 interface ShippingOptionsProps {
     onSubmit: (formData: FormData) => void;
@@ -72,7 +74,6 @@ export default function ShippingOptions({
 
     const {
         availableShippingMethods,
-        selectedMethod,
         summaryMethod,
         defaultShippingMethodId,
         hideChangeForGuest,
@@ -90,6 +91,15 @@ export default function ShippingOptions({
     });
 
     const stepTitle = t('shippingOptions.title');
+    const unavailableMethods = shippingMethods && availableShippingMethods.length === 0 && (
+        <div role="alert" className="space-y-2 text-sm text-muted-foreground">
+            <p>{t('shippingOptions.noMethodsAvailable')}</p>
+            <p>{t('shippingOptions.noMethodsAvailableHelp')}</p>
+            <Link to={routes.cart} className="text-primary underline">
+                {t('shippingOptions.reviewCart')}
+            </Link>
+        </div>
+    );
 
     return (
         <ToggleCard
@@ -107,9 +117,10 @@ export default function ShippingOptions({
             isLoading={isLoading}>
             <ToggleCardEdit>
                 <form method="post" className="flex flex-col gap-4 pt-2 pb-2" onSubmit={handleSubmit}>
+                    {unavailableMethods}
                     <RadioGroup
                         name="shippingMethodId"
-                        defaultValue={selectedMethod?.id || defaultShippingMethodId || ''}
+                        defaultValue={defaultShippingMethodId || ''}
                         required
                         aria-label={t('shippingOptions.title')}
                         className="flex flex-col gap-4">
@@ -247,6 +258,8 @@ export default function ShippingOptions({
                             );
                         })()}
                     </div>
+                ) : unavailableMethods ? (
+                    unavailableMethods
                 ) : (
                     <p className="text-sm text-muted-foreground">{t('shippingOptions.completePreviousSteps')}</p>
                 )}

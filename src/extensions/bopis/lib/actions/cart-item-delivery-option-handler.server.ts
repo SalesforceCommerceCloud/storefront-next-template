@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { findOrCreateDeliveryShipment } from '@/lib/cart/shipments.server';
@@ -206,6 +208,22 @@ export async function handleCartItemDeliveryOptionChange(
         updateBasketResource(context, basket.data);
         return data(createBasketSuccessResponse(basket.data));
     } catch (error) {
+        if (error instanceof StoreCartError) {
+            const { t } = getTranslation(context);
+            return data(
+                {
+                    success: false,
+                    error:
+                        error.code === 'DELIVERY_DESTINATION_REQUIRED'
+                            ? createActionError({
+                                  code: error.code,
+                                  message: t('checkout:shippingAddress.chooseDeliveryDestination'),
+                              })
+                            : createActionError({ error }, context),
+                },
+                { status: error.status }
+            );
+        }
         if (error instanceof PickupShipmentStoreConflictError) {
             return data(
                 {

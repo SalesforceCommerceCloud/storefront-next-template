@@ -22,6 +22,7 @@ import {
     getCompletedSteps,
     hasAnyValidShippingMethod,
     hasValidShippingMethodForEveryShipment,
+    getCommonDeliveryShippingMethods,
     shouldAutoAdvanceForReturningCustomer,
 } from './checkout-utils';
 
@@ -653,4 +654,61 @@ describe('Checkout Utils', () => {
             ).toBe(false);
         });
     });
+});
+
+describe('common native delivery methods for one recipient', () => {
+    it('hides choices unavailable to a surviving bonus group while preserving native method objects', () => {
+        const standard = {
+            id: 'standard',
+            name: 'Standard',
+            price: 5.99,
+            shippingPromotions: [{ promotionId: 'native-promotion' }],
+        };
+        const express = { id: 'express', name: 'Express', price: 12.99 };
+        const result = getCommonDeliveryShippingMethods(
+            {
+                delivery: { applicableShippingMethods: [standard, express], defaultShippingMethodId: 'express' },
+                bonus: { applicableShippingMethods: [{ id: 'standard', name: 'Native bonus standard', price: 0 }] },
+            },
+            'delivery',
+            ['delivery', 'bonus']
+        );
+        expect(result?.applicableShippingMethods).toEqual([standard]);
+        expect(result?.applicableShippingMethods?.[0]).toBe(standard);
+        expect(result?.defaultShippingMethodId).toBeUndefined();
+        expect(standard.price).toBe(5.99);
+    });
+    it('preserves ordinary single-group behavior and native default selection', () => {
+        const native = {
+            applicableShippingMethods: [{ id: 'standard', price: 5.99 }],
+            defaultShippingMethodId: 'standard',
+        };
+        expect(getCommonDeliveryShippingMethods({ delivery: native }, 'delivery', ['delivery'])).toBe(native);
+        expect(
+            getCommonDeliveryShippingMethods({ delivery: native, bonus: native }, 'delivery', ['delivery', 'bonus'])
+                ?.defaultShippingMethodId
+        ).toBe('standard');
+    });
+    it('does not infer availability when a secondary result is missing', () => {
+        expect(
+            getCommonDeliveryShippingMethods(
+                { delivery: { applicableShippingMethods: [{ id: 'standard' }] } },
+                'delivery',
+                ['delivery', 'bonus']
+            )?.applicableShippingMethods
+        ).toEqual([]);
+    });
+});
+
+it('returns no default or choices when occupied delivery groups have disjoint native methods', () => {
+    const result = getCommonDeliveryShippingMethods(
+        {
+            ordinary: { applicableShippingMethods: [{ id: 'express' }], defaultShippingMethodId: 'express' },
+            bonus: { applicableShippingMethods: [{ id: 'standard' }] },
+        },
+        'ordinary',
+        ['ordinary', 'bonus']
+    );
+    expect(result?.applicableShippingMethods).toEqual([]);
+    expect(result?.defaultShippingMethodId).toBeUndefined();
 });

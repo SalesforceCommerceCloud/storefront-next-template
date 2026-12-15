@@ -54,28 +54,31 @@ vi.mock('@/components/toast', () => ({
         addToast: () => {},
     }),
 }));
-vi.mock('@/providers/basket', () => ({
-    default: ({ children }: React.PropsWithChildren) => <>{children}</>,
-    useBasket: () => ({
-        basket: null,
-        isLoading: false,
-    }),
-}));
-vi.mock('@/hooks/checkout/use-customer-profile', () => ({
-    useCustomerProfile: () => ({
-        customerProfile: {
-            email: 'test@example.com',
-            firstName: 'John',
-            lastName: 'Doe',
-        },
-        isLoading: false,
-    }),
-}));
+vi.mock('@/providers/basket', async () => {
+    const { createContext, useContext } = await import('react');
+    type Basket = import('@/scapi').ShopperBasketsV2.schemas['Basket'];
+    const BasketContext = createContext<Basket | undefined>(undefined);
+    return {
+        default: ({ basket, children }: React.PropsWithChildren<{ basket?: Basket }>) => (
+            <BasketContext.Provider value={basket}>{children}</BasketContext.Provider>
+        ),
+        useBasket: () => useContext(BasketContext),
+    };
+});
+
+vi.mock('@/hooks/checkout/use-customer-profile', async () => {
+    const { useContext } = await import('react');
+    const { CheckoutContext } = await import('@/components/checkout/utils/checkout-context-types');
+    return { useCustomerProfile: () => useContext(CheckoutContext)?.customerProfile };
+});
 
 import { composeStories } from '@storybook/react-vite';
 
 import * as PaymentStories from './payment.stories';
-import { render, cleanup } from '@testing-library/react';
+import Payment from '../payment';
+import BasketProvider from '@/providers/basket';
+import { checkoutWithOneItem } from '@/components/__mocks__';
+import { render, cleanup, screen } from '@testing-library/react';
 
 const composed = composeStories(PaymentStories);
 
@@ -90,4 +93,21 @@ describe('Payment stories snapshot', () => {
             expect(container.firstChild).toMatchSnapshot();
         });
     }
+});
+
+test.each(['missing', 'incomplete'] as const)('requires explicit billing for %s address', (kind) => {
+    const basket = {
+        ...checkoutWithOneItem.cart,
+        shipments: checkoutWithOneItem.cart.shipments?.map((shipment) => ({
+            ...shipment,
+            shippingAddress: kind === 'missing' ? undefined : { ...shipment.shippingAddress, postalCode: '' },
+        })),
+    };
+    render(
+        <BasketProvider basket={basket}>
+            <Payment isEditing onSubmit={() => {}} onEdit={() => {}} />
+        </BasketProvider>
+    );
+    expect(screen.getByRole('checkbox', { name: /Use a different billing address/i })).toBeChecked();
+    expect(screen.getByLabelText(/Address Line 1/i)).toBeVisible();
 });

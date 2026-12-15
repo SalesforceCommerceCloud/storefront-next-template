@@ -2640,3 +2640,21 @@ describe('createHealthObserverFetch', () => {
         });
     });
 });
+
+describe('authoritative SCAPI reads', () => {
+    it('bypasses settled and in-flight request-cache entries without populating the shared cache', async () => {
+        const ctx = makeContext();
+        let sequence = 0;
+        const network = vi.fn(() => Promise.resolve(Response.json({ sequence: ++sequence })));
+        const cached = createDedupedFetch(ctx, network);
+        const fresh = createDedupedFetch(ctx, network, { readCache: 'bypass' });
+        const url = 'https://api.example.com/basket';
+        const first = cached(url);
+        expect(await (await fresh(url)).json()).toEqual({ sequence: 2 });
+        expect(await (await first).json()).toEqual({ sequence: 1 });
+        expect(await (await fresh(url)).json()).toEqual({ sequence: 3 });
+        expect(await (await cached(url)).json()).toEqual({ sequence: 1 });
+        expect(network).toHaveBeenCalledTimes(3);
+        expect(network).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ cache: 'no-store' }));
+    });
+});

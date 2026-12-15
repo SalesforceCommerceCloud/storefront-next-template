@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { createHash } from 'node:crypto';
+import { stableHash as hash } from '@/lib/stable-hash.server';
 import { createLogger, type Logger } from '@/lib/logger';
 import {
     type Clients,
@@ -38,22 +38,6 @@ export type StoreCartSnapshot = {
     /** Authoritative native eligibility/context state, checked again after stock reads. */
     nativeContext: unknown;
 };
-/** Sort object keys without changing array/object identity or repeatedly escaping nested JSON. */
-function canonicalize(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(canonicalize);
-    if (value && typeof value === 'object')
-        return Object.fromEntries(
-            Object.entries(value)
-                .filter(([, item]) => item !== undefined)
-                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-                .map(([key, item]) => [key, canonicalize(item)])
-        );
-    return value;
-}
-const hash = (value: unknown) =>
-    createHash('sha256')
-        .update(JSON.stringify(canonicalize(value)))
-        .digest('hex');
 
 export type NativeStoreCartIdentity = { siteId: string; customerId: string; usid: string; userType: string };
 export type NativeStoreCartReadback = {
@@ -236,3 +220,12 @@ export function createStoreCartAssessmentReader(
         return result;
     };
 }
+
+export {
+    applyBasketAssignments,
+    reconcileBasketBonusAssignments,
+    assertBasketAssignmentPlan,
+    type BasketAssignmentPlan,
+    type BasketAssignmentDestination,
+    type BasketItemAssignment,
+} from '@/lib/cart/store-cart/assignments.server';

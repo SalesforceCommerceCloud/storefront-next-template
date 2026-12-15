@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { RouterContextProvider } from 'react-router';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
@@ -22,9 +24,18 @@ import { getErrorMessage } from '@/lib/utils';
 
 export type { ActionError } from '@/lib/error-codes';
 
-export function createActionError(args: { code: string; message: string }): ActionError;
-export function createActionError(args: { error: unknown; code?: string }): ActionError;
-export function createActionError(args: { code?: string; message?: string; error?: unknown }): ActionError {
+export function createActionError(
+    args: { code: string; message: string },
+    context?: Readonly<RouterContextProvider>
+): ActionError;
+export function createActionError(
+    args: { error: unknown; code?: string },
+    context?: Readonly<RouterContextProvider>
+): ActionError;
+export function createActionError(
+    args: { code?: string; message?: string; error?: unknown },
+    context?: Readonly<RouterContextProvider>
+): ActionError {
     if (args.message !== undefined && args.code !== undefined) {
         return { code: args.code, message: args.message };
     }
@@ -33,7 +44,7 @@ export function createActionError(args: { code?: string; message?: string; error
     const fallbackCode = args.code ?? ErrorCode.OPERATION_FAILED;
 
     if (error instanceof CommerceContextError) {
-        const { t } = getTranslation();
+        const { t } = getTranslation(context);
         return {
             code: error.code,
             message: t(
@@ -43,13 +54,24 @@ export function createActionError(args: { code?: string; message?: string; error
             ),
         };
     }
+    if (error instanceof StoreCartError) {
+        const { t } = getTranslation(context);
+        return {
+            code: error.code,
+            message: t(
+                error.code === 'STORE_CART_STALE' || error.code === 'STORE_CART_NO_BASKET'
+                    ? 'errors:cart.storeCartChanged'
+                    : 'errors:cart.storeCartUnverified'
+            ),
+        };
+    }
     if (error instanceof InventoryQuantityError) {
-        const { t } = getTranslation();
+        const { t } = getTranslation(context);
         return { code: ErrorCode.INVALID_INPUT, message: t('product:inventory.unavailable') };
     }
     if (error instanceof LocalInventoryError) {
         const unavailable = error.code === 'LOCAL_STOCK_UNAVAILABLE';
-        const { t } = getTranslation();
+        const { t } = getTranslation(context);
         return {
             code: unavailable ? ErrorCode.OUT_OF_STOCK : ErrorCode.OPERATION_FAILED,
             message: t(unavailable ? 'product:outOfStockLabel' : 'product:inventory.unavailable'),

@@ -15,7 +15,7 @@
  */
 
 import type { ShopperBasketsV2 } from '@/scapi';
-import { getAddressKey } from '@/lib/address/address-utils';
+import { getAddressKey, isOrderBillingAddressIncomplete } from '@/lib/address/address-utils';
 
 /**
  * Return type for multi-shipment distribution analysis functions.
@@ -109,7 +109,7 @@ export function getMultiShipmentDistribution(basket?: ShopperBasketsV2.schemas['
     // Use address keys for efficient O(1) duplicate detection
     const uniqueAddressKeys = new Set<string>();
     deliveryShipments.forEach((shipment) => {
-        if (!shipment.shippingAddress) return;
+        if (!shipment.shippingAddress || isOrderBillingAddressIncomplete(shipment.shippingAddress)) return;
         const addressKey = getAddressKey(shipment.shippingAddress);
         uniqueAddressKeys.add(addressKey);
     });
@@ -119,11 +119,11 @@ export function getMultiShipmentDistribution(basket?: ShopperBasketsV2.schemas['
     // Check for unaddressed delivery items (delivery shipments with items but no address)
     const hasUnaddressedDeliveryItems = deliveryShipments.some((shipment) => {
         const itemCount = shipmentItemCounts.get(shipment.shipmentId || '') || 0;
-        return itemCount > 0 && !shipment.shippingAddress;
+        return itemCount > 0 && isOrderBillingAddressIncomplete(shipment.shippingAddress);
     });
 
     // Check if any non-empty delivery shipment needs a shipping method
-    const needsShippingMethods = deliveryShipments.some((shipment) => !shipment.shippingMethod);
+    const needsShippingMethods = deliveryShipments.some((shipment) => !shipment.shippingMethod?.id);
 
     // Check for empty shipments (any shipment with no items assigned)
     const hasEmptyShipments = basket.shipments.some((shipment) => {

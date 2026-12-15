@@ -23,6 +23,7 @@ import Payment from '../payment';
 import { CheckoutActionLogger } from '@/components/checkout/storybook/checkout-action-logger';
 import { checkoutStrictA11yParameters } from '@/components/checkout/storybook/checkout-strict-a11y-parameters';
 import BasketProvider from '@/providers/basket';
+import { checkoutWithOneItem } from '@/components/__mocks__';
 import CheckoutOneClickProvider from '@/components/checkout/utils/checkout-context';
 import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
 
@@ -77,9 +78,11 @@ This component handles the payment step of the checkout process, collecting card
     decorators: [
         (Story) => (
             <div className="max-w-2xl mx-auto p-6">
-                <CheckoutActionLogger name="payment">
-                    <Story />
-                </CheckoutActionLogger>
+                <BasketProvider basket={checkoutWithOneItem.cart}>
+                    <CheckoutActionLogger name="payment">
+                        <Story />
+                    </CheckoutActionLogger>
+                </BasketProvider>
             </div>
         ),
     ],
@@ -158,6 +161,19 @@ This component handles the payment step of the checkout process, collecting card
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+const withNoShippingAddress = (Story: ComponentType) => (
+    <BasketProvider
+        basket={{
+            ...checkoutWithOneItem.cart,
+            shipments: checkoutWithOneItem.cart.shipments?.map((shipment) => ({
+                ...shipment,
+                shippingAddress: undefined,
+            })),
+        }}>
+        <Story />
+    </BasketProvider>
+);
 
 const mockPaymentInstrument = {
     paymentMethodId: 'CREDIT_CARD',
@@ -391,6 +407,7 @@ export const WithBillingValidationErrors: Story = {
             },
         },
     },
+    decorators: [withNoShippingAddress],
     parameters: {
         docs: {
             description: {
@@ -402,11 +419,10 @@ export const WithBillingValidationErrors: Story = {
         await waitForStorybookReady(canvasElement);
         const canvas = within(canvasElement);
 
-        // Expand the billing address section first
-        const billingCheckbox = canvas.getByRole('checkbox', { name: /Use a different billing address/i });
-        await userEvent.click(billingCheckbox);
+        // Missing delivery details require billing entry immediately.
+        await expect(canvas.getByRole('checkbox', { name: /Use a different billing address/i })).toBeChecked();
 
-        // Billing field errors injected via actionData should now be visible
+        // Billing field errors injected via actionData should be visible
         await expect(canvas.findByText('Please enter your first name.')).resolves.toBeInTheDocument();
         await expect(canvas.findByText('Please enter your last name.')).resolves.toBeInTheDocument();
         await expect(canvas.findByText('Please enter your address.')).resolves.toBeInTheDocument();
@@ -464,8 +480,9 @@ export const WithSavedBillingAddresses: Story = {
         await userEvent.click(dropdownTrigger);
 
         // Saved addresses are listed in the portal
-        await expect(await body.findByText(/5 Wall St/i)).toBeInTheDocument();
-        await expect(body.getByText(/123 Main St/i)).toBeInTheDocument();
+        const addressMenu = within(await body.findByRole('dialog'));
+        await expect(addressMenu.getByRole('button', { name: /5 Wall St/i })).toBeInTheDocument();
+        await expect(addressMenu.getByRole('button', { name: /123 Main St/i })).toBeInTheDocument();
     },
 };
 

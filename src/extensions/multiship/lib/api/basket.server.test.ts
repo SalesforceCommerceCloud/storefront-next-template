@@ -59,9 +59,7 @@ describe('findOrCreateDeliveryShipment', () => {
         it('throws error when basket is missing basketId', async () => {
             const basket = {} as ShopperBasketsV2.schemas['Basket'];
 
-            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toThrow(
-                'Basket is missing a basketId'
-            );
+            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toThrow('STORE_CART_NO_BASKET');
         });
     });
 
@@ -177,7 +175,10 @@ describe('findOrCreateDeliveryShipment', () => {
                 data: { shipments: [] }, // No shipments returned
             });
 
-            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toThrow('Shipment was not created');
+            await expect(findOrCreateDeliveryShipment(basket, mockContext)).rejects.toMatchObject({
+                code: 'STORE_CART_UNVERIFIED',
+                status: 503,
+            });
         });
     });
 });

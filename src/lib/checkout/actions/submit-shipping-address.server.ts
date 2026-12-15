@@ -19,6 +19,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
+import { getSingleDeliveryShipment } from '@/lib/cart/shipments';
 import { createShippingAddressSchema, parseShippingAddressFromFormData } from '@/lib/checkout/schemas';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { applyDefaultShippingMethod, fetchShippingMethodsMapForBasket } from '@/lib/checkout/loaders.server';
@@ -232,10 +233,11 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
 
     // For every shopper, swap an applied method that is not offerable for the entered address to the
     // first valid one (leaving the basket untouched when none are offerable).
-    {
-        const shipmentId = updatedBasket.shipments?.[0]?.shipmentId ?? 'me';
+    const deliveryShipment = getSingleDeliveryShipment(updatedBasket);
+    if (deliveryShipment) {
+        const shipmentId = deliveryShipment.shipmentId;
         const applicableMethods = shippingMethodsMap[shipmentId]?.applicableShippingMethods;
-        updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods);
+        updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods, shipmentId);
     }
 
     // Extension hook: enrich or filter shipping methods after fetch

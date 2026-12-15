@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getCheckoutBillingSourceShipment } from '@/lib/cart/shipments';
 import { useState, useEffect, useMemo, useRef, useCallback, type MutableRefObject } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -137,7 +138,7 @@ export function usePayment({
         setSelectedPaymentMethod(preferredWithId?.id ?? firstWithId?.id ?? 'new');
     }, [savedPaymentMethods]);
 
-    const shippingAddress = cart?.shipments?.[0]?.shippingAddress;
+    const shippingAddress = getCheckoutBillingSourceShipment(cart)?.shippingAddress;
     const paymentMethod = cart?.paymentInstruments?.[0];
     const billingAddress = cart?.billingAddress;
 
@@ -232,10 +233,11 @@ export function usePayment({
             showUseDifferentBilling &&
                 billingAddress &&
                 !isOrderBillingAddressIncomplete(billingAddress) &&
-                shippingAddress &&
-                !isSameBillingAndShippingAddress(billingAddress, shippingAddress)
+                (!shippingAddress || !isSameBillingAndShippingAddress(billingAddress, shippingAddress))
         );
-        const defaultUseDifferentBilling = showUseDifferentBilling ? basketHasDistinctBilling : true;
+        const defaultUseDifferentBilling = showUseDifferentBilling
+            ? basketHasDistinctBilling || !shippingAddress
+            : true;
 
         const computedDefaults = {
             ...baseDefaults,
