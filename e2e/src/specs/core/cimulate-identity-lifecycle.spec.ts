@@ -55,16 +55,18 @@ installCimulateStubHooks();
 Before(async () => {
     // Reset to a logged-out, fresh-conversation baseline before every scenario: clear auth
     // cookies, load the storefront once to get a document context, clear the Commerce Client's
-    // sessionStorage conversation keys, then reload so the observed page load starts clean.
+    // SDK conversation keys and owned metadata, then reload so the observed page load starts clean.
     await storefrontPage.clearCookies();
     storefrontPage.navigate();
+    await cimulatePage.openWidget();
     await cimulatePage.getSettledFakeState(1);
     await cimulatePage.clearConversationState();
     storefrontPage.navigate();
     await storefrontPage.handleTrackingConsent();
 });
 
-CimulateScenario('Guest page load links identity once on a brand-new conversation', async () => {
+CimulateScenario('Opening chat links guest identity once on a brand-new conversation', async () => {
+    await cimulatePage.openWidget();
     const state = await cimulatePage.getSettledFakeState(1);
     expect(state.injectCalls, 'widget injected exactly once').to.equal(1);
     expect(state.authLinkKeyCalls, 'identity linked exactly once').to.equal(1);
@@ -73,12 +75,16 @@ CimulateScenario('Guest page load links identity once on a brand-new conversatio
 
     const widgetPresent = await cimulatePage.isWidgetContainerPresent();
     expect(widgetPresent, 'widget container is present').to.be.true;
+    const messageVisible = await cimulatePage.isFakeChatMessageVisible();
+    expect(messageVisible, 'opened SDK body portal is visible').to.be.true;
 });
 
 CimulateScenario('Resumed conversation on reload links again without errors', async () => {
+    await cimulatePage.openWidget();
     await cimulatePage.getSettledFakeState(1);
 
     storefrontPage.navigate();
+    await cimulatePage.openWidget();
     const state = await cimulatePage.getSettledFakeState(1);
     expect(state.injectCalls, 'widget injected exactly once on the reloaded page').to.equal(1);
     expect(state.authLinkKeyCalls, 'identity linked exactly once on the reloaded page').to.equal(1);
@@ -174,6 +180,7 @@ async function loginFromGuestBaseline() {
     loginPage.validatePageLoaded();
     loginPage.fillLoginForm(credentials);
     await storefrontPage.waitForSessionCookies('guest');
+    await cimulatePage.openWidget();
     const guest = await cimulatePage.getSettledFakeState(1);
     expect(guest.authLinkKeyCalls, 'settled login form has exactly one guest link').to.equal(1);
     expect(guest.completedTokenBridgeCalls, 'guest bridge completed before login').to.equal(1);

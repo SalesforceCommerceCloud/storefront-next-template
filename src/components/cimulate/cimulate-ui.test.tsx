@@ -20,6 +20,11 @@ import CimulateUI from './cimulate-ui';
 const mocks = vi.hoisted(() => ({
     navigate: vi.fn(),
     cimulateWindow: vi.fn(),
+    siteContext: {
+        site: { id: 'RefArchGlobal', alias: 'global' },
+        locale: { id: 'fr-FR', alias: 'fr' },
+        currency: 'GBP',
+    },
     appConfig: { url: { prefix: '/:siteId/:localeId' } },
 }));
 
@@ -28,7 +33,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({ useConfig: () => 
 // Keep the real `buildUrl`, so the rewritten address is the one `Link` would render.
 vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOriginal) => ({
     ...(await importOriginal<object>()),
-    useSite: () => ({ site: { id: 'RefArch' }, locale: { id: 'en-US' } }),
+    useSite: () => mocks.siteContext,
 }));
 vi.mock('./cimulate-window', () => ({
     CimulateWindow: (props: unknown) => {
@@ -81,6 +86,9 @@ describe('CimulateUI product-link routing', () => {
     const fetchMock = vi.fn<typeof fetch>();
 
     beforeEach(() => {
+        mocks.siteContext.site = { id: 'RefArch', alias: 'RefArch' };
+        mocks.siteContext.locale = { id: 'en-US', alias: 'en-US' };
+        mocks.siteContext.currency = 'USD';
         vi.stubGlobal('fetch', fetchMock);
     });
 
@@ -89,6 +97,25 @@ describe('CimulateUI product-link routing', () => {
         document.body.innerHTML = '';
         vi.clearAllMocks();
         vi.unstubAllGlobals();
+    });
+
+    it('passes canonical site and locale IDs and the selected currency to the widget', () => {
+        mocks.siteContext.site = { id: 'RefArchGlobal', alias: 'global' };
+        mocks.siteContext.locale = { id: 'fr-FR', alias: 'fr' };
+        // A selected currency can differ from the locale's usual currency.
+        mocks.siteContext.currency = 'GBP';
+        const identity = { siteId: 'RefArchGlobal', customerId: 'customer-1', userType: 'registered' as const };
+
+        render(<CimulateUI cimulateConfiguration={config} identity={identity} />);
+
+        expect(mocks.cimulateWindow).toHaveBeenCalledWith(
+            expect.objectContaining({
+                config,
+                identity,
+                storefrontLocale: 'fr-FR',
+                storefrontContext: { siteId: 'RefArchGlobal', localeId: 'fr-FR', currency: 'GBP' },
+            })
+        );
     });
 
     it('passes the canonical active storefront locale to the widget', () => {

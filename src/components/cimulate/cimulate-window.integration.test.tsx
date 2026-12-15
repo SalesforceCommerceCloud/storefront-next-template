@@ -13,99 +13,93 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const mockLogger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
+import {
+    installTestSdk,
+    testConfig as config,
+    testContext as storefrontContext,
+    guestIdentity,
+    registeredIdentity,
+    conversationIdKey,
+    tokenKey,
+} from './cimulate-window.test-helpers';
 
 vi.mock('./cimulate-cart', () => ({ CimulateCart: () => null }));
-vi.mock('@/lib/logger', () => ({ createLogger: () => mockLogger }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }) }));
 
-const config = {
-    enabled: true,
-    commerceClientScriptSourceUrl: 'https://cdn.search.cimulate.ai/copilot-widget/1.39.0/messaging.umd.js',
-    scrt2Url: 'https://example.salesforce-scrt.com',
-    salesforceOrgId: '00D000000000001',
-    esDeveloperName: 'Commerce_Agent',
-};
-
-describe('CimulateWindow identity-link retry integration', () => {
-    const tokenKey = 'cim_af_ct_00D000000000001_Commerce_Agent';
-    const conversationKey = 'cim_af_conv_00D000000000001_Commerce_Agent';
-    const guest = { siteId: 'RefArch', userType: 'guest' as const, usid: 'guest' };
-    const registered = { siteId: 'RefArch', userType: 'registered' as const, customerId: 'customer' };
-    const storeToken = (token: string) => sessionStorage.setItem(tokenKey, JSON.stringify({ accessToken: token }));
-    const ready = () =>
-        act(async () => {
-            window.dispatchEvent(new CustomEvent('onCimulateWidgetReady'));
-            await Promise.resolve();
+async function flush(ms = 1) {
+    await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+    });
+}
+async function setup(fetchMock = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ success: true })))) {
+    const sdk = installTestSdk();
+    vi.stubGlobal('fetch', fetchMock);
+    const { CimulateWindow } = await import('./cimulate-window');
+    const confirm = async (id = 'one') => {
+        await act(async () => {
+            sdk.ready();
+            sdk.created(id);
+            await vi.advanceTimersByTimeAsync(1);
         });
+    };
+    return { sdk, CimulateWindow, confirm, fetchMock };
+}
 
-    beforeEach(() => {
-        vi.resetModules();
-        vi.clearAllMocks();
-        vi.useFakeTimers();
-        storeToken('old');
+beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+});
+afterEach(async () => {
+    await act(async () => {
+        (await import('./cimulate-availability')).quarantineCimulateWidget();
     });
+    cleanup();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    delete window.CimulateMessaging;
+    document
+        .querySelectorAll('[data-cimulate-quarantine], [data-cimulate-context-pending], .commerce-client-shopper-agent')
+        .forEach((element) => element.remove());
+});
 
-    afterEach(() => {
-        cleanup();
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
-        localStorage.clear();
-        sessionStorage.clear();
-        delete window.CimulateMessaging;
-    });
-
-    async function setup(
-        fetchMock = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ success: true })))
-    ) {
-        const getAuthLinkKey = vi.fn().mockResolvedValue('key');
-        const endConversation = vi.fn();
-        window.CimulateMessaging = {
-            CIMULATE_WIDGET_READY_EVENT: 'onCimulateWidgetReady',
-            injectMessagingWidget: vi.fn(),
-            getAuthLinkKey,
-            eventHandlers: { session: { endConversation } },
-        };
-        vi.stubGlobal('fetch', fetchMock);
-        (await import('./cimulate-conversation')).__resetCimulateLifecycleForTests();
-        const { CimulateWindow } = await import('./cimulate-window');
-        return { CimulateWindow, getAuthLinkKey, fetchMock, endConversation };
-    }
-
-    it('supersedes a 3600-second retry immediately without running the old retry', async () => {
+describe('CimulateWindow confirmed-conversation identity bridge integration', () => {
+    it('supersedes a 3600-second retry immediately on same-context login', async () => {
         const fetchMock = vi
             .fn()
             .mockResolvedValueOnce(
                 Response.json({
                     success: false,
-                    error: {
-                        code: 'TOKEN_BRIDGE_RATE_LIMITED',
-                        retryable: true,
-                        retryAfterSeconds: 3600,
-                    },
+                    error: { code: 'TOKEN_BRIDGE_RATE_LIMITED', retryable: true, retryAfterSeconds: 3600 },
                 })
             )
-            .mockResolvedValue(Response.json({ success: true }));
-        const { CimulateWindow, getAuthLinkKey } = await setup(fetchMock);
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        const { rerender } = render(<CimulateWindow config={config} identity={guest} />);
-        await act(async () => {});
+            .mockImplementation(() => Promise.resolve(Response.json({ success: true })));
+        const { sdk, CimulateWindow, confirm } = await setup(fetchMock);
+        const { rerender } = render(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />
+        );
+        await confirm();
         expect(fetchMock).toHaveBeenCalledOnce();
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={registered} />);
-            await Promise.resolve();
-        });
+        rerender(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={registeredIdentity()} />
+        );
+        await flush();
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        expect(vi.getTimerCount()).toBe(0);
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(3600000);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
+        await flush(3600000);
+        expect(sdk.getAuthLinkKey).toHaveBeenCalledTimes(2);
+        expect(sdk.reset).not.toHaveBeenCalled();
     });
 
-    it.each(['queued', 'polling', 'timeout'])('preserves ready rotation through login when %s', async (phase) => {
+    it.each([
+        'queued',
+        'pending',
+        'waited',
+    ])('keeps token rotation unlinked through login until created proof (%s)', async (phase) => {
         let release: (() => void) | undefined;
         const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ success: true })));
         if (phase === 'queued')
@@ -115,168 +109,141 @@ describe('CimulateWindow identity-link retry integration', () => {
                         release = () => resolve(Response.json({ success: true }));
                     })
             );
-        const { CimulateWindow, getAuthLinkKey } = await setup(fetchMock);
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        const { rerender } = render(<CimulateWindow config={config} identity={guest} />);
-        await act(async () => {});
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        await ready();
-        if (phase === 'timeout')
-            await act(async () => {
-                await vi.advanceTimersByTimeAsync(4500);
-            });
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={registered} />);
-            await Promise.resolve();
+        const { sdk, CimulateWindow, confirm } = await setup(fetchMock);
+        const { rerender } = render(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />
+        );
+        await confirm();
+        act(() => {
+            sdk.ready();
+            sdk.persist('next', 'rotated-token');
         });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
+        rerender(
+            <CimulateWindow
+                config={config}
+                storefrontContext={storefrontContext}
+                identity={{ ...registeredIdentity(), authContextVersion: 'registered-version' }}
+            />
+        );
         await act(async () => {
             release?.();
             await Promise.resolve();
         });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(99);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        storeToken('fresh');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
-        expect(vi.getTimerCount()).toBe(0);
+        if (phase === 'waited') await flush(9000);
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(screen.getByTestId('cimulate-agent-widget')).not.toBeVisible();
+        act(() => sdk.created('next', 'rotated-token'));
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(String(fetchMock.mock.calls[1][0])).toContain('registered-version');
     });
 
-    it('uses the latest exclusion for two ready events queued behind an active link', async () => {
+    it('serializes newer conversation links behind an active request without linking superseded ready events', async () => {
         let release: (() => void) | undefined;
-        const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ success: true })));
-        fetchMock.mockImplementationOnce(
+        let inFlight = 0;
+        let maximum = 0;
+        const fetchMock = vi.fn().mockImplementation(() => {
+            inFlight++;
+            maximum = Math.max(maximum, inFlight);
+            inFlight--;
+            return Promise.resolve(Response.json({ success: true }));
+        });
+        fetchMock.mockImplementationOnce(() => {
+            inFlight++;
+            maximum = Math.max(maximum, inFlight);
+            return new Promise<Response>((resolve) => {
+                release = () => {
+                    inFlight--;
+                    resolve(Response.json({ success: true }));
+                };
+            });
+        });
+        const { sdk, CimulateWindow, confirm } = await setup(fetchMock);
+        render(<CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />);
+        await confirm();
+        act(() => {
+            sdk.ready();
+            sdk.ready();
+            sdk.created('latest');
+        });
+        await flush();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await act(async () => {
+            release?.();
+            await Promise.resolve();
+        });
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(maximum).toBe(1);
+    });
+
+    it('keeps logout blocked through void dispatch, rapid login, and queued intent until ended then new creation', async () => {
+        const { sdk, CimulateWindow, confirm, fetchMock } = await setup();
+        sdk.end.mockImplementation(() => {
+            setTimeout(() => sdk.ended(), 500);
+        });
+        let opened = false;
+        sdk.toggleOpen.mockImplementation(() => {
+            if (!opened) {
+                opened = true;
+                sdk.ready();
+            }
+        });
+        const { rerender } = render(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={registeredIdentity()} />
+        );
+        await confirm();
+        rerender(<CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />);
+        await flush();
+        rerender(
+            <CimulateWindow
+                config={config}
+                storefrontContext={storefrontContext}
+                identity={registeredIdentity('new')}
+            />
+        );
+        const actions = await import('./cimulate.utils');
+        act(() => actions.openAgentWidgetAndSendMessage('New shopper request.'));
+        expect(sdk.end).toHaveBeenCalledOnce();
+        expect(sdk.reset).not.toHaveBeenCalled();
+        expect(sdk.toggleOpen).not.toHaveBeenCalled();
+        expect(sdk.send).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(screen.getByTestId('cimulate-agent-widget')).not.toBeVisible();
+        await flush(500);
+        expect(sdk.toggleOpen).toHaveBeenCalledOnce();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        act(() => sdk.created('new-shopper'));
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(sdk.send).toHaveBeenCalledExactlyOnceWith('New shopper request.');
+    });
+
+    it('does not transfer durable shopper ownership until the bridge acknowledges', async () => {
+        let release: (() => void) | undefined;
+        const fetchMock = vi.fn().mockImplementation(
             () =>
                 new Promise<Response>((resolve) => {
                     release = () => resolve(Response.json({ success: true }));
                 })
         );
-        const { CimulateWindow, getAuthLinkKey } = await setup(fetchMock);
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        render(<CimulateWindow config={config} identity={guest} />);
-        await act(async () => {});
-        storeToken('T1');
-        await ready();
-        await ready();
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
+        const { CimulateWindow, confirm } = await setup(fetchMock);
+        render(<CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />);
+        await confirm();
+        const metadata = await import('./cimulate-context-session');
+        const keys = { conversationIdKey, conversationTokenKey: tokenKey };
+        expect(metadata.readCimulateContextSession(keys)?.conversation).toEqual({ id: 'one' });
         await act(async () => {
             release?.();
             await Promise.resolve();
         });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(99);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        storeToken('T2');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
-        expect(vi.getTimerCount()).toBe(0);
+        await flush();
+        expect(metadata.readCimulateContextSession(keys)?.conversation?.shopperKey).toBe(
+            metadata.buildCimulateShopperKey(guestIdentity())
+        );
     });
 
-    it.each([
-        false,
-        true,
-    ])('preserves the logout exclusion on ready (previous attempted token: %s)', async (hasAttemptedToken) => {
-        if (!hasAttemptedToken) sessionStorage.clear();
-        const { CimulateWindow, getAuthLinkKey } = await setup();
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        const { rerender } = render(<CimulateWindow config={config} identity={registered} />);
-        await act(async () => {});
-        storeToken('private-at-logout');
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={guest} />);
-            await Promise.resolve();
-        });
-        await ready();
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        storeToken('replacement');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(100);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
-    });
-
-    it('latches logout rotation before a rapid login while SDK reset is pending', async () => {
-        const { CimulateWindow, getAuthLinkKey, endConversation } = await setup();
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        const { rerender } = render(<CimulateWindow config={config} identity={registered} />);
-        await act(async () => {});
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={guest} />);
-            await Promise.resolve();
-        });
-        expect(endConversation).toHaveBeenCalledOnce();
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={registered} />);
-            await Promise.resolve();
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        storeToken('fresh');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(100);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
-    });
-
-    it('excludes the current logout token even when an older ready rotation is pending', async () => {
-        const { CimulateWindow, getAuthLinkKey } = await setup();
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'old-id' }));
-        const { rerender } = render(<CimulateWindow config={config} identity={registered} />);
-        await act(async () => {});
-        await ready();
-        storeToken('current-private-token');
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={guest} />);
-            await Promise.resolve();
-        });
-        await act(async () => {
-            rerender(<CimulateWindow config={config} identity={registered} />);
-            await Promise.resolve();
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-        storeToken('replacement');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(100);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
-    });
-
-    it('inherits a pending first-token wait with undefined exclusion across login and remount', async () => {
-        sessionStorage.clear();
-        const { CimulateWindow, getAuthLinkKey } = await setup();
-        const first = render(<CimulateWindow config={config} identity={guest} />);
-        await ready();
-        localStorage.setItem(conversationKey, JSON.stringify({ conversationId: 'new-id' }));
-        await act(async () => {
-            first.rerender(<CimulateWindow config={config} identity={registered} />);
-            await Promise.resolve();
-        });
-        expect(getAuthLinkKey).not.toHaveBeenCalled();
-        first.unmount();
-        render(<CimulateWindow config={config} identity={registered} />);
-        storeToken('first-token');
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(100);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-    });
-
-    it('waits for Retry-After and obtains a fresh AuthLink key for the bounded retry', async () => {
-        vi.useFakeTimers();
-        const getAuthLinkKey = vi.fn().mockResolvedValueOnce('key-1').mockResolvedValueOnce('key-2');
-        window.CimulateMessaging = {
-            CIMULATE_WIDGET_READY_EVENT: 'onCimulateWidgetReady',
-            injectMessagingWidget: vi.fn(),
-            getAuthLinkKey,
-        };
+    it('waits Retry-After and obtains a new AuthLink key for the bounded retry', async () => {
         const fetchMock = vi
             .fn()
             .mockResolvedValueOnce(
@@ -286,32 +253,38 @@ describe('CimulateWindow identity-link retry integration', () => {
                 })
             )
             .mockResolvedValueOnce(Response.json({ success: true }));
-        vi.stubGlobal('fetch', fetchMock);
-        (await import('./cimulate-conversation')).__resetCimulateLifecycleForTests();
-        const { CimulateWindow } = await import('./cimulate-window');
-        render(<CimulateWindow config={config} />);
-
-        await act(async () => {
-            window.dispatchEvent(new CustomEvent('onCimulateWidgetReady'));
-            await Promise.resolve();
-            await Promise.resolve();
-        });
-
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
+        const { sdk, CimulateWindow, confirm } = await setup(fetchMock);
+        sdk.getAuthLinkKey.mockResolvedValueOnce('key-1').mockResolvedValueOnce('key-2');
+        render(<CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />);
+        await confirm();
         expect(fetchMock).toHaveBeenCalledOnce();
-
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1999);
-        });
-        expect(getAuthLinkKey).toHaveBeenCalledOnce();
-
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(1);
-        });
-
-        expect(getAuthLinkKey).toHaveBeenCalledTimes(2);
+        await flush(1998);
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await flush(2);
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ auth_link_key: 'key-1' });
         expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ auth_link_key: 'key-2' });
+    });
+
+    it('relinks a same-context login after an owned token refresh and reconnect without duplicate bridge calls', async () => {
+        const { sdk, CimulateWindow, confirm, fetchMock } = await setup();
+        const { rerender } = render(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={guestIdentity()} />
+        );
+        await confirm();
+        act(() => {
+            sdk.persist('one', 'refreshed');
+            sdk.update({ reason: 'refreshed', snapshot: { conversationId: 'one' } });
+            sdk.resumed('one', 'reconnected');
+        });
+        await flush();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        rerender(
+            <CimulateWindow config={config} storefrontContext={storefrontContext} identity={registeredIdentity()} />
+        );
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(sdk.reset).not.toHaveBeenCalled();
+        expect(screen.getByTestId('cimulate-agent-widget')).toBeVisible();
     });
 });

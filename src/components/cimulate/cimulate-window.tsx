@@ -14,17 +14,25 @@
  * limitations under the License.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { CimulateCart } from './cimulate-cart';
+import { buildCimulateContextKey } from './cimulate-context-session';
 import { endCimulateConversation, linkCimulateIdentity } from './cimulate-identity-link';
 import {
     buildMessagingWidgetOptions,
-    flushPendingCimulateActions,
     SHOPPER_AGENT_DEFAULTS,
     type CimulateConfig,
+    type CimulateStorefrontContext,
+    type MessagingWidgetOptions,
 } from './cimulate.utils';
+import {
+    isCimulateWidgetQuarantined,
+    quarantineCimulateWidget,
+    subscribeCimulateQuarantine,
+} from './cimulate-availability';
+import { getCimulateSessionController, type CimulateActiveConversation } from './cimulate-session-controller';
 import { startSparklesFab } from './cimulate-fab';
 import { startSearchOverlay } from './cimulate-layout';
 import { startPagePush } from './cimulate-page-push';
@@ -32,36 +40,24 @@ import {
     buildCimulateComboKey,
     buildCimulateIdentityKey,
     buildConversationStorageKeys,
-    claimInitialCimulateEvaluation,
     classifyCimulateIdentityChange,
     clearCimulateLinkedCombo,
     enqueueCimulateLinkWork,
-    getExcludedCimulateToken,
-    getPendingCimulateTokenRotation,
-    requireCimulateTokenRotation,
-    consumeCimulateTokenRotation,
     getPreviousCimulateIdentity,
     hasCimulateComboLinked,
     isCurrentCimulateLinkGeneration,
     markCimulateComboLinked,
     nextCimulateLinkGeneration,
-    readCimulateConversationId,
     readCimulateConversationToken,
     setLastAttemptedCimulateToken,
     setLastLinkedCimulateToken,
     setPreviousCimulateIdentity,
-    waitForRotatedConversationToken,
     waitForCimulateLinkDelay,
-    type CimulateIdentityChangeKind,
     type CimulateIdentitySnapshot,
 } from './cimulate-conversation';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger();
-
-let globalInjected = false;
-let logoutQuarantined = false;
-const quarantineListeners = new Set<() => void>();
 
 const MAX_IDENTITY_LINK_ATTEMPTS = 2;
 const DEFAULT_IDENTITY_LINK_RETRY_MS = 1000;
@@ -70,9 +66,10 @@ type CimulateLinkReason = 'widget-ready' | 'resumed-conversation' | 'identity-ch
 
 interface CimulateWindowProps {
     config: CimulateConfig;
+    storefrontContext: CimulateStorefrontContext;
     /** Canonical active storefront locale, used when the merchant does not set `cc_locale`. */
     storefrontLocale?: string;
-    /** Non-sensitive shopper-identity snapshot, used only to detect login/logout/account-switch/guest-rotation. */
+    /** Public shopper identity for current prechat fields and login/logout/session ownership checks. */
     identity?: CimulateIdentitySnapshot;
 }
 
@@ -80,20 +77,19 @@ interface CimulateWindowProps {
  * Renders the Commerce Client (Cimulate) messaging widget.
  * Loads the UMD bundle and injects the widget into a container element.
  */
-export function CimulateWindow({ config, storefrontLocale, identity }: CimulateWindowProps) {
+export function CimulateWindow({ config, storefrontLocale, identity, storefrontContext }: CimulateWindowProps) {
     const [scriptLoaded, setScriptLoaded] = useState(false);
-    const [quarantined, setQuarantined] = useState(logoutQuarantined);
-    const hasInjectedRef = useRef(false);
+    const [quarantined, setQuarantined] = useState(isCimulateWidgetQuarantined);
     const { t } = useTranslation('shopperAgent');
 
-    useEffect(() => {
-        const onQuarantine = (): void => setQuarantined(true);
-        quarantineListeners.add(onQuarantine);
-        if (logoutQuarantined) onQuarantine();
-        return () => {
-            quarantineListeners.delete(onQuarantine);
-        };
-    }, []);
+    const controller = useMemo(() => getCimulateSessionController(config), [config]);
+    const controllerVersion = useSyncExternalStore(controller.subscribe, controller.getSnapshot, () => 0);
+    const lastEvaluatedConversation = useRef<CimulateActiveConversation | undefined>(undefined);
+    useLayoutEffect(() => {
+        controller.updateDesired(config, storefrontContext, identity);
+    }, [controller, config, storefrontContext, identity]);
+
+    useEffect(() => subscribeCimulateQuarantine(() => setQuarantined(true)), []);
 
     const { commerceClientScriptSourceUrl, salesforceOrgId, esDeveloperName } = config;
 
@@ -101,10 +97,19 @@ export function CimulateWindow({ config, storefrontLocale, identity }: CimulateW
     const disclaimerMarkdown = t('disclaimerMarkdown');
 
     // Config → widget-option mapping lives in buildMessagingWidgetOptions (unit-testable, no DOM).
-    const widgetOptions = useMemo(
-        () => buildMessagingWidgetOptions(config, storefrontLocale, { headerText, disclaimerMarkdown }),
-        [config, storefrontLocale, headerText, disclaimerMarkdown]
-    );
+    const widgetOptions = useMemo<MessagingWidgetOptions>(() => {
+        const options = buildMessagingWidgetOptions(
+            config,
+            storefrontLocale ?? storefrontContext.localeId,
+            { headerText, disclaimerMarkdown },
+            storefrontContext,
+            identity
+        );
+        return {
+            ...options,
+            messagingConfig: { ...options.messagingConfig, onSessionUpdate: controller.onSessionUpdate },
+        };
+    }, [config, storefrontLocale, headerText, disclaimerMarkdown, storefrontContext, identity, controller]);
 
     const storageKeys = useMemo(
         () => buildConversationStorageKeys(salesforceOrgId, esDeveloperName),
@@ -142,237 +147,130 @@ export function CimulateWindow({ config, storefrontLocale, identity }: CimulateW
         document.body.appendChild(script);
     }, [commerceClientScriptSourceUrl]);
 
-    // Link on every widget-ready (new conversation), on mount when a stored conversation is resumed (the
-    // widget sends no ready event then), and on identity-lifecycle changes. All link work is queued.
-    // Lifecycle state is module-level, so a remount neither re-arms nor loses it.
+    // SDK-created/resumed confirmation owns the boundary. Identity linking can then proceed independently.
     useEffect(() => {
-        if (!scriptLoaded || logoutQuarantined) return;
-
-        const commerceClient = window.CimulateMessaging;
-        const readyEvent = commerceClient?.CIMULATE_WIDGET_READY_EVENT;
+        if (!scriptLoaded || isCimulateWidgetQuarantined()) return;
+        const active = controller.getActive();
+        if (!active || !controller.isActive(active)) return;
+        const newConversation = lastEvaluatedConversation.current !== active;
+        lastEvaluatedConversation.current = active;
+        const changeKind = identity ? classifyCimulateIdentityChange(getPreviousCimulateIdentity(), identity) : 'none';
+        if (identity) setPreviousCimulateIdentity(identity);
+        if (!newConversation && changeKind === 'none') return;
 
         const showSessionErrorToast = (): void => {
             toast.error(t('sessionError'));
         };
+        const generation = nextCimulateLinkGeneration();
+        setLastAttemptedCimulateToken(active.token);
 
-        const performIdentityLink = async ({
-            reason,
-            generation,
-            changeKind,
-        }: {
-            reason: CimulateLinkReason;
-            generation: number;
-            changeKind?: CimulateIdentityChangeKind;
-        }): Promise<void> => {
-            if (!isCurrentCimulateLinkGeneration(generation) || logoutQuarantined) return;
-
-            const rotation = getPendingCimulateTokenRotation();
-            const excludedToken = rotation?.excludedToken;
-            if (rotation) {
-                // Clear-chat can fire ready before storage rotates; never link the previous conversation.
-                const rotatedToken = await waitForRotatedConversationToken(
-                    storageKeys.conversationTokenKey,
-                    excludedToken,
-                    { generation }
-                );
-                if (!isCurrentCimulateLinkGeneration(generation)) return;
-                if (rotatedToken === undefined) {
-                    logger.warn('Cimulate identity link skipped: no new conversation token', { reason });
+        if (changeKind === 'logout') {
+            clearCimulateLinkedCombo();
+            controller.beginLogout();
+            void (async () => {
+                const ended = await endCimulateConversation();
+                if (ended.success) {
+                    controller.finishLogout();
                     return;
                 }
-                setLastAttemptedCimulateToken(rotatedToken);
-                consumeCimulateTokenRotation(rotation, generation);
-            }
+                quarantineCimulateWidget();
+                for (const store of [() => window.localStorage, () => window.sessionStorage]) {
+                    for (const key of [storageKeys.conversationTokenKey, storageKeys.conversationIdKey]) {
+                        try {
+                            store().removeItem(key);
+                        } catch {
+                            /* Quarantine remains if storage is unavailable. */
+                        }
+                    }
+                }
+                logger.warn('Cimulate logout quarantined', { code: 'CONVERSATION_END_FAILED', reason: 'logout' });
+                showSessionErrorToast();
+            })();
+            return;
+        }
 
-            // Read after any token wait so a conversation still being created has time to appear.
+        const reason: CimulateLinkReason = newConversation
+            ? active.reason === 'resumed'
+                ? 'resumed-conversation'
+                : 'widget-ready'
+            : 'identity-change';
+        const performIdentityLink = async (): Promise<void> => {
+            if (!isCurrentCimulateLinkGeneration(generation) || !controller.isActive(active)) return;
             const comboKey = identity
                 ? buildCimulateComboKey(
                       salesforceOrgId,
                       esDeveloperName,
                       identity.siteId,
-                      readCimulateConversationId(storageKeys.conversationIdKey),
+                      active.id,
                       buildCimulateIdentityKey(identity)
                   )
                 : undefined;
-            // A new conversation (excluded token) always links; dedup only guards same-conversation repeats.
-            if (comboKey && !excludedToken && hasCimulateComboLinked(comboKey)) return;
-
+            if (comboKey && hasCimulateComboLinked(comboKey)) return;
             const correlationId = crypto.randomUUID();
             const startedAt = Date.now();
-
-            const attempt = async (attemptNumber: number): Promise<void> => {
+            for (let attempt = 1; attempt <= MAX_IDENTITY_LINK_ATTEMPTS; attempt++) {
+                if (!isCurrentCimulateLinkGeneration(generation) || !controller.isActive(active)) return;
                 const result = await (identity?.authContextVersion
                     ? linkCimulateIdentity({ authContextVersion: identity.authContextVersion })
                     : linkCimulateIdentity());
-                if (!isCurrentCimulateLinkGeneration(generation)) return;
-
+                if (!isCurrentCimulateLinkGeneration(generation) || !controller.isActive(active)) return;
                 if (result.success) {
                     if (comboKey) markCimulateComboLinked(comboKey);
                     setLastLinkedCimulateToken(readCimulateConversationToken(storageKeys.conversationTokenKey));
+                    controller.acknowledgeIdentity(identity, generation, active);
                     logger.info('Cimulate identity linked', {
                         reason,
                         changeKind,
                         userType: identity?.userType,
                         hasCustomerId: Boolean(identity?.customerId),
-                        attempt: attemptNumber,
+                        attempt,
                         durationMs: Date.now() - startedAt,
                         correlationId,
                     });
                     return;
                 }
-
-                if (result.error.retryable && attemptNumber < MAX_IDENTITY_LINK_ATTEMPTS) {
-                    const retryDelay =
+                if (result.error.retryable && attempt < MAX_IDENTITY_LINK_ATTEMPTS) {
+                    const delay =
                         result.error.retryAfterSeconds === undefined
                             ? DEFAULT_IDENTITY_LINK_RETRY_MS
                             : result.error.retryAfterSeconds * 1000;
-                    await waitForCimulateLinkDelay(retryDelay, generation);
-                    if (!isCurrentCimulateLinkGeneration(generation)) return;
-                    await attempt(attemptNumber + 1);
-                    return;
+                    await waitForCimulateLinkDelay(delay, generation);
+                    continue;
                 }
-
                 logger.error('Cimulate identity linking failed', {
                     code: result.error.code,
                     reason,
-                    retryCount: attemptNumber - 1,
+                    retryCount: attempt - 1,
                     durationMs: Date.now() - startedAt,
                     correlationId,
                 });
                 showSessionErrorToast();
-            };
-
-            await attempt(1);
-        };
-
-        // Record the token current at scheduling time so the next new-conversation link excludes it.
-        const noteScheduledToken = (): void => {
-            const scheduledToken = readCimulateConversationToken(storageKeys.conversationTokenKey);
-            if (scheduledToken !== undefined) setLastAttemptedCimulateToken(scheduledToken);
-        };
-
-        const handleWidgetReady = (event: Event): void => {
-            if (logoutQuarantined) return;
-            const detail = 'detail' in event ? event.detail : undefined;
-            if (
-                identity?.usid &&
-                detail &&
-                typeof detail === 'object' &&
-                'setHiddenPrechatFields' in detail &&
-                typeof detail.setHiddenPrechatFields === 'function'
-            ) {
-                detail.setHiddenPrechatFields({ UsId: identity.usid });
+                return;
             }
-            const generation = nextCimulateLinkGeneration();
-            const excludedToken = getExcludedCimulateToken() ?? getPendingCimulateTokenRotation()?.excludedToken;
-            requireCimulateTokenRotation(excludedToken, true);
-            noteScheduledToken();
-            void enqueueCimulateLinkWork(() =>
-                performIdentityLink({
-                    reason: 'widget-ready',
-                    generation,
-                })
-            );
         };
+        void enqueueCimulateLinkWork(performIdentityLink);
+    }, [scriptLoaded, identity, controller, controllerVersion, storageKeys, salesforceOrgId, esDeveloperName, t]);
 
-        if (readyEvent) window.addEventListener(readyEvent, handleWidgetReady);
-
-        const hasConversation = readCimulateConversationId(storageKeys.conversationIdKey) !== undefined;
-
-        // A resumed conversation emits no ready event, so link it once per page load. A cold start with
-        // no stored conversation waits for the ready event instead.
-        if (claimInitialCimulateEvaluation() && hasConversation) {
-            const generation = nextCimulateLinkGeneration();
-            noteScheduledToken();
-            void enqueueCimulateLinkWork(() => performIdentityLink({ reason: 'resumed-conversation', generation }));
-        }
-
-        // Identity-lifecycle changes (login, registration, account switch, guest rotation, logout).
-        // The first known identity is a baseline, not a change.
-        if (identity) {
-            const changeKind = classifyCimulateIdentityChange(getPreviousCimulateIdentity(), identity);
-            setPreviousCimulateIdentity(identity);
-
-            // With no conversation yet there is nothing to re-link; the ready event will link it.
-            if (changeKind !== 'none' && hasConversation) {
-                const generation = nextCimulateLinkGeneration();
-                const relink = (): Promise<void> => {
-                    noteScheduledToken();
-                    return enqueueCimulateLinkWork(() =>
-                        performIdentityLink({
-                            reason: 'identity-change',
-                            generation,
-                            changeKind,
-                        })
-                    );
-                };
-
-                if (changeKind === 'logout') {
-                    const excludedToken =
-                        readCimulateConversationToken(storageKeys.conversationTokenKey) ?? getExcludedCimulateToken();
-                    setLastAttemptedCimulateToken(excludedToken);
-                    requireCimulateTokenRotation(excludedToken, true);
-                    clearCimulateLinkedCombo();
-                    // SDK reset is asynchronous; a rapid login must not link the prior shopper's token.
-                    void (async () => {
-                        const ended = await endCimulateConversation();
-                        if (ended.success) return;
-                        // Fail closed until full reload, including portals created after this component unmounts.
-                        logoutQuarantined = true;
-                        nextCimulateLinkGeneration();
-                        clearCimulateLinkedCombo();
-                        if (!document.querySelector('[data-cimulate-quarantine]')) {
-                            const style = document.createElement('style');
-                            style.setAttribute('data-cimulate-quarantine', '');
-                            style.textContent = '.commerce-client-shopper-agent { display: none !important; }';
-                            document.head.appendChild(style);
-                        }
-                        for (const notify of quarantineListeners) notify();
-                        for (const store of [() => window.localStorage, () => window.sessionStorage]) {
-                            for (const key of [storageKeys.conversationTokenKey, storageKeys.conversationIdKey]) {
-                                try {
-                                    store().removeItem(key);
-                                } catch {
-                                    /* Storage may be disabled; quarantine remains. */
-                                }
-                            }
-                        }
-                        logger.warn('Cimulate logout quarantined', {
-                            code: 'CONVERSATION_END_FAILED',
-                            reason: 'logout',
-                        });
-                        showSessionErrorToast();
-                    })();
-                } else {
-                    void relink();
-                }
-            }
-        }
-
-        return () => {
-            if (readyEvent) window.removeEventListener(readyEvent, handleWidgetReady);
-        };
-    }, [scriptLoaded, identity, storageKeys, salesforceOrgId, esDeveloperName, t]);
-
-    // Inject the widget once the bundle is loaded.
     useEffect(() => {
-        if (!scriptLoaded || hasInjectedRef.current || globalInjected || logoutQuarantined) return;
-
-        const commerceClient = window.CimulateMessaging;
+        if (!scriptLoaded || isCimulateWidgetQuarantined() || !controller.prepare()) return;
         try {
+            const commerceClient = window.CimulateMessaging;
             if (!commerceClient || typeof commerceClient.injectMessagingWidget !== 'function') {
-                logger.error('CimulateMessaging bundle loaded but injectMessagingWidget not available');
-            } else {
-                commerceClient.injectMessagingWidget(widgetOptions as unknown as Record<string, unknown>);
-                hasInjectedRef.current = true;
-                globalInjected = true;
-                flushPendingCimulateActions();
+                controller.fail('WIDGET_INJECTION_UNAVAILABLE');
+                return;
             }
-        } catch (error) {
-            logger.error('Error injecting Cimulate messaging widget', { error });
+            commerceClient.injectMessagingWidget(widgetOptions as unknown as Record<string, unknown>);
+            controller.didInject();
+        } catch {
+            controller.fail('WIDGET_INJECTION_FAILED');
         }
-    }, [scriptLoaded, widgetOptions, config.commerceClientTheme]);
+    }, [scriptLoaded, widgetOptions, controller]);
 
+    const unavailable = quarantined || controller.isHidden();
+    const conversationContext = controller.getActive()?.session.context;
+    const cartReady =
+        conversationContext !== undefined &&
+        buildCimulateContextKey(conversationContext) === buildCimulateContextKey(storefrontContext);
     const fabLabel = widgetOptions.theme.fabIconLabel;
     const { commerceClientDisplayMode = SHOPPER_AGENT_DEFAULTS.commerceClientDisplayMode } = config;
     const { isOpen, options: componentOptions } = widgetOptions.componentConfig;
@@ -392,12 +290,12 @@ export function CimulateWindow({ config, storefrontLocale, identity }: CimulateW
     }, []);
 
     useEffect(() => {
-        if (!scriptLoaded || quarantined) return;
+        if (!scriptLoaded || unavailable) return;
         return startSearchOverlay();
-    }, [scriptLoaded, quarantined]);
+    }, [scriptLoaded, unavailable]);
 
     useEffect(() => {
-        if (!scriptLoaded || quarantined) return;
+        if (!scriptLoaded || unavailable) return;
         return startPagePush({
             displayMode: commerceClientDisplayMode,
             position: dialogPosition,
@@ -405,23 +303,23 @@ export function CimulateWindow({ config, storefrontLocale, identity }: CimulateW
             initialOpen: liveOpen.current ?? isOpen,
             fullHeight: dialogFullHeight,
         });
-    }, [scriptLoaded, quarantined, commerceClientDisplayMode, panelWidth, dialogPosition, dialogFullHeight, isOpen]);
+    }, [scriptLoaded, unavailable, commerceClientDisplayMode, panelWidth, dialogPosition, dialogFullHeight, isOpen]);
 
     useEffect(() => {
-        if (!scriptLoaded || quarantined) return;
+        if (!scriptLoaded || unavailable) return;
         return startSparklesFab(fabLabel, liveOpen.current ?? isOpen);
-    }, [scriptLoaded, quarantined, fabLabel, isOpen]);
+    }, [scriptLoaded, unavailable, fabLabel, isOpen]);
 
     return (
         <>
-            {scriptLoaded && !quarantined && (
+            {scriptLoaded && !unavailable && cartReady && (
                 <CimulateCart identity={identity} direct={widgetOptions.messagingConfig.cartTransport === 'direct'} />
             )}
             <div
                 id={widgetOptions.elementId}
                 data-testid="cimulate-agent-widget"
-                hidden={quarantined}
-                inert={quarantined}
+                hidden={unavailable}
+                inert={unavailable}
             />
         </>
     );

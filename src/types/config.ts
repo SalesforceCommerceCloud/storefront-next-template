@@ -135,6 +135,7 @@ export type ShopperAgentConfig = {
         buttonIconUrl?: string;
     };
     commerceClientTheme?: CommerceClientTheme;
+    /** Merchant routing fields; current storefront/org/USID fields take precedence. Cart support defaults false. */
     routingAttributes?: Record<string, unknown>;
     isDevelopment?: string;
     /** Optional widget options; keep in sync with `CimulateConfig` in `@/components/cimulate`. */

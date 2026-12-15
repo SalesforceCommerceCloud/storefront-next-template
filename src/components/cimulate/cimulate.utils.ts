@@ -16,17 +16,21 @@
 
 import { createLogger } from '@/lib/logger';
 import type { WidgetCart } from '@/lib/cimulate/cart';
+import { getAppOrigin } from '@/lib/origin';
 import { resolveAssetUrl } from '@/lib/utils';
 import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 
 const logger = createLogger();
 
 import { resolveWidgetTheme } from './cimulate-theme';
+import type { CimulateIdentitySnapshot } from './cimulate-conversation';
 
 const onClient = typeof window !== 'undefined';
 
+let cimulateActionsBlocked = false;
 let pendingOpen = false;
 let pendingMessage: string | null = null;
+const openIntentListeners = new Set<() => void>();
 
 /** Trusted domains for the Commerce Client (Cimulate) messaging bundle. */
 const TRUSTED_CIMULATE_DOMAINS = ['cimulate.ai', 'sfcc-store-internal.net'];
@@ -87,6 +91,7 @@ export interface CimulateConfig {
         buttonIconUrl?: string;
     };
     commerceClientTheme?: CommerceClientTheme;
+    /** Merchant routing fields; current storefront/deployment fields take precedence. Cart controls remain opt-in. */
     routingAttributes?: Record<string, unknown>;
     isDevelopment?: string;
     /**
@@ -190,6 +195,68 @@ export function resolveCartPageUrl(config?: {
     }
 }
 
+/** Current canonical storefront values attached when a conversation is created. */
+export interface CimulateStorefrontContext {
+    siteId: string;
+    localeId: string;
+    currency: string;
+}
+
+/** Prechat fields and callbacks supplied by the Commerce Client SDK before conversation creation. */
+export interface CimulatePrechatDetail {
+    routingAttributes?: Record<string, unknown>;
+    setHiddenPrechatFields?: (fields: Record<string, unknown>) => void;
+    done?: () => void;
+    abort?: () => void;
+}
+
+/** Session state updates supplied by the Commerce Client SDK. */
+export interface CimulateSessionUpdate {
+    reason: string;
+    snapshot?: {
+        conversationId?: string;
+        continuationToken?: string;
+        lastEventId?: string;
+        storedAt?: number;
+    } | null;
+}
+
+/** Merges merchant routing fields without mutating them; current storefront context always wins. */
+export function buildCimulateRoutingAttributes(
+    merchantAttributes: Record<string, unknown> | undefined,
+    context: CimulateStorefrontContext
+): Record<string, unknown> {
+    return {
+        ...merchantAttributes,
+        SiteId: context.siteId,
+        Locale: context.localeId,
+        Currency: context.currency,
+    };
+}
+
+/** Builds applicable SFRA-compatible prechat fields from current, public storefront values. */
+export function buildCimulatePrechatFields(
+    config: CimulateConfig,
+    context: CimulateStorefrontContext,
+    identity?: CimulateIdentitySnapshot
+): Record<string, unknown> {
+    const configuredCartSupport = config.routingAttributes?.isCartMgmtSupported;
+    const cartSupported =
+        typeof configuredCartSupport === 'boolean' || typeof configuredCartSupport === 'string'
+            ? (toWidgetBoolean(configuredCartSupport) ?? false)
+            : false;
+
+    return {
+        ...buildCimulateRoutingAttributes(config.routingAttributes, context),
+        Language: context.localeId.replaceAll('-', '_'),
+        DomainUrl: getAppOrigin(),
+        OrganizationId: config.salesforceOrgId,
+        isCartMgmtSupported: String(cartSupported),
+        // The SDK merges prechat into its initial options; clear an unavailable USID instead of reusing one.
+        UsId: identity?.usid ?? '',
+    };
+}
+
 /** Shape of the options object passed to `window.CimulateMessaging.injectMessagingWidget`. */
 export interface MessagingWidgetOptions {
     elementId: string;
@@ -235,9 +302,9 @@ function isTranslationCatalog(value: unknown): value is Record<string, unknown> 
 }
 
 /**
- * Builds the `injectMessagingWidget` options from the resolved config. Pure/side-effect-free
- * so it can be unit-tested without a DOM. Connection fields map to `messagingConfig`; the
- * `cc_` knobs map to the widget's option names — some with defaults, the rest forwarded only
+ * Builds the `injectMessagingWidget` options from the resolved config without side effects.
+ * Connection fields map to `messagingConfig`; `cc_` knobs map to widget option names — some
+ * with defaults, the rest forwarded only
  * when set (so the widget's own default otherwise applies). Theme recipes are resolved by the widget.
  *
  * `labels` is the translated `shopperAgent:headerText` / `shopperAgent:disclaimerMarkdown` text,
@@ -251,7 +318,9 @@ interface MessagingWidgetLabels {
 export function buildMessagingWidgetOptions(
     config: CimulateConfig,
     storefrontLocaleOrLabels?: string | MessagingWidgetLabels,
-    labels: MessagingWidgetLabels = {}
+    labels: MessagingWidgetLabels = {},
+    storefrontContext?: CimulateStorefrontContext,
+    identity?: CimulateIdentitySnapshot
 ): MessagingWidgetOptions {
     const storefrontLocale = typeof storefrontLocaleOrLabels === 'string' ? storefrontLocaleOrLabels : undefined;
     const translatedLabels = typeof storefrontLocaleOrLabels === 'object' ? storefrontLocaleOrLabels : labels;
@@ -303,7 +372,9 @@ export function buildMessagingWidgetOptions(
         enableDownloadTranscript: toWidgetBoolean(cc_enableDownloadTranscript) ?? true,
         enableEscalationToAgent: toWidgetBoolean(cc_enableEscalationToAgent) ?? false,
     };
-    if (routingAttributes && typeof routingAttributes === 'object') {
+    if (storefrontContext) {
+        messagingConfig.routingAttributes = buildCimulatePrechatFields(config, storefrontContext, identity);
+    } else if (routingAttributes && typeof routingAttributes === 'object') {
         messagingConfig.routingAttributes = routingAttributes;
     }
     const showProductCaptions = toWidgetBoolean(cc_showProductCaptions);
@@ -343,7 +414,10 @@ export function buildMessagingWidgetOptions(
     // An explicit merchant locale wins; otherwise keep the widget synchronized with the
     // canonical active storefront locale. Supplying translations makes the widget skip its
     // locale CDN fetch, so omit invalid/unset catalogs instead of forwarding null-like values.
-    const locale = normalizeCimulateLocale(cc_locale) ?? normalizeCimulateLocale(storefrontLocale);
+    const locale =
+        normalizeCimulateLocale(cc_locale) ??
+        normalizeCimulateLocale(storefrontLocale) ??
+        normalizeCimulateLocale(storefrontContext?.localeId);
     const translations = isTranslationCatalog(cc_translations) ? cc_translations : undefined;
     const translationOverrides = isTranslationCatalog(cc_translationOverrides) ? cc_translationOverrides : undefined;
 
@@ -531,16 +605,47 @@ function isShopperAgentPopulated(cfg: CimulateConfig): boolean {
     });
 }
 
+/** Blocks SDK actions during a context transition and optionally discards actions from the old context. */
+export function setCimulateActionsBlocked(blocked: boolean, discardPending = false): void {
+    cimulateActionsBlocked = blocked;
+    if (discardPending) {
+        pendingOpen = false;
+        pendingMessage = null;
+    }
+}
+
+/** Remembers an open request across deferred widget loading. */
+export function hasPendingCimulateOpenIntent(): boolean {
+    return pendingOpen;
+}
+
+/** Lets conversation setup engage the SDK while the first host message stays queued. */
+export function subscribeCimulateOpenIntent(listener: () => void): () => void {
+    openIntentListeners.add(listener);
+    return () => {
+        openIntentListeners.delete(listener);
+    };
+}
+
 /**
  * Opens the Commerce Client widget via the Cimulate SDK.
  * If the SDK hasn't loaded yet, queues the request for when it becomes available.
  */
 export function openCimulateWidget(show = true): void {
     if (!onClient) return;
+    if (show) {
+        pendingOpen = true;
+        for (const notify of openIntentListeners) notify();
+    }
+    if (cimulateActionsBlocked) {
+        pendingOpen = show;
+        return;
+    }
 
     try {
         const components = window.CimulateMessaging?.eventHandlers?.components;
         if (components && typeof components.toggleWidgetOpen === 'function') {
+            pendingOpen = false;
             components.toggleWidgetOpen(show);
         } else {
             pendingOpen = show;
@@ -550,21 +655,57 @@ export function openCimulateWidget(show = true): void {
     }
 }
 
+/** The SDK resolves completed turns separately from rejected calls made before mounting. */
+export type CimulateSendMessageResult =
+    | { outcome: 'success' }
+    | { outcome: 'failure'; message: string }
+    | { outcome: 'timeout' };
+
+type CimulateSendMessage = (message: string) => Promise<CimulateSendMessageResult>;
+
+function getCimulateSendMessage(): CimulateSendMessage | undefined {
+    const sdk = window.CimulateMessaging;
+    const session = sdk?.eventHandlers?.session;
+    if (typeof session?.sendMessage === 'function') return session.sendMessage.bind(session);
+    if (typeof sdk?.sendMessage === 'function') return sdk.sendMessage.bind(sdk);
+    return undefined;
+}
+
+/** Never retry an uncertain turn or log SDK responses, which can contain shopper data. */
+function sendCimulateMessage(send: CimulateSendMessage, message: string): void {
+    const rejected = (): void => {
+        logger.error('Cimulate message send failed', { code: 'MESSAGE_SEND_REJECTED' });
+    };
+    try {
+        void send(message).then((result) => {
+            if (result.outcome === 'failure') {
+                logger.error('Cimulate message send failed', { code: 'MESSAGE_SEND_FAILED' });
+            } else if (result.outcome === 'timeout') {
+                logger.error('Cimulate message send failed', { code: 'MESSAGE_SEND_TIMEOUT' });
+            }
+        }, rejected);
+    } catch {
+        rejected();
+    }
+}
+
 /**
  * Flushes any pending open request queued before the SDK was ready.
  * Called by CimulateWindow after widget injection completes.
  */
 export function flushPendingCimulateActions(): void {
+    if (cimulateActionsBlocked) return;
+
     if (pendingOpen) {
         pendingOpen = false;
         openCimulateWidget(true);
     }
     if (pendingMessage) {
         const message = pendingMessage;
-        const send = window.CimulateMessaging?.eventHandlers?.messaging?.sendMessage;
+        const send = getCimulateSendMessage();
         if (typeof send === 'function') {
             pendingMessage = null;
-            send(message);
+            sendCimulateMessage(send, message);
         }
     }
 }
@@ -594,9 +735,13 @@ export function openAgentWidgetAndSendMessage(message: string): void {
     try {
         window.dispatchEvent(new Event(CIMULATE_LOAD_EVENT));
         openCimulateWidget(true);
-        const send = window.CimulateMessaging?.eventHandlers?.messaging?.sendMessage;
+        if (cimulateActionsBlocked) {
+            pendingMessage = message;
+            return;
+        }
+        const send = getCimulateSendMessage();
         if (typeof send === 'function') {
-            send(message);
+            sendCimulateMessage(send, message);
         } else {
             pendingMessage = message;
         }
@@ -614,6 +759,7 @@ declare global {
             CIMULATE_WIDGET_READY_EVENT?: string;
             injectMessagingWidget: (options: Record<string, unknown>) => void;
             getAuthLinkKey?: () => Promise<string>;
+            sendMessage?: CimulateSendMessage;
             eventHandlers?: {
                 cart?: {
                     update?: (cart: WidgetCart) => void;
@@ -621,14 +767,14 @@ declare global {
                 session?: {
                     /** Widget 1.39.0+. Ends the conversation and clears the transcript without starting a new one. */
                     endConversation?: () => Promise<void> | void;
+                    /** Clears the current conversation and starts a new one through prechat. */
+                    resetConversation?: () => Promise<void> | void;
+                    sendMessage?: CimulateSendMessage;
                 };
                 components?: {
                     toggleWidgetOpen?: (show: boolean) => void;
                     /** Minimizing also closes; the widget renders its launcher only while minimized. */
                     toggleWidgetMinimized?: (minimized: boolean) => void;
-                };
-                messaging?: {
-                    sendMessage?: (message: string) => void;
                 };
             };
         };

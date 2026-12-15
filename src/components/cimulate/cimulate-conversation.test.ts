@@ -28,6 +28,95 @@ describe('buildConversationStorageKeys', () => {
 const convJson = (conversationId: string) => JSON.stringify({ conversationId, storedAt: 1 });
 const tokenJson = (accessToken: string) => JSON.stringify({ accessToken });
 
+describe('clearCimulateConversationStorage', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        vi.clearAllMocks();
+        localStorage.clear();
+        sessionStorage.clear();
+    });
+
+    it('removes only deployment conversation keys and matching legacy site copies from both stores', async () => {
+        const { buildConversationStorageKeys, clearCimulateConversationStorage } = await import(
+            './cimulate-conversation'
+        );
+        const keys = buildConversationStorageKeys('org', 'agent');
+        const removedKeys = [
+            keys.conversationIdKey,
+            keys.conversationTokenKey,
+            `${keys.conversationIdKey}__site_RefArch`,
+            `${keys.conversationTokenKey}__site_RefArch`,
+            `${keys.conversationIdKey}__site_OtherSite`,
+            `${keys.conversationTokenKey}__site_OtherSite`,
+        ];
+        const preservedKeys = [
+            `${keys.conversationIdKey}_context_session`,
+            `${keys.conversationIdKey}_other-deployment`,
+            `${keys.conversationTokenKey}_other-deployment__site_RefArch`,
+            'cim_af_conv_other-org_agent',
+            'cim_af_ct_org_other-agent__site_RefArch',
+            'shopper-preferences',
+        ];
+        for (const store of [localStorage, sessionStorage]) {
+            for (const key of [...removedKeys, ...preservedKeys]) store.setItem(key, 'stored-value');
+        }
+        const read = vi.spyOn(localStorage, 'getItem').mockClear();
+        const write = vi.spyOn(localStorage, 'setItem').mockClear();
+
+        clearCimulateConversationStorage(keys);
+
+        expect(read).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+        for (const store of [localStorage, sessionStorage]) {
+            for (const key of removedKeys) expect(store.getItem(key)).toBeNull();
+            for (const key of preservedKeys) expect(store.getItem(key)).toBe('stored-value');
+        }
+    });
+
+    it.each(['localStorage', 'sessionStorage'] as const)('propagates a removal failure from %s', async (name) => {
+        const { buildConversationStorageKeys, clearCimulateConversationStorage } = await import(
+            './cimulate-conversation'
+        );
+        vi.spyOn(window[name], 'removeItem').mockImplementationOnce(() => {
+            throw new Error('removal blocked');
+        });
+
+        expect(() => clearCimulateConversationStorage(buildConversationStorageKeys('org', 'agent'))).toThrow(
+            'removal blocked'
+        );
+    });
+
+    it('propagates a storage enumeration failure instead of declaring the conversation cleared', async () => {
+        const { buildConversationStorageKeys, clearCimulateConversationStorage } = await import(
+            './cimulate-conversation'
+        );
+        localStorage.setItem('existing-key', 'value');
+        vi.spyOn(localStorage, 'key').mockImplementationOnce(() => {
+            throw new Error('enumeration blocked');
+        });
+
+        expect(() => clearCimulateConversationStorage(buildConversationStorageKeys('org', 'agent'))).toThrow(
+            'enumeration blocked'
+        );
+    });
+
+    it('propagates unavailable storage access to the caller', async () => {
+        const { buildConversationStorageKeys, clearCimulateConversationStorage } = await import(
+            './cimulate-conversation'
+        );
+        vi.stubGlobal('localStorage', {
+            get length() {
+                throw new Error('storage unavailable');
+            },
+        });
+
+        expect(() => clearCimulateConversationStorage(buildConversationStorageKeys('org', 'agent'))).toThrow(
+            'storage unavailable'
+        );
+    });
+});
+
 describe('readCimulateConversationId', () => {
     afterEach(() => {
         localStorage.clear();

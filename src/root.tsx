@@ -1099,8 +1099,8 @@ export default function App({
             ) : (
                 innerTree
             )}
-            {!agentLifecycle && !assisted && shopperAgentEnabled && !shopperAgentDisabledByRoute && (
-                <CimulateAgent cimulateConfiguration={shopperAgent} />
+            {!agentLifecycle && !assisted && shopperAgentEnabled && (
+                <CimulateAgent cimulateConfiguration={shopperAgent} disabled={shopperAgentDisabledByRoute} />
             )}
             {!agentLifecycle && shopperAgentEnabled && shopperAgentDisabledByRoute && (
                 <style>{'.commerce-client-shopper-agent{display:none !important;}'}</style>

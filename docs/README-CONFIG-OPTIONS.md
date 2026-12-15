@@ -1919,7 +1919,7 @@ Set as a single JSON string. The agent is enabled once the four required fields 
 | Path                            | Type                                        | Description                                                          |
 | ------------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
 | `enabled`                       | `string \| boolean` (optional)              | `false` / `'false'` turns the agent off. Default: `true`.            |
-| `commerceClientScriptSourceUrl` | `string`                                    | Full URL to the Cimulate UMD bundle (must be from a trusted domain). Use widget 1.39.0 or newer for identity linking and logout clearing. |
+| `commerceClientScriptSourceUrl` | `string`                                    | Full URL to the Cimulate UMD bundle (must be from a trusted domain). Use a bundle with the 1.57.0 prechat contract or a compatible later version; see the integration README. |
 | `scrt2Url`                      | `string`                                    | SCRT2 URL for your org.                                              |
 | `salesforceOrgId`               | `string`                                    | Salesforce org ID.                                                   |
 | `esDeveloperName`               | `string`                                    | Embedded Service developer name.                                     |
@@ -1930,11 +1930,13 @@ Set as a single JSON string. The agent is enabled once the four required fields 
 | `headerText`                    | `string` (optional)                         | Widget header text. Default: `shopperAgent.headerText` translation.  |
 | `disclaimerMarkdown`            | `string` (optional)                         | Widget disclaimer. Default: `shopperAgent.disclaimerMarkdown` translation. |
 | `commerceClientTheme`           | `object` (optional)                         | Theme overrides (primaryColor, fontFamily, etc.).                    |
-| `routingAttributes`             | `object` (optional)                         | Routing attributes for agent assignment.                             |
+| `routingAttributes`             | `object` (optional)                         | Merchant routing attributes. Current site, locale/language, currency, public origin, messaging org, and available USID override matching keys. `isCartMgmtSupported` defaults to `"false"`; an explicit `true` enables in-widget product/cart controls. See the integration README for SFRA field parity. |
 | `cc_locale`                     | `string` (optional)                         | Explicit BCP-47 widget locale. Defaults to the active storefront locale; POSIX underscores are normalized to hyphens. |
 | `cc_translations`               | `object` (optional)                         | Full or partial widget translation catalog. When set, the widget uses it instead of fetching a locale catalog from the CDN. |
 | `cc_translationOverrides`       | `object` (optional)                         | Merchant string overrides layered over the active widget translation catalog. |
 | `disabledPathPatterns`          | `string[]` (optional)                       | Regex strings. On each navigation the code takes the URL's path (e.g. `/global/en-GB/category/gift-certificates`) and asks each regex "do you match anywhere in this path?" — if any says yes, the widget is hidden. Example: `["/category/gift-certificates(/\|$)"]`. |
+
+Changing the current site, locale, or selected currency starts a fresh conversation, including returning to a previously visited site. A verified same-context refresh can resume its saved chat. These values come from the storefront provider and need no additional configuration. Independent chats across simultaneous tabs using one messaging deployment remain a follow-up; see the integration README.
 
 Shopper Agent identity linking also requires the server-only `AGENT_MYDOMAIN` environment variable. See `src/components/cimulate/README.md` for the AuthLink and Token Bridge flow.
 

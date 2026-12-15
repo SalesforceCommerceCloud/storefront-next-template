@@ -15,15 +15,22 @@
  */
 import { afterEach, describe, expect, it, test, vi } from 'vitest';
 import {
+    buildCimulatePrechatFields,
+    buildCimulateRoutingAttributes,
     buildMessagingWidgetOptions,
     flushPendingCimulateActions,
     hasDynamicShopperAgentFields,
     normalizeCimulateLocale,
     openAgentWidgetAndSendMessage,
+    openCimulateWidget,
     resolveShopperAgentConfig,
+    setCimulateActionsBlocked,
     SHOPPER_AGENT_DEFAULTS,
     type CimulateConfig,
 } from './cimulate.utils';
+
+const mockLogger = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => mockLogger }));
 
 const populated: CimulateConfig = {
     commerceClientScriptSourceUrl: 'https://cdn.example.cimulate.ai/widget.umd.js',
@@ -48,25 +55,27 @@ const emptyDefault: CimulateConfig = {
 
 describe('openAgentWidgetAndSendMessage', () => {
     afterEach(() => {
+        setCimulateActionsBlocked(false, true);
         window.CimulateMessaging = {
             injectMessagingWidget: vi.fn(),
             eventHandlers: {
                 components: { toggleWidgetOpen: vi.fn() },
-                messaging: { sendMessage: vi.fn() },
+                session: { sendMessage: vi.fn().mockResolvedValue({ outcome: 'success' }) },
             },
         };
         flushPendingCimulateActions();
         delete window.CimulateMessaging;
+        mockLogger.error.mockClear();
     });
 
     test('opens the widget and sends when the SDK is ready', () => {
-        const sendMessage = vi.fn();
+        const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
         const toggleWidgetOpen = vi.fn();
         window.CimulateMessaging = {
             injectMessagingWidget: vi.fn(),
             eventHandlers: {
                 components: { toggleWidgetOpen },
-                messaging: { sendMessage },
+                session: { sendMessage },
             },
         };
 
@@ -76,8 +85,150 @@ describe('openAgentWidgetAndSendMessage', () => {
         expect(sendMessage).toHaveBeenCalledWith('Help me find a watch.');
     });
 
+    test('uses the top-level SDK send API when the session helper is absent', () => {
+        const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
+        window.CimulateMessaging = {
+            injectMessagingWidget: vi.fn(),
+            sendMessage,
+            eventHandlers: { components: { toggleWidgetOpen: vi.fn() } },
+        };
+        openAgentWidgetAndSendMessage('Top-level API.');
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Top-level API.');
+    });
+
+    test('prefers the session SDK API without also sending through its top-level alias', () => {
+        const sessionSend = vi.fn().mockResolvedValue({ outcome: 'success' });
+        const topLevelSend = vi.fn().mockResolvedValue({ outcome: 'success' });
+        window.CimulateMessaging = {
+            injectMessagingWidget: vi.fn(),
+            sendMessage: topLevelSend,
+            eventHandlers: { session: { sendMessage: sessionSend } },
+        };
+        openAgentWidgetAndSendMessage('Only one delivery.');
+        expect(sessionSend).toHaveBeenCalledExactlyOnceWith('Only one delivery.');
+        expect(topLevelSend).not.toHaveBeenCalled();
+    });
+
+    describe.each(['direct', 'queued'])('%s message delivery', (delivery) => {
+        function sendAndFlush(message: string) {
+            if (delivery === 'queued') setCimulateActionsBlocked(true);
+            openAgentWidgetAndSendMessage(message);
+            if (delivery === 'queued') {
+                setCimulateActionsBlocked(false);
+                flushPendingCimulateActions();
+            }
+        }
+
+        test.each(['session', 'top-level'])('sends once through the %s SDK API', async (api) => {
+            const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
+            window.CimulateMessaging = {
+                injectMessagingWidget: vi.fn(),
+                ...(api === 'session' ? { eventHandlers: { session: { sendMessage } } } : { sendMessage }),
+            };
+
+            sendAndFlush('Help me find a watch.');
+            await Promise.resolve();
+            flushPendingCimulateActions();
+
+            expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Help me find a watch.');
+            expect(mockLogger.error).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            'rejected',
+            'thrown',
+        ])('handles %s SDK errors without exposing them or retrying', async (failure) => {
+            const error = new Error('private SDK token and message');
+            const sendMessage = vi.fn().mockImplementation(() => {
+                if (failure === 'thrown') throw error;
+                return Promise.reject(error);
+            });
+            window.CimulateMessaging = {
+                injectMessagingWidget: vi.fn(),
+                eventHandlers: { session: { sendMessage } },
+            };
+
+            sendAndFlush('Private shopper text.');
+            await Promise.resolve();
+            flushPendingCimulateActions();
+
+            expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Private shopper text.');
+            expect(mockLogger.error).toHaveBeenCalledExactlyOnceWith('Cimulate message send failed', {
+                code: 'MESSAGE_SEND_REJECTED',
+            });
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toMatch(/private SDK|Private shopper/i);
+        });
+
+        test.each([
+            { result: { outcome: 'failure', message: 'private SDK response and token' }, code: 'MESSAGE_SEND_FAILED' },
+            { result: { outcome: 'timeout' }, code: 'MESSAGE_SEND_TIMEOUT' },
+        ])('handles SDK result $code without retrying or exposing the response', async ({ result, code }) => {
+            const sendMessage = vi.fn().mockResolvedValue(result);
+            window.CimulateMessaging = { injectMessagingWidget: vi.fn(), eventHandlers: { session: { sendMessage } } };
+
+            sendAndFlush('Private shopper text.');
+            await Promise.resolve();
+            flushPendingCimulateActions();
+
+            expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Private shopper text.');
+            expect(mockLogger.error).toHaveBeenCalledExactlyOnceWith('Cimulate message send failed', { code });
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toMatch(/private SDK|Private shopper/i);
+        });
+    });
+
+    test('queues open and send actions while blocked, including explicit flushes', () => {
+        const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
+        const toggleWidgetOpen = vi.fn();
+        window.CimulateMessaging = {
+            injectMessagingWidget: vi.fn(),
+            eventHandlers: {
+                components: { toggleWidgetOpen },
+                session: { sendMessage },
+            },
+        };
+
+        setCimulateActionsBlocked(true);
+        openCimulateWidget();
+        openAgentWidgetAndSendMessage('Use the new storefront context.');
+        flushPendingCimulateActions();
+        expect(toggleWidgetOpen).not.toHaveBeenCalled();
+        expect(sendMessage).not.toHaveBeenCalled();
+
+        setCimulateActionsBlocked(false);
+        flushPendingCimulateActions();
+        expect(toggleWidgetOpen).toHaveBeenCalledExactlyOnceWith(true);
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Use the new storefront context.');
+    });
+
+    test('discards old-context actions and keeps actions queued after that discard', () => {
+        const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
+        const toggleWidgetOpen = vi.fn();
+        window.CimulateMessaging = {
+            injectMessagingWidget: vi.fn(),
+            eventHandlers: {
+                components: { toggleWidgetOpen },
+                session: { sendMessage },
+            },
+        };
+
+        setCimulateActionsBlocked(true);
+        openAgentWidgetAndSendMessage('Old context.');
+        setCimulateActionsBlocked(true, true);
+        setCimulateActionsBlocked(false);
+        flushPendingCimulateActions();
+        expect(toggleWidgetOpen).not.toHaveBeenCalled();
+        expect(sendMessage).not.toHaveBeenCalled();
+
+        setCimulateActionsBlocked(true);
+        openAgentWidgetAndSendMessage('Current context.');
+        setCimulateActionsBlocked(false);
+        flushPendingCimulateActions();
+        expect(toggleWidgetOpen).toHaveBeenCalledExactlyOnceWith(true);
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith('Current context.');
+    });
+
     test('queues the message until the SDK is flushed', () => {
-        const sendMessage = vi.fn();
+        const sendMessage = vi.fn().mockResolvedValue({ outcome: 'success' });
         openAgentWidgetAndSendMessage('queued');
         expect(sendMessage).not.toHaveBeenCalled();
 
@@ -85,7 +236,7 @@ describe('openAgentWidgetAndSendMessage', () => {
             injectMessagingWidget: vi.fn(),
             eventHandlers: {
                 components: { toggleWidgetOpen: vi.fn() },
-                messaging: { sendMessage },
+                session: { sendMessage },
             },
         };
         flushPendingCimulateActions();
@@ -240,6 +391,226 @@ describe('resolveShopperAgentConfig', () => {
         const input: CimulateConfig = { ...populated };
         resolveShopperAgentConfig({ commerce: { shopperAgent: input } });
         expect(input).not.toHaveProperty('enabled');
+    });
+});
+
+describe('buildCimulateRoutingAttributes', () => {
+    it('maps the current storefront context to the exact conversation routing names', () => {
+        expect(
+            buildCimulateRoutingAttributes(undefined, {
+                siteId: 'RefArchGlobal',
+                localeId: 'fr-FR',
+                currency: 'EUR',
+            })
+        ).toEqual({ SiteId: 'RefArchGlobal', Locale: 'fr-FR', Currency: 'EUR' });
+    });
+
+    it('preserves merchant attributes without mutating them and lets current context win collisions', () => {
+        const merchantAttributes = Object.freeze({
+            queue: 'sales',
+            SiteId: 'old-site',
+            Locale: 'en-US',
+            Currency: 'USD',
+        });
+        const attributes = buildCimulateRoutingAttributes(merchantAttributes, {
+            siteId: 'RefArchGlobal',
+            localeId: 'fr-FR',
+            currency: 'GBP',
+        });
+
+        expect(attributes).toEqual({ queue: 'sales', SiteId: 'RefArchGlobal', Locale: 'fr-FR', Currency: 'GBP' });
+        expect(attributes).not.toBe(merchantAttributes);
+        expect(merchantAttributes).toEqual({ queue: 'sales', SiteId: 'old-site', Locale: 'en-US', Currency: 'USD' });
+    });
+});
+
+describe('buildCimulatePrechatFields', () => {
+    const context = { siteId: 'BeautyNext', localeId: 'en-GB', currency: 'GBP' };
+
+    it('maps applicable SFRA fields to current storefront and public identity values', () => {
+        const routingAttributes = Object.freeze({
+            queue: 'sales',
+            SiteId: 'stale-site',
+            Locale: 'fr-FR',
+            Currency: 'EUR',
+            Language: 'fr_FR',
+            DomainUrl: 'https://stale.example.com',
+            OrganizationId: 'stale-core-org',
+            UsId: 'stale-shopper',
+        });
+        const config = Object.freeze({ ...populated, routingAttributes });
+        const identity = Object.freeze({ siteId: 'BeautyNext', userType: 'guest' as const, usid: 'current-shopper' });
+
+        expect(buildCimulatePrechatFields(config, context, identity)).toEqual({
+            queue: 'sales',
+            SiteId: 'BeautyNext',
+            Locale: 'en-GB',
+            Currency: 'GBP',
+            Language: 'en_GB',
+            DomainUrl: window.location.origin,
+            OrganizationId: 'org-A',
+            UsId: 'current-shopper',
+            isCartMgmtSupported: 'false',
+        });
+        expect(config.routingAttributes).toBe(routingAttributes);
+        expect(routingAttributes.DomainUrl).toBe('https://stale.example.com');
+        expect(routingAttributes.UsId).toBe('stale-shopper');
+        expect(identity.usid).toBe('current-shopper');
+    });
+
+    it.each([
+        ['en-US', 'en_US'],
+        ['fr-FR', 'fr_FR'],
+        ['zh-Hant-TW', 'zh_Hant_TW'],
+    ])('keeps Locale %s canonical and supplies Language %s for SFRA compatibility', (localeId, language) => {
+        const fields = buildCimulatePrechatFields(populated, { ...context, localeId });
+        expect(fields.Locale).toBe(localeId);
+        expect(fields.Language).toBe(language);
+    });
+
+    it.each([
+        { value: true, expected: 'true' },
+        { value: 'true', expected: 'true' },
+        { value: ' TRUE ', expected: 'true' },
+        { value: false, expected: 'false' },
+        { value: 'false', expected: 'false' },
+        { value: undefined, expected: 'false' },
+        { value: '', expected: 'false' },
+        { value: 1, expected: 'false' },
+        { value: null, expected: 'false' },
+    ])('normalizes explicit cart support $value to $expected', ({ value, expected }) => {
+        const config = {
+            ...populated,
+            cc_cartTransport: 'direct' as const,
+            routingAttributes: { isCartMgmtSupported: value },
+        };
+        expect(buildCimulatePrechatFields(config, context).isCartMgmtSupported).toBe(expected);
+    });
+
+    it('clears stale shopper fields while identity is unknown', () => {
+        const routingAttributes = Object.freeze({ UsId: 'previous-shopper', queue: 'sales' });
+        const fields = buildCimulatePrechatFields({ ...populated, routingAttributes }, context);
+
+        expect(fields).toMatchObject({ UsId: '', queue: 'sales' });
+        expect(routingAttributes).toEqual({ UsId: 'previous-shopper', queue: 'sales' });
+    });
+
+    it('uses only the available USID from registered identity without adding other identity or credential fields', () => {
+        const identity = {
+            siteId: 'BeautyNext',
+            userType: 'registered' as const,
+            customerId: 'scapi-customer-id',
+            accessToken: 'server-only-access',
+            refreshToken: 'server-only-refresh',
+            email: 'profile@example.com',
+        };
+        const fields = buildCimulatePrechatFields(
+            { ...populated, routingAttributes: { UsId: 'previous-shopper' } },
+            context,
+            identity
+        );
+
+        expect(fields).toMatchObject({ UsId: '' });
+        for (const key of [
+            'customerId',
+            'customerID',
+            'userRegistered',
+            'userEmail',
+            'email',
+            'accessToken',
+            'refreshToken',
+            'RefreshToken',
+            'SfraAuthToken',
+            'CsrfToken',
+            'CsrfTokenName',
+            'pageContext',
+            'locale',
+            'action',
+            'queryString',
+        ])
+            expect(fields).not.toHaveProperty(key);
+        expect(JSON.stringify(fields)).not.toMatch(/server-only|scapi-customer-id|profile@example/);
+    });
+
+    it('clears configured USID for a guest identity that has no public USID', () => {
+        const fields = buildCimulatePrechatFields(
+            { ...populated, routingAttributes: { UsId: 'previous-shopper' } },
+            context,
+            { siteId: 'BeautyNext', userType: 'guest', customerId: 'guest-customer-id' }
+        );
+        expect(fields).toMatchObject({ UsId: '' });
+        expect(fields).not.toHaveProperty('customerID');
+        expect(fields).not.toHaveProperty('userRegistered');
+    });
+
+    it('keeps merchant widget language and catalogs separate from current conversation context', () => {
+        const translations = { inputPlaceholder: 'Escreva aqui' };
+        const translationOverrides = { send: 'Enviar' };
+        const config = {
+            ...populated,
+            cc_locale: 'pt_BR',
+            cc_translations: translations,
+            cc_translationOverrides: translationOverrides,
+        };
+        const options = buildMessagingWidgetOptions(config, 'fr-FR', { headerText: 'Translated header' }, context, {
+            siteId: 'BeautyNext',
+            userType: 'guest',
+            usid: 'current-shopper',
+        });
+
+        expect(options).toMatchObject({
+            locale: 'pt-BR',
+            translations,
+            translationOverrides,
+            messagingConfig: {
+                routingAttributes: {
+                    SiteId: 'BeautyNext',
+                    Locale: 'en-GB',
+                    Language: 'en_GB',
+                    Currency: 'GBP',
+                    UsId: 'current-shopper',
+                },
+            },
+        });
+    });
+
+    it('uses the same cart capability and public fields in initial options and later prechat', () => {
+        const config = {
+            ...populated,
+            cc_cartTransport: 'direct' as const,
+            routingAttributes: { isCartMgmtSupported: true },
+        };
+        const identity = { siteId: 'BeautyNext', userType: 'guest' as const, usid: 'first-shopper' };
+        const options = buildMessagingWidgetOptions(config, undefined, {}, context, identity);
+        expect(options.locale).toBe('en-GB');
+        const initial = options.messagingConfig.routingAttributes;
+        expect(initial).toEqual(buildCimulatePrechatFields(config, context, identity));
+        expect(initial).toMatchObject({
+            isCartMgmtSupported: 'true',
+            UsId: 'first-shopper',
+            DomainUrl: window.location.origin,
+        });
+
+        const later = buildCimulatePrechatFields(
+            { ...config, salesforceOrgId: 'org-B' },
+            { siteId: 'MarketStreet', localeId: 'en-US', currency: 'USD' },
+            { siteId: 'MarketStreet', userType: 'registered', usid: 'latest-shopper', customerId: 'customer-id' }
+        );
+        expect(later).toMatchObject({
+            SiteId: 'MarketStreet',
+            Locale: 'en-US',
+            Language: 'en_US',
+            Currency: 'USD',
+            DomainUrl: window.location.origin,
+            OrganizationId: 'org-B',
+            UsId: 'latest-shopper',
+        });
+        expect(initial).toMatchObject({
+            SiteId: 'BeautyNext',
+            OrganizationId: 'org-A',
+            UsId: 'first-shopper',
+            DomainUrl: window.location.origin,
+        });
     });
 });
 
@@ -517,6 +888,35 @@ describe('buildMessagingWidgetOptions', () => {
     it('passes existing flat themes through without injecting host defaults', () => {
         const options = buildMessagingWidgetOptions({ ...populated, commerceClientTheme: { primaryColor: '#ff0000' } });
         expect(options.theme).toEqual({ primaryColor: '#ff0000' });
+    });
+
+    it('includes current storefront routing attributes in the options used to create a conversation', () => {
+        const routingAttributes = Object.freeze({ queue: 'sales', SiteId: 'old-site', Currency: 'USD' });
+        const config = Object.freeze({ ...populated, routingAttributes });
+        const options = buildMessagingWidgetOptions(
+            config,
+            undefined,
+            {},
+            {
+                siteId: 'RefArchGlobal',
+                localeId: 'fr-FR',
+                currency: 'GBP',
+            }
+        );
+
+        expect(options.messagingConfig.routingAttributes).toEqual({
+            queue: 'sales',
+            SiteId: 'RefArchGlobal',
+            Locale: 'fr-FR',
+            Currency: 'GBP',
+            Language: 'fr_FR',
+            DomainUrl: window.location.origin,
+            OrganizationId: 'org-A',
+            UsId: '',
+            isCartMgmtSupported: 'false',
+        });
+        expect(config.routingAttributes).toBe(routingAttributes);
+        expect(routingAttributes).toEqual({ queue: 'sales', SiteId: 'old-site', Currency: 'USD' });
     });
 
     it('forwards routingAttributes into messagingConfig when present', () => {

@@ -30,6 +30,20 @@ export function buildConversationStorageKeys(
     };
 }
 
+/** Clears this deployment's SDK conversation and legacy site copies; storage failures propagate to the caller. */
+export function clearCimulateConversationStorage(keys: CimulateConversationStorageKeys): void {
+    if (typeof window === 'undefined') return;
+    const sdkKeys = [keys.conversationIdKey, keys.conversationTokenKey];
+    for (const store of [window.localStorage, window.sessionStorage]) {
+        const removeKeys = new Set(sdkKeys);
+        for (let index = 0; index < store.length; index++) {
+            const key = store.key(index);
+            if (key && sdkKeys.some((sdkKey) => key.startsWith(`${sdkKey}__site_`))) removeKeys.add(key);
+        }
+        for (const key of removeKeys) store.removeItem(key);
+    }
+}
+
 /** Reads `store[key]` as JSON and returns `field` if it is a non-blank string. Never throws. */
 function readStoredJsonString(store: () => Storage, key: string, field: string): string | undefined {
     try {
