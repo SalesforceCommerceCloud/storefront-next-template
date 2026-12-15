@@ -1,0 +1,170 @@
+{
+    "name": "Editorial Hero",
+    "description": "Full-bleed editorial hero with headline, description, optional callout notice, primary and secondary CTAs, a hero image, and up to 4 subcategory quick-link tiles. Place in the plpTopFullWidth region of a category PLP page.",
+    "group": "Layout",
+    "arch_type": "headless",
+    "region_definitions": [],
+    "attribute_definition_groups": [
+        {
+            "id": "editorialHero",
+            "name": "Editorial Hero",
+            "description": "Full-bleed editorial hero with headline, description, optional callout notice, primary and secondary CTAs, a hero image, and up to 4 subcategory quick-link tiles. Place in the plpTopFullWidth region of a category PLP page.",
+            "attribute_definitions": [
+                {
+                    "id": "backgroundColor",
+                    "name": "Background Color",
+                    "type": "string",
+                    "required": false,
+                    "description": "CSS color value for the full-bleed background, e.g. #1a3d1a"
+                },
+                {
+                    "id": "headline",
+                    "name": "Headline",
+                    "type": "string",
+                    "required": false,
+                    "description": "Primary heading displayed prominently on the left."
+                },
+                {
+                    "id": "description",
+                    "name": "Description",
+                    "type": "text",
+                    "required": false,
+                    "description": "Body text displayed below the headline."
+                },
+                {
+                    "id": "notice",
+                    "name": "Notice",
+                    "type": "string",
+                    "required": false,
+                    "description": "Optional bold callout line, e.g. a delivery cutoff message."
+                },
+                {
+                    "id": "primaryCtaLabel",
+                    "name": "Primary CTA Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for the primary filled button."
+                },
+                {
+                    "id": "primaryCtaHref",
+                    "name": "Primary CTA Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for the primary CTA button."
+                },
+                {
+                    "id": "secondaryCtaLabel",
+                    "name": "Secondary CTA Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for the secondary text link."
+                },
+                {
+                    "id": "secondaryCtaHref",
+                    "name": "Secondary CTA Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for the secondary CTA link."
+                },
+                {
+                    "id": "imageSrc",
+                    "name": "Hero Image",
+                    "type": "image",
+                    "required": false,
+                    "description": "Hero image displayed on the right panel."
+                },
+                {
+                    "id": "imageAlt",
+                    "name": "Hero Image Alt",
+                    "type": "string",
+                    "required": false,
+                    "description": "Accessible alt text for the hero image."
+                },
+                {
+                    "id": "tile1Image",
+                    "name": "Tile 1 Image",
+                    "type": "image",
+                    "required": false,
+                    "description": "Image for subcategory tile 1."
+                },
+                {
+                    "id": "tile1Label",
+                    "name": "Tile 1 Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for subcategory tile 1."
+                },
+                {
+                    "id": "tile1Href",
+                    "name": "Tile 1 Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for subcategory tile 1."
+                },
+                {
+                    "id": "tile2Image",
+                    "name": "Tile 2 Image",
+                    "type": "image",
+                    "required": false,
+                    "description": "Image for subcategory tile 2."
+                },
+                {
+                    "id": "tile2Label",
+                    "name": "Tile 2 Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for subcategory tile 2."
+                },
+                {
+                    "id": "tile2Href",
+                    "name": "Tile 2 Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for subcategory tile 2."
+                },
+                {
+                    "id": "tile3Image",
+                    "name": "Tile 3 Image",
+                    "type": "image",
+                    "required": false,
+                    "description": "Image for subcategory tile 3."
+                },
+                {
+                    "id": "tile3Label",
+                    "name": "Tile 3 Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for subcategory tile 3."
+                },
+                {
+                    "id": "tile3Href",
+                    "name": "Tile 3 Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for subcategory tile 3."
+                },
+                {
+                    "id": "tile4Image",
+                    "name": "Tile 4 Image",
+                    "type": "image",
+                    "required": false,
+                    "description": "Image for subcategory tile 4."
+                },
+                {
+                    "id": "tile4Label",
+                    "name": "Tile 4 Label",
+                    "type": "string",
+                    "required": false,
+                    "description": "Label for subcategory tile 4."
+                },
+                {
+                    "id": "tile4Href",
+                    "name": "Tile 4 Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for subcategory tile 4."
+                }
+            ]
+        }
+    ]
+}

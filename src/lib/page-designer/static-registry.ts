@@ -25,6 +25,7 @@ const staticRegistryImporters = [
     () => import('../../components/home/popular-category/index'),
     () => import('../../components/product-recommendations/index'),
     () => import('../../components/product-tile/index'),
+    () => import('../../components/editorial-hero/index'),
     () => import('../../components/grid/index'),
     () => import('../../components/header/index'),
     () => import('../../components/hero-carousel/index'),
@@ -40,7 +41,7 @@ const staticRegistryImporters = [
  *
  * DO NOT EDIT THIS FUNCTION MANUALLY - it will be overwritten on next build.
  *
- * Components registered: Content.announcementBanner, Content.contentCard, Content.hero, Content.pdImage, Content.popularCategory, Content.productRecommendations, Content.productTile, Layout.grid, Layout.header, Layout.heroCarousel, Layout.megaMenu, Layout.popularCategories, Layout.productCarousel, Layout.productMerchandisingGrid
+ * Components registered: Content.announcementBanner, Content.contentCard, Content.hero, Content.pdImage, Content.popularCategory, Content.productRecommendations, Content.productTile, Layout.editorialHero, Layout.grid, Layout.header, Layout.heroCarousel, Layout.megaMenu, Layout.popularCategories, Layout.productCarousel, Layout.productMerchandisingGrid
  */
 export function initializeRegistry(targetRegistry = registry): void {
     targetRegistry.registerImporter('Content.announcementBanner', staticRegistryImporters[0], { fallback: 'fallback' });
@@ -50,16 +51,17 @@ export function initializeRegistry(targetRegistry = registry): void {
     targetRegistry.registerImporter('Content.popularCategory', staticRegistryImporters[4], { loader: 'loader' });
     targetRegistry.registerImporter('Content.productRecommendations', staticRegistryImporters[5], { loader: 'loader' });
     targetRegistry.registerImporter('Content.productTile', staticRegistryImporters[6], { loader: 'loader' });
-    targetRegistry.registerImporter('Layout.grid', staticRegistryImporters[7]);
-    targetRegistry.registerImporter('Layout.header', staticRegistryImporters[8]);
-    targetRegistry.registerImporter('Layout.heroCarousel', staticRegistryImporters[9], { fallback: 'fallback' });
-    targetRegistry.registerImporter('Layout.megaMenu', staticRegistryImporters[10]);
-    targetRegistry.registerImporter('Layout.popularCategories', staticRegistryImporters[11], { loader: 'loader' });
-    targetRegistry.registerImporter('Layout.productCarousel', staticRegistryImporters[12], {
+    targetRegistry.registerImporter('Layout.editorialHero', staticRegistryImporters[7]);
+    targetRegistry.registerImporter('Layout.grid', staticRegistryImporters[8]);
+    targetRegistry.registerImporter('Layout.header', staticRegistryImporters[9]);
+    targetRegistry.registerImporter('Layout.heroCarousel', staticRegistryImporters[10], { fallback: 'fallback' });
+    targetRegistry.registerImporter('Layout.megaMenu', staticRegistryImporters[11]);
+    targetRegistry.registerImporter('Layout.popularCategories', staticRegistryImporters[12], { loader: 'loader' });
+    targetRegistry.registerImporter('Layout.productCarousel', staticRegistryImporters[13], {
         loader: 'loader',
         fallback: 'fallback',
     });
-    targetRegistry.registerImporter('Layout.productMerchandisingGrid', staticRegistryImporters[13], {
+    targetRegistry.registerImporter('Layout.productMerchandisingGrid', staticRegistryImporters[14], {
         loader: 'loader',
         fallback: 'fallback',
     });
