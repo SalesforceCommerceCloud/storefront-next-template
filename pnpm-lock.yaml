@@ -11804,6 +11804,10 @@ packages:
     resolution: {integrity: sha512-DI7/OuAUD+GMpR6dmu8lliO2Wg5zfeh+/xsdyJZCzd8o5JgFUjCeLsBDuZjIQJdwXS3J0L/uZYrELKYqx+PXog==}
     engines: {node: '>=8.0'}
 
+  speedline-core@1.5.0:
+    resolution: {integrity: sha512-9aFKBzcyKkQ5eedwGMrTWCyrTzceSK9S42MwmJzZmupJVz5IuKyQEaoZ8mciRU93klKIlsjdVXSEJtEYcNpk7A==}
+    engines: {node: '>=22'}
+
   split2@4.2.0:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
@@ -23412,7 +23416,7 @@ snapshots:
       puppeteer-core: 24.43.1(bare-buffer@3.7.4)
       robots-parser: 3.1.2
       semver: 5.7.3
-      speedline-core: 1.4.3
+      speedline-core: 1.5.0
       third-party-web: 0.26.7
       tldts-icann: 6.1.86
       ws: 7.5.15
@@ -25890,6 +25894,11 @@ snapshots:
   speedline-core@1.4.3:
     dependencies:
       '@types/node': 24.3.0
+      image-ssim: 0.2.0
+      jpeg-js: 0.4.4
+
+  speedline-core@1.5.0:
+    dependencies:
       image-ssim: 0.2.0
       jpeg-js: 0.4.4
 
