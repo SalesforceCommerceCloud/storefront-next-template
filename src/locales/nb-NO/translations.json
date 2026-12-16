@@ -725,8 +725,7 @@
                 "changeStore": "Endre butikk",
                 "noStoreSelected": "Ingen butikk valgt. Bruk butikkfinneren til å velge ønsket butikk for henting.",
                 "storeHoursTitle": "Butikkens åpningstider",
-                "error": "Kunne ikke laste inn informasjon om butikken. Prøv igjen senere.",
-                "savedStoreUnavailable": "Den lagrede butikken din er ikke tilgjengelig på dette nettstedet. Du kan endre den."
+                "error": "Kunne ikke laste inn informasjon om butikken. Prøv igjen senere."
             },
             "authorizedPickupPeople": {
                 "heading": "Autoriserte hentepersoner",

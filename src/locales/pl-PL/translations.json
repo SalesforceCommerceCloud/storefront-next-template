@@ -735,8 +735,7 @@
                 "changeStore": "Zmień sklep",
                 "noStoreSelected": "Nie wybrano żadnego sklepu. Aby wybrać preferowany sklep do odbioru zakupów, skorzystaj z lokalizatora sklepów.",
                 "storeHoursTitle": "Godziny otwarcia sklepu",
-                "error": "Nie udało się załadować danych sklepu. Spróbuj ponownie później.",
-                "savedStoreUnavailable": "Zapisany sklep jest niedostępny w tej witrynie. Możesz go zmienić."
+                "error": "Nie udało się załadować danych sklepu. Spróbuj ponownie później."
             },
             "authorizedPickupPeople": {
                 "heading": "Autoryzowani odbiorcy",

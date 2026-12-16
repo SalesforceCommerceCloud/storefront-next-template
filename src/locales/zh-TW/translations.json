@@ -727,8 +727,7 @@
                 "changeStore": "變更商店",
                 "noStoreSelected": "沒有選取商店。使用商店地點搜尋選擇您喜好的取件商店。",
                 "storeHoursTitle": "營業時間",
-                "error": "無法載入商店詳細資料。請稍後再試。",
-                "savedStoreUnavailable": "您儲存的商店在此網站無法使用。您可以變更它。"
+                "error": "無法載入商店詳細資料。請稍後再試。"
             },
             "authorizedPickupPeople": {
                 "heading": "授權取件人",

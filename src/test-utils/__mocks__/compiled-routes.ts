@@ -51,7 +51,6 @@ export function setRecoveryManifest(
             'resource/store-change-status',
             'action/login',
             'action/set-selected-store',
-            'action/save-default-store',
         ].map((path) => ({
             id: `resource-${path}`,
             path,

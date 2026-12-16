@@ -76,13 +76,9 @@ export function isAuthRecoveryRequest(request: Request): boolean {
     return matchesEndpoint(request, '/resource/auth-recovery');
 }
 
-/** Preferred-store persistence recovery must never replay its POST (set/clear selection or save default store). */
+/** Store selection recovery must never replay its POST (set/clear selection). */
 export function isPreferredStoreMutationRequest(request: Request): boolean {
-    return (
-        request.method === 'POST' &&
-        (matchesEndpoint(request, '/action/set-selected-store') ||
-            matchesEndpoint(request, '/action/save-default-store'))
-    );
+    return request.method === 'POST' && matchesEndpoint(request, '/action/set-selected-store');
 }
 
 /** @environment MRT_ENV_BASE_PATH - Optional deployment basename, e.g. `/site-a`; resolved by getBasePath. */

@@ -724,8 +724,7 @@
                 "changeStore": "Skift butik",
                 "noStoreSelected": "Ingen butik valgt. Brug søgeren til at vælge din foretrukne afhentningsbutik.",
                 "storeHoursTitle": "Butikkens åbningstider",
-                "error": "Kunne ikke indlæse butiksoplysninger. Prøv igen senere.",
-                "savedStoreUnavailable": "Din gemte butik er ikke tilgængelig på dette websted. Du kan ændre den."
+                "error": "Kunne ikke indlæse butiksoplysninger. Prøv igen senere."
             },
             "authorizedPickupPeople": {
                 "heading": "Godkendte afhentningsfolk",

@@ -198,29 +198,6 @@ describe('native router composed selection ownership', () => {
         });
     });
 
-    it('announces an applied store choice separately from a failed account-default save', async () => {
-        const action = vi.fn(() =>
-            data(
-                {
-                    success: false,
-                    error: 'PREFERRED_STORE_PERSISTENCE_FAILED',
-                    selectedStoreInfo: { id: 'new', inventoryId: 'new-inventory' },
-                    effects: { storeSelection: 'committed', nativeContext: 'committed' },
-                },
-                { status: 502 }
-            )
-        );
-        const { api } = setup(action);
-        fireEvent.click(screen.getByText('Save'));
-        await waitFor(() => expect(api().getState().selectionPending).toBe(false));
-        expect(screen.getByTestId('selected')).toHaveTextContent('new');
-        expect(screen.getByRole('alert')).toHaveTextContent(
-            'Your store choice was applied, but could not be saved to your account. Try again.'
-        );
-        expect(screen.queryByText(/Your previous store is unchanged/)).not.toBeInTheDocument();
-        expect(api().getState().confirmedSelection).toBeNull();
-    });
-
     it.each([
         'identity',
         'site',

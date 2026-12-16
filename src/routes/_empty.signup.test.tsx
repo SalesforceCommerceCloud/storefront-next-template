@@ -668,7 +668,7 @@ describe('signup route', () => {
 
         describe('failed registration', () => {
             it.each([
-                ['ACCOUNT_DEFAULT_UNAVAILABLE', 503],
+                ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
                 ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
             ] as const)('preserves %s from registration auto-login', async (code, status) => {
                 mockRegisterCustomer.mockRejectedValueOnce(new CommerceContextError(code, status));

@@ -804,7 +804,7 @@ describe('root.tsx', () => {
 
             it.each([
                 [409, 'STORE_CHANGE_CONFIRMATION_REQUIRED', 'Store confirmation required'],
-                [503, 'ACCOUNT_DEFAULT_UNAVAILABLE', 'Your shopping session needs attention'],
+                [503, 'STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 'Your shopping session needs attention'],
             ])('offers safe recovery for a %s commerce failure before the root loader', (status, code, title) => {
                 const { getByRole, getByText, queryByText } = render(
                     <ErrorBoundary

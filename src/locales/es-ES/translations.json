@@ -725,8 +725,7 @@
                 "changeStore": "Cambiar tienda",
                 "noStoreSelected": "No se ha seleccionado ninguna tienda. Utiliza el localizador de tiendas para elegir la tienda que prefieras para recoger.",
                 "storeHoursTitle": "Horario de tienda",
-                "error": "No se pudieron cargar los detalles de la tienda. Intente de nuevo más tarde.",
-                "savedStoreUnavailable": "Tu tienda guardada no está disponible en este sitio. Puedes cambiarla."
+                "error": "No se pudieron cargar los detalles de la tienda. Intente de nuevo más tarde."
             },
             "authorizedPickupPeople": {
                 "heading": "Personas de recogida autorizadas",

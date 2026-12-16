@@ -727,8 +727,7 @@
                 "changeStore": "Byt butik",
                 "noStoreSelected": "Ingen butik vald. Använd butikslokaliseraren (”hitta butik”) för att välja butiken du föredrar för upphämtning.",
                 "storeHoursTitle": "Butikens öppettider",
-                "error": "Det gick inte att ladda butiksinformation. Försök igen senare.",
-                "savedStoreUnavailable": "Din sparade butik är inte tillgänglig på den här webbplatsen. Du kan ändra den."
+                "error": "Det gick inte att ladda butiksinformation. Försök igen senare."
             },
             "authorizedPickupPeople": {
                 "heading": "Behöriga personer för upphämtning",

@@ -42,7 +42,6 @@ Preferred Store for Pickup section where users can view and change their preferr
                 storeHours: 'Open today: 10:00 AM - 8:00 PM',
             },
             activeError: null,
-            defaultError: null,
         },
     },
 };

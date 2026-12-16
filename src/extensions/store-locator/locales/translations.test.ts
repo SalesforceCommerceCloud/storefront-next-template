@@ -101,7 +101,6 @@ it('preserves preference keys and resolves operation labels through fallback in 
             readFileSync(resolve(__dirname, '../../../locales', locale.name, 'translations.json'), 'utf8')
         ).account.storePreferences.preferredStore;
         expect(Object.keys(account)).not.toContain('clearStore');
-        expect(account.savedStoreUnavailable.trim()).not.toBe('');
         expect(Object.keys(account)).not.toContain('sharedProfile' + 'ClearWarning');
     }
 });

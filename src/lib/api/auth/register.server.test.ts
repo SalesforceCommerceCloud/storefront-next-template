@@ -43,7 +43,7 @@ vi.mock('@/lib/api-clients.server', () => ({
 
 describe('registerCustomer', () => {
     it.each([
-        ['ACCOUNT_DEFAULT_UNAVAILABLE', 503],
+        ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
         ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
     ] as const)('propagates %s after account creation and auto-login', async (code, status) => {
         const error = new CommerceContextError(code, status);

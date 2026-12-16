@@ -49,7 +49,6 @@ If the Store Selector extension is installed, provides a "Change store" button.
                 storeHours: '10:00 AM - 8:00 PM',
             } as ShopperStores.schemas['Store'],
             activeError: null,
-            defaultError: null,
         },
     },
 };
@@ -78,19 +77,6 @@ export const NoStoreSelected: Story = {
         loaderData: {
             activeStore: null,
             activeError: null,
-            defaultError: null,
-        },
-    },
-};
-
-export const SavedStoreUnavailable: Story = {
-    parameters: {
-        loaderData: {
-            activeStore: null,
-            defaultStore: null,
-            defaultStoreId: 'other-site-store',
-            activeError: null,
-            defaultError: null,
         },
     },
 };
@@ -111,7 +97,6 @@ export const WithLongStoreNameAndAddress: Story = {
                 storeHours: '<p>Monday-Friday: 9:00 AM - 9:00 PM</p><p>Saturday-Sunday: 10:00 AM - 8:00 PM</p>',
             } as ShopperStores.schemas['Store'],
             activeError: null,
-            defaultError: null,
         },
     },
 };
@@ -131,54 +116,6 @@ export const WithoutStoreHours: Story = {
                 postalCode: '94103',
             } as ShopperStores.schemas['Store'],
             activeError: null,
-            defaultError: null,
-        },
-    },
-};
-
-const downtown = {
-    id: 'store-001',
-    name: 'Downtown Store',
-    address1: '123 Main Street',
-    city: 'San Francisco',
-    stateCode: 'CA',
-    postalCode: '94105',
-    storeHours: '10:00 AM - 8:00 PM',
-} as ShopperStores.schemas['Store'];
-const uptown = {
-    id: 'store-004',
-    name: 'Uptown Store',
-    address1: '9 Hill Road',
-    city: 'Oakland',
-    stateCode: 'CA',
-    postalCode: '94607',
-} as ShopperStores.schemas['Store'];
-
-/**
- * The saved default and the current store are different stores; both are shown and the
- * current store can be saved as the default.
- */
-export const DefaultDiffersFromActive: Story = {
-    parameters: {
-        loaderData: {
-            activeStore: downtown,
-            defaultStore: uptown,
-            defaultStoreId: 'store-004',
-            activeError: null,
-            defaultError: null,
-        },
-    },
-};
-
-/** A current store exists but no default has been saved; the active store is not shown as the default. */
-export const NoDefaultSaved: Story = {
-    parameters: {
-        loaderData: {
-            activeStore: downtown,
-            defaultStore: null,
-            defaultStoreId: null,
-            activeError: null,
-            defaultError: null,
         },
     },
 };

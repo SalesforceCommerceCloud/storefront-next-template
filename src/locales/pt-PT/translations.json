@@ -727,8 +727,7 @@
                 "changeStore": "Alterar loja",
                 "noStoreSelected": "Nenhuma loja selecionada. Use o localizador de lojas para escolher sua loja preferida para retirada.",
                 "storeHoursTitle": "Horário comercial",
-                "error": "Falha ao carregar detalhes da loja. Tente novamente mais tarde.",
-                "savedStoreUnavailable": "A sua loja guardada não está disponível neste site. Pode alterá-la."
+                "error": "Falha ao carregar detalhes da loja. Tente novamente mais tarde."
             },
             "authorizedPickupPeople": {
                 "heading": "Pessoas autorizadas para retirada",

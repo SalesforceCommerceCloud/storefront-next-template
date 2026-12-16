@@ -491,7 +491,7 @@ describe('handleSocialLoginCallback', () => {
 
         it.each([
             ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
-            ['ACCOUNT_DEFAULT_UNAVAILABLE', 503],
+            ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
         ] as const)('throws a %s route response instead of displaying JSON after the IdP redirect', async (code, status) => {
             mockMergeBasket.mockRejectedValueOnce(new CommerceContextError(code, status));
             const completion = handleSocialLoginLanding({

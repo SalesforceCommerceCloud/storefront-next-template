@@ -29,7 +29,6 @@ import {
     validateSelectedStore,
     StoreSelectionError,
 } from '@/extensions/store-locator/lib/store-selection.server';
-import { updatePreferredStoreId } from '@/extensions/store-locator/lib/api/preferred-store.server';
 import { getAuth } from '@/middlewares/auth.server';
 import {
     invalidateSelectedStoreResolution,
@@ -46,7 +45,6 @@ vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
     resolveSelectedStore: vi.fn(),
     invalidateSelectedStoreResolution: vi.fn(),
 }));
-vi.mock('@/extensions/store-locator/lib/api/preferred-store.server', () => ({ updatePreferredStoreId: vi.fn() }));
 vi.mock('@/middlewares/auth.server', () => ({ getAuth: vi.fn() }));
 vi.mock('@/lib/logger.server', () => ({
     getLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -276,7 +274,6 @@ describe('set-selected-store action', () => {
         });
         expect(validateSelectedStore).toHaveBeenCalledWith(context, { id: 'Store-2' }, { readCache: 'bypass' });
         expect(selectStore).not.toHaveBeenCalled();
-        expect(updatePreferredStoreId).not.toHaveBeenCalled();
         expect(invalidateSelectedStoreResolution).not.toHaveBeenCalled();
     });
     it('rejects mode injection on a read-only pickup target', async () => {
@@ -319,22 +316,6 @@ describe('set-selected-store action', () => {
         expect(selectStore).not.toHaveBeenCalled();
         expect(validateSelectedStore).not.toHaveBeenCalled();
         expect(resolveSelectedStore).not.toHaveBeenCalled();
-        expect(updatePreferredStoreId).not.toHaveBeenCalled();
-    });
-
-    describe('account default', () => {
-        beforeEach(() => {
-            vi.mocked(getAuth).mockReturnValue({ userType: 'registered' } as never);
-        });
-
-        test.each([
-            ['set', { intent: 'set', storeId: 'Store-1' }],
-            ['clear', { intent: 'clear' }],
-        ])('registered %s never writes the account default', async (_name, fields) => {
-            const result = await action(args(form(fields)));
-            expect(updatePreferredStoreId).not.toHaveBeenCalled();
-            expect(result.init?.status).toBe(200);
-        });
     });
 
     test.each([
@@ -543,7 +524,6 @@ test('does not expose private context or write the profile after registered sele
             identityEpoch: 'private-identity',
         },
     });
-    vi.mocked(updatePreferredStoreId).mockRejectedValue(new Error('Selection must not write the profile'));
     const body = new FormData();
     body.set('intent', 'set');
     body.set('storeId', 'B');
@@ -559,7 +539,6 @@ test('does not expose private context or write the profile after registered sele
         )
     );
     expect(result.init?.status).toBe(200);
-    expect(updatePreferredStoreId).not.toHaveBeenCalled();
     expect(JSON.stringify(result.data)).not.toContain('private-');
     expect(result.data).toMatchObject({
         selectedStoreInfo: { id: 'B' },

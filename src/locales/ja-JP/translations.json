@@ -728,8 +728,7 @@
                 "changeStore": "店舗を変更",
                 "noStoreSelected": "店舗が選択されていません。店舗検索を使用して、受け取り用の優先店舗を選択してください。",
                 "storeHoursTitle": "営業時間",
-                "error": "店舗の詳細を読み込めませんでした。しばらくしてから、もう一度お試しください。",
-                "savedStoreUnavailable": "保存した店舗はこのサイトでは利用できません。変更できます。"
+                "error": "店舗の詳細を読み込めませんでした。しばらくしてから、もう一度お試しください。"
             },
             "authorizedPickupPeople": {
                 "heading": "代理受取人",

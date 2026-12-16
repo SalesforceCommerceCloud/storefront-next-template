@@ -725,8 +725,7 @@
                 "changeStore": "Geschäft ändern",
                 "noStoreSelected": "Kein Geschäft ausgewählt. Wählen Sie mit dem Shop-Finder Ihr bevorzugtes Geschäft für die Abholung aus.",
                 "storeHoursTitle": "Öffnungszeiten",
-                "error": "Geschäftsdetails konnten nicht geladen werden. Bitte versuchen Sie es später noch einmal.",
-                "savedStoreUnavailable": "Ihr gespeichertes Geschäft ist auf dieser Website nicht verfügbar. Sie können es ändern."
+                "error": "Geschäftsdetails konnten nicht geladen werden. Bitte versuchen Sie es später noch einmal."
             },
             "authorizedPickupPeople": {
                 "heading": "Autorisierte Personen für die Abholung",

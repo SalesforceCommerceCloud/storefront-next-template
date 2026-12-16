@@ -58,8 +58,8 @@ export const clientAction = ({ serverAction }: Route.ClientActionArgs) => contai
  * Display/inventory metadata always come from the server. Set and clear go through the shared
  * `selectStore` service, so a change that needs shopper confirmation (basket has items) is
  * handed to the configured confirmed writer or answered with 409 when it is disabled. The legacy `storeInfo` JSON field is
- * still accepted and routed through the same service. Selection never writes the account default;
- * that is the separate explicit `action.save-default-store` route.
+ * still accepted and routed through the same service. Selection lives only in the selected-store
+ * cookie (and native Shopper Context when enabled); it never writes the customer profile.
  */
 export const action = async ({ request, context }: Route.ActionArgs) => {
     const documentFailure = (code: string, status: number, headers?: HeadersInit) => {

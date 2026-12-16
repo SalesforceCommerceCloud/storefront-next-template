@@ -723,8 +723,7 @@
                 "changeStore": "Winkel veranderen",
                 "noStoreSelected": "Geen winkel geselecteerd. Kies met de winkellocator de winkel van je voorkeur voor ophalen.",
                 "storeHoursTitle": "Openingstijden",
-                "error": "Laden van winkelgegevens is mislukt. Probeer het later opnieuw.",
-                "savedStoreUnavailable": "Je opgeslagen winkel is niet beschikbaar op deze site. Je kunt deze wijzigen."
+                "error": "Laden van winkelgegevens is mislukt. Probeer het later opnieuw."
             },
             "authorizedPickupPeople": {
                 "heading": "Gemachtigde personen voor ophalen",

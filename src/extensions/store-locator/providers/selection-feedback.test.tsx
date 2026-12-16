@@ -39,57 +39,6 @@ vi.mock('./selection', async (original) => ({
 const canonical = { id: 'B', name: 'Store B', inventoryId: 'inventory-b' };
 
 describe.each([
-    ['en-US', enUS, accountUS.account],
-    ['en-GB', enGB, accountGB.account],
-] as const)('%s partial-success feedback', (locale, dictionary, account) => {
-    it.each([
-        canonical,
-        null,
-    ])('announces that the store choice %j applied when only account persistence failed', async (choice) => {
-        const i18n = createInstance();
-        await i18n.init({
-            lng: locale,
-            fallbackLng: false,
-            resources: { [locale]: { extStoreLocator: dictionary, account } },
-            interpolation: { escapeValue: false },
-        });
-        const retry = vi.fn();
-        function Feedback() {
-            const store = useStoreLocatorApi();
-            useLayoutEffect(() => {
-                store.setState({ selectionError: 'PREFERRED_STORE_PERSISTENCE_FAILED' });
-            }, [store]);
-            return <SelectionFeedback retry={retry} />;
-        }
-        const router = createMemoryRouter([
-            {
-                path: '/',
-                element: (
-                    <StoreLocatorStateProvider selectedStoreInfo={choice} identity="registered">
-                        <Feedback />
-                    </StoreLocatorStateProvider>
-                ),
-            },
-        ]);
-        try {
-            render(
-                <I18nextProvider i18n={i18n}>
-                    <RouterProvider router={router} />
-                </I18nextProvider>
-            );
-            expect(screen.getByRole('alert')).toHaveTextContent(
-                'Your store choice was applied, but could not be saved to your account. Try again.'
-            );
-            expect(screen.queryByText(/Your previous store is unchanged/)).not.toBeInTheDocument();
-            fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-            expect(retry).toHaveBeenCalledTimes(1);
-        } finally {
-            router.dispose();
-        }
-    });
-});
-
-describe.each([
     ['en-US', enUS, accountUS.routeError],
     ['en-GB', enGB, accountGB.routeError],
 ] as const)('%s basket-consent feedback', (locale, dictionary, routeError) => {

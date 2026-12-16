@@ -788,8 +788,7 @@
                 "changeStore": "Cambia negozio",
                 "noStoreSelected": "Nessun negozio selezionato. Usa lo store locator per scegliere il tuo negozio preferito per il ritiro.",
                 "storeHoursTitle": "Orari negozio",
-                "error": "Impossibile caricare i dettagli del negozio. Riprova più tardi.",
-                "savedStoreUnavailable": "Il negozio salvato non è disponibile su questo sito. Puoi cambiarlo."
+                "error": "Impossibile caricare i dettagli del negozio. Riprova più tardi."
             },
             "authorizedPickupPeople": {
                 "heading": "Persone autorizzate al ritiro",

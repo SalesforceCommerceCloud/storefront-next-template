@@ -180,7 +180,6 @@ export const resourceRoutes = {
     setSelectedStore: '/action/set-selected-store',
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     storeChangeStatus: '/resource/store-change-status',
-    saveDefaultStore: '/action/save-default-store',
     addReview: '/action/add-review',
     recommendations: '/resource/recommendations',
     basketProducts: '/resource/basket-products',

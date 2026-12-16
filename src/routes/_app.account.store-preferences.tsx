@@ -20,31 +20,24 @@ import { SeoMeta } from '@/components/seo-meta';
 import { useTranslation } from 'react-i18next';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
-import {
-    resolveDefaultStore,
-    resolveSelectedStore,
-} from '@/extensions/store-locator/lib/resolve-selected-store.server';
+import { resolveSelectedStore } from '@/extensions/store-locator/lib/resolve-selected-store.server';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 /**
- * Returns the active store (shared root/PDP resolution) and the saved account default separately.
+ * Returns the active store (shared root/PDP resolution) from the selected-store cookie.
  */
 export function loader(args: Route.LoaderArgs) {
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     const { context } = args;
     const { t } = getTranslation(context);
-    // The saved default (profile) and the active store (reconciled selection) are independent.
-    return Promise.all([resolveSelectedStore(context), resolveDefaultStore(context)]).then(([active, saved]) => ({
+    return resolveSelectedStore(context).then((active) => ({
         activeStore: active.store,
-        defaultStore: saved.store,
-        defaultStoreId: saved.preferredStoreId,
         activeError: active.error ? t('storePreferences.preferredStore.error') : null,
-        defaultError: saved.error ? t('storePreferences.preferredStore.error') : null,
     }));
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     void args;
-    return { activeStore: null, defaultStore: null, defaultStoreId: null, activeError: null, defaultError: null };
+    return { activeStore: null, activeError: null };
 }
 
 /**

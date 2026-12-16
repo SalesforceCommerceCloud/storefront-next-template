@@ -727,8 +727,7 @@
                 "changeStore": "Vaihda myymälä",
                 "noStoreSelected": "Ei valittua myymälää. Valitse haluamasi myymälä myymäläluettelosta noutoa varten.",
                 "storeHoursTitle": "Myymälän aukioloajat",
-                "error": "Myymälän tietojen lataaminen epäonnistui. Yritä myöhemmin uudelleen.",
-                "savedStoreUnavailable": "Tallennettu myymälä ei ole saatavilla tällä sivustolla. Voit vaihtaa sen."
+                "error": "Myymälän tietojen lataaminen epäonnistui. Yritä myöhemmin uudelleen."
             },
             "authorizedPickupPeople": {
                 "heading": "Valtuutetut noutajat",

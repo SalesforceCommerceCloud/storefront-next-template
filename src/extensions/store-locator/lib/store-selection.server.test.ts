@@ -213,6 +213,7 @@ async function clientPreferences(
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(updateAuth).mockReset();
+    // Store selection never reads or writes the customer profile; these resolve only so a regression is observable.
     defaultRead.mockResolvedValue({ data: { preferredStoreId: 'B' } });
     defaultWrite.mockResolvedValue({ data: {} });
     enabled = true;
@@ -1919,56 +1920,16 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
     beforeEach(() => {
         enabled = nativeEnabled;
     });
-
-    it.each([
-        'inventory-b',
-        'inventory-a',
-    ])('resumes only existing matching local inventory (%s) without a native commit', async (inventoryId) => {
-        const config = getConfig(context());
-        vi.mocked(getConfig).mockReturnValue({
-            ...config,
-            features: {
-                ...config.features,
-                localInventory: {
-                    enabled: true,
-                    inventoryListsBySite: { GroceryNext: ['inventory-a', 'inventory-b'] },
-                    nativeSearchVerified: false,
-                },
-            },
-        });
-        const targetItems = [{ itemId: 'line', productId: 'sku', quantity: 1, inventoryId }];
-        basketRead.mockImplementation(() =>
-            Promise.resolve({
-                data: {
-                    baskets: [
-                        {
-                            basketId: 'basket',
-                            productItems: getAuth(context()).userType === 'registered' ? targetItems : [],
-                        },
-                    ],
-                },
-            })
-        );
-        nativeBasketRead.mockResolvedValue({
-            data: {
-                basketId: 'basket',
-                customerInfo: { customerId: 'registered-customer' },
-                productItems: targetItems,
-            },
-        });
-        defaultRead.mockResolvedValue({ data: { preferredStoreId: 'B' } });
-        const { ctx, response } = await run(login);
-        expect(response.status).toBe(!nativeEnabled && inventoryId === 'inventory-b' ? 200 : 409);
-        if (response.status === 200) expect(ctx.get(selectedStoreContext)?.id).toBe('B');
-        if (!nativeEnabled) {
-            expect(patch).not.toHaveBeenCalled();
-            expect(create).not.toHaveBeenCalled();
-        }
-        expect(patch.mock.calls.some(([request]) => request.body.assignmentQualifiers?.store === 'store-b')).toBe(
-            false
-        );
+    afterEach(() => {
+        // The selected-store cookie is the only source of the active store: login never touches the profile.
+        expect(defaultRead).not.toHaveBeenCalled();
         expect(defaultWrite).not.toHaveBeenCalled();
     });
+    // Login keeps the cookie store, so the only login-time store change left is a cookie store removed since it was chosen.
+    const removeStore = (id: string) =>
+        storeRead.mockImplementation(() =>
+            Promise.resolve({ data: { data: stores.filter((store) => store.id !== id) } })
+        );
 
     it.each([
         { hasItems: true, tokenUsid: 'guest-usid', responseUsid: 'other-usid', allowed: true },
@@ -1984,9 +1945,10 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         else expect(check).toThrow('STORE_CHANGE_CONFIRMATION_REQUIRED');
     });
 
-    async function login(ctx: RouterContextProvider) {
+    async function login(ctx: RouterContextProvider, removedStoreId?: string) {
         const sourceHasItems = await prepareStoreSelectionForLogin(ctx);
         registered();
+        if (removedStoreId) removeStore(removedStoreId);
         try {
             await reconcileStoreAfterAuthentication(ctx, sourceHasItems);
             return new Response('ok');
@@ -2054,9 +2016,9 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
             return new Response('Invalid credentials', { status: 401 });
         }, seedCookie);
         items = [];
-        const next = await run(login, mergeCookies(seedCookie, responseCookies(first.response)));
+        const next = await run((ctx) => login(ctx, 'A'), mergeCookies(seedCookie, responseCookies(first.response)));
         expect(next.response.status).toBe(200);
-        expect(next.ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(next.ctx.get(selectedStoreContext)).toBeNull();
     });
 
     it('retains the active store during same-account credential renewal with a new USID', async () => {
@@ -2064,7 +2026,6 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         const first = await run(async (ctx) => {
             await selectStore(ctx, { id: 'A' });
         });
-        defaultRead.mockClear();
         const result = await run(async (ctx) => {
             const sourceHasItems = await prepareStoreSelectionForLogin(ctx);
             vi.mocked(getAuth).mockReturnValue({ ...getAuth(ctx), usid: 'renewed-usid', accessToken: 'renewed-token' });
@@ -2073,7 +2034,6 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         }, responseCookies(first.response));
         expect(result.response.status).toBe(200);
         expect(result.ctx.get(selectedStoreContext)?.id).toBe('A');
-        expect(defaultRead).not.toHaveBeenCalled();
         if (nativeEnabled) expect(native.assignmentQualifiers?.store).toBe('store-a');
     });
 
@@ -2146,7 +2106,7 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         }
     });
 
-    it('reads the new account default when registered authentication changes the customer', async () => {
+    it('keeps the device store when registered authentication changes the customer', async () => {
         registered();
         const first = await run(async (ctx) => {
             await selectStore(ctx, { id: 'A' });
@@ -2160,16 +2120,11 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
             });
             await reconcileStoreAfterAuthentication(ctx, sourceHasItems);
         }, responseCookies(first.response));
-        expect(result.ctx.get(selectedStoreContext)?.id).toBe('B');
-        expect(defaultRead).toHaveBeenCalledOnce();
-        expect(defaultRead).toHaveBeenCalledWith(
-            expect.objectContaining({
-                params: { path: { customerId: 'another-customer' }, query: { expand: ['none'] } },
-            })
-        );
+        expect(result.response.status).toBe(200);
+        expect(result.ctx.get(selectedStoreContext)?.id).toBe('A');
     });
 
-    it('keeps an explicit guest choice, refreshes identity/revision, and never replaces an existing default', async () => {
+    it('keeps an explicit guest choice and refreshes identity/revision', async () => {
         let before: unknown;
         const { ctx, response } = await run(async (requestContext) => {
             await selectStore(requestContext, { id: 'A' });
@@ -2183,76 +2138,23 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         expect(ctx.get(shoppingContext)?.contextRevision).not.toBe(
             (before as { contextRevision: string }).contextRevision
         );
-        expect(defaultWrite).not.toHaveBeenCalled();
         if (!nativeEnabled) expect(patch).not.toHaveBeenCalled();
     });
 
-    describe('seeding the account default from an explicit guest choice', () => {
-        const pick = async (ctx: RouterContextProvider) => {
-            await selectStore(ctx, { id: 'A' });
-            return login(ctx);
-        };
-
-        it('saves the guest pick when the account has no default', async () => {
-            defaultRead.mockResolvedValue({ data: { preferredStoreId: null } });
-            const { ctx, response } = await run(pick);
-            expect(response.status).toBe(200);
-            expect(ctx.get(selectedStoreContext)?.id).toBe('A');
-            expect(defaultWrite).toHaveBeenCalledOnce();
-            expect(defaultWrite).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    params: { path: { customerId: 'registered-customer' } },
-                    body: { preferredStoreId: 'A' },
-                })
-            );
-        });
-
-        it('keeps the pick active and leaves the existing default untouched', async () => {
-            const { ctx, response } = await run(pick);
-            expect(response.status).toBe(200);
-            expect(ctx.get(selectedStoreContext)?.id).toBe('A');
-            expect(defaultWrite).not.toHaveBeenCalled();
-        });
-
-        it.each([
-            ['the default read fails', () => defaultRead.mockRejectedValue(new Error('profile unavailable'))],
-            [
-                'the save fails',
-                () => {
-                    defaultRead.mockResolvedValue({ data: { preferredStoreId: null } });
-                    defaultWrite.mockRejectedValue(new Error('save unavailable'));
-                },
-            ],
-        ])('still completes login when %s', async (_name, arrange) => {
-            arrange();
-            const { ctx, response } = await run(pick);
-            expect(response.status).toBe(200);
-            expect(ctx.get(selectedStoreContext)?.id).toBe('A');
-        });
-
-        it('does not seed from a restored cookie', async () => {
-            defaultRead.mockResolvedValue({ data: { preferredStoreId: null } });
-            await run(login, await remembered());
-            expect(defaultWrite).not.toHaveBeenCalled();
-        });
-    });
-
-    it('uses the saved default instead of a restored cookie', async () => {
+    it('keeps a restored cookie store for a registered shopper', async () => {
         const { ctx, response } = await run(login, await remembered());
         expect(response.status).toBe(200);
-        expect(ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(ctx.get(selectedStoreContext)?.id).toBe('A');
         expect(ctx.get(shoppingContext)?.selectionOrigin).toBe('remembered');
-        expect(defaultRead).toHaveBeenCalledWith({
-            params: { path: { customerId: 'registered-customer' }, query: { expand: ['none'] } },
-        });
     });
 
-    it('uses the account default on a second device without cookies', async () => {
-        const { ctx } = await run(login);
-        expect(ctx.get(selectedStoreContext)?.id).toBe('B');
+    it('leaves a registered shopper on a new device unselected until they choose a store', async () => {
+        const { ctx, response } = await run(login);
+        expect(response.status).toBe(200);
+        expect(ctx.get(selectedStoreContext)).toBeNull();
     });
 
-    it('uses the account default after the preference session expires', async () => {
+    it('keeps the cookie store after the preference session expires', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-11-12T00:00:00Z'));
         const selected = await runSelectionAction('A');
@@ -2261,34 +2163,41 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         const { ctx, response } = await run(login, responseCookies(selected.response));
 
         expect(response.status).toBe(200);
-        expect(ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(ctx.get(selectedStoreContext)?.id).toBe('A');
         expect(ctx.get(shoppingContext)?.selectionOrigin).toBe('remembered');
-        expect(defaultRead).toHaveBeenCalledOnce();
     });
 
-    it.each([null, 'deleted-store', '  '])('follows the unselected entry policy for default %s', async (id) => {
-        defaultRead.mockResolvedValue({ data: { preferredStoreId: id } });
-        const { ctx, response } = await run(login, await remembered());
+    it('follows the unselected entry policy when the cookie store was removed', async () => {
+        const { ctx, response } = await run((requestContext) => login(requestContext, 'A'), await remembered());
         expect(response.status).toBe(200);
         expect(ctx.get(selectedStoreContext)).toBeNull();
     });
 
-    it('surfaces a failed read and retries under the new identity before the next commerce handler', async () => {
-        defaultRead.mockRejectedValueOnce(new Error('profile unavailable'));
-        const first = await run(login, await remembered());
-        expect(first.response.status).toBe(503);
-        expect(await first.response.json()).toEqual({ code: 'ACCOUNT_DEFAULT_UNAVAILABLE' });
-        expect(first.ctx.get(shoppingContext)).toBeNull();
-        const next = await run(undefined, responseCookies(first.response));
-        expect(next.response.status).toBe(200);
-        expect(next.ctx.get(selectedStoreContext)?.id).toBe('B');
+    it('completes login without the account profile when Shopper Customers is unavailable', async () => {
+        defaultRead.mockRejectedValue(new Error('profile unavailable'));
+        const { ctx, response } = await run(login, await remembered());
+        expect(response.status).toBe(200);
+        expect(ctx.get(selectedStoreContext)?.id).toBe('A');
     });
 
-    it('blocks a different default before changing a source basket and keeps the boundary on retry', async () => {
+    it('keeps the cookie store without confirmation when signing in with a nonempty source basket', async () => {
+        const { ctx, response } = await run(
+            async (requestContext) => {
+                items = [{ productId: 'sku' }];
+                return login(requestContext);
+            },
+            await remembered()
+        );
+        expect(response.status).toBe(200);
+        expect(ctx.get(selectedStoreContext)?.id).toBe('A');
+        if (nativeEnabled) expect(native.assignmentQualifiers?.store).toBe('store-a');
+    });
+
+    it('blocks clearing a removed cookie store before changing a source basket and keeps the boundary on retry', async () => {
         const first = await run(
             async (ctx) => {
                 items = [{ productId: 'sku' }];
-                return login(ctx);
+                return login(ctx, 'A');
             },
             await remembered()
         );
@@ -2298,24 +2207,9 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         if (nativeEnabled) expect(native.assignmentQualifiers?.store).toBe('store-a');
         const handler = vi.fn();
         const next = await run(handler, responseCookies(first.response));
-        expect(next.response.status).toBe(409);
-        expect(handler).not.toHaveBeenCalled();
-    });
-
-    it('retains the source-basket barrier across a profile failure when the registered basket is empty', async () => {
-        defaultRead.mockRejectedValueOnce(new TypeError('fetch failed'));
-        const first = await run(
-            async (ctx) => {
-                basketRead.mockResolvedValueOnce({ data: { baskets: [{ productItems: [{ productId: 'sku' }] }] } });
-                basketRead.mockResolvedValue({ data: { baskets: [] } });
-                return login(ctx);
-            },
-            await remembered()
-        );
-        expect(first.response.status).toBe(503);
-        const next = await run(undefined, responseCookies(first.response));
-        expect(next.response.status).toBe(409);
-        expect(await next.response.json()).toMatchObject({ code: 'STORE_CHANGE_CONFIRMATION_REQUIRED' });
+        // Without native context the next request drops the unavailable store from the cookie; native keeps the guard.
+        expect(next.response.status).toBe(nativeEnabled ? 409 : 200);
+        expect(handler).toHaveBeenCalledTimes(nativeEnabled ? 0 : 1);
     });
 
     it.skipIf(!nativeEnabled).each(['resolve', 'guard write'])(
@@ -2327,6 +2221,7 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
                 basketRead.mockResolvedValue({ data: { baskets: [] } });
                 const sourceHasItems = await prepareStoreSelectionForLogin(ctx);
                 registered();
+                removeStore('A');
                 const update = patch.getMockImplementation();
                 if (!update) throw new Error('Expected native update implementation');
                 let failed = false;
@@ -2368,7 +2263,7 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         expect(handler).toHaveBeenCalledOnce();
         expect(native.assignmentQualifiers).toEqual({ campaign: 'summer' });
         expect(native.customQualifiers).toEqual({ device: 'mobile' });
-        expect(result.ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(result.ctx.get(selectedStoreContext)?.id).toBe('A');
     });
 
     it.skipIf(!nativeEnabled)(
@@ -2399,6 +2294,7 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
                 /storeChoiceRecord_GroceryNext=[^;]+/,
                 `storeChoiceRecord_GroceryNext=${encodeURIComponent(JSON.stringify({ ...record, pendingSourceBasket: true }))}`
             );
+            removeStore('A');
             const handler = vi.fn();
             const result = await run(handler, cookie);
             expect(result.response.status).toBe(409);
@@ -2496,9 +2392,11 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         const seedCookie = await remembered();
         const first = await run(async (ctx) => {
             items = [{ productId: 'sku' }];
-            return login(ctx);
+            return login(ctx, 'A');
         }, seedCookie);
         expect(first.response.status).toBe(409);
+        // Only the login validation saw the store as removed.
+        storeRead.mockImplementation(() => Promise.resolve({ data: { data: stores } }));
         const pendingCookies = mergeCookies(seedCookie, responseCookies(first.response));
         const logout = await run(
             (ctx) => {
@@ -2542,12 +2440,12 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
                 },
             })
         );
-        const { response, ctx } = await run(login, await remembered());
+        const { response, ctx } = await run((requestContext) => login(requestContext, 'A'), await remembered());
         expect(response.status).toBe(409);
         expect(ctx.get(selectedStoreContext)?.id).toBe('A');
     });
 
-    it('preserves explicit provenance through token refresh without letting the account default replace it', async () => {
+    it('preserves explicit provenance through token refresh', async () => {
         const selected = await run((ctx) => selectStore(ctx, { id: 'A' }).then(() => undefined));
         vi.mocked(getAuth).mockReturnValue({
             usid: 'guest-usid',
@@ -2557,14 +2455,13 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
         } as ReturnType<typeof getAuth>);
         const refreshed = await run(login, responseCookies(selected.response));
         expect(refreshed.ctx.get(selectedStoreContext)?.id).toBe('A');
-        expect(defaultWrite).not.toHaveBeenCalled();
     });
 
     it('does not make a remembered cookie explicit through refresh', async () => {
         const restored = await run(undefined, await remembered());
         const loggedIn = await run(login, responseCookies(restored.response));
-        expect(loggedIn.ctx.get(selectedStoreContext)?.id).toBe('B');
-        expect(defaultRead).toHaveBeenCalledTimes(1);
+        expect(loggedIn.ctx.get(selectedStoreContext)?.id).toBe('A');
+        expect(loggedIn.ctx.get(shoppingContext)?.selectionOrigin).toBe('remembered');
     });
 
     it('restores store intent on a fresh guest without registered native eligibility', async () => {
@@ -2581,14 +2478,12 @@ describe.each([true, false])('authentication reconciliation (native=%s)', (nativ
             accessToken: 'new-guest-token',
         } as ReturnType<typeof getAuth>);
         native = {};
-        defaultRead.mockClear();
         const guest = await run(
             undefined,
             [responseCookies(loggedIn.response), responseCookies(loggedOut.response)].join('; ')
         );
-        expect(guest.ctx.get(selectedStoreContext)?.id).toBe('B');
+        expect(guest.ctx.get(selectedStoreContext)?.id).toBe('A');
         expect(guest.ctx.get(shoppingContext)?.selectionOrigin).toBe('remembered');
-        expect(defaultRead).not.toHaveBeenCalled();
         expect(native.customerGroupIds).toBeUndefined();
         expect(native.sourceCode).toBeUndefined();
     });

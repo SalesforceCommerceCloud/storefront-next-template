@@ -55,11 +55,6 @@ import type { StoreSelectionConfig } from '@/types/config';
 import { resourceRoutes, routes } from '@/route-paths';
 import { StoreSelectionError } from '@/extensions/store-locator/lib/store-selection-error';
 export { StoreSelectionError } from '@/extensions/store-locator/lib/store-selection-error';
-import {
-    getPreferredStoreId,
-    updatePreferredStoreId,
-    InvalidPreferredStoreIdError,
-} from '@/extensions/store-locator/lib/api/preferred-store.server';
 import { isPageDesignerMode } from '@/lib/shopper-context/server-utils.server';
 import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
 export type { StoreSelectionConfig } from '@/types/config';
@@ -1221,8 +1216,9 @@ export function assertStoreSelectionLoginSession(
 /**
  * Reconcile active selection after an identity change, before transfer/calculation.
  * A failed read remains retryable on the next request via the prior identity record.
- * The only account write is seeding the default from a guest's explicit pick when the account has
- * none; an existing default is never replaced, and a failed seed never fails login.
+ * The selected-store cookie stays the active store for every identity; the customer profile is never read or written.
+ * Account default stores need native Shopper Customers `preferredStoreId` (B2C Commerce 27.2);
+ * see docs/README-PREFERRED-STORE.md.
  */
 export async function reconcileStoreAfterAuthentication(context: Context, sourceHasItems = false): Promise<void> {
     const state = context.get(selectionState);
@@ -1252,7 +1248,7 @@ export async function reconcileStoreAfterAuthentication(context: Context, source
         }
         context.set(selectionState, { ...state, native });
         // The source guest basket can become inaccessible with the new credential.
-        // Persist only its guard, before any profile read can fail. This metadata
+        // Persist only its guard, before store validation can fail. This metadata
         // never authorizes a store transition or replaces fresh basket/context validation.
         const separateSource = nativeRecord && nativeRecord.revision !== state.record?.revision;
         if (sourceHasItems && state.record && (!nativeRecord?.pendingSourceBasket || separateSource)) {
@@ -1274,6 +1270,7 @@ export async function reconcileStoreAfterAuthentication(context: Context, source
             }
         }
     }
+    // The selected-store cookie is the only source of the active store: every identity keeps it.
     let candidate: SelectedStoreInfo | null = state.record?.storeId
         ? {
               id: state.record.storeId,
@@ -1283,16 +1280,6 @@ export async function reconcileStoreAfterAuthentication(context: Context, source
     const explicit = state.record?.userType === 'guest' && state.record.sessionId === state.sessionId;
     const sameRegisteredIdentity =
         state.record?.userType === 'registered' && state.record.identityKey === identityKey(context);
-    if (getAuth(context).userType === 'registered' && !explicit && !sameRegisteredIdentity) {
-        let id: string | null;
-        try {
-            id = await getPreferredStoreId(context);
-        } catch (cause) {
-            if (cause instanceof InvalidPreferredStoreIdError) id = null;
-            else throw new StoreSelectionError('ACCOUNT_DEFAULT_UNAVAILABLE', 503, { cause });
-        }
-        candidate = id ? parseSelectedStore({ id }) : null;
-    }
     if (candidate) {
         try {
             candidate = await validateSelectedStore(context, candidate);
@@ -1304,20 +1291,6 @@ export async function reconcileStoreAfterAuthentication(context: Context, source
     const retainExplicit = explicit || (sameRegisteredIdentity && state.record?.sessionId === state.sessionId);
     const result = await applyStoreSelection(context, candidate, retainExplicit, { sourceHasItems });
     if (!result.success) throw new StoreSelectionError(result.code, 409, { change: result });
-    if (explicit && candidate && getAuth(context).userType === 'registered') {
-        await seedAccountDefault(context, candidate.id);
-    }
-}
-
-/** Save a guest's explicit pick as the account default only when the account has none. Best effort. */
-async function seedAccountDefault(context: Context, storeId: string): Promise<void> {
-    try {
-        if ((await getPreferredStoreId(context)) != null) return;
-        await updatePreferredStoreId(context, storeId);
-    } catch (error) {
-        if (error instanceof Error && error.name === 'AuthTokenInvalidError') throw error;
-        getLogger(context).warn('Account default seeding skipped', { error });
-    }
 }
 
 /** Retain only the validated store intent; a fresh guest must not inherit registered provenance. */

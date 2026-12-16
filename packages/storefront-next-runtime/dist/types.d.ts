@@ -1,4 +1,4 @@
-import * as react_router2 from "react-router";
+import * as react_router10 from "react-router";
 
 //#region src/cloudflare/types.d.ts
 
@@ -89,7 +89,7 @@ interface CloudflarePlatformContext {
  * SDK-hosted Cloudflare entry under `import.meta.env.DEV`). Template loaders and
  * middleware read it via `context.get(cloudflareContextKey)`.
  */
-declare const cloudflareContextKey: react_router2.RouterContext<CloudflarePlatformContext | null>;
+declare const cloudflareContextKey: react_router10.RouterContext<CloudflarePlatformContext | null>;
 /**
  * Server-only per-request values the Cloudflare entry reads from the incoming request.
  * Held in the request's async context (see `runWithCloudflareContext`) and never serialized to the browser.

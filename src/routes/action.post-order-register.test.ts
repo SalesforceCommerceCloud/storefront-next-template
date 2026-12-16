@@ -155,7 +155,7 @@ describe('action.post-order-register', () => {
 
     describe('registration', () => {
         it.each([
-            ['ACCOUNT_DEFAULT_UNAVAILABLE', 503],
+            ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
             ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
         ] as const)('preserves the %s handoff after registration', async (code, status) => {
             const change =

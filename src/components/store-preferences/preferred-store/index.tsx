@@ -26,7 +26,6 @@ import { useTranslation } from 'react-i18next';
 import { useToast } from '@/components/toast';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import ChangeStoreButton from './change-store-button';
-import { ChooseDefaultStore, SaveCurrentStoreAsDefault } from './save-default-store';
 import StoreAddress from '@/extensions/store-locator/components/store-locator/address';
 import type { ShopperStores } from '@/scapi';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
@@ -81,24 +80,15 @@ function StoreDetails({
  * Displays the user's preferred store for BOPIS (Buy Online Pick Up In Store) orders.
  * Shows store details including name, address, and hours (if available).
  *
- * With the Store Selector extension, shows the saved default store and the current (active) store
- * separately. "Change store" only changes the current store; saving a default is a separate action
- * (current store or an isolated chooser) that never changes the active selection.
+ * With the Store Selector extension, shows the current (active) store, which is kept in the shopper's
+ * selected-store cookie, and a "Change store" action.
  */
 export default function PreferredStore(): ReactElement {
     const { t } = useTranslation('account');
     const loaderData = useLoaderData<typeof loader>();
     const activeError = loaderData?.activeError ?? null;
-    const defaultError = loaderData?.defaultError ?? null;
-    // The active store (current shopping context) and the saved default are independent.
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const activeStore = loaderData?.activeStore ?? null;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    const defaultStore = loaderData?.defaultStore ?? null;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    let defaultStoreId: string | null = null;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    defaultStoreId = loaderData?.defaultStoreId ?? null;
     let hasLocator = false;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     hasLocator = true;
@@ -109,10 +99,9 @@ export default function PreferredStore(): ReactElement {
     const isRevalidating = navigation.state === 'loading';
 
     // Show error toast when store fetch fails
-    const toastError = activeError ?? defaultError;
     useEffect(() => {
-        if (toastError) addToast(toastError, 'error');
-    }, [toastError, addToast]);
+        if (activeError) addToast(activeError, 'error');
+    }, [activeError, addToast]);
 
     return (
         <Card className="">
@@ -128,46 +117,18 @@ export default function PreferredStore(): ReactElement {
             </CardHeader>
             <CardContent>
                 {isRevalidating ? (
-                    <div className="flex flex-col gap-6">
-                        {(hasLocator ? [0, 1] : [0]).map((section) => (
-                            <Card key={section} className="bg-muted/40 rounded-ui border border-border gap-0 py-0">
-                                <CardContent className="px-4 py-3">
-                                    <Skeleton className="h-6 w-3/4" data-testid="skeleton" />
-                                    <Skeleton className="h-4 w-full mt-2" data-testid="skeleton" />
-                                    <Skeleton className="h-4 w-1/2 mt-1" data-testid="skeleton" />
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
+                    <Card className="bg-muted/40 rounded-ui border border-border gap-0 py-0">
+                        <CardContent className="px-4 py-3">
+                            <Skeleton className="h-6 w-3/4" data-testid="skeleton" />
+                            <Skeleton className="h-4 w-full mt-2" data-testid="skeleton" />
+                            <Skeleton className="h-4 w-1/2 mt-1" data-testid="skeleton" />
+                        </CardContent>
+                    </Card>
                 ) : (
                     <>
                         {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
                         {hasLocator && (
                             <div className="flex flex-col gap-6">
-                                <section aria-labelledby="default-store-heading" className="flex flex-col gap-3">
-                                    <Typography variant="large" as="h3" id="default-store-heading">
-                                        {t('storePreferences.defaultStore.heading')}
-                                    </Typography>
-                                    {defaultStore ? (
-                                        <StoreDetails
-                                            store={defaultStore}
-                                            hoursTitle={t('storePreferences.preferredStore.storeHoursTitle')}
-                                        />
-                                    ) : (
-                                        <Typography variant="muted">
-                                            {defaultError ??
-                                                (defaultStoreId
-                                                    ? t('storePreferences.preferredStore.savedStoreUnavailable')
-                                                    : t('storePreferences.defaultStore.none'))}
-                                        </Typography>
-                                    )}
-                                    <div className="flex flex-wrap items-start gap-2">
-                                        {activeStore && activeStore.id !== defaultStoreId && (
-                                            <SaveCurrentStoreAsDefault activeStore={activeStore} />
-                                        )}
-                                        <ChooseDefaultStore />
-                                    </div>
-                                </section>
                                 <section aria-labelledby="current-store-heading" className="flex flex-col gap-3">
                                     <Typography variant="large" as="h3" id="current-store-heading">
                                         {t('storePreferences.defaultStore.currentHeading')}

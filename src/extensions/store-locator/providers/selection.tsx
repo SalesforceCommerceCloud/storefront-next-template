@@ -559,9 +559,7 @@ export function SelectionFeedback({ retry }: { retry: () => void }) {
                                 ? 'storeLocator.selection.paymentBlocked'
                                 : selectionError === 'STORE_CHANGE_MULTIPLE_DELIVERY_GROUPS'
                                   ? 'storeLocator.selection.multipleDeliveryGroups'
-                                  : selectionError === 'PREFERRED_STORE_PERSISTENCE_FAILED'
-                                    ? 'account:storePreferences.preferredStore.accountDefaultError'
-                                    : 'storeLocator.selection.error'
+                                  : 'storeLocator.selection.error'
                     )}
                 </p>
             )}

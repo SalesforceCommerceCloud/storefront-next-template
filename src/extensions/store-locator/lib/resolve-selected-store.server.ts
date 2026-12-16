@@ -23,7 +23,6 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getLogger } from '@/lib/logger.server';
-import { getPreferredStoreId } from '@/extensions/store-locator/lib/api/preferred-store.server';
 import { selectedStoreContext } from '@/extensions/store-locator/middlewares/selected-store.server';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import { ApiError, AuthTokenInvalidError, type ShopperStores } from '@/scapi';
@@ -31,22 +30,19 @@ import { ApiError, AuthTokenInvalidError, type ShopperStores } from '@/scapi';
 export type Resolution = {
     selectedStoreInfo: SelectedStoreInfo | null;
     store: ShopperStores.schemas['Store'] | null;
-    /** Present on server resolutions; optional for existing consumer-provided fixtures. */
-    preferredStoreId?: string | null;
     status?: 'empty' | 'resolved' | 'stale' | 'error';
     error: 'profile' | 'store' | null;
     authError?: boolean;
 };
 const resolutionContext = createContext<{ key: string; promise: Promise<Resolution> } | null>(null);
-const empty = (error: Resolution['error'] = null, preferredStoreId: string | null = null): Resolution => ({
+const empty = (error: Resolution['error'] = null): Resolution => ({
     selectedStoreInfo: null,
     store: null,
-    preferredStoreId,
     status: error ? 'error' : 'empty',
     error,
 });
 
-/** Forget the request-local read snapshot after a successful registered preference write. */
+/** Forget the request-local read snapshot after a successful store selection write. */
 export function invalidateSelectedStoreResolution(context: Readonly<RouterContextProvider>): void {
     context.set(resolutionContext, null);
 }
@@ -122,7 +118,6 @@ async function lookupStore(
                   ...(store.countryCode ? { countryCode: store.countryCode } : {}),
                   ...(store.postalCode ? { postalCode: store.postalCode } : {}),
               },
-              preferredStoreId: null,
               status: 'resolved',
               error: null,
           }
@@ -156,7 +151,6 @@ export function rememberStoreMetadata(
                     ...(store.countryCode ? { countryCode: store.countryCode } : {}),
                     ...(store.postalCode ? { postalCode: store.postalCode } : {}),
                 },
-                preferredStoreId: null,
                 status: 'resolved',
                 error: null,
             },
@@ -169,8 +163,7 @@ export async function resolveSelectedStore(context: Readonly<RouterContextProvid
     const auth = getAuth(context);
     const site = context.get(siteContext);
     if (!site?.site.id) throw new Error('Selected store resolution requires site context');
-    // The active store is whatever the selection middleware published after reconciliation;
-    // the profile default is applied once at login/restore, never re-read here.
+    // The active store is whatever the selection middleware published from the selected-store cookie.
     const candidate = context.get(selectedStoreContext);
     // Tokens stay exclusively in server request context and never leave this module.
     const key = JSON.stringify([
@@ -189,12 +182,10 @@ export async function resolveSelectedStore(context: Readonly<RouterContextProvid
     const promise = (async (): Promise<Resolution> => {
         const id = candidate?.id;
         if (!isValidCandidate(id)) return empty();
-        const preferredStoreId = null;
         try {
             const resolved = await lookupStore(clients, id, context);
             return {
                 ...resolved,
-                preferredStoreId,
                 selectedStoreInfo: resolved.selectedStoreInfo
                     ? {
                           ...resolved.selectedStoreInfo,
@@ -209,63 +200,11 @@ export async function resolveSelectedStore(context: Readonly<RouterContextProvid
                 name: error instanceof Error ? error.name : undefined,
             });
             return {
-                ...empty('store', preferredStoreId),
+                ...empty('store'),
                 authError: isAuthError(error),
             };
         }
     })();
     context.set(resolutionContext, { key, promise });
     return promise;
-}
-
-export type DefaultStoreResolution = {
-    /** Profile default exactly as saved; null when none is saved. */
-    preferredStoreId: string | null;
-    store: ShopperStores.schemas['Store'] | null;
-    /** `stale`: an id is saved but the store is gone or not pickup-capable. */
-    status: 'empty' | 'resolved' | 'stale' | 'error';
-    error: 'profile' | 'store' | null;
-    authError?: boolean;
-};
-
-/** Resolve the registered shopper's saved default store; read-only, independent of the active selection. */
-export async function resolveDefaultStore(context: Readonly<RouterContextProvider>): Promise<DefaultStoreResolution> {
-    let preferredStoreId: string | null;
-    try {
-        preferredStoreId = await getPreferredStoreId(context);
-    } catch (error) {
-        return {
-            preferredStoreId: null,
-            store: null,
-            status: 'error',
-            error: 'profile',
-            authError: isAuthError(error),
-        };
-    }
-    if (!preferredStoreId) return { preferredStoreId: null, store: null, status: 'empty', error: null };
-    const clients = createApiClients(context);
-    try {
-        const { store, status } = await lookupStore(clients, preferredStoreId, context);
-        return { preferredStoreId, store, status: status === 'resolved' ? 'resolved' : 'stale', error: null };
-    } catch (error) {
-        getLogger(context).error('DefaultStore: store resolution failed', {
-            category: 'store',
-            status: error instanceof ApiError || error instanceof Response ? error.status : undefined,
-            name: error instanceof Error ? error.name : undefined,
-        });
-        return { preferredStoreId, store: null, status: 'error', error: 'store', authError: isAuthError(error) };
-    }
-}
-
-/**
- * Fresh (uncached) store lookup used to validate a default candidate before saving.
- * `store` is null when the id does not exist; `eligible` is false when it exists but cannot serve pickup (no inventoryId).
- */
-export async function lookupStoreFresh(
-    context: Readonly<RouterContextProvider>,
-    id: string
-): Promise<{ store: ShopperStores.schemas['Store'] | null; eligible: boolean }> {
-    const { data } = await createApiClients(context).shopperStores.getStores({ params: { query: { ids: id } } });
-    const store = data?.data?.find((candidate) => candidate.id === id) ?? null;
-    return { store, eligible: Boolean(store?.inventoryId) };
 }

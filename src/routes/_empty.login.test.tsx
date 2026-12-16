@@ -600,7 +600,7 @@ describe('Login Route', () => {
 
             it.each([
                 ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
-                ['ACCOUNT_DEFAULT_UNAVAILABLE', 503],
+                ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
             ] as const)('throws a %s route response for a magic-link document navigation', async (code, status) => {
                 mockGetAuth.mockReturnValue({ userType: 'guest' });
                 mockGetPasswordLessAccessToken.mockResolvedValue({ access_token: 'registered-token' } as any);

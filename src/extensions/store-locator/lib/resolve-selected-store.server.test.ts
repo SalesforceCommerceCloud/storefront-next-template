@@ -143,7 +143,6 @@ describe('identity-separated selected store resolution', () => {
         expect(await resolveSelectedStore(context)).toMatchObject({
             selectedStoreInfo: null,
             store: null,
-            preferredStoreId: null,
             status: 'empty',
             error: null,
         });
@@ -159,7 +158,6 @@ describe('identity-separated selected store resolution', () => {
         api.getStores.mockResolvedValue({ data: { data: kind === 'missing' ? [] : [{ id: 'store-1' }] } });
         expect(await resolveSelectedStore(context)).toMatchObject({
             selectedStoreInfo: null,
-            preferredStoreId: null,
             status: 'stale',
             error: null,
         });
