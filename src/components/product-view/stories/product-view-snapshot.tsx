@@ -31,7 +31,8 @@ function normalizeReactIds(element: Element): Element {
 }
 
 // Mock useItemFetcher
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcherLoading: () => false,
     useItemFetcher: () => ({ Form: (props: any) => <form {...props} />, state: 'idle', submit: vi.fn() }),
 }));

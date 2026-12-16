@@ -20,6 +20,7 @@ import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { mockConfig } from '@/test-utils/config';
 import { useStoreEntryAdd } from '@/extensions/store-locator/hooks/use-store-entry-add';
 import { StoreLocatorContext } from '@/extensions/store-locator/providers/context';
+import { createSelectionCoordinator } from '@/extensions/store-locator/stores/selection-coordinator';
 import { createStoreLocatorStore } from '@/extensions/store-locator/stores/store-locator-store';
 import { loadPendingAddActions } from '@/extensions/store-locator/lib/load-pending-add';
 import { parsePendingAdd, requestPendingAdd, resumePendingAdd } from '@/extensions/store-locator/lib/pending-add';
@@ -89,10 +90,14 @@ describe('loading optional pending-add actions', () => {
         const { result, store, resolve } = setupLoadingEntry();
         const resume = vi.fn();
         const intent = productIntent();
+        const cancelFirst = vi.fn();
+        const cancelSecond = vi.fn();
         act(() => {
-            expect(result.current.entry.intercept(intent, resume)).toBe(true);
-            expect(result.current.entry.intercept(productIntent(), resume)).toBe(true);
+            expect(result.current.entry.intercept(intent, resume, undefined, cancelFirst)).toBe(true);
+            expect(result.current.entry.intercept(productIntent(), resume, undefined, cancelSecond)).toBe(true);
         });
+        expect(cancelFirst).not.toHaveBeenCalled();
+        expect(cancelSecond).toHaveBeenCalledOnce();
         expect(loadPendingAddActions).toHaveBeenCalledOnce();
         expect(store.getState().isOpen).toBe(false);
         intent.quantity = 9;
@@ -105,6 +110,68 @@ describe('loading optional pending-add actions', () => {
         expect(store.getState().isOpen).toBe(true);
         expect(store.getState().pendingAddLoad).toBeNull();
         expect(resume).not.toHaveBeenCalled();
+        act(() => store.getState().close());
+        expect(cancelFirst).toHaveBeenCalledOnce();
+        expect(cancelSecond).toHaveBeenCalledOnce();
+    });
+
+    it('preserves the queued add across inventory qualification of the same listing, but cancels a new search', async () => {
+        const { result, store, resolve } = setupLoadingEntry();
+        const cancelled = vi.fn();
+        act(() => {
+            result.current.entry.intercept(productIntent(), vi.fn(), undefined, cancelled);
+        });
+        await act(async () => {
+            resolve(pendingAddActions);
+            await Promise.resolve();
+        });
+        await act(async () => {
+            await result.current.navigate('?inventoryStore=sf');
+        });
+        expect(store.getState().pendingAdd?.intent).toEqual(productIntent());
+        expect(cancelled).not.toHaveBeenCalled();
+        await act(async () => {
+            await result.current.navigate('?q=another&inventoryStore=sf');
+        });
+        expect(cancelled).toHaveBeenCalledOnce();
+        expect(store.getState().pendingAdd).toBeNull();
+    });
+
+    it('retains an add when inventory qualification replaces its tile, then resumes once', async () => {
+        const { result, store, resolve, unmount } = setupLoadingEntry();
+        const resume = vi.fn();
+        act(() => {
+            result.current.entry.intercept(productIntent(), resume);
+        });
+        await act(async () => {
+            resolve(pendingAddActions);
+            await Promise.resolve();
+        });
+        const coordinator = createSelectionCoordinator(store);
+        const operation = coordinator.begin('sf', store.getState().generation, undefined, 'pickup');
+        if (!operation) throw new Error('Expected selection operation');
+        unmount();
+        expect(store.getState().pendingAdd?.intent).toEqual(productIntent());
+        const selection = { id: 'sf', inventoryId: 'sf-inventory', fulfillmentMode: 'pickup' as const };
+        coordinator.complete(operation.id, { success: true, selectedStoreInfo: selection });
+        resumePendingAdd(store);
+        resumePendingAdd(store);
+        expect(resume).toHaveBeenCalledExactlyOnceWith(productIntent(), selection);
+    });
+
+    it('notifies an awaiting add when its chooser is cancelled', async () => {
+        const { result, store, resolve } = setupLoadingEntry();
+        const cancelled = vi.fn();
+        act(() => {
+            result.current.entry.intercept(productIntent(), vi.fn(), undefined, cancelled);
+        });
+        await act(async () => {
+            resolve(pendingAddActions);
+            await Promise.resolve();
+        });
+        act(() => store.getState().close());
+        expect(cancelled).toHaveBeenCalledOnce();
+        expect(store.getState().pendingAdd).toBeNull();
     });
 
     it.each([

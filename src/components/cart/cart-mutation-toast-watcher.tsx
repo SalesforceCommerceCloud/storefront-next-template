@@ -15,7 +15,7 @@
  */
 
 // React
-import { type ReactElement, useEffect, useRef } from 'react';
+import { type ReactElement, useEffect, useLayoutEffect, useRef } from 'react';
 
 // React Router
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
@@ -28,10 +28,15 @@ import { useToast } from '@/components/toast';
 
 // Hooks
 import {
-    type CartMutationKind,
+    type PendingCartMutation,
     unregisterPendingCartMutation,
     useMiniCartPendingMutations,
 } from '@/hooks/cart-mutation-toast-store';
+
+import { useBasketUpdater } from '@/providers/basket';
+import { setMiniCartOpen } from '@/hooks/mini-cart-store';
+import { useAuth } from '@/providers/auth';
+import type { ShopperBasketsV2 } from '@/scapi';
 
 // Lib
 import { resolveQuantityUpdateToast, resolveRemoveItemToast } from '@/lib/cart/cart-mutation-toast-resolvers';
@@ -39,6 +44,7 @@ import { resolveQuantityUpdateToast, resolveRemoveItemToast } from '@/lib/cart/c
 /** The subset of a settled basket-action response the toast copy depends on. */
 interface CartMutationResult {
     success?: boolean;
+    basket?: ShopperBasketsV2.schemas['Basket'];
     error?: { code?: string };
 }
 
@@ -57,17 +63,73 @@ function isCartMutationResult(data: unknown): data is CartMutationResult {
  * line item submitted — the one operation that keeps React Router from purging that fetcher's settled data
  * now that its original owner is gone. When the response settles it fires the matching toast once (guarded
  * against React StrictMode's dev double-invoke), then unregisters itself, which drops this leaf on the next
- * render.
+ * render. Resumed adds publish their native basket before opening the drawer, even if the origin tile was replaced.
  */
-function PendingCartMutationToast({ mutationKey, kind }: { mutationKey: string; kind: CartMutationKind }): null {
+function PendingCartMutationToast({
+    mutationKey,
+    kind,
+    previousData,
+    authContextVersion,
+    onComplete,
+}: Omit<PendingCartMutation, 'key'> & { mutationKey: string }): null {
     const fetcher = useFetcher({ key: mutationKey });
     const { addToast } = useToast();
     const { t: tQuantity } = useTranslation('quantitySelector');
     const { t: tRemove } = useTranslation('removeItem');
+    const { t: tProduct } = useTranslation('product');
+    const updateBasket = useBasketUpdater();
+    const currentAuthVersion = useAuth()?.authContextVersion;
     const firedRef = useRef(false);
+    const observedSubmission = useRef(false);
+    const previous = useRef({ data: previousData, onComplete });
+    if (previous.current.data !== previousData || previous.current.onComplete !== onComplete) {
+        previous.current = { data: previousData, onComplete };
+        firedRef.current = false;
+        observedSubmission.current = false;
+    }
+
+    useLayoutEffect(() => {
+        if (kind !== 'resumed-add' || firedRef.current) return;
+        if (authContextVersion && authContextVersion !== currentAuthVersion) {
+            firedRef.current = true;
+            unregisterPendingCartMutation(mutationKey);
+            onComplete?.(false);
+            return;
+        }
+        const { data, state } = fetcher;
+        if (state !== 'idle') observedSubmission.current = true;
+        if (state === 'submitting') return;
+        // During revalidation React Router may still expose the previous response.
+        const result = data !== previousData && isCartMutationResult(data) ? data : undefined;
+        if (!result && (state !== 'idle' || !observedSubmission.current)) return;
+
+        firedRef.current = true;
+        const basket = result?.success ? result.basket : undefined;
+        if (basket?.basketId && Array.isArray(basket.productItems) && basket.productItems.length > 0) {
+            updateBasket(basket);
+            setMiniCartOpen(true);
+            onComplete?.(true);
+        } else {
+            addToast(tProduct('failedToAddProductToCart'), 'error');
+            onComplete?.(false);
+        }
+        unregisterPendingCartMutation(mutationKey);
+    }, [
+        fetcher.state,
+        fetcher.data,
+        kind,
+        previousData,
+        authContextVersion,
+        currentAuthVersion,
+        onComplete,
+        mutationKey,
+        updateBasket,
+        addToast,
+        tProduct,
+    ]);
 
     useEffect(() => {
-        if (firedRef.current) return;
+        if (kind === 'resumed-add' || firedRef.current) return;
 
         const { data } = fetcher;
         if (fetcher.state !== 'idle' || !isCartMutationResult(data)) return;
@@ -93,8 +155,8 @@ export function CartMutationToastWatcher(): ReactElement {
     const pending = useMiniCartPendingMutations();
     return (
         <>
-            {pending.map(({ key, kind }) => (
-                <PendingCartMutationToast key={key} mutationKey={key} kind={kind} />
+            {pending.map(({ key, ...mutation }) => (
+                <PendingCartMutationToast key={key} mutationKey={key} {...mutation} />
             ))}
         </>
     );

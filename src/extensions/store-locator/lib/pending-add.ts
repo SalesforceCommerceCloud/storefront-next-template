@@ -73,7 +73,9 @@ export function requestPendingAdd(
     store: StoreApi<StoreLocatorStore>,
     owner: string,
     intent: PendingAddIntent,
-    resume: (intent: PendingAddIntent, selection: SelectedStoreInfo) => void
+    resume: (intent: PendingAddIntent, selection: SelectedStoreInfo) => void,
+    cancel?: () => void,
+    origin?: string
 ): boolean {
     const state = store.getState();
     if (
@@ -88,7 +90,14 @@ export function requestPendingAdd(
     if (!parsed) return false;
     state.openChooser({ owner });
     store.setState({
-        pendingAdd: { owner, intent: parsed, resume, resumeAfterSelection: () => resumePendingAdd(store) },
+        pendingAdd: {
+            owner,
+            intent: parsed,
+            resume,
+            cancel,
+            origin,
+            resumeAfterSelection: () => resumePendingAdd(store),
+        },
     });
     return true;
 }

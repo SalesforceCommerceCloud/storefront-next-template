@@ -67,7 +67,10 @@ function CornerAddRequest({
         if (requestId <= handledRequest.current) return;
         handledRequest.current = requestId;
         if (canAddDirectly(product) && canAddToCart) {
-            void handleAddToCart().finally(() => setSettledRequest(requestId));
+            void handleAddToCart().then(
+                () => setSettledRequest(requestId),
+                () => setSettledRequest(requestId)
+            );
         } else {
             onComplete(requestId);
             onSelect();
@@ -115,7 +118,15 @@ export function CornerQuickAdd({
         setRequestId((id) => id + 1);
         void fetcherRef.current.load();
     }, []);
-    const product = productFetcher.success ? productFetcher.data : undefined;
+    const capturedProduct = useRef<{ requestId: number; product?: Product }>({ requestId });
+    if (capturedProduct.current.requestId !== requestId) capturedProduct.current = { requestId };
+    if (pending && productFetcher.success && productFetcher.data) capturedProduct.current.product = productFetcher.data;
+    // Only retain metadata for the already-requested add; the native mutation validates it again.
+    const product = pending
+        ? capturedProduct.current.product
+        : productFetcher.success
+          ? productFetcher.data
+          : undefined;
     const direct = product ? canAddDirectly(product) : true;
     useEffect(() => {
         if (pending && productFetcher.state === 'idle' && productFetcher.errors) {

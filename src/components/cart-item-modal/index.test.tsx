@@ -14,15 +14,9 @@
  * limitations under the License.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import {
-    render,
-    screen,
-    // @sfdc-extension-line SFDC_EXT_BOPIS
-    act,
-} from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
-// @sfdc-extension-line SFDC_EXT_BOPIS
 import { useState } from 'react';
 
 const { t } = getTranslation();
@@ -158,6 +152,49 @@ describe('CartItemModal', () => {
         initialQuantity: 1,
         itemId: 'test-item-id',
     };
+
+    test('keeps the action subtree mounted but hides it while catalog data is requalified', async () => {
+        let refresh!: () => void;
+        let qualifying = false;
+        mockUseScapiFetcher.mockImplementation(() => ({
+            load: mockLoad,
+            data: qualifying ? undefined : variantProduct,
+            state: 'idle',
+            success: !qualifying,
+            qualificationPending: qualifying,
+        }));
+        function Harness() {
+            const [, setTick] = useState(0);
+            refresh = () => setTick((tick) => tick + 1);
+            return <CartItemModal open productId={variantProduct.id} />;
+        }
+        const router = createMemoryRouter([
+            {
+                path: '/',
+                element: (
+                    <AllProvidersWrapper>
+                        <Harness />
+                    </AllProvidersWrapper>
+                ),
+            },
+        ]);
+        render(<RouterProvider router={router} />);
+        const action = await screen.findByTestId('add-to-cart');
+        qualifying = true;
+        act(() => refresh());
+        expect(action).toBeInTheDocument();
+        expect(action).not.toBeVisible();
+        qualifying = false;
+        act(() => refresh());
+        expect(screen.getByTestId('add-to-cart')).toBe(action);
+        expect(action).toBeVisible();
+        mockUseScapiFetcher.mockImplementation(() => ({
+            load: mockLoad,
+            data: variantProduct,
+            state: 'idle',
+            success: true,
+        }));
+    });
 
     test('renders modal when open is true', () => {
         renderCartItemModal(defaultProps);

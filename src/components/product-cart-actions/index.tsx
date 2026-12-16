@@ -211,7 +211,7 @@ export default function ProductCartActions({
             if (isEditMode) {
                 await handleUpdateCart();
             } else {
-                await addToCartWithAddons({
+                const result = await addToCartWithAddons({
                     product,
                     currentVariant,
                     quantity,
@@ -219,6 +219,7 @@ export default function ProductCartActions({
                     handleAddToCart,
                     handleProductSetAddToCart,
                 });
+                if (result === false) return;
             }
             // Call success callback after API completes
             onCartSuccess?.();

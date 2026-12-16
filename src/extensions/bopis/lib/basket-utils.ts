@@ -391,13 +391,14 @@ export function filterPickupProductItems(
 }
 
 /**
- * Filters out pickup shipping methods from a shipping methods map.
+ * Filters out pickup shipping methods and, when supplied, native pickup shipment entries.
  *
  * Removes methods identified as pickup (c_storePickupEnabled === true, or id '005' as fallback),
  *
  * @param shippingMethodsMap - A map of shipment ID to shipping method results
  * @param pickupCurrencies - Site's supported currencies; when provided, recognize currency-suffixed pickup method IDs (e.g., `005-usd`)
- * @returns A shipping methods map with pickup methods filtered out from each shipment
+ * @param shipments - Native basket shipments; pickup groups do not participate in delivery-address validation
+ * @returns Delivery shipment entries with pickup methods filtered out
  *
  * @example
  * ```tsx
@@ -406,11 +407,14 @@ export function filterPickupProductItems(
  */
 export function filterDeliveryShippingMethods(
     shippingMethodsMap: Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']>,
-    pickupCurrencies?: string[]
+    pickupCurrencies?: string[],
+    shipments?: ShopperBasketsV2.schemas['Shipment'][]
 ): Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']> {
     const filteredMap: Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']> = {};
+    const pickupShipmentIds = new Set(shipments?.filter((shipment) => shipment.c_fromStoreId).map((s) => s.shipmentId));
 
     for (const [shipmentId, shippingMethods] of Object.entries(shippingMethodsMap)) {
+        if (pickupShipmentIds.has(shipmentId)) continue;
         if (!shippingMethods.applicableShippingMethods) {
             filteredMap[shipmentId] = shippingMethods;
             continue;

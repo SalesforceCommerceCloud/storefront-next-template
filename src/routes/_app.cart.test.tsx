@@ -145,6 +145,21 @@ describe('Cart route component', () => {
         uiConfig.pages.cart.showRecommendations = true;
     });
 
+    test('renders an empty basket without its item controls', async () => {
+        await renderCartRoute({
+            basketDataPromise: Promise.resolve({
+                ...mockBasketData,
+                basket: { basketId: 'empty', productItems: [] },
+                productsByItemId: {},
+            }),
+            cartMayAlsoLikePromise: Promise.resolve({}),
+            cartRecentlyViewedPromise: Promise.resolve({}),
+        });
+
+        expect(await screen.findByTestId('sf-cart-empty')).toBeInTheDocument();
+        expect(screen.queryByTestId('cart-content-stub')).not.toBeInTheDocument();
+    });
+
     describe('SEO', () => {
         test('marks the cart noindex,nofollow', async () => {
             await renderCartRoute({

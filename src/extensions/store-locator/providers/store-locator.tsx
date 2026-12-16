@@ -26,7 +26,7 @@ import {
     Suspense,
     type ReactNode,
 } from 'react';
-import { Await, UNSAFE_DataRouterContext } from 'react-router';
+import { Await, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
     type StoreLocatorStore,
@@ -383,6 +383,14 @@ export default function StoreLocatorProvider({
 /** Observe confirmed state without eagerly importing optional pending-add validation or actions. */
 function StoreEntryContinuation() {
     const api = useStoreLocatorApi();
+    const location = useContext(UNSAFE_LocationContext)?.location;
+    const pending = useStoreLocator((state) => state.pendingAdd);
+    const query = new URLSearchParams(location?.search);
+    query.delete('inventoryStore');
+    const origin = location ? `${location.pathname}?${query.toString()}` : undefined;
+    useEffect(() => {
+        if (origin && pending?.origin && pending.origin !== origin) api.getState().cancelAdd(pending.owner);
+    }, [api, pending, origin]);
     const confirmed = useStoreLocator((state) => state.confirmedSelection);
     const selected = useStoreLocator((state) => state.selectedStoreInfo);
     const { t } = useTranslation('extStoreLocator');

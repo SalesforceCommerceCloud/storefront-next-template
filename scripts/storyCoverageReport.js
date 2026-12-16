@@ -111,6 +111,8 @@ const EXCLUDED_COMPONENTS = new Set([
     // handoff to fire the mini-cart confirmation/error toast after the drawer (and its line item)
     // has unmounted. No visual surface of its own; covered by cart-mutation-toast-watcher unit tests.
     'cart/cart-mutation-toast-watcher',
+    // Runs the registration prompt effect. Its behavior is covered by use-passkey-registration tests.
+    'passkey-registration-trigger',
     // Page Designer Region and Component Wrapper, there is no value in having storybook stories for these
     'region/component',
     'region/component-data-context',

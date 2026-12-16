@@ -82,13 +82,15 @@ type StoreLocatorState = {
     wholeBasketSwitchEnabled: boolean;
     fulfillmentMode: FulfillmentMode | null;
     returnFocusTarget: HTMLElement | null;
-    pendingAddLoad: { owner: string } | null;
+    pendingAddLoad: { owner: string; cancel?: () => void } | null;
     pendingAdd: {
         owner: string;
         intent: PendingAddIntent;
         resume: (intent: PendingAddIntent, selection: SelectedStoreInfo) => void;
         /** Installed by the optional add module; the shared coordinator still owns confirmation. */
         resumeAfterSelection: () => void;
+        cancel?: () => void;
+        origin?: string;
     } | null;
     identityScope?: string;
     contextRevision?: string;
@@ -252,8 +254,14 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
             });
         },
         cancelAdd: (owner) => {
-            if (state.pendingAdd?.owner === owner) store.setState({ pendingAdd: null });
-            if (state.pendingAddLoad?.owner === owner) store.setState({ pendingAddLoad: null });
+            if (state.pendingAdd?.owner === owner) {
+                state.pendingAdd.cancel?.();
+                store.setState({ pendingAdd: null });
+            }
+            if (state.pendingAddLoad?.owner === owner) {
+                state.pendingAddLoad.cancel?.();
+                store.setState({ pendingAddLoad: null });
+            }
         },
         open: (context) => store.getState().openChooser({ pickupContext: context }),
         openChooser: (options) =>
@@ -304,6 +312,10 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
             store.setState({ isOpen: true });
         },
         close: (session) => {
+            if (session === undefined || session === store.getState().session) {
+                state.pendingAdd?.cancel?.();
+                state.pendingAddLoad?.cancel?.();
+            }
             if (session === undefined || session === store.getState().session)
                 store.setState({
                     isOpen: false,

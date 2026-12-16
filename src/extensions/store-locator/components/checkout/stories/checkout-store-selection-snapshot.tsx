@@ -16,7 +16,8 @@
 import { vi, expect, test, describe, afterEach } from 'vitest';
 import type React from 'react';
 
-vi.mock('react-router', async () => ({
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     UNSAFE_DataRouterContext: (await import('react')).createContext({}),
     href: (path: string) => path,
     createContext: vi.fn().mockImplementation(() => ({})),

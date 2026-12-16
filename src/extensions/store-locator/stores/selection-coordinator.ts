@@ -85,7 +85,13 @@ export function createSelectionCoordinator(
             return null;
         if (failed?.unknown && !retry && !recoveryRevision) return null;
         // A new recovery choice never resumes the caller/add intent from the uncertain operation.
-        const owner = recoveryRevision ? null : retry ? retry.owner : state.isOpen ? state.chooserOwner : null;
+        const owner = state.unverifiedStoreChange
+            ? null
+            : retry
+              ? retry.owner
+              : state.isOpen
+                ? state.chooserOwner
+                : null;
         const formData = new FormData();
         const pickupChoice =
             options.preserveContextForPickupChoices &&

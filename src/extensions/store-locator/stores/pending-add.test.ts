@@ -64,6 +64,26 @@ describe('selection and pending add lifecycle', () => {
         expect(store.getState().isOpen).toBe(false);
     });
 
+    it('resumes the first add after a read-only first-choice inspection supplies a revision', () => {
+        const store = createStoreLocatorStore();
+        const resume = vi.fn();
+        requestPendingAdd(store, 'pdp', intent, resume);
+        const coordinator = createSelectionCoordinator(store, { confirmedChangesEnabled: true });
+        const operation = coordinator.begin(
+            selection.id,
+            store.getState().generation,
+            undefined,
+            'pickup',
+            'observed-first-choice'
+        );
+        expect(operation).not.toBeNull();
+        if (!operation) throw new Error('Expected first-choice operation');
+        coordinator.complete(operation.id, { success: true, selectedStoreInfo: selection });
+        resumePendingAdd(store);
+        resumePendingAdd(store);
+        expect(resume).toHaveBeenCalledExactlyOnceWith(intent, selection);
+    });
+
     it('retains intent and committed selection after failure, permits an explicit retry and ignores an older response', () => {
         const store = createStoreLocatorStore({ selectedStoreInfo: selection });
         const resume = vi.fn();

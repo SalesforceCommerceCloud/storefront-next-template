@@ -32,7 +32,9 @@ import { getPickupStoreFromMap } from '@/extensions/bopis/lib/store-utils';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 import { useBasket, useBasketUpdater } from '@/providers/basket';
 import { setMiniCartOpen } from '@/hooks/mini-cart-store';
-import { useItemFetcher } from '@/hooks/use-item-fetcher';
+import { registerPendingCartMutation, unregisterPendingCartMutation } from '@/hooks/cart-mutation-toast-store';
+import { useAuth } from '@/providers/auth';
+import { getItemFetcherKey, useItemFetcher } from '@/hooks/use-item-fetcher';
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { hasPurchasablePrice } from '@/lib/product/price-utils';
 import { getQuantityRules, isValidQuantity } from '@/lib/product/quantity';
@@ -213,7 +215,13 @@ export function useProductActions({
         null;
     // @sfdc-extension-line SFDC_EXT_BOPIS
     const { t: tBopis } = useTranslation('extBopis');
-    const cartFetcher = useItemFetcher({ itemId, componentName: 'product-cart-actions' });
+    const cartAction = { itemId };
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    cartAction.itemId ??= storeEntry.owner;
+    const cartFetcherKey = getItemFetcherKey(cartAction.itemId, 'product-cart-actions');
+    const cartFetcher = useItemFetcher({ itemId: cartAction.itemId, componentName: 'product-cart-actions' });
+    const resumedAddRef = useRef(false);
+    const authContextVersion = useAuth()?.authContextVersion;
     const multipleItemsFetcher = useFetcher();
     const bundleFetcher = useItemFetcher({ itemId, componentName: 'product-bundle-actions' });
     const wishlistFetcher = useFetcher();
@@ -609,6 +617,7 @@ export function useProductActions({
             // Prevent toast fatigue
             return;
         }
+        if (resumedAddRef.current) return;
         if (cartFetcher.data?.success && cartFetcher.data.basket) {
             const basketData = cartFetcher.data?.basket as unknown as ShopperBasketsV2.schemas['Basket'];
             // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
@@ -769,7 +778,17 @@ export function useProductActions({
 
     // Both an immediate add and a confirmed captured intent use the same native submission/error path.
     const submitProductAdd = useCallback(
-        async (productItem: Record<string, unknown>, track = true) => {
+        async (productItem: Record<string, unknown>, onComplete?: (success: boolean) => void) => {
+            resumedAddRef.current = Boolean(onComplete);
+            if (onComplete)
+                registerPendingCartMutation(cartFetcherKey, 'resumed-add', {
+                    previousData: cartFetcher.data,
+                    authContextVersion,
+                    onComplete: (success) => {
+                        setIsAddingToOrUpdatingCart(false);
+                        onComplete(success);
+                    },
+                });
             setIsAddingToOrUpdatingCart(true);
             try {
                 await cartFetcher.submit(
@@ -779,15 +798,17 @@ export function useProductActions({
                         action: resourceRoutes.cartItemAdd,
                     }
                 );
-                if (track)
+                if (!onComplete)
                     void analytics.trackCartItemAdd({
                         cartItems: [productItem as ShopperBasketsV2.schemas['ProductItem']],
                     });
             } catch {
+                if (onComplete) unregisterPendingCartMutation(cartFetcherKey);
                 reportAddFailure();
+                onComplete?.(false);
             }
         },
-        [cartFetcher, analytics, reportAddFailure]
+        [cartFetcher, cartFetcherKey, authContextVersion, analytics, reportAddFailure]
     );
 
     // Handle adding to cart
@@ -803,22 +824,29 @@ export function useProductActions({
 
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
         if (!itemProductId || !Number.isInteger(quantity) || quantity <= 0) return;
-        if (
-            storeEntry.intercept(
+        let deferred = false;
+        const resumedAdd = new Promise<boolean>((resolve) => {
+            deferred = storeEntry.intercept(
                 { productId: itemProductId, quantity, optionItems },
-                (intent, selection) =>
+                (intent, selection) => {
                     void submitProductAdd(
                         {
                             ...intent,
                             storeId: selection.fulfillmentMode === 'pickup' ? selection.id : null,
                             inventoryId: selection.fulfillmentMode === 'pickup' ? selection.inventoryId : null,
                         },
-                        false
-                    ),
-                reportAddFailure
-            )
-        )
-            return;
+                        resolve
+                    );
+                },
+                () => {
+                    reportAddFailure();
+                    resolve(false);
+                },
+                () => resolve(false)
+            );
+            if (!deferred) resolve(false);
+        });
+        if (deferred) return resumedAdd;
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
         // @sfdc-extension-block-start SFDC_EXT_BOPIS

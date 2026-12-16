@@ -119,12 +119,25 @@ export function CartItemModalView({
                     </DialogDescription>
                 </DialogHeader>
 
-                {isLoading ? (
+                {currentProduct && isLoading && (
+                    <p role="status" className="p-8">
+                        {loadingLabel}
+                    </p>
+                )}
+                {currentProduct && hasError && (
+                    <div role="alert" className="p-8">
+                        <p className="text-destructive">{loadErrorLabel}</p>
+                        <Button onClick={onRetry} variant="outline">
+                            {retryLabel}
+                        </Button>
+                    </div>
+                )}
+                {isLoading && !currentProduct ? (
                     <div className="flex flex-col items-center justify-center gap-3 p-8">
                         <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
                         <p className="text-sm text-muted-foreground">{loadingLabel}</p>
                     </div>
-                ) : hasError ? (
+                ) : hasError && !currentProduct ? (
                     <div className="flex flex-col items-center justify-center p-8 gap-4">
                         <p className="text-destructive text-center">{loadErrorLabel}</p>
                         <Button onClick={onRetry} variant="outline">
@@ -144,6 +157,7 @@ export function CartItemModalView({
                                     itemId={itemId}
                                     currentVariant={matchingVariant}>
                                     <div
+                                        hidden={isLoading || hasError}
                                         data-slot={hasFixedQuickAddActions ? 'quick-add-details' : undefined}
                                         role={hasFixedQuickAddActions ? 'region' : undefined}
                                         aria-label={hasFixedQuickAddActions ? dialogTitle : undefined}
@@ -193,6 +207,7 @@ export function CartItemModalView({
                                         </div>
                                     </div>
                                     <div
+                                        hidden={isLoading || hasError}
                                         data-slot={hasFixedQuickAddActions ? 'quick-add-actions' : undefined}
                                         className={
                                             hasFixedQuickAddActions

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { Outlet, type ShouldRevalidateFunctionArgs } from 'react-router';
+import { UITarget } from '@/targets/ui-target';
 
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
 /** Suppress slot reservation POST so the calendar doesn't collapse on each attempt. */
@@ -49,6 +50,7 @@ export default function CheckoutLayout() {
             <SkipLink />
             <Header variant="checkout" />
             <main id="main-content" tabIndex={-1} className="lg:grow">
+                <UITarget targetId="sfcc.checkout.page.before" />
                 {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
                 <StoreEntryGate>
                     {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}

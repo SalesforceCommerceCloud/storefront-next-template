@@ -449,7 +449,7 @@ export default function CheckoutFormPage({
     const flag = config.commerce.perCurrencyShippingMethodIds ?? false;
     const pickupCurrencies = flag ? site.supportedCurrencies : undefined;
     shippingMethodsState.value = shippingMethodsState.value
-        ? filterDeliveryShippingMethods(shippingMethodsState.value, pickupCurrencies)
+        ? filterDeliveryShippingMethods(shippingMethodsState.value, pickupCurrencies, cart?.shipments)
         : undefined;
     const hasPickupItems = shipmentDistribution.hasPickupItems;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
@@ -482,7 +482,7 @@ export default function CheckoutFormPage({
     // pre-resolve. useCheckoutActions consults this ref inside the SHIPPING_ADDRESS submit-completes
     // effect, which by construction runs after the action response has landed and the map is known.
     noShippingMethodsRef.current =
-        shippingMethodsResolved && !hasValidShippingMethodForEveryShipment(shippingMethodsMap);
+        showAddressAndOptions && shippingMethodsResolved && !hasValidShippingMethodForEveryShipment(shippingMethodsMap);
 
     // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
     const enableMultiAddress = shipmentDistribution.enableMultiAddress;
@@ -1237,7 +1237,14 @@ export default function CheckoutFormPage({
     // Keep reload and post-submit failures on Shipping Address, with one toast per result.
     const noMethodsToastShownRef = useRef<unknown>(null);
     useEffect(() => {
-        if (!cart || !basketHydrated || !shippingMethodsResolved || shippingAddressFetcher.state !== 'idle') return;
+        if (
+            !showAddressAndOptions ||
+            !cart ||
+            !basketHydrated ||
+            !shippingMethodsResolved ||
+            shippingAddressFetcher.state !== 'idle'
+        )
+            return;
         const result = shippingAddressFetcher.data;
         if (result ? !result.success : !cart.shipments?.some((s) => !isAddressEmpty(s.shippingAddress))) return;
         const source = result ?? cart.basketId;
@@ -1249,6 +1256,7 @@ export default function CheckoutFormPage({
     }, [
         cart,
         basketHydrated,
+        showAddressAndOptions,
         shippingMethodsMap,
         shippingMethodsResolved,
         shippingAddressFetcher.state,
@@ -1453,7 +1461,6 @@ export default function CheckoutFormPage({
             <span role="status" aria-live="polite" className="sr-only">
                 {statusMessage}
             </span>
-            <UITarget targetId="sfcc.checkout.page.before" />
             <div className="section-container pt-8 pb-6">
                 <Typography variant="h2" as="h1" className="mb-8">
                     {t('pageTitle')}

@@ -14,9 +14,19 @@
  * limitations under the License.
  */
 
-import { renderHook, act } from '@testing-library/react';
+import {
+    renderHook,
+    act,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    waitFor,
+} from '@testing-library/react';
 import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
-import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
+import {
+    mockAltLocale,
+    mockAltSiteObject,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    mockConfig,
+} from '@/test-utils/config';
 // oxlint-disable-next-line import/no-namespace -- vi.spyOn requires namespace import
 import * as ReactRouter from 'react-router';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -37,6 +47,11 @@ import { createMockBasketWithPickupItems } from '@/extensions/bopis/tests/__mock
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 import { standardProd } from '@/components/__mocks__/standard-product-2';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import { StoreLocatorContext } from '@/extensions/store-locator/providers/context';
+import { createStoreLocatorStore } from '@/extensions/store-locator/stores/store-locator-store';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 // Mock useFetcher function
 const mockUseFetcher = vi.fn(() => ({
@@ -82,7 +97,8 @@ vi.mock('@/components/toast', () => ({
     }),
 }));
 
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcher: ({ componentName }: { componentName?: string } = {}) =>
         componentName === 'product-bundle-actions' ? bundleItemFetcher : cartItemFetcher,
 }));
@@ -932,6 +948,39 @@ describe('useProductActions', () => {
             expect(mockSubmit).not.toHaveBeenCalled();
         });
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('settles a product add without submitting when the shopper closes store selection', async () => {
+        const store = createStoreLocatorStore();
+        await vi.mocked(useConfig).withImplementation(
+            () => ({
+                ...mockConfig,
+                features: { ...mockConfig.features, storeEntry: { enabled: true, fulfillmentModes: ['pickup'] } },
+            }),
+            async () => {
+                const { result } = renderHook(() => useProductActions({ product: createStandardProduct() }), {
+                    wrapper: ({ children }) =>
+                        wrapper({
+                            basket: mockBasket,
+                            children: (
+                                <StoreLocatorContext.Provider value={store}>{children}</StoreLocatorContext.Provider>
+                            ),
+                        }),
+                });
+                let resultPromise: ReturnType<typeof result.current.handleAddToCart> | undefined;
+                act(() => {
+                    resultPromise = result.current.handleAddToCart();
+                });
+
+                await waitFor(() => expect(store.getState().isOpen).toBe(true));
+                act(() => store.getState().close());
+                await expect(resultPromise).resolves.toBe(false);
+                expect(cartItemFetcher.submit).not.toHaveBeenCalled();
+                expect(mockAddToast).not.toHaveBeenCalled();
+            }
+        );
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     describe('opens the mini-cart flyout on a successful add', () => {
         // The open-flyout side effect fires from the success effects once the item fetcher settles with a basket

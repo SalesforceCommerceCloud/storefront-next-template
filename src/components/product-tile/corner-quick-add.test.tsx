@@ -117,6 +117,29 @@ describe('corner Quick Add', () => {
         expect(mocks.add).toHaveBeenCalledOnce();
         expect(mocks.select).not.toHaveBeenCalled();
     });
+    test('retains the requested add while catalog output is hidden for store selection', async () => {
+        let finish!: () => void;
+        mocks.add.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const user = userEvent.setup();
+        const { rerender } = render(control());
+        await user.click(screen.getByRole('button'));
+        Object.assign(mocks.fetcher, { success: true, data: product });
+        rerender(control());
+        await waitFor(() => expect(mocks.add).toHaveBeenCalledOnce());
+        Object.assign(mocks.fetcher, { success: false, data: undefined });
+        rerender(control());
+        expect(mocks.activeMutations).toBe(1);
+        expect(screen.getByRole('button')).toBeDisabled();
+        finish();
+        await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+        expect(mocks.add).toHaveBeenCalledOnce();
+    });
+
     test('isolates consecutive first adds from the previous mutation response', async () => {
         const user = userEvent.setup();
         const { rerender } = render(control());

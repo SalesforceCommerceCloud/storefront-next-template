@@ -21,7 +21,8 @@ import { render, cleanup } from '@testing-library/react';
 import { mockLocale, mockSiteObject } from '@/test-utils/config';
 
 // Mock useItemFetcher
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcherLoading: () => false,
     useItemFetcher: () => ({ Form: (props: any) => <form {...props} />, state: 'idle', submit: vi.fn() }),
 }));

@@ -20,7 +20,7 @@ import { CartReviewProvider } from '@/extensions/store-locator/providers/cart-re
 import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { useCommerceResponseCurrent } from '@/extensions/store-locator/providers/commerce-response';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-import { type ReactElement, Suspense, useState } from 'react';
+import { type ReactElement, lazy, Suspense, useLayoutEffect, useState } from 'react';
 
 // React Router
 import { Await, useLoaderData } from 'react-router';
@@ -63,7 +63,7 @@ import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 // Components
 import CartSkeleton from '@/components/cart/cart-skeleton';
 import CartEmpty from '@/components/cart/cart-empty';
-import CartContent from '@/components/cart/cart-content';
+import { useBasketUpdater } from '@/providers/basket';
 import { CartLoadError } from '@/components/cart/cart-load-error';
 import { SeoMeta } from '@/components/seo-meta';
 import DeferredProductRecommendations from '@/components/product-recommendations/deferred';
@@ -74,6 +74,8 @@ import { useTranslation } from 'react-i18next';
 import { fetchStoresForBasket } from '@/extensions/bopis/lib/api/stores.server';
 import PickupProvider from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+const CartContent = lazy(() => import('@/components/cart/cart-content'));
 
 // Three skeleton rows already fill the first viewport on mobile and desktop; rows beyond that sit below the
 // fold, so a larger cart would only add placeholder height that the resolved content then replaces.
@@ -419,6 +421,18 @@ function CartBody({
     recommendationsSlot?: ReactElement;
     ruleBasedBonusProductsPromise: CartPageData['ruleBasedBonusProductsPromise'];
 }): ReactElement {
+    const { basket } = basketData;
+    const isEmpty = !basket.productItems?.length;
+    const updateBasket = useBasketUpdater();
+
+    // Populated carts sync in CartContent. The empty path still publishes the basket
+    // when the last item is removed, so the header and mini cart can reconcile.
+    useLayoutEffect(() => {
+        if (isEmpty && basket.basketId) updateBasket(basket);
+    }, [basket, isEmpty, updateBasket]);
+
+    if (isEmpty) return <CartEmpty />;
+
     const content = (
         <CartContent
             basket={basketData.basket}
@@ -453,5 +467,15 @@ function CartBody({
     ));
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
-    return wrappers.reduceRight((children, wrap) => wrap(children), content);
+    return (
+        <Suspense
+            fallback={
+                <CartSkeleton
+                    productItemCount={Math.min(basket.productItems?.length ?? 1, MAX_SKELETON_ITEM_ROWS)}
+                    recommendationsSlot={recommendationsSlot}
+                />
+            }>
+            {wrappers.reduceRight((children, wrap) => wrap(children), content)}
+        </Suspense>
+    );
 }

@@ -85,6 +85,7 @@ export function CartReviewProvider({
     initialReviewPending?: boolean;
 }>) {
     const config = useConfig();
+    const { currency } = useSite();
     const [settled, setSettled] = useState<{
         promise: Promise<CartReviewResponse | undefined>;
         value?: CartReviewResponse;
@@ -106,8 +107,9 @@ export function CartReviewProvider({
             ? settled.value
             : undefined
         : initialReview;
-    if ((!basket.productItems?.length && !basketLoading) || !isStoreCartReviewEnabled(config, basket?.currency))
-        return children;
+    // A cold mini cart has no basket currency yet. Use the site currency so receiving
+    // its first basket does not insert a new wrapper and remount the open dialog.
+    if (!isStoreCartReviewEnabled(config, basket.currency ?? currency)) return children;
     return (
         <ActiveCartReview
             basket={basket}
@@ -310,7 +312,7 @@ function ActiveCartReview({
     };
     return (
         <CartReviewContext.Provider value={state}>
-            {!pending && !initialReviewPending && !response && (
+            {(basketLoading || !!basket.productItems?.length) && !pending && !initialReviewPending && !response && (
                 <ReadReview key={tag} url={url} tag={tag} receive={receiveAssessment} />
             )}
             {children}

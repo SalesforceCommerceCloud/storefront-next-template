@@ -77,6 +77,7 @@ function setup({
     initialBasketLoading = false,
     initialReviewPending = false,
     initialReviewPromise,
+    supportedCurrencies,
 }: {
     reply: (args: LoaderFunctionArgs) => unknown;
     mutation?: () => unknown;
@@ -87,6 +88,7 @@ function setup({
     initialBasketLoading?: boolean;
     initialReviewPending?: boolean;
     initialReviewPromise?: Promise<CartReviewResponse | undefined>;
+    supportedCurrencies?: string[];
 }) {
     const initial = baseAssessment();
     const initialResponse = initialReview ? { success: true as const, assessment: initialReview } : undefined;
@@ -114,6 +116,7 @@ function setup({
                 enabled: true,
                 storeSelectionEnabled: true,
                 confirmedChangesEnabled: enabled,
+                confirmedChangesCurrencies: supportedCurrencies,
             },
         },
     };
@@ -178,6 +181,23 @@ function setup({
     const view = render(<RouterProvider router={router} />);
     return { ...view, store, loader, setBasket, setBasketLoading, setAuthVersion, states, router };
 }
+
+it('preserves its child while the first basket supplies a supported currency', () => {
+    const test = setup({
+        initialBasketLoading: true,
+        initialReviewPending: true,
+        supportedCurrencies: ['GBP'],
+        reply: () => ({ success: true, assessment: ready() }),
+    });
+    const checkout = screen.getByRole('button', { name: 'Checkout' });
+    act(() => {
+        test.setBasket(basketFor(baseAssessment()));
+        test.setBasketLoading(false);
+    });
+    expect(screen.getByRole('button', { name: 'Checkout' })).toBe(checkout);
+    expect(checkout).toBeDisabled();
+    test.router.dispose();
+});
 
 it('mounts current-store reads with the site/locale URL and auth binding; unsupported tenants do not fetch', async () => {
     const { loader, router } = setup({ enabled: false, reply: () => ({ success: true, assessment: ready() }) });

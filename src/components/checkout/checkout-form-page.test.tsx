@@ -1938,6 +1938,73 @@ describe('CheckoutFormPage', () => {
     });
 
     describe('No shipping methods toast', () => {
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+        test.each([
+            false,
+            true,
+        ])('ignores pickup-only method results when checkout has delivery items: %s', async (hasDeliveryItems) => {
+            const showToast = vi.fn();
+            const pinToStep = vi.fn();
+            const address = {
+                firstName: 'Grocery Next San Francisco',
+                lastName: 'Pickup',
+                address1: '845 Market Street',
+                city: 'San Francisco',
+                stateCode: 'CA',
+                postalCode: '94103',
+                countryCode: 'US',
+            };
+            mockUseBasket.mockReturnValue({
+                basketId: 'collection-basket',
+                productItems: [
+                    { itemId: 'collection-item', productId: 'ciabatta', quantity: 1, shipmentId: 'pickup' },
+                    ...(hasDeliveryItems
+                        ? [{ itemId: 'delivery-item', productId: 'rolls', quantity: 1, shipmentId: 'me' }]
+                        : []),
+                ],
+                shipments: [
+                    { shipmentId: 'me', ...(hasDeliveryItems ? { shippingAddress: address } : {}) },
+                    {
+                        shipmentId: 'pickup',
+                        c_fromStoreId: 'grocery-next-san-francisco',
+                        shippingAddress: address,
+                        shippingMethod: { id: 'grocery-pickup-gbp' },
+                    },
+                ],
+            });
+            mockUseCheckoutContext.mockReturnValue(
+                buildCheckoutContext({
+                    step: defaultSteps.PLACE_ORDER,
+                    pinToStep,
+                    shipmentDistribution: {
+                        ...buildCheckoutContext().shipmentDistribution,
+                        hasDeliveryItems,
+                        hasPickupItems: true,
+                    },
+                })
+            );
+
+            await renderCheckoutPage({
+                showToast,
+                shippingMethodsMapPromise: Promise.resolve({
+                    pickup: {
+                        applicableShippingMethods: [{ id: 'grocery-pickup-gbp', c_storePickupEnabled: true }],
+                    },
+                    ...(hasDeliveryItems
+                        ? { me: { applicableShippingMethods: [{ id: 'standard', name: 'Delivery', price: 0 }] } }
+                        : {}),
+                }),
+            });
+
+            expect(showToast).not.toHaveBeenCalledWith(
+                i18next.t('errors:checkout.noShippingMethodsForAddress'),
+                'error'
+            );
+            expect(pinToStep).not.toHaveBeenCalled();
+            expect(screen.getByRole('button', { name: /Place Order/ })).toBeInTheDocument();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
         test('fires error toast when shipping address succeeds but yields no shipping methods', async () => {
             const mockShowToast = vi.fn();
 

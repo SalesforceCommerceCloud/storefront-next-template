@@ -103,7 +103,12 @@ export function CartItemModalAddContainer({
         initialProductFetcher.qualificationPending,
     ]);
 
-    const baseProduct: Product | null = (initialProductFetcher.success && initialProductFetcher.data) || null;
+    const qualifiedProduct = initialProductFetcher.success ? initialProductFetcher.data : undefined;
+    const capturedProduct = useRef<{ id: string; product: Product | null }>({ id: productId, product: null });
+    if (capturedProduct.current.id !== productId) capturedProduct.current = { id: productId, product: null };
+    if (qualifiedProduct) capturedProduct.current.product = qualifiedProduct;
+    // Preserve queued action ownership while hiding catalog output that is being requalified.
+    const baseProduct = qualifiedProduct ?? capturedProduct.current.product;
 
     // Seed variation values when the product first loads or when the modal reopens.
     // On first open: baseProduct arrives async (after fetch) → seeds then.
@@ -251,10 +256,10 @@ export function CartItemModalAddContainer({
     const isProductABundle = currentProduct ? isProductBundle(currentProduct) : false;
 
     const isLoading =
-        !currentProduct &&
+        !qualifiedProduct &&
         (initialProductFetcher.state !== 'idle' || initialProductFetcher.qualificationPending === true);
     const hasError =
-        !currentProduct &&
+        !qualifiedProduct &&
         !initialProductFetcher.qualificationPending &&
         initialProductFetcher.state === 'idle' &&
         !initialProductFetcher.success &&

@@ -1742,6 +1742,24 @@ describe('getPickupProductItemsForStore', () => {
 describe('filterDeliveryShippingMethods', () => {
     const PICKUP_SHIPPING_METHOD_ID = '005';
 
+    it('excludes native pickup groups from delivery validation without changing delivery results', () => {
+        const delivery = { applicableShippingMethods: [{ id: 'standard' }] };
+        const map = {
+            me: delivery,
+            pickup: { applicableShippingMethods: [{ id: 'collection', c_storePickupEnabled: true }] },
+            legacyPickup: {},
+        };
+
+        expect(
+            filterDeliveryShippingMethods(map, undefined, [
+                { shipmentId: 'me' },
+                { shipmentId: 'pickup', c_fromStoreId: 'san-francisco' },
+                { shipmentId: 'legacyPickup', c_fromStoreId: 'oakland' },
+            ])
+        ).toEqual({ me: delivery });
+        expect(map.pickup.applicableShippingMethods).toHaveLength(1);
+    });
+
     it('should filter out pickup shipping methods', () => {
         const shippingMethodsMap = {
             'shipment-1': {

@@ -27,12 +27,27 @@ export function useStoreEntryAdd() {
     const enabled = useConfig().features?.storeEntry?.enabled === true;
     const owner = useId();
     const location = useLocation();
-    useEffect(() => () => api?.getState().cancelAdd(owner), [api, owner, location.pathname, location.search]);
+    const originSearch = new URLSearchParams(location.search);
+    // The native inventory redirect qualifies the same listing after selection; it is not a shopper departure.
+    originSearch.delete('inventoryStore');
+    const originQuery = originSearch.toString();
+    const originKey = `${location.pathname}?${originQuery}`;
+    useEffect(
+        () => () => {
+            const state = api?.getState();
+            // Qualification can replace the tile grid before the coordinator delivers its confirmation.
+            // The provider cancels a detached intent if the shopper subsequently leaves its origin.
+            if (state?.selectionPending && state.pendingAdd?.owner === owner) return;
+            state?.cancelAdd(owner);
+        },
+        [api, owner, originKey]
+    );
     const intercept = useCallback(
         (
             intent: PendingAddIntent,
             resume: (intent: PendingAddIntent, selection: SelectedStoreInfo) => void,
-            onLoadError?: () => void
+            onLoadError?: () => void,
+            onCancel?: () => void
         ) => {
             if (!enabled) return false;
             const state = api?.getState();
@@ -44,10 +59,12 @@ export function useStoreEntryAdd() {
                 state.pendingAddLoad ||
                 state.selectionPending ||
                 state.selectionError === 'outcome_unknown'
-            )
+            ) {
+                onCancel?.();
                 return true;
+            }
             const origin = document.activeElement;
-            const load = { owner };
+            const load = { owner, cancel: onCancel };
             const generation = state.generation;
             let snapshot: PendingAddIntent;
             try {
@@ -61,18 +78,24 @@ export function useStoreEntryAdd() {
                 .then(({ requestPendingAdd }) => {
                     if (api.getState().pendingAddLoad !== load) return;
                     api.setState({ pendingAddLoad: null });
-                    if (api.getState().generation !== generation) return;
-                    if (requestPendingAdd(api, owner, snapshot, resume) && origin instanceof HTMLElement)
-                        api.setState({ returnFocusTarget: origin });
+                    if (
+                        api.getState().generation !== generation ||
+                        !requestPendingAdd(api, owner, snapshot, resume, onCancel, originKey)
+                    ) {
+                        onCancel?.();
+                        return;
+                    }
+                    if (origin instanceof HTMLElement) api.setState({ returnFocusTarget: origin });
                 })
                 .catch(() => {
                     if (api.getState().pendingAddLoad !== load) return;
                     api.setState({ pendingAddLoad: null });
                     if (api.getState().generation === generation) onLoadError?.();
+                    else onCancel?.();
                 });
             return true;
         },
-        [api, enabled, owner]
+        [api, enabled, owner, originKey]
     );
-    return { enabled, intercept, getSelection: () => (enabled ? api?.getState().selectedStoreInfo : undefined) };
+    return { enabled, owner, intercept, getSelection: () => (enabled ? api?.getState().selectedStoreInfo : undefined) };
 }

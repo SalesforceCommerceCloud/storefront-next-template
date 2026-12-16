@@ -130,7 +130,6 @@ import CimulateAgent, { isCimulateEnabled, resolveShopperAgentConfig } from '@/c
 
 // Hooks
 import { useExecutePendingAction } from '@/hooks/use-execute-pending-action';
-import { usePasskeyRegistration } from '@/hooks/use-passkey-registration';
 import { applyAttribution, useAttribution } from '@/hooks/use-attribution';
 import { useTrackingConsent } from '@/hooks/use-tracking-consent';
 
@@ -173,6 +172,8 @@ import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 // logo implementations (raster, inline-SVG, etc.) can be provided per brand.
 import Logo from '@/components/logo';
 import { SkipLink } from '@/components/skip-link';
+
+const PasskeyRegistrationTrigger = lazy(() => import('@/components/passkey-registration-trigger'));
 
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 // Only fetched when a page renders degraded, so the common path ships none of the banner.
@@ -1077,7 +1078,11 @@ export default function App({
             {hybridEnabled && <HybridBasketReconciler />}
             <CartMutationToastWatcher />
             <BasketHandoffWarning />
-            {passkeyEnabled && !assisted && <PasskeyRegistrationTrigger />}
+            {passkeyEnabled && !assisted && (
+                <Suspense fallback={null}>
+                    <PasskeyRegistrationTrigger />
+                </Suspense>
+            )}
             {hybridEnabled && <BackNavigationRevalidator />}
             <PageDesignerRoot mode={pageDesignerMode}>
                 <Outlet />
@@ -1115,11 +1120,6 @@ export default function App({
  */
 function AuthActionExecutor() {
     useExecutePendingAction();
-    return null;
-}
-
-function PasskeyRegistrationTrigger() {
-    usePasskeyRegistration();
     return null;
 }
 
