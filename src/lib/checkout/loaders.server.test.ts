@@ -578,6 +578,60 @@ describe('Checkout Loaders', () => {
             expect(result['shipment-1'].applicableShippingMethods).toHaveLength(1);
         });
 
+        it.each([
+            { currency: 'GBP', deliveryIds: ['regional-method'], pickupIds: ['collection-gbp', '005'] },
+            { currency: 'USD', deliveryIds: ['collection-gbp'], pickupIds: ['regional-method', '005'] },
+            { currency: 'EUR', deliveryIds: ['collection-gbp', 'regional-method'], pickupIds: ['005'] },
+        ])('applies only the $currency pickup mapping alongside native pickup detection', async ({
+            currency,
+            deliveryIds,
+            pickupIds,
+        }) => {
+            const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
+            vi.mocked(getShippingMethodsForShipment).mockResolvedValue({
+                applicableShippingMethods: [
+                    { id: 'collection-gbp', name: 'Configured Collection', price: 0 },
+                    { id: 'regional-method', name: 'Regional Method', price: 4.99 },
+                    { id: '005', name: 'Native Pickup', price: 0 },
+                ],
+            });
+            mockGetConfig.mockReturnValue({
+                pages: { cart: { allowMixedFulfillment: false } },
+                features: {
+                    localInventory: { enabled: true },
+                    storeEntry: { enabled: true },
+                    shopperContext: {
+                        enabled: true,
+                        storeSelectionEnabled: true,
+                        storeSelection: {
+                            confirmedChanges: {
+                                strategy: 'sequential',
+                                shippingMethodsByCurrency: {
+                                    GBP: { pickup: 'collection-gbp', delivery: 'regional-method' },
+                                    USD: { pickup: 'regional-method', delivery: 'delivery-us' },
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+            const context = {
+                get: () => ({ currency: 'GBP', site: { supportedCurrencies: ['GBP', 'USD', 'EUR'] } }),
+            } as any;
+
+            const methods = await fetchShippingMethodsMapForBasket(context, {
+                basketId: 'test-basket',
+                currency,
+                shipments: [
+                    { shipmentId: 'delivery', shippingMethod: { id: 'delivery' } },
+                    { shipmentId: 'collection', c_fromStoreId: 'store', shippingMethod: { id: '005' } },
+                ],
+            });
+
+            expect(methods.delivery.applicableShippingMethods?.map((method) => method.id)).toEqual(deliveryIds);
+            expect(methods.collection.applicableShippingMethods?.map((method) => method.id)).toEqual(pickupIds);
+        });
+
         it('should skip shipments without shipmentId', async () => {
             const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
 
@@ -1085,7 +1139,7 @@ describe('Checkout Loaders', () => {
                     ],
                 } as any);
 
-                await initializeBasketForReturningCustomer({} as any, baseProfile);
+                await initializeBasketForReturningCustomer({ get: () => undefined } as any, baseProfile);
 
                 expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
             });
@@ -1107,7 +1161,7 @@ describe('Checkout Loaders', () => {
                     data: basketWithAddressNoMethod,
                 });
 
-                await initializeBasketForReturningCustomer({} as any, baseProfile);
+                await initializeBasketForReturningCustomer({ get: () => undefined } as any, baseProfile);
 
                 expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith(
                     expect.objectContaining({ body: { id: 'standard' } })
@@ -1147,7 +1201,7 @@ describe('Checkout Loaders', () => {
                 productItems: [{ itemId: 'line', productId: 'p', quantity: 1, shipmentId: 'delivery-b' }],
             };
             mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: basket });
-            await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }]);
+            await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [{ id: 'standard' }]);
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith({
                 params: { path: { basketId: 'b1', shipmentId: 'delivery-b' } },
                 body: { id: 'standard' },
@@ -1165,7 +1219,9 @@ describe('Checkout Loaders', () => {
                     { itemId: 'b', shipmentId: 'b' },
                 ],
             };
-            const result = await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }]);
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'standard' },
+            ]);
             expect(result).toBe(basket);
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
         });
@@ -1183,7 +1239,12 @@ describe('Checkout Loaders', () => {
                 ],
             };
             mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: basket });
-            await applyDefaultShippingMethod({} as any, basket, [{ id: 'standard' }], 'bonus-secondary');
+            await applyDefaultShippingMethod(
+                { get: () => undefined } as any,
+                basket,
+                [{ id: 'standard' }],
+                'bonus-secondary'
+            );
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith({
                 params: { path: { basketId: 'b1', shipmentId: 'bonus-secondary' } },
                 body: { id: 'standard' },
@@ -1201,7 +1262,7 @@ describe('Checkout Loaders', () => {
                 ],
             } as any;
 
-            const result = await applyDefaultShippingMethod({} as any, basket, [
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
                 { id: 'standard', name: 'Standard', price: 5.99 },
                 { id: 'express', name: 'Express', price: 12.99 },
             ] as any);
@@ -1231,7 +1292,7 @@ describe('Checkout Loaders', () => {
             };
             mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: updatedBasket });
 
-            const result = await applyDefaultShippingMethod({} as any, basket, [
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
                 { id: '005', name: 'Pickup', price: 0, c_storePickupEnabled: true },
                 { id: 'standard', name: 'Standard', price: 5.99 },
                 { id: 'express', name: 'Express', price: 12.99 },
@@ -1258,7 +1319,7 @@ describe('Checkout Loaders', () => {
                 ],
             } as any;
 
-            const result = await applyDefaultShippingMethod({} as any, basket, [
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
                 { id: '005', name: 'Pickup', price: 0, c_storePickupEnabled: true },
             ] as any);
 
@@ -1312,7 +1373,7 @@ describe('Checkout Loaders', () => {
                 shipments: [{ shipmentId: 'me', shippingAddress: undefined }],
             } as any;
 
-            const result = await applyDefaultShippingMethod({} as any, basket, [
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
                 { id: 'standard', name: 'Standard', price: 5.99 },
             ] as any);
 
@@ -1342,9 +1403,10 @@ describe('Checkout Loaders', () => {
                 data: { ...basket, shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'standard' } }] },
             });
 
-            await applyDefaultShippingMethod({} as any, basket);
+            const context = { get: () => undefined } as any;
+            await applyDefaultShippingMethod(context, basket);
 
-            expect(getShippingMethodsForShipment).toHaveBeenCalledWith({}, 'b1', 'me');
+            expect(getShippingMethodsForShipment).toHaveBeenCalledWith(context, 'b1', 'me');
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledWith(
                 expect.objectContaining({ body: { id: 'standard' } })
             );

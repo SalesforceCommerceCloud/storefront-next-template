@@ -21,6 +21,7 @@ import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
 import { isHomeStorePromptDismissed } from '@/extensions/store-locator/home-store-prompt-dismissal';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { SELECTED_STORE_MAX_AGE_SECONDS } from '@/extensions/store-locator/lib/selected-store-max-age';
 
 const COOKIE_SELECTED_STORE = 'selectedStoreInfo';
 
@@ -49,7 +50,7 @@ export const createSelectedStoreCookie = (context: Parameters<MiddlewareFunction
         getCookieConfig(
             {
                 path: '/',
-                maxAge: 60 * 60 * 24 * 365, // 1 year
+                maxAge: SELECTED_STORE_MAX_AGE_SECONDS,
                 sameSite: 'lax',
                 // `secure` inherited from the getCookieConfig default (isRemote()): set on
                 // deployed HTTPS, omitted on local dev/preview so Safari persists it.
@@ -136,7 +137,7 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
         storage.delete('isUpdated');
 
         const updatedValue = storage.get('storeInfo') as string;
-        // Passive reconciliation repairs differences without sliding the one-year
+        // Passive reconciliation repairs differences without sliding the 30-day
         // expiry on every request. Explicit choices refresh both replicas.
         const refreshCookies = storage.get('refreshCookies') === true;
         if (updatedValue) {
@@ -164,7 +165,7 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
     if (typeof record === 'string') {
         const recordCookie = createCookie<string>(
             'storeChoiceRecord',
-            getCookieConfig({ httpOnly: true, maxAge: 60 * 60 * 24 * 365 }, context),
+            getCookieConfig({ httpOnly: true, maxAge: SELECTED_STORE_MAX_AGE_SECONDS }, context),
             context
         );
         const encoded = encodeURIComponent(record);

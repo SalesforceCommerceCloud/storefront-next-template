@@ -649,6 +649,16 @@ describe('native store selection', () => {
     });
 
     it.each([
+        [29, 'explicit'],
+        [31, 'remembered'],
+    ] as const)('keeps record provenance only within its 30-day lifetime (%i days old)', async (days, origin) => {
+        const committedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+        const restored = await run(undefined, await clientPreferences('A', { committedAt }));
+        expect(restored.ctx.get(selectedStoreContext)?.id).toBe('A');
+        expect(restored.ctx.get(shoppingContext)?.selectionOrigin).toBe(origin);
+    });
+
+    it.each([
         { version: 2 },
         { siteId: 'OtherSite' },
         { sessionId: 'invalid' },

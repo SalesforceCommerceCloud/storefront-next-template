@@ -16,6 +16,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stableHash } from '@/lib/stable-hash.server';
 import { RouterContextProvider } from 'react-router';
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
+import baseConfig from '@/config/server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 vi.mock('@/middlewares/basket.server');
@@ -108,17 +110,16 @@ describe('mergeShippingOptionsBasketPreservingCustomerInfo', () => {
 describe('shipping method continuation after a native delivery-group move', () => {
     const updateMethod = vi.fn();
     const getMethods = vi.fn();
-    const context = {
-        get: () => ({ site: { supportedCurrencies: ['GBP', 'USD'] } }),
-    } as unknown as RouterContextProvider;
+    const context = new RouterContextProvider();
     let basket: ShopperBasketsV2.schemas['Basket'];
-    const submit = () => {
+    const submit = (method = 'express') => {
         const form = new FormData();
-        form.set('shippingMethodId', 'express');
+        form.set('shippingMethodId', method);
         return action(form, context);
     };
     beforeEach(() => {
         vi.clearAllMocks();
+        context.set(appConfigContext, baseConfig.app);
         basket = {
             basketId: 'basket',
             shipments: [
@@ -149,6 +150,58 @@ describe('shipping method continuation after a native delivery-group move', () =
         });
         expect(updateBasketResource).toHaveBeenCalledWith(context, basket);
     });
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it.each([
+        'GBP',
+        'USD',
+    ])('rejects the configured %s collection method before writing to a delivery basket', async (currency) => {
+        const pickup = `grocery-pickup-${currency.toLowerCase()}`;
+        context.set(appConfigContext, {
+            ...baseConfig.app,
+            pages: { ...baseConfig.app.pages, cart: { ...baseConfig.app.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...baseConfig.app.features,
+                localInventory: { enabled: true },
+                storeEntry: { enabled: true, fulfillmentModes: ['delivery', 'pickup'] },
+                shopperContext: {
+                    ...baseConfig.app.features.shopperContext,
+                    enabled: true,
+                    storeSelectionEnabled: true,
+                    storeSelection: {
+                        qualifierKeys: [],
+                        storesBySite: {},
+                        cleanup: false,
+                        confirmedChanges: {
+                            strategy: 'sequential',
+                            shippingMethodsByCurrency: { [currency]: { pickup, delivery: 'express' } },
+                        },
+                    },
+                },
+            },
+        });
+        basket.currency = currency;
+        getMethods.mockResolvedValue({
+            data: {
+                applicableShippingMethods: [
+                    { id: pickup, price: 0 },
+                    { id: 'express', price: 4.99 },
+                ],
+            },
+        });
+
+        const response = await submit(pickup);
+        expect(response.status).toBe(409);
+        expect(updateMethod).not.toHaveBeenCalled();
+        expect(updateBasketResource).not.toHaveBeenCalled();
+
+        expect((await submit('express')).status).toBe(200);
+        expect(updateMethod).toHaveBeenCalledExactlyOnceWith({
+            params: { path: { basketId: 'basket', shipmentId: 'delivery-b' } },
+            body: { id: 'express' },
+        });
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     it('selects the ordinary delivery group when native bonus roots retain the same recipient', async () => {
         basket = {
             ...basket,
@@ -282,7 +335,9 @@ it.each([
     } as unknown as ReturnType<typeof createApiClients>);
     const form = new FormData();
     form.set('shippingMethodId', 'delivery');
-    const response = await action(form, new RouterContextProvider());
+    const context = new RouterContextProvider();
+    context.set(appConfigContext, baseConfig.app);
+    const response = await action(form, context);
     if (failSecond) {
         expect(response.status).toBe(500);
         expect(logger.error).toHaveBeenCalledWith(

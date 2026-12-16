@@ -322,16 +322,7 @@ export default function CheckoutFormPage({
     const cart = useBasket();
     const updateBasket = useBasketUpdater();
     const basketHydrated = useBasketHydrated();
-    const {
-        step,
-        STEPS,
-        goToStep,
-        pinToStep,
-        editingStep,
-        // @sfdc-extension-line SFDC_EXT_MULTISHIP
-        shipmentDistribution,
-        exitEditMode,
-    } = useCheckoutContext();
+    const { step, STEPS, goToStep, pinToStep, editingStep, shipmentDistribution, exitEditMode } = useCheckoutContext();
     const customerProfile = useCustomerProfile();
     const isRegisteredUser = Boolean(customerProfile?.customer?.customerId);
     const registrationFetcher = useFetcher({ key: 'checkout-registration' });
@@ -1125,9 +1116,8 @@ export default function CheckoutFormPage({
     // ── Auto-resolve boutique + slot coverage validation (lazy side-effect component) ──────────
     // Extracted to avoid pulling store-locator.tsx into the checkout chunk at load time.
 
-    // Block payment when shipping is required, an address exists, but no valid delivery methods
-    // are available. A stale shipping method on the basket can make computedStep overshoot to
-    // PAYMENT on reload; this prevents the payment section from opening in that case.
+    // Block payment if an occupied delivery shipment still needs an address or if the entered
+    // address has no valid delivery methods. A stale method can otherwise advance the step on reload.
     //
     // Also block while the streamed shipping-methods map is still pending (`!shippingMethodsResolved`)
     // whenever an address is present. With prefill streamed, a returning customer with a complete
@@ -1136,9 +1126,11 @@ export default function CheckoutFormPage({
     // back to Shipping Address — a visible PLACE_ORDER → Shipping Address flash. Gating the section
     // on resolution holds Place Order/Payment until methods confirm, so the shopper only ever sees
     // the correct step.
-    const hasShippingAddress = cart?.shipments?.some((s) => s.shippingAddress && !isAddressEmpty(s.shippingAddress));
+    const hasShippingAddress = cart?.shipments?.some((shipment) => !isAddressEmpty(shipment.shippingAddress));
     const shippingBlocked =
-        showAddressAndOptions && !!hasShippingAddress && (!shippingMethodsResolved || noShippingMethodsRef.current);
+        showAddressAndOptions &&
+        (shipmentDistribution.hasUnaddressedDeliveryItems ||
+            (!!hasShippingAddress && (!shippingMethodsResolved || noShippingMethodsRef.current)));
 
     // Latch Payment mount: guests defer until PAYMENT (TBT win); registered users keep early
     // Change access; once mounted, never unmount when pinToStep moves step backwards.

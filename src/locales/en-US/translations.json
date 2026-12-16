@@ -1561,6 +1561,12 @@
             "shopAll": "Shop all",
             "loadFailed": "Unable to load featured products."
         },
+        "promotedBrand": {
+            "promoted": "Promoted",
+            "viewAll": "View all",
+            "shelfLabel": "{{brand}} products",
+            "loadingLabel": "Loading promoted brand"
+        },
         "categoryGrid": {
             "title": "Style for Real Life",
             "description": "At Market Street, we believe fashion should be effortless, authentic, and accessible. Our collections are designed for the modern individual who values quality, versatility, and timeless style.",

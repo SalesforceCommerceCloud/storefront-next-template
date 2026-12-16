@@ -46,6 +46,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { getCustomerProfileForCheckout, isRegisteredCustomer } from '@/lib/api/customer.server';
 import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
+import { getCheckoutShippingMethodOptions } from '@/lib/checkout/shipping-methods.server';
 import { getShippingMethodsForShipment } from '@/lib/api/shipping-methods.server';
 import { fetchProductsByIds, getDefaultProductExpansions } from '@/lib/api/products.server';
 import { createApiClients } from '@/lib/api-clients.server';
@@ -165,6 +166,7 @@ export async function fetchShippingMethodsMapForBasket(
     }
 
     const basketId = basket.basketId;
+    const methodOptions = getCheckoutShippingMethodOptions(context, basket.currency);
     const shippingMethodsMap: Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']> = {};
 
     // Fetch shipping methods for each shipment that has a shipping address or already carries a
@@ -177,14 +179,10 @@ export async function fetchShippingMethodsMapForBasket(
         .map(async (shipment) => {
             try {
                 const methods = await getShippingMethodsForShipment(context, basketId, shipment.shipmentId);
-                shippingMethodsMap[shipment.shipmentId] = {
-                    ...methods,
-                    applicableShippingMethods: methods.applicableShippingMethods?.filter((method) =>
-                        isShippingMethodForShipment(method, shipment, {
-                            pickupCurrencies: context.get(siteContext)?.site.supportedCurrencies,
-                        })
-                    ),
-                };
+                const applicableShippingMethods = methods.applicableShippingMethods?.filter((method) =>
+                    isShippingMethodForShipment(method, shipment, methodOptions)
+                );
+                shippingMethodsMap[shipment.shipmentId] = { ...methods, applicableShippingMethods };
             } catch (error) {
                 const logger = getLogger(context);
                 logger.error('Checkout: failed to fetch shipping methods for shipment', {
@@ -460,13 +458,16 @@ export async function applyDefaultShippingMethod(
 
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         const config = getConfig(context);
-        const flag = config.commerce.perCurrencyShippingMethodIds ?? false;
-        const pickupCurrencies = flag ? context.get(siteContext)?.site.supportedCurrencies : undefined;
+        const methodOptions = getCheckoutShippingMethodOptions(
+            context,
+            basket.currency,
+            config.commerce.perCurrencyShippingMethodIds ?? false
+        );
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
         const candidateMethods = methods
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             // Don't use pickup methods as the auto-default.
-            .filter((method) => !isPickupShippingMethod(method, { pickupCurrencies }))
+            .filter((method) => !isPickupShippingMethod(method, methodOptions))
             // @sfdc-extension-block-end SFDC_EXT_BOPIS
             // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
             // Don't use slot-tier methods as auto-default — they are set by delivery-slot-confirm.

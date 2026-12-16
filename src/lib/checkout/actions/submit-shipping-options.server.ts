@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
-import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { getCheckoutShippingMethodOptions } from '@/lib/checkout/shipping-methods.server';
 import { getCheckoutDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import type { ActionFunctionArgs } from 'react-router';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
@@ -131,6 +131,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
     let targetShipmentCount = 0;
     try {
         const clients = createApiClients(context);
+        const methodOptions = getCheckoutShippingMethodOptions(context, basket.currency);
         const activeGroups = getActiveDeliveryShipments(basket);
         const deliveryGroups = activeGroups.length ? activeGroups : [deliveryShipment];
         targetShipmentCount = deliveryGroups.length;
@@ -148,9 +149,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
                         !data.applicableShippingMethods?.some(
                             (method) =>
                                 method.id === shippingMethodId &&
-                                isShippingMethodForShipment(method, deliveryGroups[index], {
-                                    pickupCurrencies: context.get(siteContext)?.site.supportedCurrencies,
-                                })
+                                isShippingMethodForShipment(method, deliveryGroups[index], methodOptions)
                         )
                 )
             )

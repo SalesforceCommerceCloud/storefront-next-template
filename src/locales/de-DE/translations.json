@@ -1164,6 +1164,11 @@
             "title": "Top-Produkte",
             "shopAll": "Alle anzeigen"
         },
+        "promotedBrand": {
+            "promoted": "Gesponsert",
+            "viewAll": "Alle ansehen",
+            "shelfLabel": "{{brand}} gesponsertes Markenregal"
+        },
         "categoryGrid": {
             "title": "Stilvoll durch den Alltag",
             "description": "Bei Market Street sind wir der Meinung, dass Mode unkompliziert, authentisch und zugänglich sein sollte. Unsere Kollektionen sind für moderne Menschen geschaffen, die Wert auf Qualität, Vielseitigkeit und zeitlosen Stil legen.",

@@ -24,6 +24,7 @@ import {
     homeStorePromptDismissedContext,
     selectedStoreContext,
     selectedStoreMiddleware,
+    selectedStoreStorageContext,
     updateSelectedStore,
 } from './selected-store.server';
 
@@ -65,17 +66,31 @@ describe('createSelectedStoreCookie', () => {
         cookie.serialize.mockResolvedValue('selectedStoreInfo=; Max-Age=0');
     });
 
-    test('keeps the readable one-year cookie that hydrates the client', async () => {
+    test('keeps the readable 30-day cookie that hydrates the client', async () => {
         const { createCookie, getCookieConfig } = await import('@/lib/cookie-utils.server');
         const context = {} as never;
 
         createSelectedStoreCookie(context);
 
         expect(getCookieConfig).toHaveBeenCalledWith(
-            expect.objectContaining({ httpOnly: false, maxAge: 60 * 60 * 24 * 365 }),
+            expect.objectContaining({ httpOnly: false, maxAge: 60 * 60 * 24 * 30 }),
             context
         );
         expect(createCookie).toHaveBeenCalledWith('selectedStoreInfo', expect.anything(), context);
+    });
+
+    test('writes the HttpOnly selection record with the same 30-day lifetime', async () => {
+        const { createCookie, getCookieConfig } = await import('@/lib/cookie-utils.server');
+        const { context } = createContext();
+        cookie.serialize.mockResolvedValue('storeChoiceRecord=record');
+        const response = await selectedStoreMiddleware(createArgs(new Request('https://example.com'), context), (() => {
+            context.get(selectedStoreStorageContext)?.set('selectionRecord', '{"storeId":"store-1"}');
+            return Promise.resolve(new Response());
+        }) as Parameters<MiddlewareFunction<Response>>[1]);
+
+        expect(createCookie).toHaveBeenCalledWith('storeChoiceRecord', expect.anything(), context);
+        expect(getCookieConfig).toHaveBeenCalledWith({ httpOnly: true, maxAge: 60 * 60 * 24 * 30 }, context);
+        expect(response?.headers.getSetCookie()).toContain('storeChoiceRecord=record');
     });
 
     test('reads the candidate ID and inventory only, dropping unknown and malformed optional fields', async () => {

@@ -50,6 +50,8 @@ const EXCLUDED_COMPONENTS = new Set([
     'product-carousel/index',
     // Page Designer/Suspense wrapper — `grid.tsx` has the visual merchandising-grid story.
     'product-merchandising-grid/index',
+    // Page Designer/Suspense wrapper — `shelf.tsx` and `skeleton.tsx` have the promoted-brand stories.
+    'promoted-brand/index',
     'product-cart-actions/index',
     'product-image/index',
     'product-item-skeleton/index',

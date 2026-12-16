@@ -17,72 +17,46 @@ import { act, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShopperBasketsV2 } from '@/scapi';
 import CheckoutProvider from './checkout-context';
-import { CHECKOUT_STEPS } from './checkout-context-types';
+import { CHECKOUT_STEPS, type CustomerProfile } from './checkout-context-types';
 import { useCheckoutContext } from '@/hooks/use-checkout';
 
-// An addressed basket carrying a shipping method but no payment → computeStepFromBasket = PAYMENT.
-const addressedBasketWithMethod = {
-    customerInfo: { email: 'guest@example.com' },
-    productItems: [{ productId: 'p1', quantity: 1 }],
-    shipments: [
-        {
-            shipmentId: 'me',
-            shippingAddress: {
-                firstName: 'John',
-                lastName: 'Doe',
-                address1: '123 Main St',
-                city: 'Anytown',
-                stateCode: 'CA',
-                postalCode: '12345',
-                countryCode: 'US',
-            },
-            shippingMethod: { id: 'standard', name: 'Standard' },
-        },
-    ],
-    paymentInstruments: [],
-} as unknown as ShopperBasketsV2.schemas['Basket'];
+type Basket = ShopperBasketsV2.schemas['Basket'];
 
-// An addressed basket with NO shipping method → still needs a method → computeStepFromBasket
-// stays at SHIPPING_OPTIONS.
-const addressedBasketWithoutMethod = {
-    customerInfo: { email: 'guest@example.com' },
-    productItems: [{ productId: 'p1', quantity: 1 }],
+const shippingAddress = {
+    firstName: 'John',
+    lastName: 'Doe',
+    address1: '123 Main St',
+    city: 'Anytown',
+    stateCode: 'CA',
+    postalCode: '12345',
+    countryCode: 'US',
+};
+const addressedBasketWithoutMethod: Basket = {
+    basketId: 'basket-1',
+    customerInfo: { email: 'shopper@example.com' },
+    productItems: [{ productId: 'p1', quantity: 1, shipmentId: 'delivery' }],
+    shipments: [{ shipmentId: 'delivery', shippingAddress }],
+};
+const addressedBasketWithMethod: Basket = {
+    ...addressedBasketWithoutMethod,
+    shipments: [{ shipmentId: 'delivery', shippingAddress, shippingMethod: { id: 'standard', name: 'Standard' } }],
+};
+const pickupBasket: Basket = {
+    ...addressedBasketWithMethod,
+    productItems: [{ productId: 'p1', quantity: 1, shipmentId: 'pickup' }],
+    shipments: [{ shipmentId: 'pickup', c_fromStoreId: 'store-a', shippingAddress, shippingMethod: { id: '005' } }],
+};
+const unaddressedDeliveryBasket: Basket = {
+    ...addressedBasketWithMethod,
     shipments: [
-        {
-            shipmentId: 'me',
-            shippingAddress: {
-                firstName: 'John',
-                lastName: 'Doe',
-                address1: '123 Main St',
-                city: 'Anytown',
-                stateCode: 'CA',
-                postalCode: '12345',
-                countryCode: 'US',
-            },
-        },
+        ...(pickupBasket.shipments ?? []),
+        { shipmentId: 'delivery', shippingMethod: { id: 'standard', name: 'Standard' } },
     ],
-    paymentInstruments: [],
-} as unknown as ShopperBasketsV2.schemas['Basket'];
+};
 
-let mockBasket: ShopperBasketsV2.schemas['Basket'] | undefined = addressedBasketWithMethod;
+let mockBasket: Basket;
 vi.mock('@/providers/basket', () => ({
     useBasket: () => mockBasket,
-}));
-
-// Mutable so tests can toggle computeStepFromBasket between PAYMENT (false) and SHIPPING_OPTIONS (true).
-let mockNeedsShippingMethods = false;
-vi.mock('./checkout-distribution', () => ({
-    getShipmentDistribution: () => ({
-        hasPickupItems: false,
-        hasDeliveryItems: true,
-        enableMultiAddress: false,
-        hasMultipleDeliveryAddresses: false,
-        hasUnaddressedDeliveryItems: false,
-        needsShippingMethods: mockNeedsShippingMethods,
-        hasEmptyShipments: false,
-        isDeliveryProductItem: () => true,
-        deliveryShipments: [],
-    }),
 }));
 
 // Capture the live context so tests can inspect the resolved step.
@@ -92,22 +66,27 @@ function Capture() {
     return null;
 }
 
-function renderProvider() {
-    return render(
-        <CheckoutProvider shippingDefaultSet={Promise.resolve(undefined)}>
+function renderProvider(customerProfile?: CustomerProfile) {
+    const shippingDefaultSet = Promise.resolve(undefined);
+    const provider = () => (
+        <CheckoutProvider customerProfile={customerProfile} shippingDefaultSet={shippingDefaultSet}>
             <Capture />
         </CheckoutProvider>
     );
+    const { rerender } = render(provider());
+
+    return (basket: Basket) => {
+        mockBasket = basket;
+        rerender(provider());
+    };
 }
 
-describe('CheckoutProvider guest entry clamp', () => {
+describe('CheckoutProvider', () => {
     beforeEach(() => {
         mockBasket = addressedBasketWithMethod;
-        mockNeedsShippingMethods = false;
     });
 
     it('holds a guest at Shipping Options on entry even when the basket computes to Payment', () => {
-        // A guest whose basket computes to PAYMENT is capped at SHIPPING_OPTIONS to confirm.
         renderProvider();
         expect(ctx.computedStep).toBe(CHECKOUT_STEPS.PAYMENT);
         expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
@@ -115,27 +94,56 @@ describe('CheckoutProvider guest entry clamp', () => {
 
     it('holds a guest at Shipping Options on entry when no method is applied', () => {
         mockBasket = addressedBasketWithoutMethod;
-        mockNeedsShippingMethods = true;
         renderProvider();
         expect(ctx.computedStep).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
         expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
     });
 
-    it('keeps a guest on Shipping Options when a method is applied while they are there (does not open Payment)', () => {
-        // Guest "both open" case: a method applied while the guest sits on Shipping Options must not
-        // advance them to Payment.
+    it('keeps a guest at Shipping Options when a different basket response applies a method', () => {
         mockBasket = addressedBasketWithoutMethod;
-        mockNeedsShippingMethods = true;
-        renderProvider();
+        const replaceBasket = renderProvider();
         expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
 
-        // A valid method is now applied → computedStep recomputes to PAYMENT.
-        act(() => {
-            mockBasket = addressedBasketWithMethod;
-            mockNeedsShippingMethods = false;
-            ctx.setSavedAddresses([]); // trigger a re-render without leaving edit mode
-        });
+        replaceBasket(addressedBasketWithMethod);
+
         expect(ctx.computedStep).toBe(CHECKOUT_STEPS.PAYMENT);
         expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
+    });
+
+    it('returns a pickup guest at Payment to Shipping Address and requires a shipping-method confirmation', () => {
+        mockBasket = pickupBasket;
+        const replaceBasket = renderProvider();
+        act(() => ctx.pinToStep?.(CHECKOUT_STEPS.PAYMENT));
+        expect(ctx.step).toBe(CHECKOUT_STEPS.PAYMENT);
+        expect(ctx.editingStep).toBe(CHECKOUT_STEPS.PAYMENT);
+
+        replaceBasket(unaddressedDeliveryBasket);
+
+        expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_ADDRESS);
+        expect(ctx.editingStep).toBe(CHECKOUT_STEPS.SHIPPING_ADDRESS);
+
+        replaceBasket(addressedBasketWithMethod);
+        act(() => ctx.exitEditMode());
+        expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_OPTIONS);
+
+        act(() => ctx.exitEditMode());
+        expect(ctx.step).toBe(CHECKOUT_STEPS.PAYMENT);
+    });
+
+    it('reopens Shipping Address for a returning shopper who reached Payment without editing a step', () => {
+        mockBasket = pickupBasket;
+        const replaceBasket = renderProvider({
+            customer: { customerId: 'returning-shopper', login: 'shopper@example.com' },
+            addresses: [{ ...shippingAddress, addressId: 'saved-address' }],
+            paymentInstruments: [],
+        });
+        expect(ctx.step).toBe(CHECKOUT_STEPS.PAYMENT);
+        expect(ctx.editingStep).toBeNull();
+
+        replaceBasket(unaddressedDeliveryBasket);
+
+        expect(ctx.computedStep).toBe(CHECKOUT_STEPS.SHIPPING_ADDRESS);
+        expect(ctx.step).toBe(CHECKOUT_STEPS.SHIPPING_ADDRESS);
+        expect(ctx.editingStep).toBe(CHECKOUT_STEPS.SHIPPING_ADDRESS);
     });
 });

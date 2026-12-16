@@ -379,7 +379,15 @@ let mockOnPlaceOrder: (() => Promise<string | null | { ok: boolean; [key: string
 let mockBillingAddressGetter: (() => Record<string, unknown> | null) | null = null;
 
 vi.mock('./components/payment', () => ({
-    default: ({ paymentSubmissionRef }: { paymentSubmissionRef?: { current: Record<string, unknown> } }) => {
+    default: ({
+        paymentSubmissionRef,
+        disabled,
+        isEditing,
+    }: {
+        paymentSubmissionRef?: { current: Record<string, unknown> };
+        disabled?: boolean;
+        isEditing?: boolean;
+    }) => {
         if (paymentSubmissionRef) {
             paymentSubmissionRef.current.formDataGetter = mockPaymentFormDataGetter;
             paymentSubmissionRef.current.setFormErrors = (
@@ -390,7 +398,11 @@ vi.mock('./components/payment', () => ({
             paymentSubmissionRef.current.onPlaceOrder = mockOnPlaceOrder;
             paymentSubmissionRef.current.billingAddressGetter = mockBillingAddressGetter;
         }
-        return <div data-testid="payment">Payment Form</div>;
+        return (
+            <div data-testid="payment" data-disabled={disabled} data-editing={isEditing}>
+                Payment Form
+            </div>
+        );
     },
 }));
 
@@ -2237,6 +2249,43 @@ describe('CheckoutFormPage', () => {
                 },
             ],
         };
+
+        test('gates Payment until the delivery shipment has an address and usable methods', async () => {
+            const checkout = buildCheckoutContext({ step: defaultSteps.PAYMENT });
+            mockUseBasket.mockReturnValue({ ...addressedBasket, shipments: [{ shipmentId: 'me' }] });
+            mockUseCheckoutContext.mockReturnValue({
+                ...checkout,
+                shipmentDistribution: { ...checkout.shipmentDistribution, hasUnaddressedDeliveryItems: true },
+            });
+            type MethodMap = Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']>;
+            const props = { ...defaultProps, shippingMethodsMapPromise: new Promise<MethodMap>(() => {}) };
+
+            const view = await renderCheckoutPage(props);
+
+            const payment = await screen.findByTestId('payment');
+            expect(payment).toHaveAttribute('data-disabled', 'true');
+            expect(payment).toHaveAttribute('data-editing', 'false');
+            expect(screen.queryByRole('button', { name: /Place Order/ })).not.toBeInTheDocument();
+
+            mockUseBasket.mockReturnValue(addressedBasket);
+            mockUseCheckoutContext.mockReturnValue(checkout);
+            view.rerender(<CheckoutFormPage {...props} />);
+            expect(payment).toHaveAttribute('data-disabled', 'true');
+
+            const readyMethods = Promise.resolve<MethodMap>({
+                me: {
+                    applicableShippingMethods: [{ id: 'standard', name: 'Standard Shipping', price: 5.99 }],
+                    defaultShippingMethodId: 'standard',
+                },
+            });
+            await act(async () => {
+                view.rerender(<CheckoutFormPage {...props} shippingMethodsMapPromise={readyMethods} />);
+                await readyMethods;
+            });
+            expect(screen.getByTestId('payment')).toHaveAttribute('data-disabled', 'false');
+            expect(screen.getByTestId('payment')).toHaveAttribute('data-editing', 'true');
+            expect(screen.getByRole('button', { name: /Place Order/ })).toBeInTheDocument();
+        });
 
         test('hides Place Order while the streamed shipping-methods map is still pending', async () => {
             mockUseBasket.mockReturnValue(addressedBasket);

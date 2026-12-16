@@ -80,7 +80,8 @@
                 "docs/README-GRAPHQL-CUSTOMIZATION.md",
                 "docs/README-GRAPHQL-DEPLOYMENT.md",
                 "docs/README-GRAPHQL-AUTH.md",
-                "docs/README-GRAPHQL-SECURITY.md"
+                "docs/README-GRAPHQL-SECURITY.md",
+                "docs/README-GRAPHQL-GETTINGSTARTED.md"
             ],
             "defaultOn": false,
             "enabled": false

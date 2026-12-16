@@ -1194,6 +1194,11 @@
             "title": "Produits phare",
             "shopAll": "Tous les articles"
         },
+        "promotedBrand": {
+            "promoted": "Promu",
+            "viewAll": "Tout voir",
+            "shelfLabel": "Rayon de marque sponsorisé {{brand}}"
+        },
         "categoryGrid": {
             "title": "Du style pour la vraie vie",
             "description": "Chez Market Street, nous pensons que la mode doit être décontractée, authentique et accessible. Nos collections sont conçues pour la personne moderne qui apprécie la qualité, la polyvalence et le style intemporel.",

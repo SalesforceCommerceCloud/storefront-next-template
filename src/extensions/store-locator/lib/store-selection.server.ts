@@ -48,6 +48,7 @@ import {
     selectedStoreStorageContext,
     updateSelectedStore,
 } from '@/extensions/store-locator/middlewares/selected-store.server';
+import { SELECTED_STORE_MAX_AGE_SECONDS } from '@/extensions/store-locator/lib/selected-store-max-age';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 
 import type { StoreSelectionConfig } from '@/types/config';
@@ -104,7 +105,7 @@ type SelectionRecord = {
 };
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const RECORD_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+const RECORD_MAX_AGE_MS = SELECTED_STORE_MAX_AGE_SECONDS * 1000;
 const MAX_PREFERENCE_COOKIE_LENGTH = 4096;
 
 // Reserved store-owned metadata. It also records an intentional clear, so an

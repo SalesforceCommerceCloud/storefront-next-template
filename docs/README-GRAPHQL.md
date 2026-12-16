@@ -14,6 +14,21 @@ The storefront ships an optional backend-for-frontend (BFF) between your clients
 
 The HTTP rows need a deployment that serves the HTTP transport: a BFF-only deployment, or a storefront with that transport on. A storefront that runs the BFF only for its own loaders and actions serves no `/api/*` endpoints. Which setup fits you, and what is supported: [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md).
 
+## How do I get the BFF? (developer preview)
+
+The BFF has two parts: the **engine** (schema, resolvers, rules, middleware and in-process `execute`, in `src/graphql/`) and the **HTTP endpoints** (`/api/graphql`, `/api/graphiql`, `/api/v1/sessions/*`, in the extension `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`). The extension key controls both: you cannot keep `execute` and drop the HTTP endpoints ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md#extension-key)).
+
+The extension is **not enabled by default** for storefront templates, and it takes two steps:
+
+1. **Add it when you create the storefront.** The BFF is a developer preview and is not yet part of a release, so create the project from the `main` branch:
+
+   ```bash
+   pnpm dlx @salesforce/storefront-next-dev create-storefront -b main
+   ```
+
+   Select **GraphQL BFF (developer preview)** in the extensions prompt. In an existing generated project, add it with `sfnext extensions install`. The `minimal` template always includes it.
+2. **Enable it.** In `/src/extensions/config.json`, set the extension's `"enabled": true`. The dev server restarts on its own.
+
 ## What is the BFF layer and why use it
 
 Clients ask for the fields they need in one request. The server turns that into SCAPI calls (it derives the SCAPI `expand` values from the selection, and batches and deduplicates product lookups), maps SCAPI errors to stable codes, and keeps the shopper's session and basket on the server.
@@ -40,6 +55,16 @@ What it deliberately is not:
 | You need CDN caching of a response | Not GraphQL. Use direct SCAPI with its caching ([README-SCAPI.md](./README-SCAPI.md)) |
 | You need server push | Not supported |
 | A third party must call SCAPI with their own credentials | Direct SCAPI |
+
+### Use GraphQL smartly
+
+Aggregation is the main performance lever, and it can backfire: one operation that pulls everything is only as fast as its slowest SCAPI call, and every extra field can add an upstream call. Aggregate what the page needs to render first, and use incremental delivery for the rest:
+
+- **`@defer`** marks a fragment as non-critical (reviews, recommendations, `orderable`, extra pricing). The main result arrives first and the deferred parts as they resolve. A field selected only inside `@defer` is served by a second, wider SCAPI request, so keep it out of the first.
+- **`@stream`** sends list items as they become ready instead of waiting for the whole list.
+- Stream deferred data into the page with Suspense ([README-SUSPENSE.md](./README-SUSPENSE.md)).
+
+You own this code, so customize it with non-intrusive techniques: GraphQL fragments in your own operations, and your own SDL and resolvers (`extend type`) in an extension instead of edits to the provided files. Fewer edits to provided files make upgrades easier ([README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md)).
 
 ## How does the BFF work with gateways and federation?
 
@@ -156,7 +181,9 @@ The `/api/v1/sessions` call needs SLAS configured as for the storefront itself (
 
 ### GraphiQL
 
-GraphiQL is a separate route, `/api/graphiql`, and `/api/graphql` never serves it. It is a dev tool with two gates, and both must be open:
+GraphiQL is the standard in-browser IDE for GraphQL: write and run operations, browse the schema, get autocomplete and validation, and set headers such as a bearer token. It is a separate route, `/api/graphiql`, and `/api/graphql` never serves it.
+
+**GraphiQL is a development tool. Do not enable it on production sites.** It allows introspection, ignores the persisted-operations allowlist, accepts cookie sessions and skips the security headers on its page. It has two gates, and both must be open:
 
 | Gate | Opens when |
 |---|---|
@@ -192,6 +219,27 @@ curl -sN -X POST $BASE/api/graphql \
 ```
 
 The content a shopper needs first (name, images, variations) arrives in the first part. Price with promotions and availability are two `@defer` blocks, so a slow price lookup does not hold back the stock level, and the other way round. The response is a series of parts, each one JSON line: the first has `data.product` without the deferred fields, `pending` entries for both blocks and `hasNext: true`; each later part delivers one block under `incremental`. `-N` stops curl from buffering the stream. The parts arrive as an event stream (`data:` lines) or as `multipart/mixed`; the `jq` filter handles both. [Which format you get depends on the environment](#which-import-do-i-use-and-what-can-i-share-between-the-trees), as does a reader that merges the parts. An unknown product id resolves to `"product": null`.
+
+### Apollo Explorer and other browser clients
+
+A browser app on another origin, such as Apollo Explorer, is blocked at the preflight until you allow its origin. In `config.server.ts`:
+
+```ts
+export const DEFAULT_CORS_ALLOWED_ORIGINS: readonly string[] = ['https://studio.apollographql.com'];
+```
+
+Exact origins only (no `*`, no trailing slash); credentials are never allowed, so the client sends a bearer token. Allowed headers are `content-type`, `accept`, `authorization` and the `sfdc_*` context headers, not `X-Site-Id`: pass `?site=` and `&lng=` in the URL ([Site and locale](#site-and-locale)). Details: [How do I allow another origin?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin).
+
+1. Get a token **outside the browser**: the session API refuses requests that carry `Origin` or `Sec-Fetch-*` headers. On a Mac, this copies `Bearer <token>` to the clipboard (change the URL to your server, for example `http://localhost:5173`; needs `jq`):
+
+   ```bash
+   echo "Bearer $(curl -s -X POST 'https://my-server.example.com/api/v1/sessions?site=global&lng=en-GB' | jq -r .accessToken)" | pbcopy
+   ```
+
+2. In Explorer, set the endpoint to `https://<your-host>/api/graphql` (with the same `?site=` and `&lng=`), and add the header `authorization: Bearer <accessToken>`. Tokens expire (`expiresIn`, about 30 minutes); on `401 token_expired` refresh ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md#how-do-i-refresh-an-expired-token)) and paste a new one.
+3. `/api/graphql` rejects introspection, so Explorer cannot load the schema from it. Use the committed `src/graphql/generated/schema.graphql` as the schema, or browse it in `/api/graphiql`.
+
+Remove the origin from `DEFAULT_CORS_ALLOWED_ORIGINS` before production unless you serve it on purpose.
 
 ### Root fields
 

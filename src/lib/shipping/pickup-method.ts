@@ -32,6 +32,11 @@ export type PickupCompatibleShippingMethod = {
     c_storePickupEnabled?: boolean;
 };
 
+export type PickupShippingMethodOptions = {
+    pickupCurrencies?: readonly string[];
+    pickupMethodIds?: readonly string[];
+};
+
 /**
  * Returns true if the shipping method is a pickup method.
  * Uses c_storePickupEnabled === true when set; falls back to id PICKUP_SHIPPING_METHOD_ID ('005').
@@ -41,12 +46,14 @@ export type PickupCompatibleShippingMethod = {
  * @param method - Shipping method to test (any shape with id and/or c_storePickupEnabled)
  * @param opts - Options object
  * @param opts.pickupCurrencies - Site's supported currencies; when provided, match currency-suffixed pickup IDs
+ * @param opts.pickupMethodIds - Pickup IDs from the site's configured fulfillment policy
  */
 export function isPickupShippingMethod(
     method: PickupCompatibleShippingMethod,
-    opts: { pickupCurrencies?: string[] } = {}
+    opts: PickupShippingMethodOptions = {}
 ): boolean {
     if (method.c_storePickupEnabled === true) return true;
+    if (method.id && opts.pickupMethodIds?.includes(method.id)) return true;
     if (method.id === PICKUP_SHIPPING_METHOD_ID) return true; // legacy exact match (always)
     if (opts.pickupCurrencies?.some((c) => method.id === `${PICKUP_SHIPPING_METHOD_ID}-${c.toLowerCase()}`))
         return true;
@@ -65,7 +72,7 @@ export function isPickupShippingMethod(
  */
 export function getPickupShippingMethodId(
     shippingMethodResult: ShopperBasketsV2.schemas['ShippingMethodResult'] | null | undefined,
-    opts: { pickupCurrencies?: string[] } = {}
+    opts: PickupShippingMethodOptions = {}
 ): string | null {
     const methods = shippingMethodResult?.applicableShippingMethods;
     if (!methods?.length) return null;
@@ -78,7 +85,7 @@ export function getPickupShippingMethodId(
 export function isShippingMethodForShipment(
     method: PickupCompatibleShippingMethod,
     shipment: { shipmentId?: string; c_fromStoreId?: unknown } | undefined,
-    opts: { pickupCurrencies?: string[] } = {}
+    opts: PickupShippingMethodOptions = {}
 ): boolean {
     return isPickupShippingMethod(method, opts) === Boolean(shipment?.c_fromStoreId);
 }

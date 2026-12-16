@@ -33,6 +33,7 @@ const staticRegistryImporters = [
     () => import('../../components/home/popular-categories/index'),
     () => import('../../components/product-carousel/index'),
     () => import('../../components/product-merchandising-grid/index'),
+    () => import('../../components/promoted-brand/index'),
 ] as const;
 
 /**
@@ -41,7 +42,7 @@ const staticRegistryImporters = [
  *
  * DO NOT EDIT THIS FUNCTION MANUALLY - it will be overwritten on next build.
  *
- * Components registered: Content.announcementBanner, Content.contentCard, Content.hero, Content.pdImage, Content.popularCategory, Content.productRecommendations, Content.productTile, Layout.editorialHero, Layout.grid, Layout.header, Layout.heroCarousel, Layout.megaMenu, Layout.popularCategories, Layout.productCarousel, Layout.productMerchandisingGrid
+ * Components registered: Content.announcementBanner, Content.contentCard, Content.hero, Content.pdImage, Content.popularCategory, Content.productRecommendations, Content.productTile, Layout.editorialHero, Layout.grid, Layout.header, Layout.heroCarousel, Layout.megaMenu, Layout.popularCategories, Layout.productCarousel, Layout.productMerchandisingGrid, Layout.promotedBrand
  */
 export function initializeRegistry(targetRegistry = registry): void {
     targetRegistry.registerImporter('Content.announcementBanner', staticRegistryImporters[0], { fallback: 'fallback' });
@@ -62,6 +63,10 @@ export function initializeRegistry(targetRegistry = registry): void {
         fallback: 'fallback',
     });
     targetRegistry.registerImporter('Layout.productMerchandisingGrid', staticRegistryImporters[14], {
+        loader: 'loader',
+        fallback: 'fallback',
+    });
+    targetRegistry.registerImporter('Layout.promotedBrand', staticRegistryImporters[15], {
         loader: 'loader',
         fallback: 'fallback',
     });

@@ -1167,6 +1167,11 @@
             "title": "Esitellyt tuotteet",
             "shopAll": "Osta kaikki"
         },
+        "promotedBrand": {
+            "promoted": "Mainostettu",
+            "viewAll": "Näytä kaikki",
+            "shelfLabel": "{{brand}} sponsoroitu brändhylly"
+        },
         "categoryGrid": {
             "title": "Tyyliä tosielämään",
             "description": "Me Market Streetillä uskomme, että muodin pitäisi olla vaivatonta, aitoa ja helposti lähestyttävää. Mallistomme on suunniteltu modernille ihmiselle, joka arvostaa laatua, monipuolisuutta ja ajatonta tyyliä.",

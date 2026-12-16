@@ -15,7 +15,7 @@
  */
 import type { ActionFunctionArgs } from 'react-router';
 import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
-import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { getCheckoutShippingMethodOptions } from '@/lib/checkout/shipping-methods.server';
 import { ApiError, type ShopperBasketsV2 } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { extractResponseError } from '@/lib/utils';
@@ -61,14 +61,12 @@ export async function handleMultiShipShippingOptions(
     try {
         const clients = createApiClients(context);
         const basketId = basket.basketId as string; // Safe: validated by caller
-        let updatedBasket = basket;
+        const methodOptions = getCheckoutShippingMethodOptions(context, basket.currency);
+        const selections = Object.entries(multiShipFields).filter(([, shippingMethodId]) => shippingMethodId);
 
-        // Update each shipment with its selected shipping method
-        for (const [shipmentId, shippingMethodId] of Object.entries(multiShipFields)) {
-            if (!shippingMethodId) continue;
-
-            // Check if shipment already has the correct shipping method set
-            const shipment = updatedBasket.shipments?.find((s) => s.shipmentId === shipmentId);
+        // Validate every selection before updating any shipment.
+        for (const [shipmentId, shippingMethodId] of selections) {
+            const shipment = basket.shipments?.find((s) => s.shipmentId === shipmentId);
             if (!shipment) throw new Error('Unknown shipment');
             const { data: methods } = await clients.shopperBasketsV2.getShippingMethodsForShipment({
                 params: { path: { basketId, shipmentId } },
@@ -76,10 +74,7 @@ export async function handleMultiShipShippingOptions(
             if (
                 !methods.applicableShippingMethods?.some(
                     (method) =>
-                        method.id === shippingMethodId &&
-                        isShippingMethodForShipment(method, shipment, {
-                            pickupCurrencies: context.get(siteContext)?.site.supportedCurrencies,
-                        })
+                        method.id === shippingMethodId && isShippingMethodForShipment(method, shipment, methodOptions)
                 )
             ) {
                 return Response.json(
@@ -94,9 +89,13 @@ export async function handleMultiShipShippingOptions(
                     { status: 400 }
                 );
             }
-            if (shipment.shippingMethod?.id === shippingMethodId) {
-                continue;
-            }
+        }
+
+        let updatedBasket = basket;
+        for (const [shipmentId, shippingMethodId] of selections) {
+            const shipment = updatedBasket.shipments?.find((s) => s.shipmentId === shipmentId);
+            if (!shipment) throw new Error('Unknown shipment');
+            if (shipment.shippingMethod?.id === shippingMethodId) continue;
 
             const { data: newBasket } = await clients.shopperBasketsV2.updateShippingMethodForShipment({
                 params: {

@@ -18,6 +18,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { handleMultiShipShippingOptions } from './checkout-submit-multi-options.server';
 import { type ShopperBasketsV2 } from '@/scapi';
 import type { ActionFunctionArgs } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 
 // Mock the dependencies
 vi.mock('@/lib/api-clients.server', () => ({
@@ -294,6 +296,53 @@ describe('checkout-submit-multi-options', () => {
             });
             expect(updateBasketWithCustomerInfoFallback).toHaveBeenCalledWith(mockContext, updatedBasketAfterShipment3);
         });
+
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        it('rejects a configured collection method on the second delivery shipment before any writes', async () => {
+            const config = {
+                pages: { cart: { allowMixedFulfillment: false } },
+                features: {
+                    localInventory: { enabled: true },
+                    storeEntry: { enabled: true },
+                    shopperContext: {
+                        enabled: true,
+                        storeSelectionEnabled: true,
+                        storeSelection: {
+                            confirmedChanges: {
+                                strategy: 'sequential',
+                                shippingMethodsByCurrency: {
+                                    GBP: { pickup: 'grocery-pickup-gbp', delivery: 'method-1' },
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+            const context = {
+                get: (key: unknown) => (key === appConfigContext ? config : undefined),
+            } as unknown as ActionFunctionArgs['context'];
+            const basket: ShopperBasketsV2.schemas['Basket'] = {
+                ...mockBasket,
+                currency: 'GBP',
+                shipments: [{ shipmentId: 'shipment-1' }, { shipmentId: 'shipment-2' }],
+            };
+            mockShopperBasketsV2.getShippingMethodsForShipment.mockResolvedValue({
+                data: { applicableShippingMethods: [{ id: 'method-1' }, { id: 'grocery-pickup-gbp' }] },
+            });
+            mockShopperBasketsV2.updateShippingMethodForShipment.mockResolvedValue({ data: basket });
+            const formData = new FormData();
+            formData.set('shippingMethod_shipment-1', 'method-1');
+            formData.set('shippingMethod_shipment-2', 'grocery-pickup-gbp');
+
+            const response = await handleMultiShipShippingOptions(formData, basket, context);
+
+            expect(response?.status).toBe(400);
+            expect(await response?.json()).toMatchObject({ error: { code: 'INVALID_SHIPPING_METHOD' } });
+            expect(mockShopperBasketsV2.getShippingMethodsForShipment).toHaveBeenCalledTimes(2);
+            expect(mockShopperBasketsV2.updateShippingMethodForShipment).not.toHaveBeenCalled();
+            expect(updateBasketWithCustomerInfoFallback).not.toHaveBeenCalled();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
         it('skips empty shipping method IDs', async () => {
             const basket = {

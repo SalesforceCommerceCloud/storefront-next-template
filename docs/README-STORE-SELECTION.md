@@ -55,7 +55,7 @@ The session and record cookies are **unsigned, client-asserted preference metada
 
 Preference metadata never authorizes store access, inventory/qualifier values, basket changes, checkout or account-default persistence. Native context remains authoritative while present. Missing-context repair independently validates the store and trusted mappings, rejects native conflicts and checks the actual baskets. Client-asserted origin, revisions and timestamps cannot bypass those checks. No additional signing secret is required; public and private SLAS clients follow the same preference contract. Neither cookie contains credentials.
 
-Passive reconciliation writes selection/provenance cookies only when their values differ or a replica is missing. Successful explicit select/change/clear refreshes cookie expiry. Unchanged reads do not extend the one-year retention period.
+Passive reconciliation writes selection/provenance cookies only when their values differ or a replica is missing. Successful explicit select/change/clear refreshes cookie expiry. Unchanged reads do not extend the 30-day retention period.
 
 If a committed store is deleted or its inventory mapping becomes invalid, commerce reads stop. An explicit selection action can clear it or replace it with a validated store after checking the shopper's actual baskets. Requests with product items still require confirmed-change recovery; unrelated actions cannot bypass reconciliation.
 

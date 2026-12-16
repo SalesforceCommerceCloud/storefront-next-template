@@ -1,0 +1,66 @@
+{
+    "name": "Promoted Brand",
+    "description": "A brand showcase shelf placed above the product grid on a category page. Place in the plpTopContent region of a Product Listing Page.",
+    "group": "Layout",
+    "arch_type": "headless",
+    "region_definitions": [],
+    "attribute_definition_groups": [
+        {
+            "id": "promotedBrand",
+            "name": "Promoted Brand",
+            "description": "A brand showcase shelf placed above the product grid on a category page. Place in the plpTopContent region of a Product Listing Page.",
+            "attribute_definitions": [
+                {
+                    "id": "brandName",
+                    "name": "Brand Name",
+                    "type": "string",
+                    "required": true,
+                    "description": "Brand display name shown above the product row (e.g. \"Snapwell\")"
+                },
+                {
+                    "id": "tagline",
+                    "name": "Tagline",
+                    "type": "string",
+                    "required": false,
+                    "description": "Short brand slogan overlaid on the creative image (e.g. \"Crunch, turned up.\")"
+                },
+                {
+                    "id": "creativeImageUrl",
+                    "name": "Brand Creative",
+                    "type": "image",
+                    "required": true,
+                    "description": "Brand artwork for the shelf header. Recommended dimensions: 1640 × 1040 px."
+                },
+                {
+                    "id": "creativeAlt",
+                    "name": "Creative Alt Text",
+                    "type": "string",
+                    "required": true,
+                    "description": "Screen reader text for the brand creative link. Include brand name and offer (e.g. \"Snapwell. Crunch, turned up. Shop now.\")."
+                },
+                {
+                    "id": "creativeHref",
+                    "name": "Creative Link",
+                    "type": "url",
+                    "required": false,
+                    "description": "URL for the creative banner link and \"View all\" CTA. Defaults to a search for the brand name when not set."
+                },
+                {
+                    "id": "brandCategoryId",
+                    "name": "Brand Category",
+                    "type": "category",
+                    "required": true,
+                    "description": "The brand's catalog category — products are fetched from here."
+                },
+                {
+                    "id": "limit",
+                    "name": "Product Limit",
+                    "type": "integer",
+                    "required": false,
+                    "description": "Maximum number of brand products to show in the shelf carousel.",
+                    "default_value": 8
+                }
+            ]
+        }
+    ]
+}
