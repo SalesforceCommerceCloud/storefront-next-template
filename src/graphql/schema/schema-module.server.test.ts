@@ -31,8 +31,8 @@ describe('schema module', () => {
     });
 
     test('carries the resolvers, so the schema executes', async () => {
-        expect(await experimentalExecuteIncrementally({ schema, document: parse('{ _ping }') })).toEqual({
-            data: { _ping: true },
+        expect(await experimentalExecuteIncrementally({ schema, document: parse('{ __typename }') })).toEqual({
+            data: { __typename: 'Query' },
         });
     });
 });

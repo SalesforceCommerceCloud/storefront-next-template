@@ -17,13 +17,17 @@
  * The base schema, backed by the SCAPI clients carried on the request
  * context. Customers add fields by passing {@link SchemaExtension}s (see `types.ts`).
  */
-import { GraphQLScalarType, valueFromASTUntyped } from 'graphql';
+import { GraphQLSchema, GraphQLScalarType, valueFromASTUntyped } from 'graphql';
 import { composeSchema } from '@salesforce/storefront-next-runtime/graphql';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { mapResolverErrors } from '@/graphql/scapi/errors.server';
 import { expansionRequirements, withDeferredProduct } from '@/graphql/scapi/expansions.server';
 import type { SchemaExtension } from './types';
 
+/**
+ * The base SDL. `Query` and `Mutation` carry no fields of their own: every field comes from an extension's
+ * `extend type Query` / `extend type Mutation`, which needs the type declared here.
+ */
 export const baseTypeDefs = /* GraphQL */ `
     "An arbitrary JSON value. Only used for SCAPI custom attributes, whose shape the merchant defines."
     scalar JSON
@@ -34,13 +38,9 @@ export const baseTypeDefs = /* GraphQL */ `
     """
     directive @expand(product: [String!], search: [String!]) on FIELD_DEFINITION
 
-    type Query {
-        _ping: Boolean!
-    }
+    type Query
 
-    type Mutation {
-        _ping: Boolean!
-    }
+    type Mutation
 `;
 
 const jsonScalar = new GraphQLScalarType({
@@ -51,21 +51,40 @@ const jsonScalar = new GraphQLScalarType({
 });
 
 /**
+ * The schema without its `Mutation` root when no extension added a mutation field. The base SDL declares both roots so
+ * extensions can `extend` them, and GraphQL rejects a root type without fields; a read-only set of extensions is valid.
+ */
+function withoutEmptyMutation(schema: GraphQLSchema) {
+    const mutation = schema.getMutationType();
+    if (!mutation || Object.keys(mutation.getFields()).length > 0) return schema;
+    const config = schema.toConfig();
+    return new GraphQLSchema({ ...config, mutation: null, types: config.types.filter((type) => type !== mutation) });
+}
+
+/**
  * Builds the executable schema from the base SDL and the given extensions (see `extensions/index.server.ts`). Every field
  * resolver of the extensions is wrapped so a SCAPI 4xx surfaces as a GraphQL error with a stable `extensions.code` (see
  * `scapi/errors.server.ts`); other failures stay masked. Throws when an `@expand` directive holds an unknown expansion.
  */
-export function createGraphqlSchema(extensions: readonly SchemaExtension[] = []) {
-    const schema = composeSchema<GraphqlContext>(
-        {
-            typeDefs: baseTypeDefs,
-            resolvers: { JSON: jsonScalar, Query: { _ping: () => true }, Mutation: { _ping: () => true } },
-        },
-        extensions.map((extension) => ({
-            ...extension,
-            resolvers: mapResolverErrors(withDeferredProduct(extension.resolvers)),
-        }))
+export function createGraphqlSchema(extensions: readonly SchemaExtension[]) {
+    const schema = withoutEmptyMutation(
+        composeSchema<GraphqlContext>(
+            {
+                typeDefs: baseTypeDefs,
+                resolvers: { JSON: jsonScalar },
+            },
+            extensions.map((extension) => ({
+                ...extension,
+                resolvers: mapResolverErrors(withDeferredProduct(extension.resolvers)),
+            }))
+        )
     );
+    // Fail with a clear message when the schema is built, instead of an opaque GraphQL error on the first request, if no extension gives the schema its required `Query` root fields.
+    if (Object.keys(schema.getQueryType()?.getFields() ?? {}).length === 0) {
+        throw new Error(
+            'The GraphQL schema has no Query fields. Add an extension that declares them with `extend type Query { ... }` to the list in `schema/extensions/index.server.ts`.'
+        );
+    }
     // Fail at startup, not on the first request, when an `@expand` names an expansion SCAPI does not know.
     expansionRequirements(schema);
     return schema;

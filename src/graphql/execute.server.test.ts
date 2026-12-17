@@ -361,14 +361,14 @@ describe('execute', () => {
         vi.resetModules();
     });
 
-    const ping = operation<{ _ping: boolean }>('{ _ping }');
+    const ping = operation<{ __typename: 'Query' }>('{ __typename }');
     const pageArgs = () => ({ request: new Request('http://localhost/page'), context: freshRouterContext() });
 
     test('runs an operation in-process against the shared schema, repeatedly', async () => {
         const first = await execute(pageArgs(), { query: ping });
         const second = await execute(pageArgs(), { query: ping });
 
-        expect(first.data).toEqual({ _ping: true });
-        expect(second.data).toEqual({ _ping: true });
+        expect(first.data).toEqual({ __typename: 'Query' });
+        expect(second.data).toEqual({ __typename: 'Query' });
     });
 });

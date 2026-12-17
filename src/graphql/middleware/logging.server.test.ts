@@ -120,7 +120,11 @@ describe('createOperationLogging', () => {
     test('counts the errors of a deferred part over HTTP', async () => {
         const { logger, send } = setup();
 
-        await send('query Late { _ping ... @defer { product(id: "   ") { id } } }', undefined, 'text/event-stream');
+        await send(
+            'query Late { __typename ... @defer { product(id: "   ") { id } } }',
+            undefined,
+            'text/event-stream'
+        );
 
         await vi.waitFor(() =>
             expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('query Late'), {
@@ -247,7 +251,7 @@ describe('createOperationLogging', () => {
             {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ query: 'query Rejected { _ping }' }),
+                body: JSON.stringify({ query: 'query Rejected { __typename }' }),
             },
             { routerContext }
         );

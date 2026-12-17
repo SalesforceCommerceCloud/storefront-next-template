@@ -324,7 +324,7 @@ describe('createEnginePlugin', () => {
 
     describe('source length limit', () => {
         /** A document of `length` characters whose tail is a comment, so it costs two tokens whatever its length. */
-        const padded = (length: number) => `{ _ping }${' #'.repeat(length)}`.slice(0, length);
+        const padded = (length: number) => `{ __typename }${' #'.repeat(length)}`.slice(0, length);
         const get = (gql: ReturnType<typeof createTestGraphql>['gql'], source: string) =>
             gql.fetch(`${ENDPOINT}?query=${encodeURIComponent(source)}`, {}, { routerContext: createRouterContext() });
 
@@ -349,15 +349,15 @@ describe('createEnginePlugin', () => {
         /** A document of `count` tokens: the two braces, aliased fields of three tokens each, and up to two plain ones. */
         const tokens = (count: number) => {
             const aliased = Math.floor((count - 2) / 3);
-            const fields = Array.from({ length: aliased }, (_, index) => `a${index}: _ping`);
-            return `{ ${fields.join(' ')}${' _ping'.repeat((count - 2) % 3)} }`;
+            const fields = Array.from({ length: aliased }, () => 'a: __typename');
+            return `{ ${fields.join(' ')}${' __typename'.repeat((count - 2) % 3)} }`;
         };
 
         test('answers a document of exactly the limit', async () => {
             const result = await query(createTestGraphql().gql, tokens(DEFAULT_MAX_PARSE_TOKENS));
 
             expect(result.errors).toBeUndefined();
-            expect(result.data).toHaveProperty('a0');
+            expect(result.data).toHaveProperty('a');
         });
 
         test('rejects a document over the limit at parsing, before any SCAPI client is created', async () => {
@@ -384,7 +384,7 @@ describe('operation deadline', () => {
             return asApiClients({});
         }) as never);
 
-        await query(gql, '{ _ping }');
+        await query(gql, '{ __typename }');
 
         await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
         expect(signals[0]?.reason).toMatchObject({ extensions: { code: 'DEADLINE_EXCEEDED' } });
@@ -423,7 +423,7 @@ describe('operation deadline', () => {
         const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(50), stuck] } });
 
         const started = Date.now();
-        const response = await post(gql, '{ _ping }');
+        const response = await post(gql, '{ __typename }');
         const body = await response.json();
 
         expect(Date.now() - started).toBeLessThan(1000);
@@ -461,7 +461,7 @@ describe('operation deadline', () => {
             } as never;
         });
 
-        const body = await (await post(gql, '{ _ping }')).json();
+        const body = await (await post(gql, '{ __typename }')).json();
 
         expect(JSON.stringify(body.errors)).toContain('DEADLINE_EXCEEDED');
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
@@ -471,7 +471,7 @@ describe('operation deadline', () => {
         const failing: GraphqlOperationMiddleware = () => Promise.reject(new Error('secret-middleware'));
         const { gql } = createTestGraphql({ middleware: { operation: [failing] } });
 
-        const response = await post(gql, '{ _ping }');
+        const response = await post(gql, '{ __typename }');
         const text = await response.text();
 
         expect(text).not.toContain('secret-middleware');
@@ -485,7 +485,7 @@ describe('operation deadline', () => {
         };
         const { gql } = createTestGraphql({ middleware: { operation: [createOperationDeadline(50), slow] } });
 
-        const body = await (await post(gql, '{ _ping }')).json();
+        const body = await (await post(gql, '{ __typename }')).json();
         await new Promise((resolve) => setTimeout(resolve, 200));
 
         expect(JSON.stringify(body.errors)).toContain('DEADLINE_EXCEEDED');
@@ -500,7 +500,7 @@ describe('operation deadline', () => {
             {
                 method: 'POST',
                 headers: JSON_HEADERS,
-                body: JSON.stringify({ query: '{ _ping }' }),
+                body: JSON.stringify({ query: '{ __typename }' }),
                 signal: controller.signal,
             },
             { routerContext: createRouterContext() }

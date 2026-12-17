@@ -81,7 +81,7 @@ describe('createGraphiqlServer', () => {
         const { explorer } = setup();
 
         const response = await explorer.fetch(
-            `${GRAPHIQL_ENDPOINT}?query=${encodeURIComponent('{ _ping }')}`,
+            `${GRAPHIQL_ENDPOINT}?query=${encodeURIComponent('{ __typename }')}`,
             { headers: { accept: BROWSER_ACCEPT } },
             { routerContext: createRouterContext() }
         );
@@ -94,7 +94,7 @@ describe('createGraphiqlServer', () => {
     test('serves operations under a base path and a site and locale prefix', async () => {
         const { explorer } = setup();
 
-        const response = await send(explorer, 'http://localhost/us/en/api/graphiql', '{ _ping }');
+        const response = await send(explorer, 'http://localhost/us/en/api/graphiql', '{ __typename }');
 
         expect(response.status).toBe(200);
     });
@@ -102,7 +102,7 @@ describe('createGraphiqlServer', () => {
     test('serves only its own endpoint', async () => {
         const { explorer } = setup();
 
-        const response = await send(explorer, ENDPOINT, '{ _ping }');
+        const response = await send(explorer, ENDPOINT, '{ __typename }');
 
         expect(response.status).toBe(404);
     });
@@ -263,10 +263,10 @@ describe('createGraphiqlServer', () => {
     });
 
     test('ignores persisted operations: it runs arbitrary documents, the storefront endpoint does not', async () => {
-        const { gql, explorer } = setup({ persistedOperations: { known: '{ _ping }' } });
+        const { gql, explorer } = setup({ persistedOperations: { known: '{ __typename }' } });
 
-        const onStorefront = await send(gql, ENDPOINT, '{ _ping }');
-        const onExplorer = await send(explorer, GRAPHIQL_ENDPOINT, '{ _ping }');
+        const onStorefront = await send(gql, ENDPOINT, '{ __typename }');
+        const onExplorer = await send(explorer, GRAPHIQL_ENDPOINT, '{ __typename }');
 
         expect((await onStorefront.json()).errors).toBeDefined();
         expect((await onExplorer.json()).errors).toBeUndefined();
@@ -278,7 +278,7 @@ describe('createGraphiqlServer', () => {
         });
         const { explorer } = setup({ rules: [rejecting] });
 
-        const body = await (await send(explorer, GRAPHIQL_ENDPOINT, '{ _ping }')).json();
+        const body = await (await send(explorer, GRAPHIQL_ENDPOINT, '{ __typename }')).json();
 
         expect(body.errors[0].message).toBe('rule applied');
     });
@@ -316,7 +316,7 @@ describe('createGraphiqlServer', () => {
         test('echoes a listed origin without credentials and varies on Origin', async () => {
             const { explorer } = setup();
 
-            const response = await send(explorer, GRAPHIQL_ENDPOINT, '{ _ping }', {
+            const response = await send(explorer, GRAPHIQL_ENDPOINT, '{ __typename }', {
                 origin: 'https://explorer.example.com',
             });
 
@@ -328,7 +328,9 @@ describe('createGraphiqlServer', () => {
         test('sends no CORS headers to an unlisted origin', async () => {
             const { explorer } = setup();
 
-            const response = await send(explorer, GRAPHIQL_ENDPOINT, '{ _ping }', { origin: 'https://evil.example' });
+            const response = await send(explorer, GRAPHIQL_ENDPOINT, '{ __typename }', {
+                origin: 'https://evil.example',
+            });
 
             expect(response.headers.get('access-control-allow-origin')).toBeNull();
         });
@@ -363,7 +365,7 @@ describe('getGraphiqlServer', () => {
 
         const first = getGraphiqlServer();
         const second = getGraphiqlServer();
-        const response = await send(first, GRAPHIQL_ENDPOINT, '{ _ping }');
+        const response = await send(first, GRAPHIQL_ENDPOINT, '{ __typename }');
 
         expect(second).toBe(first);
         expect(response.status).toBe(200);

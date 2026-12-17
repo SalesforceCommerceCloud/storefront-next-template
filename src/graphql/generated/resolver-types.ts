@@ -38,7 +38,6 @@ export type Scalars = {
 
 export type Query = {
   __typename?: 'Query';
-  _ping: Scalars['Boolean']['output'];
   product?: Maybe<Product>;
   products: Array<Product>;
   productRecommendations: Array<Recommendation>;
@@ -129,7 +128,6 @@ export type QueryShippingMethodsArgs = {
 
 export type Mutation = {
   __typename?: 'Mutation';
-  _ping: Scalars['Boolean']['output'];
   /**
    * Adds one product to the session's basket, creating the basket in the site's currency when there is none. Bearer clients omit
    * `basketId` to create one and pass the returned id on later calls.
@@ -939,9 +937,9 @@ export type DirectiveResolverFn<TResult = Record<PropertyKey, never>, TParent = 
 export type ResolversTypes = {
   JSON: ResolverTypeWrapper<Scalars['JSON']['output']>;
   Query: ResolverTypeWrapper<Record<PropertyKey, never>>;
-  Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   String: ResolverTypeWrapper<Scalars['String']['output']>;
+  Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
   Int: ResolverTypeWrapper<Scalars['Int']['output']>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   Product: ResolverTypeWrapper<ScapiProduct>;
@@ -1013,9 +1011,9 @@ export type ResolversTypes = {
 export type ResolversParentTypes = {
   JSON: Scalars['JSON']['output'];
   Query: Record<PropertyKey, never>;
-  Boolean: Scalars['Boolean']['output'];
   ID: Scalars['ID']['output'];
   String: Scalars['String']['output'];
+  Boolean: Scalars['Boolean']['output'];
   Int: Scalars['Int']['output'];
   Mutation: Record<PropertyKey, never>;
   Product: ScapiProduct;
@@ -1108,7 +1106,6 @@ export interface JsonScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes
 }
 
 export type QueryResolvers<ContextType = GraphqlContext, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = {
-  _ping?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   product?: Resolver<Maybe<ResolversTypes['Product']>, ParentType, ContextType, RequireFields<QueryProductArgs, 'id'>>;
   products?: Resolver<Array<ResolversTypes['Product']>, ParentType, ContextType, RequireFields<QueryProductsArgs, 'ids'>>;
   productRecommendations?: Resolver<Array<ResolversTypes['Recommendation']>, ParentType, ContextType, RequireFields<QueryProductRecommendationsArgs, 'id'>>;
@@ -1122,7 +1119,6 @@ export type QueryResolvers<ContextType = GraphqlContext, ParentType extends Reso
 };
 
 export type MutationResolvers<ContextType = GraphqlContext, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
-  _ping?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   addToCart?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationAddToCartArgs, 'input'>>;
   updateCartItem?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationUpdateCartItemArgs, 'input'>>;
   applyCoupon?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationApplyCouponArgs, 'input'>>;

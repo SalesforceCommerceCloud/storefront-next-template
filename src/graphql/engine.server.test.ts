@@ -147,7 +147,7 @@ describe('default SCAPI clients', () => {
         createApiClients.mockClear();
         return createServer(options).fetch(
             'http://localhost/api/graphql',
-            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ _ping }' }) },
+            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ __typename }' }) },
             { routerContext }
         );
     };
@@ -243,7 +243,7 @@ describe('defaults of createGraphqlEngine over HTTP', () => {
     const withManyCalls = (options: GraphqlEngineOptions) =>
         runWithInjectedExtensions([manyCalls], () => serve(options));
     const createClients = () => sendingClients();
-    const aliases = (count: number) => `{ ${Array.from({ length: count }, (_, i) => `a${i}: _ping`).join(' ')} }`;
+    const aliases = (count: number) => `{ ${Array.from({ length: count }, (_, i) => `a${i}: __typename`).join(' ')} }`;
     const withLogger = () => {
         const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
         const routerContext = createRouterContext();
@@ -390,13 +390,13 @@ describe('storefront instance', () => {
         });
 
         test('rejects more than 100 aliases', async () => {
-            const aliases = Array.from({ length: 101 }, (_, i) => `a${i}: _ping`).join(' ');
+            const aliases = Array.from({ length: 101 }, (_, i) => `a${i}: __typename`).join(' ');
 
             expect(await errorsOf(`{ ${aliases} }`)).toMatch(/aliases/i);
         });
 
         test('rejects more than 1000 selected fields', async () => {
-            expect(await errorsOf(`{ ${'_ping '.repeat(1001)} }`)).toMatch(/1001 fields/i);
+            expect(await errorsOf(`{ ${'a '.repeat(1001)} }`)).toMatch(/1001 fields/i);
         });
 
         test('allows 25 SCAPI calls per request and rejects the 26th', async () => {
@@ -418,10 +418,10 @@ describe('storefront instance', () => {
         });
 
         test('answers a body over the default size limit with 413', async () => {
-            expect((await send(JSON.stringify({ query: '{ _ping }' }))).status).toBe(200);
+            expect((await send(JSON.stringify({ query: '{ __typename }' }))).status).toBe(200);
 
             const response = await send(
-                JSON.stringify({ query: `{ _ping } # ${'x'.repeat(DEFAULT_MAX_REQUEST_BODY_BYTES)}` })
+                JSON.stringify({ query: `{ __typename } # ${'x'.repeat(DEFAULT_MAX_REQUEST_BODY_BYTES)}` })
             );
 
             expect(response.status).toBe(413);
@@ -460,7 +460,7 @@ describe('storefront instance', () => {
         });
 
         test('leaves @defer in a query alone', async () => {
-            const response = await send(JSON.stringify({ query: '{ _ping ... @defer { __typename } }' }));
+            const response = await send(JSON.stringify({ query: '{ __typename ... @defer { __typename } }' }));
 
             expect(await response.text()).not.toContain('not allowed in a mutation');
         });
@@ -482,7 +482,7 @@ describe('storefront instance', () => {
                 {
                     method: 'POST',
                     headers: { ...JSON_HEADERS },
-                    body: JSON.stringify({ query: 'query Ping { _ping }' }),
+                    body: JSON.stringify({ query: 'query Ping { __typename }' }),
                 },
                 { routerContext }
             );

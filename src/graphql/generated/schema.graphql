@@ -33,7 +33,6 @@ directive @stream(
 scalar JSON
 
 type Query {
-  _ping: Boolean!
   product(id: ID!, inventoryIds: [String!], expand: [String!], allImages: Boolean, imgTypes: String, perPricebook: Boolean): Product
   products(ids: [String!]!, inventoryIds: [String!], expand: [String!], allImages: Boolean, imgTypes: String, perPricebook: Boolean): [Product!]!
   productRecommendations(id: ID!): [Recommendation!]!
@@ -67,8 +66,6 @@ type Query {
 }
 
 type Mutation {
-  _ping: Boolean!
-
   """
   Adds one product to the session's basket, creating the basket in the site's currency when there is none. Bearer clients omit
   `basketId` to create one and pass the returned id on later calls.

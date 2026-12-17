@@ -99,19 +99,19 @@ describe('HTTP transport', () => {
     test('serves the base schema', async () => {
         const { gql } = createTestGraphql();
 
-        expect(await query(gql, '{ _ping }')).toEqual({ data: { _ping: true } });
+        expect(await query(gql, '{ __typename }')).toEqual({ data: { __typename: 'Query' } });
     });
 
     test('serves a query over GET', async () => {
         const { gql } = createTestGraphql();
 
         const response = await gql.fetch(
-            `${ENDPOINT}?query=${encodeURIComponent('{ _ping }')}`,
+            `${ENDPOINT}?query=${encodeURIComponent('{ __typename }')}`,
             { method: 'GET' },
             { routerContext: createRouterContext() }
         );
 
-        expect(await response.json()).toEqual({ data: { _ping: true } });
+        expect(await response.json()).toEqual({ data: { __typename: 'Query' } });
     });
 
     test('creates the SCAPI clients from the router context and a request signal', async () => {
@@ -133,9 +133,9 @@ describe('HTTP transport', () => {
         const createSession = vi.fn(() => session);
         const { gql } = createTestGraphql({ createSession });
 
-        const response = await post(gql, '{ _ping }');
+        const response = await post(gql, '{ __typename }');
 
-        expect(await response.json()).toEqual({ data: { _ping: true } });
+        expect(await response.json()).toEqual({ data: { __typename: 'Query' } });
         expect(createSession).toHaveBeenCalledWith(expect.any(RouterContextProvider), expect.any(AbortSignal));
         const context = gql.createContext(createRouterContext(), new Request(ENDPOINT), 'http');
         expect(context.loaders.product).toEqual(expect.objectContaining({ load: expect.any(Function) }));
@@ -155,7 +155,7 @@ describe('HTTP transport', () => {
             },
         });
 
-        await post(gql, '{ _ping }');
+        await post(gql, '{ __typename }');
 
         expect(transports).toEqual(['http']);
     });
@@ -167,7 +167,7 @@ describe('HTTP transport', () => {
 
         const response = await gql.fetch(
             ENDPOINT,
-            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ _ping }' }) },
+            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ __typename }' }) },
             { routerContext }
         );
         const text = await response.text();
@@ -232,12 +232,12 @@ describe('HTTP transport', () => {
             extensions: [{ name: 'sdl-only', typeDefs: 'extend type Query { pendingFeature: String }' }],
         });
 
-        const response = await post(gql, '{ _ping ... @defer { pendingFeature } }', {
+        const response = await post(gql, '{ __typename ... @defer { pendingFeature } }', {
             accept: 'text/event-stream',
         });
         const [initial, ...rest] = sseParts(await response.text());
 
-        expect(initial?.data).toEqual({ _ping: true });
+        expect(initial?.data).toEqual({ __typename: 'Query' });
         expect(initial?.errors).toBeUndefined();
         expect(JSON.stringify(rest)).toContain('Query.pendingFeature is not implemented yet');
         expect(JSON.stringify(rest)).toContain('NOT_IMPLEMENTED');
@@ -287,7 +287,7 @@ describe('HTTP transport', () => {
 
         const response = await gql.fetch(
             'http://localhost/resource/other',
-            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ _ping }' }) },
+            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ query: '{ __typename }' }) },
             { routerContext: createRouterContext() }
         );
 
@@ -336,7 +336,7 @@ describe('HTTP transport', () => {
 
         const response = await gql.fetch(
             ENDPOINT,
-            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify([{ query: '{ _ping }' }]) },
+            { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify([{ query: '{ __typename }' }]) },
             { routerContext: createRouterContext() }
         );
 
@@ -357,7 +357,7 @@ describe('invalid documents', () => {
 });
 
 describe('optional persisted operations', () => {
-    const persistedOperations = { 'hash-1': '{ _ping }' };
+    const persistedOperations = { 'hash-1': '{ __typename }' };
     const byId = (id: string) => ({ extensions: { persistedQuery: { version: 1, sha256Hash: id } } });
     const sendById = (gql: ReturnType<typeof createTestGraphql>['gql'], id: string, headers: HeadersInit = {}) =>
         gql.fetch(
@@ -367,13 +367,13 @@ describe('optional persisted operations', () => {
         );
 
     test('is off by default: arbitrary documents run', async () => {
-        expect((await query(createTestGraphql().gql, '{ _ping }')).data).toEqual({ _ping: true });
+        expect((await query(createTestGraphql().gql, '{ __typename }')).data).toEqual({ __typename: 'Query' });
     });
 
     test('runs a known id when configured', async () => {
         const { gql } = createTestGraphql({ persistedOperations });
 
-        expect((await (await sendById(gql, 'hash-1')).json()).data).toEqual({ _ping: true });
+        expect((await (await sendById(gql, 'hash-1')).json()).data).toEqual({ __typename: 'Query' });
     });
 
     test('rejects an unknown id when configured', async () => {
@@ -422,7 +422,7 @@ describe('optional persisted operations', () => {
     test('rejects an arbitrary document when configured', async () => {
         const { gql } = createTestGraphql({ persistedOperations });
 
-        const body = await query(gql, '{ _ping }');
+        const body = await query(gql, '{ __typename }');
 
         expect(body.data).toBeUndefined();
         expect(body.errors).toHaveLength(1);
@@ -444,7 +444,7 @@ describe('optional persisted operations', () => {
             persistedOperations,
             plugins: [
                 usePersistedOperations({
-                    getPersistedOperation: (id) => (id === 'hash-1' ? '{ _ping }' : null),
+                    getPersistedOperation: (id) => (id === 'hash-1' ? '{ __typename }' : null),
                     extractPersistedOperationId: (params) => {
                         const { documentId } = params as { documentId?: unknown };
                         return typeof documentId === 'string' ? documentId : null;
@@ -466,7 +466,7 @@ describe('optional persisted operations', () => {
 
 describe('optional rules', () => {
     const deep = '{ alphaItem { id } }';
-    const aliased = '{ a: _ping b: _ping c: _ping }';
+    const aliased = '{ a: __typename b: __typename c: __typename }';
 
     test('are off by default', async () => {
         const { gql } = createTestGraphql();
@@ -484,7 +484,7 @@ describe('optional rules', () => {
         expect(
             (await query(gql, 'query { ...F } fragment F on Query { alphaItem { id } }')).errors?.[0]?.message
         ).toMatch(/depth 2/i);
-        expect((await query(gql, '{ _ping }')).errors).toBeUndefined();
+        expect((await query(gql, '{ __typename }')).errors).toBeUndefined();
     });
 
     test('reject a document with more aliases than maxAliasCount', async () => {
@@ -541,9 +541,9 @@ describe('field middleware', () => {
             },
         });
 
-        const body = await query(gql, '{ a: _ping b: _ping }');
+        const body = await query(gql, '{ a: alphaMarker b: alphaMarker }');
 
-        expect(seen.map(([coordinate]) => coordinate)).toEqual(['Query._ping', 'Query._ping']);
+        expect(seen.map(([coordinate]) => coordinate)).toEqual(['Query.alphaMarker', 'Query.alphaMarker']);
         expect(seen.map(([, depth, sequence]) => [depth, sequence])).toEqual([
             [1, 1],
             [1, 2],
@@ -556,7 +556,7 @@ describe('field middleware', () => {
             middleware: {
                 field: [
                     ({ coordinate, context }, next) => {
-                        if (coordinate === 'Query._ping' && context.authentication.type === 'session') {
+                        if (coordinate === 'Query.alphaMarker' && context.authentication.type === 'session') {
                             throw new GraphQLError('Sign in first.', { extensions: { code: 'UNAUTHENTICATED' } });
                         }
                         return next();
@@ -565,7 +565,7 @@ describe('field middleware', () => {
             },
         });
 
-        const body = await query(gql, '{ _ping }');
+        const body = await query(gql, '{ alphaMarker }');
 
         expect(body.errors?.[0]?.extensions?.code).toBe('UNAUTHENTICATED');
     });
@@ -593,7 +593,7 @@ describe('field middleware', () => {
             }) as never
         );
 
-        const body = await query(gql, '{ a: _ping b: _ping }');
+        const body = await query(gql, '{ a: alphaMarker b: alphaMarker }');
 
         expect(body.data).toBeUndefined();
         expect(body.errors?.[0]).toMatchObject({
@@ -684,7 +684,7 @@ describe('operation middleware', () => {
             },
         });
 
-        await query(gql, 'query Probe { _ping }');
+        await query(gql, 'query Probe { __typename }');
 
         expect(log).toHaveBeenCalledWith({ name: 'Probe', durationMs: expect.any(Number) });
     });
@@ -703,17 +703,17 @@ describe('operation middleware', () => {
             };
         const { gql } = createTestGraphql({ middleware: { operation: [tag('a'), tag('b')] } });
 
-        await query(gql, '{ _ping }');
+        await query(gql, '{ __typename }');
 
         expect(order).toEqual(['a in', 'b in', 'b out', 'a out']);
     });
 
     test('a middleware can answer without calling next', async () => {
         const { gql } = createTestGraphql({
-            middleware: { operation: [() => Promise.resolve({ data: { _ping: false } })] },
+            middleware: { operation: [() => Promise.resolve({ data: { __typename: 'Other' } })] },
         });
 
-        expect((await query(gql, '{ _ping }')).data).toEqual({ _ping: false });
+        expect((await query(gql, '{ __typename }')).data).toEqual({ __typename: 'Other' });
     });
 
     test('a thrown GraphQLError is the response and keeps its code; no resolver runs', async () => {
@@ -727,7 +727,7 @@ describe('operation middleware', () => {
             },
         });
 
-        const body = await query(gql, '{ _ping }');
+        const body = await query(gql, '{ __typename }');
 
         expect(body.data).toBeUndefined();
         expect(body.errors).toEqual([
@@ -867,7 +867,7 @@ describe('plugins', () => {
         const onRequest = vi.fn();
         const { gql } = createTestGraphql({ plugins: [{ onRequest }] });
 
-        await query(gql, '{ _ping }');
+        await query(gql, '{ __typename }');
 
         expect(onRequest).toHaveBeenCalled();
     });
@@ -883,11 +883,11 @@ describe('endpoint URL', () => {
 
         const response = await gql.fetch(
             url,
-            { method: 'POST', headers: { ...JSON_HEADERS }, body: JSON.stringify({ query: '{ _ping }' }) },
+            { method: 'POST', headers: { ...JSON_HEADERS }, body: JSON.stringify({ query: '{ __typename }' }) },
             { routerContext: createRouterContext() }
         );
 
-        expect(await response.json()).toEqual({ data: { _ping: true } });
+        expect(await response.json()).toEqual({ data: { __typename: 'Query' } });
     });
 });
 
@@ -901,7 +901,7 @@ describe('safe defaults', () => {
             {
                 method: 'POST',
                 headers: { ...JSON_HEADERS, 'content-length': String(limit + 1) },
-                body: JSON.stringify({ query: '{ _ping }' }),
+                body: JSON.stringify({ query: '{ __typename }' }),
             },
             { routerContext: createRouterContext() }
         );
@@ -976,7 +976,7 @@ describe('origin lists of config.server.ts', () => {
                 (await preflight(gql, 'https://evil.example')).headers.get('access-control-allow-origin')
             ).toBeNull();
 
-            const actual = await post(gql, '{ _ping }', { origin: 'https://shop.example.com' });
+            const actual = await post(gql, '{ __typename }', { origin: 'https://shop.example.com' });
             expect(actual.headers.get('access-control-allow-origin')).toBe('https://shop.example.com');
             expect(actual.headers.get('vary')).toContain('Origin');
         } finally {
@@ -1069,7 +1069,7 @@ describe('request and response header allowlists', () => {
     test('honour a request id from the client', async () => {
         const { gql } = createTestGraphql();
 
-        expect((await post(gql, '{ _ping }', { 'x-request-id': 'abc-123' })).headers.get('x-request-id')).toBe(
+        expect((await post(gql, '{ __typename }', { 'x-request-id': 'abc-123' })).headers.get('x-request-id')).toBe(
             'abc-123'
         );
     });
@@ -1078,11 +1078,11 @@ describe('request and response header allowlists', () => {
         const { gql } = createTestGraphql({
             plugins: [{ onResponse: ({ response }) => response.headers.set('x-a', '1') }],
         });
-        const response = await postRequest(gql, '{ _ping }', {});
+        const response = await postRequest(gql, '{ __typename }', {});
 
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')).toContain('json');
-        expect(await response.json()).toEqual({ data: { _ping: true } });
+        expect(await response.json()).toEqual({ data: { __typename: 'Query' } });
     });
 
     test('remove every response header outside the protected set, however many are adjacent', async () => {
@@ -1094,7 +1094,7 @@ describe('request and response header allowlists', () => {
                 },
             ],
         });
-        const response = await postRequest(gql, '{ _ping }', {});
+        const response = await postRequest(gql, '{ __typename }', {});
 
         expect(names.filter((name) => response.headers.has(name))).toEqual([]);
         expect(response.headers.get('content-type')).toContain('json');
@@ -1105,7 +1105,7 @@ describe('request and response header allowlists', () => {
             cors: { allowedOrigins: ['https://shop.example.com'] },
             plugins: [{ onResponse: ({ response }) => response.headers.set('x-internal', '1') }],
         });
-        const response = await post(gql, '{ _ping }', { origin: 'https://shop.example.com' });
+        const response = await post(gql, '{ __typename }', { origin: 'https://shop.example.com' });
 
         expect(response.headers.get('x-internal')).toBeNull();
         expect(response.headers.get('content-type')).toContain('json');
@@ -1123,11 +1123,15 @@ describe('path prefixes', () => {
 
         const response = await gql.fetch(
             'http://localhost/a/b/c/api/graphql',
-            { method: 'POST', headers: { ...JSON_HEADERS, ...bearer }, body: JSON.stringify({ query: '{ _ping }' }) },
+            {
+                method: 'POST',
+                headers: { ...JSON_HEADERS, ...bearer },
+                body: JSON.stringify({ query: '{ __typename }' }),
+            },
             { routerContext: createRouterContext() }
         );
 
-        expect(await response.json()).toEqual({ data: { _ping: true } });
+        expect(await response.json()).toEqual({ data: { __typename: 'Query' } });
         expect(createClients).toHaveBeenCalledWith(expect.anything(), expect.any(AbortSignal));
         expect(
             gql.createContext(createRouterContext(), new Request('http://localhost/a/b/c/api/graphql'), 'http')
@@ -1207,14 +1211,14 @@ describe('Yoga settings', () => {
         );
 
     test('rejects an extra request param that Yoga does not know', async () => {
-        const body = JSON.stringify({ query: '{ _ping }', doc_id: 'abc' });
+        const body = JSON.stringify({ query: '{ __typename }', doc_id: 'abc' });
 
         expect((await rawPost(createTestGraphql().gql, body)).status).toBe(400);
     });
 
     test('rejects a batch and serves no landing page', async () => {
         const { gql } = createTestGraphql();
-        const batch = await rawPost(gql, JSON.stringify([{ query: '{ _ping }' }]));
+        const batch = await rawPost(gql, JSON.stringify([{ query: '{ __typename }' }]));
         const landing = await gql.fetch(
             'http://localhost/',
             { headers: { accept: 'text/html' } },
@@ -1226,8 +1230,8 @@ describe('Yoga settings', () => {
     });
 
     test.each([
-        ['form-encoded', 'application/x-www-form-urlencoded', 'query=%7B%20_ping%20%7D'],
-        ['a raw GraphQL document in', 'application/graphql', '{ _ping }'],
+        ['form-encoded', 'application/x-www-form-urlencoded', 'query=%7B%20__typename%20%7D'],
+        ['a raw GraphQL document in', 'application/graphql', '{ __typename }'],
     ])('refuses a query posted as %s body with 415', async (_name, contentType, body) => {
         const response = await rawPost(createTestGraphql().gql, body, { 'content-type': contentType });
 
@@ -1242,12 +1246,12 @@ describe('Yoga settings', () => {
         try {
             const { gql } = createTestGraphql();
 
-            const raw = await rawPost(gql, '{ _ping }', { 'content-type': 'application/graphql' });
-            const form = await rawPost(gql, 'query=%7B%20_ping%20%7D', {
+            const raw = await rawPost(gql, '{ __typename }', { 'content-type': 'application/graphql' });
+            const form = await rawPost(gql, 'query=%7B%20__typename%20%7D', {
                 'content-type': 'application/x-www-form-urlencoded',
             });
 
-            expect((await raw.json()).data).toEqual({ _ping: true });
+            expect((await raw.json()).data).toEqual({ __typename: 'Query' });
             expect(form.status).toBe(415);
         } finally {
             types.splice(0, types.length, ...configured);
@@ -1255,19 +1259,19 @@ describe('Yoga settings', () => {
     });
 
     test('serves a query posted as application/graphql+json, which Yoga reads as JSON', async () => {
-        const response = await rawPost(createTestGraphql().gql, JSON.stringify({ query: '{ _ping }' }), {
+        const response = await rawPost(createTestGraphql().gql, JSON.stringify({ query: '{ __typename }' }), {
             'content-type': 'application/graphql+json',
         });
 
         expect(response.status).toBe(200);
-        expect((await response.json()).data).toEqual({ _ping: true });
+        expect((await response.json()).data).toEqual({ __typename: 'Query' });
     });
 
     test.each([
         ['plain text', 'text/plain'],
         ['a response media type', 'application/graphql-response+json'],
     ])('answers a query posted as %s with an empty 415 from Yoga, before any guard', async (_name, contentType) => {
-        const response = await rawPost(createTestGraphql().gql, '{ _ping }', { 'content-type': contentType });
+        const response = await rawPost(createTestGraphql().gql, '{ __typename }', { 'content-type': contentType });
 
         expect(response.status).toBe(415);
         expect(await response.text()).toBe('');
@@ -1282,7 +1286,7 @@ describe('Yoga settings', () => {
                 { routerContext: createRouterContext() }
             );
 
-        expect((await get('{ _ping }')).status).toBe(200);
+        expect((await get('{ __typename }')).status).toBe(200);
         expect((await get('mutation { betaTouch }')).status).toBe(405);
     });
 
@@ -1315,7 +1319,7 @@ describe('Yoga settings', () => {
     describe('request body limit', () => {
         /** A request body of exactly `bytes` bytes: a valid query padded with spaces. */
         const bodyOf = (bytes: number) =>
-            `{ "query": "{ _ping }"${' '.repeat(bytes - '{ "query": "{ _ping }" }'.length)} }`;
+            `{ "query": "{ __typename }"${' '.repeat(bytes - '{ "query": "{ __typename }" }'.length)} }`;
 
         test('answers a body of exactly the limit', async () => {
             const response = await rawPost(createTestGraphql().gql, bodyOf(DEFAULT_MAX_REQUEST_BODY_BYTES));
@@ -1356,7 +1360,7 @@ describe('Yoga settings', () => {
 
     test('rejects a multipart request', async () => {
         const form = new FormData();
-        form.set('operations', JSON.stringify({ query: '{ _ping }' }));
+        form.set('operations', JSON.stringify({ query: '{ __typename }' }));
         form.set('map', '{}');
 
         const response = await createTestGraphql().gql.fetch(

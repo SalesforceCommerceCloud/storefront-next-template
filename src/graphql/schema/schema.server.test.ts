@@ -20,7 +20,15 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { buildSchema, experimentalExecuteIncrementally, parse, validate, type ExecutionResult } from 'graphql';
+import {
+    buildSchema,
+    experimentalExecuteIncrementally,
+    parse,
+    printSchema,
+    validate,
+    validateSchema,
+    type ExecutionResult,
+} from 'graphql';
 import { generateGraphqlOperations } from '@salesforce/storefront-next-dev/graphql';
 import type { ResultOf, VariablesOf } from '@graphql-typed-document-node/core';
 import type {
@@ -116,9 +124,40 @@ describe('createGraphqlSchema', () => {
         );
     });
 
-    test('answers the _ping probe on Query and Mutation', async () => {
-        expect((await run('{ _ping }')).data).toEqual({ _ping: true });
-        expect((await run('mutation { _ping }')).data).toEqual({ _ping: true });
+    test('fails at startup when no extension adds a Query field', () => {
+        const writeOnly: SchemaExtension = {
+            name: 'write-only',
+            typeDefs: 'extend type Mutation { write: Boolean! }',
+            resolvers: { Mutation: { write: () => true } },
+        };
+
+        expect(() => createGraphqlSchema([])).toThrow(/no Query fields.*extend type Query/);
+        expect(() => createGraphqlSchema([writeOnly])).toThrow(/no Query fields/);
+    });
+
+    test('declares no Mutation root while no extension adds a mutation', async () => {
+        const read: SchemaExtension = {
+            name: 'read',
+            typeDefs: 'extend type Query { ok: Boolean! }',
+            resolvers: { Query: { ok: () => true } },
+        };
+        const schema = createGraphqlSchema([read]);
+
+        expect(schema.getMutationType()).toBeFalsy();
+        expect(printSchema(schema)).not.toContain('Mutation');
+        expect(validateSchema(schema)).toEqual([]);
+        expect((await run('{ ok }', [read])).data).toEqual({ ok: true });
+    });
+
+    test('declares the Mutation root once an extension adds a mutation', async () => {
+        const write: SchemaExtension = {
+            name: 'write',
+            typeDefs: 'extend type Query { ok: Boolean! } extend type Mutation { write: Boolean! }',
+            resolvers: { Query: { ok: () => true }, Mutation: { write: () => true } },
+        };
+
+        expect(validateSchema(createGraphqlSchema([write]))).toEqual([]);
+        expect((await run('mutation { write }', [write])).data).toEqual({ write: true });
     });
 
     test('merges extensions and maps SCAPI 4xx errors thrown from their resolvers', async () => {

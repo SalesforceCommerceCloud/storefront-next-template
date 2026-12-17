@@ -123,7 +123,7 @@ describe('CORS allowlist', () => {
                     },
                 ],
             });
-            const response = await post(gql, '{ _ping }', { origin: 'https://shop.example.com' });
+            const response = await post(gql, '{ __typename }', { origin: 'https://shop.example.com' });
             return response.headers.get('vary');
         };
 
