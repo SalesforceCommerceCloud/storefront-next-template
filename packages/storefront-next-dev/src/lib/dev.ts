@@ -18,6 +18,7 @@ import { createServer as createNodeHttpServer } from 'node:http';
 import { createServer as createViteServer } from 'vite';
 import { createServer, initBasePathEnv } from '../server/index';
 import { loadProjectConfig } from '../server/config';
+import { integrationServerInfo } from '../integrations';
 import { printServerInfo, printServerConfig, printShutdownMessage } from '../utils/logger';
 import { getWorkspaceHmrConfig } from '../plugins/workspace';
 
@@ -85,7 +86,7 @@ export async function dev(options: DevOptions = {}): Promise<void> {
     // Set fallback only after .env has been loaded
     process.env.EXTERNAL_DOMAIN_NAME = process.env.EXTERNAL_DOMAIN_NAME ?? `localhost:${port}`;
 
-    const config = await loadProjectConfig(projectDir);
+    const project = await loadProjectConfig(projectDir);
 
     // Create the HTTP server before Vite so it can be passed to the workspace
     // HMR config (which attaches the WebSocket to the same port).
@@ -137,9 +138,7 @@ export async function dev(options: DevOptions = {}): Promise<void> {
             port,
             enableStaticServing: false,
             enableCompression: false,
-            shortCode: config.commerce.api.shortCode,
-            organizationId: config.commerce.api.organizationId,
-            clientId: config.commerce.api.clientId,
+            details: integrationServerInfo(project.integrations, { env: process.env, app: project.app }),
         });
     });
 

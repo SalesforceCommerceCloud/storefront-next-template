@@ -63,11 +63,15 @@ const mergePatterns = (defaults, overrides) => {
 * Load runtime config from config.server.ts for MRT bundle settings.
 *
 * Keep in sync with @salesforce/storefront-next-runtime/src/config/load-config.ts.
+* @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
 */
 async function loadRuntimeConfig(projectDirectory) {
 	if (!projectDirectory) return;
-	const configPath = resolve(projectDirectory, "config.server.ts");
-	if (!existsSync(configPath)) return;
+	const configPath = resolve(projectDirectory, process.env.SFNEXT_CONFIG_ENTRY ?? "config.server.ts");
+	if (!existsSync(configPath)) {
+		if (process.env.SFNEXT_CONFIG_ENTRY) throw new Error(`[storefront-next-dev] Selected configuration entry was not found at ${configPath}.`);
+		return;
+	}
 	try {
 		const { createJiti } = await import("jiti");
 		const mod = await importWithExtensionStates(createJiti(import.meta.url, {

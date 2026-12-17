@@ -35,7 +35,8 @@ afterEach(async () => {
 async function start(
     environmentApi = false,
     serverBundles: false | 'single' | 'split' = false,
-    initiallyDocument = false
+    initiallyDocument = false,
+    dependencyScan = false
 ) {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), 'compiled-routes-')));
     symlinkSync(join(dirname(fileURLToPath(import.meta.url)), '../../node_modules'), join(root, 'node_modules'), 'dir');
@@ -53,7 +54,7 @@ async function start(
         join(root, 'app/entry.server.tsx'),
         'export default function handleRequest() { return new Response("ok"); }'
     );
-    writeFileSync(join(root, 'app/entry.client.tsx'), 'export {};');
+    writeFileSync(join(root, 'app/entry.client.tsx'), 'import "react";');
     writeFileSync(
         join(root, 'app/routes.ts'),
         'export default [{id:"document", path:"page", file:"page.tsx"}, {id:"resource", path:"resource", file:"resource.ts"}, {id:"error", path:"error", file:"error.tsx"}];'
@@ -68,18 +69,55 @@ async function start(
         `export function loader() { return "resource"; } ${initiallyDocument ? 'export default function Resource() { return null; }' : ''}`
     );
     writeFileSync(join(root, 'app/error.tsx'), 'export function ErrorBoundary() { return null; }');
+    if (dependencyScan) {
+        writeFileSync(
+            join(root, 'app/recovery.server.ts'),
+            'import manifest from "virtual:storefront-next/compiled-routes"; export const recover = () => manifest.routes;'
+        );
+        writeFileSync(
+            join(root, 'app/resource.ts'),
+            'import { recover } from "./recovery.server"; export function loader() { return recover(); }'
+        );
+    }
     server = await createServer({
         root,
         configFile: join(root, 'vite.config.ts'),
         plugins: [reactRouter(), compiledRoutesPlugin()],
         server: { middlewareMode: true },
-        optimizeDeps: { noDiscovery: true },
+        optimizeDeps: dependencyScan
+            ? { force: true, entries: ['./app/entry.client.tsx', './app/resource.ts'], holdUntilCrawlEnd: false }
+            : { noDiscovery: true },
         logLevel: 'silent',
     });
     return server;
 }
 
 describe('compiled routes SDK virtual module', () => {
+    it.each([
+        false,
+        true,
+    ])('scans loader dependencies without exposing server metadata (Environment API: %s)', async (environmentApi) => {
+        const vite = await start(environmentApi, false, false, true);
+        const optimizer = vite.environments.client.depsOptimizer;
+        if (!optimizer) throw new Error('Missing client dependency optimizer');
+        const errors = vi.spyOn(vite.config.logger, 'error');
+        await optimizer.init();
+        await optimizer.scanProcessing;
+        expect(errors).not.toHaveBeenCalled();
+        await expect.poll(() => Object.keys(optimizer.metadata.optimized), { timeout: 10000 }).toContain('react');
+        expect(Object.keys(optimizer.metadata.optimized)).not.toContain('virtual:storefront-next/compiled-routes');
+        const route = await vite.transformRequest(join(vite.config.root, 'app/resource.ts'));
+        expect(route?.code).toBeDefined();
+        expect(route?.code).not.toContain('recovery.server');
+        await expect(
+            vite.environments.client.pluginContainer.resolveId('virtual:storefront-next/compiled-routes')
+        ).rejects.toThrow('server-only');
+        expect((await vite.ssrLoadModule(join(vite.config.root, 'app/resource.ts'))).loader().resource).toMatchObject({
+            path: 'resource',
+            isDocument: false,
+        });
+    }, 30000);
+
     it.each([
         { environmentApi: false, initiallyDocument: false },
         { environmentApi: false, initiallyDocument: true },
@@ -133,7 +171,7 @@ describe('compiled routes SDK virtual module', () => {
     }, 30000);
 
     it('builds the adapter in a real React Router production server without a server-build cycle', async () => {
-        const vite = await start(true);
+        const vite = await start(true, false, false, true);
         await vite.close();
         server = undefined;
         if (!root) throw new Error('Missing fixture root');
@@ -155,6 +193,14 @@ describe('compiled routes SDK virtual module', () => {
         const build = await import(/* @vite-ignore */ pathToFileURL(join(root, 'build/server/index.js')).href);
         const response = build.entry.module.default();
         expect((await response.json()).routes.resource.isDocument).toBe(false);
+
+        writeFileSync(
+            join(root, 'app/component.tsx'),
+            'import manifest from "virtual:storefront-next/compiled-routes"; export default function Page() { return manifest.routes.root.id; }'
+        );
+        const invalid = spawnSync(process.execPath, [cli, 'build'], { cwd: root, encoding: 'utf8', timeout: 30000 });
+        expect(invalid.status).not.toBe(0);
+        expect(invalid.stdout + invalid.stderr).toContain('virtual:storefront-next/compiled-routes is server-only');
     }, 45000);
 
     it.each([false, true])('accepts a single server bundle (Environment API: %s)', async (environmentApi) => {
@@ -200,13 +246,13 @@ describe('compiled routes SDK virtual module', () => {
         }
     }, 30000);
 
-    it('resolves the id for the client dep-scan but still rejects other client imports', async () => {
+    it('externalizes the id for the client dep-scan but still rejects other client imports', async () => {
         const vite = await start();
         // Vite's dep optimizer scan walks .server modules as raw source in the client environment.
         const scanOptions = { scan: true } as Parameters<typeof vite.pluginContainer.resolveId>[2];
         await expect(
             vite.pluginContainer.resolveId('virtual:storefront-next/compiled-routes', undefined, scanOptions)
-        ).resolves.toMatchObject({ id: '\0virtual:storefront-next/compiled-routes' });
+        ).resolves.toMatchObject({ id: 'virtual:storefront-next/compiled-routes', external: true });
         await expect(vite.pluginContainer.resolveId('virtual:storefront-next/compiled-routes')).rejects.toThrow(
             'server-only'
         );

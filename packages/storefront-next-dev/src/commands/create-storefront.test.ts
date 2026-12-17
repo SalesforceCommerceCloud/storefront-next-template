@@ -50,4 +50,24 @@ describe('create-storefront command', () => {
             localPackagesDir: '/path/to/packages',
         });
     });
+
+    it('forwards the single commerce backend independently of the template', async () => {
+        const cmd = new CreateStorefront([], {} as never);
+        vi.spyOn(cmd as any, 'parse').mockResolvedValue({
+            flags: { 'commerce-backend': 'b2b', template: '/local/b2b-template', defaults: true },
+        });
+        await cmd.run();
+        expect(createStorefront).toHaveBeenCalledWith(
+            expect.objectContaining({
+                commerceBackend: 'b2b',
+                template: '/local/b2b-template',
+                defaults: true,
+            })
+        );
+    });
+
+    it('accepts only the two supported backend values and lets the interview supply the default', () => {
+        expect(CreateStorefront.flags['commerce-backend'].options).toEqual(['b2c', 'b2b']);
+        expect(CreateStorefront.flags['commerce-backend'].default).toBeUndefined();
+    });
 });

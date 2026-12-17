@@ -338,14 +338,17 @@ describe('mrt/ssr', () => {
             expect(typeof handler).toBe('function');
         });
 
-        it('should configure serverless-express with only the app (no resolutionMode)', async () => {
+        it('keeps the buffered-stream framework and uses promise resolution for serverless-express', async () => {
             const { createHandler } = await import('./ssr');
             const serverlessExpressMock = (await import('@codegenie/serverless-express')).default;
             const mockBuildLoader = vi.fn().mockResolvedValue({});
 
             await createHandler(mockBuildLoader);
 
-            expect(serverlessExpressMock).toHaveBeenCalledWith({ app: mockExpressApp });
+            expect(serverlessExpressMock).toHaveBeenCalledWith({
+                app: mockExpressApp,
+                framework: { sendRequest: expect.any(Function) },
+            });
         });
 
         it('should propagate errors from build loader', async () => {

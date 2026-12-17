@@ -21,7 +21,15 @@ import path from 'path';
 import fs from 'fs-extra';
 import { parseEnv } from 'node:util';
 import { isExtensionEnabled } from '@salesforce/storefront-next-runtime/extensions';
-import trimExtensions from './extensibility/trim-extensions';
+import trimExtensions, { trimCommerceBackend } from './extensibility/trim-extensions';
+import {
+    DEFAULT_COMMERCE_BACKEND,
+    getCompatibleExtensionKeys,
+    parseCommerceBackend,
+    validateTemplateBackend,
+    type CommerceBackend,
+    type CommerceBackendMetadata,
+} from './extensibility/commerce-backend';
 import {
     resolveDependenciesForMultiple,
     validateNoCycles,
@@ -75,9 +83,11 @@ const DEFAULT_VERTICAL = 'fashion';
 
 const isLocalPath = (template: string): boolean =>
     template.startsWith('file://') ||
-    template.startsWith('/') ||
+    path.isAbsolute(template) ||
     template.startsWith('./') ||
-    template.startsWith('../');
+    template.startsWith('../') ||
+    template.startsWith(`.${path.sep}`) ||
+    template.startsWith(`..${path.sep}`);
 
 export const createStorefront = async (
     options: {
@@ -85,6 +95,7 @@ export const createStorefront = async (
         name?: string;
         template?: string;
         vertical?: string;
+        commerceBackend?: CommerceBackend;
         templateBranch?: string;
         defaults?: boolean;
         outputDir?: string;
@@ -119,6 +130,30 @@ export const createStorefront = async (
 
     const outputPath = options.outputDir ? path.join(options.outputDir, storefront) : storefront;
 
+    let commerceBackend = options.commerceBackend;
+    if (commerceBackend === undefined) {
+        if (options.defaults) commerceBackend = DEFAULT_COMMERCE_BACKEND;
+        else {
+            const answer = await prompts({
+                type: 'select',
+                name: 'commerceBackend',
+                message: 'Which commerce backend will this storefront use?',
+                initial: 0,
+                choices: [
+                    { title: 'Salesforce B2C Commerce (default)', value: 'b2c' },
+                    { title: 'Salesforce B2B Commerce', value: 'b2b' },
+                ],
+            });
+            commerceBackend = parseCommerceBackend(answer.commerceBackend);
+        }
+    }
+    commerceBackend = parseCommerceBackend(commerceBackend);
+    if (commerceBackend === 'b2b' && options.vertical && !options.template) {
+        throw new Error(
+            'Published vertical templates currently support B2C only. Provide a compatible B2B --template.'
+        );
+    }
+
     // Resolve the template to clone in strict priority order — each branch only runs
     // when no higher-priority option already set `template`, so the order below is the
     // precedence (highest first):
@@ -130,7 +165,16 @@ export const createStorefront = async (
     // The `else if` makes the precedence structural: --vertical wins over --defaults, and
     // --defaults can never override an explicit --template (the `!template` guard).
     let template = options.template;
-    if (!template && options.vertical) {
+    if (!template && commerceBackend === 'b2b') {
+        if (options.defaults) throw new Error('B2B generation requires a compatible --template URL or local path.');
+        const answer = await prompts({
+            type: 'text',
+            name: 'template',
+            message: 'What is the URL or local path of your B2B-compatible template?',
+        });
+        template = answer.template;
+        if (!template) throw new Error('A B2B-compatible template is required.');
+    } else if (!template && options.vertical) {
         const vertical = VERTICALS[options.vertical];
         if (!vertical) {
             logger.error(
@@ -222,11 +266,17 @@ export const createStorefront = async (
     // so customers know which template snapshot they generated from, and warn if the
     // field is missing entirely (e.g. an old or hand-rolled template).
     let templateRelease: string | undefined;
+    let generatedPackage:
+        | {
+              storefrontNext?: CommerceBackendMetadata & { templateRelease?: string };
+              [key: string]: unknown;
+          }
+        | undefined;
     const generatedPkgPath = path.join(outputPath, 'package.json');
     if (fs.existsSync(generatedPkgPath)) {
         try {
-            const generatedPkg = JSON.parse(fs.readFileSync(generatedPkgPath, 'utf8'));
-            templateRelease = generatedPkg?.storefrontNext?.templateRelease;
+            generatedPackage = JSON.parse(fs.readFileSync(generatedPkgPath, 'utf8'));
+            templateRelease = generatedPackage?.storefrontNext?.templateRelease;
         } catch {
             // Unparseable package.json is surfaced later by pnpm install; don't block here.
         }
@@ -237,6 +287,14 @@ export const createStorefront = async (
                 'You can still build and run it, but it won’t record which template release it came from.'
         );
     }
+    if (commerceBackend === 'b2b' && !generatedPackage) {
+        throw new Error('B2B generation requires template backend metadata in package.json.');
+    }
+    validateTemplateBackend(generatedPackage?.storefrontNext ?? {}, commerceBackend);
+
+    // Required backend selection runs even when no optional extensions are configured.
+    // Untagged source remains shared; only explicit backend exceptions are removed.
+    trimCommerceBackend(outputPath, commerceBackend);
 
     const workspaceYamlPath = path.join(outputPath, 'pnpm-workspace.yaml');
     if (!fs.existsSync(workspaceYamlPath)) {
@@ -275,13 +333,21 @@ export const createStorefront = async (
                 return;
             }
 
+            const compatibleExtensions = getCompatibleExtensionKeys(extensionConfig, commerceBackend);
             // Extensions the registry pins are always copied: they start selected and the selection cannot drop them.
+            // Only extensions that support the backend can be pinned; a required extension that doesn't support it is
+            // never selected, so `assertRequiredExtensions` below stops generation.
             const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) =>
-                Object.hasOwn(extensionConfig.extensions, ext)
+                compatibleExtensions.includes(ext)
             );
             let selectedExtensions: string[];
-            if (options.defaults) {
-                selectedExtensions = Object.keys(extensionConfig.extensions).filter(
+            if (compatibleExtensions.length === 0) {
+                selectedExtensions = [];
+                logger.info(
+                    `No optional extensions are available for ${commerceBackend.toUpperCase()}; skipping selection.`
+                );
+            } else if (options.defaults) {
+                selectedExtensions = compatibleExtensions.filter(
                     (ext) => isExtensionEnabled(extensionConfig.extensions[ext]) || pinnedExtensions.includes(ext)
                 );
             } else {
@@ -290,7 +356,7 @@ export const createStorefront = async (
                     name: 'selectedExtensions',
                     message:
                         '🔌 Which extension would you like to enable? (Use arrow keys to select, space to toggle, and enter to confirm.)\n',
-                    choices: Object.keys(extensionConfig.extensions).map((extension) => ({
+                    choices: compatibleExtensions.map((extension) => ({
                         title: `${extensionConfig.extensions[extension].name} - ${
                             extensionConfig.extensions[extension].description
                         }`,
@@ -311,6 +377,10 @@ export const createStorefront = async (
                     );
                 }
                 selectedExtensions = [...selectedExtensions, ...deselected];
+            }
+            if (!Array.isArray(selectedExtensions)) throw new Error('Extension selection was cancelled.');
+            if (selectedExtensions.some((extension) => !compatibleExtensions.includes(extension))) {
+                throw new Error(`An extension selection is not compatible with ${commerceBackend.toUpperCase()}.`);
             }
 
             // Resolve all dependencies for selected extensions
@@ -385,6 +455,12 @@ export const createStorefront = async (
     }
     // Generate the .env file based on the .env.default file and the config overrides from the extension config
     generateEnvFile(outputPath, configOverrides);
+    if (generatedPackage) {
+        // Local dependency setup may have rewritten package.json since it was validated.
+        const configuredPackage = JSON.parse(fs.readFileSync(generatedPkgPath, 'utf8'));
+        configuredPackage.storefrontNext = { ...configuredPackage.storefrontNext, commerceBackend };
+        fs.writeFileSync(generatedPkgPath, `${JSON.stringify(configuredPackage, null, 4)}\n`);
+    }
     // Print banner after setup is complete
     const installCmd = 'pnpm install';
     const originLine = templateRelease ? `\n        📦 Generated from template release: ${templateRelease}` : '';

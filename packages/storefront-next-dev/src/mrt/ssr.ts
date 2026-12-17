@@ -20,10 +20,13 @@ import type {
     Callback,
     Context,
 } from 'aws-lambda';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import serverlessExpress from '@codegenie/serverless-express';
 import type { ServerBuild } from 'react-router';
 import { createServer } from '../server/index';
 import { mergeHeadersIntoMultiValueHeaders } from './utils';
+import { loadPlatformConfig } from '../server/platform-config';
+import { resolveIntegrations } from '../integrations';
 
 // cache the server instance to avoid creating a new one for each request
 let handler: APIGatewayProxyHandler | null = null;
@@ -52,8 +55,34 @@ export const createHandler = async (
         mode: 'production',
         build,
         streaming: false,
+        integrations: resolveIntegrations(
+            (await loadPlatformConfig(new URL('./server/platform-config.json', import.meta.url))).integrations
+        ),
     });
-    return serverlessExpress({ app });
+    return serverlessExpress({
+        app,
+        framework: {
+            sendRequest({ request, response }: { request: IncomingMessage; response: ServerResponse }) {
+                // serverless-express buffers into a synthetic socket whose write() returns
+                // undefined. React Router treats that as backpressure and waits for a drain
+                // event the socket never emits. Report accepted buffered writes while keeping
+                // an explicit false result intact; real HTTP/streaming responses are untouched.
+                const write = response.write.bind(response);
+                response.write = function (
+                    chunk: string | Uint8Array,
+                    encodingOrCallback?: BufferEncoding | ((error?: Error | null) => void),
+                    callback?: (error?: Error | null) => void
+                ) {
+                    return (
+                        (typeof encodingOrCallback === 'string'
+                            ? write(chunk, encodingOrCallback, callback)
+                            : write(chunk, encodingOrCallback)) ?? true
+                    );
+                };
+                app(request, response);
+            },
+        },
+    });
 };
 
 const getHandler = async (): Promise<typeof handler> => {

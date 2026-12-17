@@ -33,6 +33,7 @@ vi.mock('../../utils/logger', () => ({
 import Dev from './dev';
 import { createServer } from 'vite';
 import { loadProjectConfig } from '../../server/config';
+import { scapiIntegration } from '../../integrations/scapi';
 import { printServerInfo, printServerConfig, printShutdownMessage } from '../../utils/logger';
 
 interface ParsedFlags {
@@ -67,13 +68,8 @@ describe('Cloudflare dev command', () => {
         delete process.env.NODE_ENV;
 
         vi.mocked(loadProjectConfig).mockResolvedValue({
-            commerce: {
-                api: {
-                    shortCode: 'zzrf_001',
-                    organizationId: 'f_ecom_acme_001',
-                    clientId: 'cid',
-                },
-            },
+            integrations: [scapiIntegration],
+            app: { commerce: { api: { shortCode: 'zzrf_001', organizationId: 'f_ecom_acme_001', clientId: 'cid' } } },
         });
         vi.mocked(createServer).mockResolvedValue({
             listen: vi.fn().mockResolvedValue(undefined),
@@ -106,9 +102,11 @@ describe('Cloudflare dev command', () => {
             expect.objectContaining({
                 mode: 'development',
                 port: 5173,
-                shortCode: 'zzrf_001',
-                organizationId: 'f_ecom_acme_001',
-                clientId: 'cid',
+                details: [
+                    ['Short Code', 'zzrf_001'],
+                    ['Organization ID', 'f_ecom_acme_001'],
+                    ['Client ID', 'cid'],
+                ],
             })
         );
     });

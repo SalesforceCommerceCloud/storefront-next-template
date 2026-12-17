@@ -2,16 +2,34 @@ import "../package.js";
 import { i as printShutdownMessage, n as printServerConfig, r as printServerInfo, t as logger } from "../logger.js";
 import "../logger2.js";
 import "../config.js";
+import { n as integrationServerInfo, t as loadProjectConfig } from "../config2.js";
 import "../ts-import.js";
 import { n as initBasePathEnv, t as createServer } from "../server.js";
-import { t as loadProjectConfig } from "../config2.js";
 import { i as commonFlags } from "../flags.js";
 import { Command, Flags } from "@oclif/core";
 import { execSync } from "child_process";
 import path from "path";
 import fs from "fs";
 import { pathToFileURL } from "url";
+import { DEFAULT_INTEGRATIONS } from "@salesforce/storefront-next-runtime/config/integrations";
+import { readFile } from "node:fs/promises";
 
+//#region src/server/platform-config.ts
+/** Read build-owned startup metadata. Artifacts from SDKs that didn't write it get the default integrations. */
+async function loadPlatformConfig(file) {
+	let content;
+	try {
+		content = await readFile(file, "utf8");
+	} catch (error) {
+		if (error.code === "ENOENT") return { integrations: [...DEFAULT_INTEGRATIONS] };
+		throw error;
+	}
+	const integrations = JSON.parse(content)?.integrations;
+	if (!Array.isArray(integrations) || integrations.some((id) => typeof id !== "string")) throw new Error("Invalid platform startup metadata: integrations must be a list of ids");
+	return { integrations };
+}
+
+//#endregion
 //#region src/lib/preview.ts
 /**
 * Start the preview server with production build
@@ -47,7 +65,10 @@ async function preview(options = {}) {
 	}
 	logger.info(`Loading production build from ${buildPath}`);
 	const build = (await import(pathToFileURL(buildPath).href)).default;
-	const config = await loadProjectConfig(projectDir);
+	const project = await loadProjectConfig(projectDir);
+	const built = await loadPlatformConfig(pathToFileURL(path.join(projectDir, "build/server/platform-config.json")));
+	const configured = project.integrations.map((integration) => integration.id);
+	if ([...built.integrations].sort().join() !== [...configured].sort().join()) throw new Error(`Integrations differ from the production build (built: [${built.integrations.join(", ")}], configured: [${configured.join(", ")}]). Rebuild before previewing.`);
 	const server = (await createServer({
 		mode: "preview",
 		projectDirectory: projectDir,
@@ -60,9 +81,10 @@ async function preview(options = {}) {
 			port,
 			enableStaticServing: true,
 			enableCompression: true,
-			shortCode: config.commerce.api.shortCode,
-			organizationId: config.commerce.api.organizationId,
-			clientId: config.commerce.api.clientId
+			details: integrationServerInfo(project.integrations, {
+				env: process.env,
+				app: project.app
+			})
 		});
 	});
 	["SIGTERM", "SIGINT"].forEach((signal) => {

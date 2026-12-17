@@ -5715,8 +5715,8 @@ packages:
   '@sinonjs/fake-timers@15.5.0':
     resolution: {integrity: sha512-i7HpIYIsUmdSTQbtBjs2b3VqMgDsVDWfzVPV3MuUrXVqJNZmzFB8YJeM9SPms2bGg5zg7HvKH31sPS1WoLLRFg==}
 
-  '@smithy/core@3.43.0':
-    resolution: {integrity: sha512-J6IP+h0UeQw5N1Owpm0dONIrJYpEJA0MbWGrjOdx7V16U+x7z5iFKLDlqZurKFf6g7eOxl6kyPN7LmvDSbsjZA==}
+  '@smithy/core@3.43.1':
+    resolution: {integrity: sha512-+nMffLRXiUz+LBS4GpzNJs77RsxPdrLIy7YP02+egIDg7Xjqxi8DcVmkeINg58Ew0yvD5VFdLuX3vx0R6IE8UA==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/credential-provider-imds@4.6.0':
@@ -13011,8 +13011,8 @@ packages:
     resolution: {integrity: sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==}
     engines: {node: '>=12'}
 
-  yargs-parser@22.0.0:
-    resolution: {integrity: sha512-rwu/ClNdSMpkSrUb+d6BRsSkLUq1fmfsY6TOpYzTwvwkg1/NRG85KBy3kq++A8LKQwX6lsu+aWad+2khvuXrqw==}
+  yargs-parser@22.0.1:
+    resolution: {integrity: sha512-gkUDz4TQOR0uDZku22nSnyeaCEpfoKlTKLGH1T5dpNU25rDX185GjC0y2xupfLAX0V+cxwjAoqREmh9XWqv5vQ==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
 
   yargs-unparser@2.0.0:
@@ -13217,7 +13217,7 @@ snapshots:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/credential-provider-node': 3.973.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/middleware-compression': 4.6.2
       '@smithy/node-http-handler': 4.14.2
@@ -13233,7 +13233,7 @@ snapshots:
       '@aws-sdk/dynamodb-codec': 3.973.65
       '@aws-sdk/middleware-endpoint-discovery': 3.972.41
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
@@ -13244,7 +13244,7 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@aws-sdk/xml-builder': 3.972.45
       '@aws/lambda-invoke-store': 0.3.0
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/signature-v4': 5.7.6
       '@smithy/types': 4.21.0
       bowser: 2.15.1
@@ -13254,7 +13254,7 @@ snapshots:
     dependencies:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13262,7 +13262,7 @@ snapshots:
     dependencies:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
@@ -13279,7 +13279,7 @@ snapshots:
       '@aws-sdk/credential-provider-web-identity': 3.973.0
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/credential-provider-imds': 4.6.0
       '@smithy/types': 4.21.0
       tslib: 2.9.1
@@ -13289,7 +13289,7 @@ snapshots:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13303,7 +13303,7 @@ snapshots:
       '@aws-sdk/credential-provider-sso': 3.974.0
       '@aws-sdk/credential-provider-web-identity': 3.973.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/credential-provider-imds': 4.6.0
       '@smithy/types': 4.21.0
       tslib: 2.9.1
@@ -13312,7 +13312,7 @@ snapshots:
     dependencies:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13322,7 +13322,7 @@ snapshots:
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/token-providers': 3.1190.0
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13331,14 +13331,14 @@ snapshots:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@aws-sdk/dynamodb-codec@3.973.65':
     dependencies:
       '@aws-sdk/core': 3.982.0
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13352,7 +13352,7 @@ snapshots:
       '@aws-sdk/client-dynamodb': 3.1049.0
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/util-dynamodb': 3.996.10(@aws-sdk/client-dynamodb@3.1049.0)
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13360,7 +13360,7 @@ snapshots:
     dependencies:
       '@aws-sdk/endpoint-cache': 3.972.11
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -13369,7 +13369,7 @@ snapshots:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/signature-v4-multi-region': 3.996.53
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
@@ -13387,7 +13387,7 @@ snapshots:
       '@aws-sdk/core': 3.982.0
       '@aws-sdk/nested-clients': 3.998.8
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -18549,20 +18549,20 @@ snapshots:
     dependencies:
       '@sinonjs/commons': 3.0.1
 
-  '@smithy/core@3.43.0':
+  '@smithy/core@3.43.1':
     dependencies:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@smithy/credential-provider-imds@4.6.0':
     dependencies:
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@smithy/fetch-http-handler@5.8.1':
     dependencies:
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -18572,20 +18572,20 @@ snapshots:
 
   '@smithy/middleware-compression@4.6.2':
     dependencies:
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       fflate: 0.8.3
       tslib: 2.9.1
 
   '@smithy/node-http-handler@4.14.2':
     dependencies:
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@smithy/signature-v4@5.7.6':
     dependencies:
-      '@smithy/core': 3.43.0
+      '@smithy/core': 3.43.1
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
@@ -27042,7 +27042,7 @@ snapshots:
 
   yargs-parser@21.1.1: {}
 
-  yargs-parser@22.0.0: {}
+  yargs-parser@22.0.1: {}
 
   yargs-unparser@2.0.0:
     dependencies:
@@ -27112,7 +27112,7 @@ snapshots:
       get-caller-file: 2.0.5
       string-width: 8.3.0
       y18n: 5.0.8
-      yargs-parser: 22.0.0
+      yargs-parser: 22.0.1
 
   yarn@1.22.22: {}
 

@@ -101,14 +101,13 @@ describe('aggregate-extension-locales', () => {
             expect(content).toContain('extStoreLocator: storeLocatorTranslations');
         });
 
-        it('adds trim markers when extension config keys are provided', () => {
-            const content = generateLocaleFile(
-                [{ name: 'bopis', path: '@/extensions/bopis/locales/en-GB/translations.json' }],
-                { bopis: 'SFDC_EXT_BOPIS' }
-            );
-
-            expect(content).toContain('// @sfdc-extension-line SFDC_EXT_BOPIS\nimport bopisTranslations');
-            expect(content).toContain('    // @sfdc-extension-line SFDC_EXT_BOPIS\n    extBopis:');
+        it('emits selected locale imports without selection fences', () => {
+            const content = generateLocaleFile([
+                { name: 'bopis', path: '@/extensions/bopis/locales/en-GB/translations.json' },
+            ]);
+            expect(content).toContain('import bopisTranslations');
+            expect(content).toContain('extBopis: bopisTranslations');
+            expect(content).not.toContain('@sfdc-');
         });
 
         it('includes license header and auto-generation warning', () => {
@@ -137,10 +136,9 @@ describe('aggregate-extension-locales', () => {
             expect(selectExtensions(undefined)).toEqual({});
         });
 
-        it('selects the folders of enabled extensions and maps them to their keys', () => {
+        it('selects the folders of enabled extensions', () => {
             expect(selectExtensions(registry)).toEqual({
                 selectedExtensions: { a: true, d: true },
-                extensionKeys: { a: 'SFDC_EXT_A', d: 'SFDC_EXT_D' },
             });
         });
     });
@@ -419,10 +417,11 @@ describe('aggregate-extension-locales', () => {
                 );
             });
 
-            it('leaves a disabled extension out of the barrel of a project and marks the rest for a later trim', async () => {
+            it('leaves a disabled extension out of the barrel of a project, without markers', async () => {
                 await aggregateProjectExtensionLocales({ projectDirectory: testDir, silent: true });
                 const content = await barrel();
-                expect(content).toContain('// @sfdc-extension-line SFDC_EXT_ON\nimport onTranslations');
+                expect(content).toContain('import onTranslations');
+                expect(content).not.toContain('@sfdc-extension');
                 expect(content).not.toContain('offTranslations');
             });
 
@@ -430,7 +429,8 @@ describe('aggregate-extension-locales', () => {
                 await mkdir(join(dirs.SRC_DIR, 'verticals'));
                 await aggregateProjectExtensionLocales({ projectDirectory: testDir, silent: true });
                 const content = await barrel();
-                expect(content).toContain('// @sfdc-extension-line SFDC_EXT_ON\nimport onTranslations');
+                expect(content).toContain('import onTranslations');
+                expect(content).not.toContain('@sfdc-extension');
                 expect(content).not.toContain('offTranslations');
             });
 

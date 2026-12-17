@@ -16,6 +16,7 @@
 
 import { Command, Flags } from '@oclif/core';
 import { createStorefront } from '../create-storefront';
+import type { CommerceBackend } from '../extensibility/commerce-backend';
 
 /**
  * Create storefront command - creates a new storefront project from template.
@@ -29,6 +30,7 @@ export default class CreateStorefront extends Command {
         '<%= config.bin %> <%= command.id %> -n my-storefront -t https://github.com/org/template -b release-0.2.x',
         '<%= config.bin %> <%= command.id %> -n my-storefront -t /path/to/local/template',
         '<%= config.bin %> <%= command.id %> -l /path/to/monorepo/packages',
+        '<%= config.bin %> <%= command.id %> -n my-b2b-store --commerce-backend b2b -t /path/to/b2b-template',
     ];
 
     static flags = {
@@ -45,6 +47,10 @@ export default class CreateStorefront extends Command {
             description:
                 'Vertical template to generate from. Selects the matching published template repository. Ignored if --template is provided.',
             options: ['fashion', 'cosmetic', 'foundations', 'footwear', 'furniture', 'luxury'],
+        }),
+        'commerce-backend': Flags.string({
+            description: 'Commerce backend (single choice). Defaults to B2C; B2B requires a compatible --template.',
+            options: ['b2c', 'b2b'],
         }),
         'template-branch': Flags.string({
             char: 'b',
@@ -72,6 +78,7 @@ export default class CreateStorefront extends Command {
             name: flags.name,
             template: flags.template,
             vertical: flags.vertical,
+            commerceBackend: flags['commerce-backend'] as CommerceBackend | undefined,
             templateBranch: flags['template-branch'],
             localPackagesDir: flags['local-packages-dir'],
             defaults: flags.defaults,

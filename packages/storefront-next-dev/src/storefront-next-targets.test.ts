@@ -52,11 +52,11 @@ describe('storefrontNextTargets', () => {
     // - Removing most count assertions and checking for specific plugin names instead
     // - Only testing order if plugin order actually matters for functionality
     // - Testing presence/absence of specific plugins rather than exact counts
-    // Base plugin count without SCAPI_PROXY_HOST (workspace plugin excluded):
-    // baseConfig, extensionGate, i18n, managedRuntimeBundle, fixReactRouterManifestUrls, patchReactRouter,
+    // Base plugin count:
+    // baseConfig, extensionGate, integrations, i18n, managedRuntimeBundle, fixReactRouterManifestUrls, patchReactRouter,
     // platformEntry, transformTargetPlaceholder, actionHooks, watchConfigFiles,
     // buildMiddlewareRegistry, ssrSourcemapFix, compiledRoutes, eventInstrumentationValidator
-    const BASE_PLUGIN_COUNT = 14;
+    const BASE_PLUGIN_COUNT = 15;
 
     it('should return an array of targets with default config', () => {
         const targets = storefrontNextTargets();
@@ -76,20 +76,17 @@ describe('storefrontNextTargets', () => {
         expect(targets.length).toBe(BASE_PLUGIN_COUNT);
     });
 
-    it('should include workspace plugin when SCAPI_PROXY_HOST is set', () => {
-        process.env.SCAPI_PROXY_HOST = 'https://scw:25010';
-        const targets = storefrontNextTargets();
-        expect(targets.length).toBe(BASE_PLUGIN_COUNT + 1);
-        const targetNames = pluginNames(targets);
-        expect(targetNames).toContain('storefront-next-workspace');
-        delete process.env.SCAPI_PROXY_HOST;
-    });
-
-    it('should not include workspace plugin when SCAPI_PROXY_HOST is not set', () => {
-        delete process.env.SCAPI_PROXY_HOST;
-        const targets = storefrontNextTargets();
-        const targetNames = pluginNames(targets);
+    it.each([
+        'https://scw:25010',
+        undefined,
+    ])('composes the same integrations plugin whatever SCAPI_PROXY_HOST is (%s)', (proxyHost) => {
+        if (proxyHost) process.env.SCAPI_PROXY_HOST = proxyHost;
+        else delete process.env.SCAPI_PROXY_HOST;
+        const targetNames = pluginNames(storefrontNextTargets());
+        expect(targetNames).toContain('storefront-next:integrations');
         expect(targetNames).not.toContain('storefront-next-workspace');
+        expect(targetNames).toHaveLength(BASE_PLUGIN_COUNT);
+        delete process.env.SCAPI_PROXY_HOST;
     });
 
     it('should not install a fulfillment contributors plugin', () => {
@@ -122,22 +119,23 @@ describe('storefrontNextTargets', () => {
         // of the mrt block; transform / action / watch / middleware sit
         // in the shared block AFTER mrt-only.
 
-        // Check order and presence (workspace plugin excluded without SCAPI_PROXY_HOST)
+        // Check order and presence
         expect(targetNames[0]).toBe('storefront-next:base-config');
         expect(targetNames[1]).toBe('storefront-next:extension-gate');
-        expect(targetNames[2]).toBe('storefront-next:i18n');
-        expect(targetNames[3]).toBe('storefront-next:managed-runtime-bundle');
-        expect(targetNames[4]).toBe('storefront-next:fix-react-router-manifest-urls');
-        expect(targetNames[5]).toBe('storefront-next:patch-react-router');
-        expect(targetNames[6]).toBe('storefront-next:platform-entry');
-        expect(targetNames[7]).toBe('storefront-next:transform-target-placeholder');
-        expect(targetNames[8]).toBe('storefront-next:action-hooks');
-        expect(targetNames[9]).toBe('storefront-next:watch-config-files');
-        expect(targetNames[10]).toBe('storefront-next:build-middleware-registry');
-        expect(targetNames[11]).toBe('storefront-next:ssr-sourcemap-fix');
-        expect(targetNames[12]).toBe('storefront-next:compiled-routes');
-        expect(targetNames[13]).toBe('storefrontnext:event-instrumentation-validator');
-        expect(targetNames[14]).toBe('storefront-next:readable-chunk-file-names');
+        expect(targetNames[2]).toBe('storefront-next:integrations');
+        expect(targetNames[3]).toBe('storefront-next:i18n');
+        expect(targetNames[4]).toBe('storefront-next:managed-runtime-bundle');
+        expect(targetNames[5]).toBe('storefront-next:fix-react-router-manifest-urls');
+        expect(targetNames[6]).toBe('storefront-next:patch-react-router');
+        expect(targetNames[7]).toBe('storefront-next:platform-entry');
+        expect(targetNames[8]).toBe('storefront-next:transform-target-placeholder');
+        expect(targetNames[9]).toBe('storefront-next:action-hooks');
+        expect(targetNames[10]).toBe('storefront-next:watch-config-files');
+        expect(targetNames[11]).toBe('storefront-next:build-middleware-registry');
+        expect(targetNames[12]).toBe('storefront-next:ssr-sourcemap-fix');
+        expect(targetNames[13]).toBe('storefront-next:compiled-routes');
+        expect(targetNames[14]).toBe('storefrontnext:event-instrumentation-validator');
+        expect(targetNames[15]).toBe('storefront-next:readable-chunk-file-names');
     });
 
     it('should accept StorefrontNextTargetsConfig type with readableChunkNames', () => {

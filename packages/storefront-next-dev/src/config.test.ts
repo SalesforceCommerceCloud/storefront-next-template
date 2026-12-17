@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getMrtEntryFile } from './mrt/utils';
 
@@ -38,7 +39,7 @@ vi.mock('@salesforce/storefront-next-runtime/extensions', () => ({
         mockImportWithExtensionStates(...args),
 }));
 
-const { assertValidCartridgeName, buildMrtConfig } = await import('./config');
+const { assertValidCartridgeName, buildMrtConfig, loadRuntimeConfig } = await import('./config');
 
 describe('buildMrtConfig', () => {
     const originalEnv = process.env;
@@ -62,6 +63,21 @@ describe('buildMrtConfig', () => {
         expect(config.ssrShared).toContain('client/**/*');
         expect(config.ssrShared).toContain('static/**/*');
         expect(config.ssrParameters.ssrFunctionNodeVersion).toBe('24.x');
+    });
+
+    it('uses the same application-selected entry for deployment configuration', async () => {
+        process.env.SFNEXT_CONFIG_ENTRY = 'config.custom.server.ts';
+        mockExistsSync.mockReturnValue(true);
+        mockJitiImport.mockResolvedValue({ default: { runtime: { integrations: [] } } });
+        expect(await loadRuntimeConfig('/project')).toEqual({ integrations: [] });
+        expect(mockJitiImport).toHaveBeenCalledWith(resolve('/project', 'config.custom.server.ts'));
+    });
+
+    it('does not fall back to default integration selection when an explicit entry is missing', async () => {
+        process.env.SFNEXT_CONFIG_ENTRY = 'missing.server.ts';
+        mockExistsSync.mockReturnValue(false);
+        await expect(loadRuntimeConfig('/project')).rejects.toThrow('Selected configuration entry was not found');
+        expect(mockJitiImport).not.toHaveBeenCalled();
     });
 
     it('returns defaults when config.server.ts does not exist', async () => {

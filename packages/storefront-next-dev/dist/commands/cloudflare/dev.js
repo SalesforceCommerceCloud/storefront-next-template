@@ -1,10 +1,10 @@
 import "../../package.js";
 import { i as printShutdownMessage, n as printServerConfig, r as printServerInfo } from "../../logger.js";
+import { n as integrationServerInfo, t as loadProjectConfig } from "../../config2.js";
 import "../../ts-import.js";
-import { t as loadProjectConfig } from "../../config2.js";
 import { Command, Flags } from "@oclif/core";
-import { createServer } from "vite";
 import { resolve } from "node:path";
+import { createServer } from "vite";
 
 //#region src/commands/cloudflare/dev.ts
 /**
@@ -48,7 +48,7 @@ var Dev = class Dev extends Command {
 		const startTime = Date.now();
 		process.env.RUNTIME_TARGET = "cloudflare";
 		process.env.NODE_ENV = process.env.NODE_ENV ?? "development";
-		const config = await loadProjectConfig(projectDir);
+		const project = await loadProjectConfig(projectDir);
 		const server = await createServer({
 			root: projectDir,
 			server: {
@@ -63,9 +63,10 @@ var Dev = class Dev extends Command {
 			port,
 			enableStaticServing: false,
 			enableCompression: false,
-			shortCode: config.commerce.api.shortCode,
-			organizationId: config.commerce.api.organizationId,
-			clientId: config.commerce.api.clientId
+			details: integrationServerInfo(project.integrations, {
+				env: process.env,
+				app: project.app
+			})
 		});
 		["SIGTERM", "SIGINT"].forEach((signal) => {
 			process.once(signal, () => {

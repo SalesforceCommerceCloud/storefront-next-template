@@ -23,6 +23,19 @@ pnpm add @salesforce/storefront-next-runtime
 
 ## Modules
 
+### `/auth/session-expiry` Session-Expiry Redirect Policy
+
+`getSessionExpiredReturn(request, { returnTo? })` selects a return path and redirect status:
+
+| Request | Return path | Status |
+| --- | --- | --- |
+| GET / HEAD | Requested pathname, without its query | 307 |
+| Other methods | `/` | 303 |
+| Explicit `returnTo` | Supplied document destination, including its query | 303 |
+
+Validate an explicit destination before calling. The storefront owns login URL construction,
+deployment-base-path normalization, cookies, and recovery-loop guards.
+
 ### `/assets` Client Bundle Assets
 
 Provides `getClientBundlePath()`, which returns the URL prefix for emitted client resources in local development, preview, and deployed Managed Runtime environments. On the server it derives the path from `MRT_ENV_BASE_PATH` and `BUNDLE_ID`; in the browser it uses the bundle configuration injected by the Storefront Next `Scripts` integration.

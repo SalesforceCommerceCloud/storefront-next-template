@@ -15,6 +15,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ResolvedConfig } from 'vite';
+import { loadRuntimeConfig } from '../config';
+vi.mock('../config', () => ({ loadRuntimeConfig: vi.fn() }));
 
 const {
     mockEnsureDir,
@@ -29,6 +31,7 @@ const {
     mockFindPackageJSON,
     mockPathExists,
     mockReaddir,
+    mockRemove,
     mockJoin,
 } = vi.hoisted(() => {
     return {
@@ -44,6 +47,7 @@ const {
         mockFindPackageJSON: vi.fn(),
         mockPathExists: vi.fn(),
         mockReaddir: vi.fn(),
+        mockRemove: vi.fn(),
         mockJoin: vi.fn((...args: string[]) => args.join('/')),
     };
 });
@@ -58,6 +62,7 @@ vi.mock('fs-extra', () => {
             writeJson: mockWriteJson,
             pathExists: mockPathExists,
             readdir: mockReaddir,
+            remove: mockRemove,
         },
     };
 });
@@ -96,6 +101,7 @@ function callHook(hook: any, ...args: any[]) {
 describe('managedRuntimeBundlePlugin', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(loadRuntimeConfig).mockResolvedValue(undefined);
         mockResolve.mockImplementation((...args: string[]) => args.join('/'));
         mockJoin.mockImplementation((...args: string[]) => args.join('/'));
         mockFindPackageJSON.mockReturnValue('/project/package.json');
@@ -324,6 +330,103 @@ describe('managedRuntimeBundlePlugin', () => {
     });
 
     describe('buildApp hook', () => {
+        it.each(['ssr', 'streamingHandler'])('copies the one %s handler whatever the integrations', async (entry) => {
+            const previous = process.env.MRT_BUNDLE_TYPE;
+            process.env.MRT_BUNDLE_TYPE = entry;
+            try {
+                vi.mocked(loadRuntimeConfig).mockResolvedValue({ integrations: [] });
+                mockReadJson.mockResolvedValue({ name: 'platform-app' });
+                mockPathExists.mockResolvedValue(true);
+                mockReaddir.mockResolvedValue(['sfnext-server-chunk.mjs', 'sfnext-server-chunk.mjs.map']);
+                const plugin = managedRuntimeBundlePlugin();
+                callHook(plugin.configResolved, {
+                    root: '/project',
+                    mode: 'production',
+                    __reactRouterPluginContext: { reactRouterConfig: { buildDirectory: '/build' } },
+                });
+                await callHook(plugin.buildApp);
+                expect(mockCopy).toHaveBeenCalledWith(
+                    expect.stringMatching(new RegExp(`/mrt/${entry}\\.mjs$`)),
+                    `/build/${entry}.mjs`
+                );
+                expect(mockCopy).toHaveBeenCalledWith(
+                    expect.stringMatching(/\/mrt\/sfnext-server-chunk\.mjs$/),
+                    '/build/sfnext-server-chunk.mjs'
+                );
+                expect(mockCopy.mock.calls.some(([source]) => source.includes('/mrt/platform/'))).toBe(false);
+            } finally {
+                if (previous === undefined) delete process.env.MRT_BUNDLE_TYPE;
+                else process.env.MRT_BUNDLE_TYPE = previous;
+            }
+        });
+        it.each([
+            [['scapi'], ['scapi']],
+            [undefined, ['scapi']],
+            [[], []],
+        ])('records integrations %j as %j in server-owned MRT metadata', async (declared, recorded) => {
+            vi.mocked(loadRuntimeConfig).mockResolvedValue({ integrations: declared });
+            mockReadJson.mockResolvedValue({ name: 'storefront' });
+            const plugin = managedRuntimeBundlePlugin();
+            callHook(plugin.configResolved, {
+                root: '/project',
+                mode: 'production',
+                __reactRouterPluginContext: { reactRouterConfig: { buildDirectory: '/build' } },
+            });
+            await callHook(plugin.buildApp);
+            expect(mockWriteJson).toHaveBeenCalledWith(
+                '/build/server/platform-config.json',
+                { integrations: recorded },
+                { spaces: 2 }
+            );
+        });
+        it('fails the build on an unknown integration before writing the bundle', async () => {
+            vi.mocked(loadRuntimeConfig).mockResolvedValue({ integrations: ['connect'] });
+            const plugin = managedRuntimeBundlePlugin();
+            callHook(plugin.configResolved, {
+                root: '/project',
+                mode: 'production',
+                __reactRouterPluginContext: { reactRouterConfig: { buildDirectory: '/build' } },
+            });
+            await expect(callHook(plugin.buildApp)).rejects.toThrow('Unknown integration "connect"');
+            expect(mockCopy).not.toHaveBeenCalled();
+            expect(mockWriteJson).not.toHaveBeenCalled();
+        });
+        it('removes previous SDK handler graphs without deleting application assets', async () => {
+            mockReadJson.mockResolvedValue({ name: 'storefront' });
+            mockReaddir.mockImplementation((directory) =>
+                Promise.resolve(
+                    directory === '/build'
+                        ? [
+                              'ssr.mjs',
+                              'ssr.mjs.map',
+                              'streamingHandler.mjs',
+                              'streamingHandler.mjs.map',
+                              'sfnext-server-old.mjs',
+                              'sfnext-server-old.mjs.map',
+                              'server',
+                              'client',
+                              'merchant.mjs',
+                          ]
+                        : []
+                )
+            );
+            const plugin = managedRuntimeBundlePlugin();
+            callHook(plugin.configResolved, {
+                root: '/project',
+                mode: 'production',
+                __reactRouterPluginContext: { reactRouterConfig: { buildDirectory: '/build' } },
+            });
+            await callHook(plugin.buildApp);
+            expect(mockRemove.mock.calls.map(([file]) => file)).toEqual([
+                '/build/ssr.mjs',
+                '/build/ssr.mjs.map',
+                '/build/streamingHandler.mjs',
+                '/build/streamingHandler.mjs.map',
+                '/build/sfnext-server-old.mjs',
+                '/build/sfnext-server-old.mjs.map',
+            ]);
+            expect(mockRemove.mock.invocationCallOrder.at(-1)).toBeLessThan(mockCopy.mock.invocationCallOrder[0]);
+        });
         it('should have order set to post', () => {
             const plugin = managedRuntimeBundlePlugin();
             expect(plugin.buildApp).toBeDefined();

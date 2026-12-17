@@ -2,8 +2,12 @@ import "../package.js";
 import { t as logger } from "../logger.js";
 import "../logger2.js";
 import { t as generateEnvFile } from "../utils.js";
-import { c as assertRequiredExtensions, i as resolveDependenciesForMultiple, l as getPinnedExtensions, o as validateNoCycles, s as validateNoOverlappingKeys, t as trimExtensions } from "../trim-extensions.js";
+import { a as parseCommerceBackend, d as validateNoCycles, f as validateNoOverlappingKeys, i as getCompatibleExtensionKeys, l as resolveDependenciesForMultiple, m as getPinnedExtensions, n as trimExtensions, o as validateTemplateBackend, p as assertRequiredExtensions, r as DEFAULT_COMMERCE_BACKEND, t as trimCommerceBackend } from "../trim-extensions.js";
 import "../format-with-project-biome.js";
+import "../schema-utils.js";
+import "../generate-custom-clients.js";
+import "../constants.js";
+import "../aggregate-extension-locales.js";
 import { t as prepareForLocalDev } from "../local-dev-setup.js";
 import { Command, Flags } from "@oclif/core";
 import { execFileSync, execSync } from "child_process";
@@ -48,7 +52,7 @@ const VERTICALS = {
 	}
 };
 const DEFAULT_VERTICAL = "fashion";
-const isLocalPath = (template) => template.startsWith("file://") || template.startsWith("/") || template.startsWith("./") || template.startsWith("../");
+const isLocalPath = (template) => template.startsWith("file://") || path.isAbsolute(template) || template.startsWith("./") || template.startsWith("../") || template.startsWith(`.${path.sep}`) || template.startsWith(`..${path.sep}`);
 const createStorefront = async (options = {}) => {
 	try {
 		execSync("git --version", { stdio: "ignore" });
@@ -69,8 +73,33 @@ const createStorefront = async (options = {}) => {
 	}
 	logger.info("\n");
 	const outputPath = options.outputDir ? path.join(options.outputDir, storefront) : storefront;
+	let commerceBackend = options.commerceBackend;
+	if (commerceBackend === void 0) if (options.defaults) commerceBackend = DEFAULT_COMMERCE_BACKEND;
+	else commerceBackend = parseCommerceBackend((await prompts({
+		type: "select",
+		name: "commerceBackend",
+		message: "Which commerce backend will this storefront use?",
+		initial: 0,
+		choices: [{
+			title: "Salesforce B2C Commerce (default)",
+			value: "b2c"
+		}, {
+			title: "Salesforce B2B Commerce",
+			value: "b2b"
+		}]
+	})).commerceBackend);
+	commerceBackend = parseCommerceBackend(commerceBackend);
+	if (commerceBackend === "b2b" && options.vertical && !options.template) throw new Error("Published vertical templates currently support B2C only. Provide a compatible B2B --template.");
 	let template = options.template;
-	if (!template && options.vertical) {
+	if (!template && commerceBackend === "b2b") {
+		if (options.defaults) throw new Error("B2B generation requires a compatible --template URL or local path.");
+		template = (await prompts({
+			type: "text",
+			name: "template",
+			message: "What is the URL or local path of your B2B-compatible template?"
+		})).template;
+		if (!template) throw new Error("A B2B-compatible template is required.");
+	} else if (!template && options.vertical) {
 		const vertical = VERTICALS[options.vertical];
 		if (!vertical) {
 			logger.error(`Unknown vertical "${options.vertical}". Available verticals: ${Object.keys(VERTICALS).join(", ")}.`);
@@ -144,11 +173,16 @@ const createStorefront = async (options = {}) => {
 		force: true
 	});
 	let templateRelease;
+	let generatedPackage;
 	const generatedPkgPath = path.join(outputPath, "package.json");
 	if (fs.existsSync(generatedPkgPath)) try {
-		templateRelease = JSON.parse(fs.readFileSync(generatedPkgPath, "utf8"))?.storefrontNext?.templateRelease;
+		generatedPackage = JSON.parse(fs.readFileSync(generatedPkgPath, "utf8"));
+		templateRelease = generatedPackage?.storefrontNext?.templateRelease;
 	} catch {}
 	if (!templateRelease) logger.warn("This template is missing its \"storefrontNext\" origin metadata in package.json. You can still build and run it, but it won’t record which template release it came from.");
+	if (commerceBackend === "b2b" && !generatedPackage) throw new Error("B2B generation requires template backend metadata in package.json.");
+	validateTemplateBackend(generatedPackage?.storefrontNext ?? {}, commerceBackend);
+	trimCommerceBackend(outputPath, commerceBackend);
 	const workspaceYamlPath = path.join(outputPath, "pnpm-workspace.yaml");
 	if (!fs.existsSync(workspaceYamlPath)) logger.warn(`Template is missing pnpm-workspace.yaml at ${workspaceYamlPath}. The generated project may not work correctly without a workspace configuration.`);
 	if (isLocalPath(template) || options.localPackagesDir) {
@@ -172,15 +206,19 @@ const createStorefront = async (options = {}) => {
 				process.exit(1);
 				return;
 			}
-			const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) => Object.hasOwn(extensionConfig.extensions, ext));
+			const compatibleExtensions = getCompatibleExtensionKeys(extensionConfig, commerceBackend);
+			const pinnedExtensions = getPinnedExtensions(extensionConfig.required).filter((ext) => compatibleExtensions.includes(ext));
 			let selectedExtensions;
-			if (options.defaults) selectedExtensions = Object.keys(extensionConfig.extensions).filter((ext) => isExtensionEnabled(extensionConfig.extensions[ext]) || pinnedExtensions.includes(ext));
+			if (compatibleExtensions.length === 0) {
+				selectedExtensions = [];
+				logger.info(`No optional extensions are available for ${commerceBackend.toUpperCase()}; skipping selection.`);
+			} else if (options.defaults) selectedExtensions = compatibleExtensions.filter((ext) => isExtensionEnabled(extensionConfig.extensions[ext]) || pinnedExtensions.includes(ext));
 			else {
 				({selectedExtensions} = await prompts({
 					type: "multiselect",
 					name: "selectedExtensions",
 					message: "🔌 Which extension would you like to enable? (Use arrow keys to select, space to toggle, and enter to confirm.)\n",
-					choices: Object.keys(extensionConfig.extensions).map((extension) => ({
+					choices: compatibleExtensions.map((extension) => ({
 						title: `${extensionConfig.extensions[extension].name} - ${extensionConfig.extensions[extension].description}`,
 						value: extension,
 						selected: isExtensionEnabled(extensionConfig.extensions[extension]) || pinnedExtensions.includes(extension)
@@ -192,6 +230,8 @@ const createStorefront = async (options = {}) => {
 				for (const ext of deselected) logger.warn(`${extensionConfig.extensions[ext].name} is required and has been automatically added.`);
 				selectedExtensions = [...selectedExtensions, ...deselected];
 			}
+			if (!Array.isArray(selectedExtensions)) throw new Error("Extension selection was cancelled.");
+			if (selectedExtensions.some((extension) => !compatibleExtensions.includes(extension))) throw new Error(`An extension selection is not compatible with ${commerceBackend.toUpperCase()}.`);
 			const resolvedExtensions = resolveDependenciesForMultiple(selectedExtensions, extensionConfig);
 			try {
 				assertRequiredExtensions(resolvedExtensions, extensionConfig.required);
@@ -236,6 +276,14 @@ const createStorefront = async (options = {}) => {
 		configOverrides[config.key] = answer[config.key];
 	}
 	generateEnvFile(outputPath, configOverrides);
+	if (generatedPackage) {
+		const configuredPackage = JSON.parse(fs.readFileSync(generatedPkgPath, "utf8"));
+		configuredPackage.storefrontNext = {
+			...configuredPackage.storefrontNext,
+			commerceBackend
+		};
+		fs.writeFileSync(generatedPkgPath, `${JSON.stringify(configuredPackage, null, 4)}\n`);
+	}
 	const BANNER = `
     ╔══════════════════════════════════════════════════════════════════╗
     ║                       CONGRATULATIONS                            ║
@@ -263,7 +311,8 @@ var CreateStorefront = class CreateStorefront extends Command {
 		"<%= config.bin %> <%= command.id %> -n my-storefront -V cosmetic",
 		"<%= config.bin %> <%= command.id %> -n my-storefront -t https://github.com/org/template -b release-0.2.x",
 		"<%= config.bin %> <%= command.id %> -n my-storefront -t /path/to/local/template",
-		"<%= config.bin %> <%= command.id %> -l /path/to/monorepo/packages"
+		"<%= config.bin %> <%= command.id %> -l /path/to/monorepo/packages",
+		"<%= config.bin %> <%= command.id %> -n my-b2b-store --commerce-backend b2b -t /path/to/b2b-template"
 	];
 	static flags = {
 		name: Flags.string({
@@ -285,6 +334,10 @@ var CreateStorefront = class CreateStorefront extends Command {
 				"furniture",
 				"luxury"
 			]
+		}),
+		"commerce-backend": Flags.string({
+			description: "Commerce backend (single choice). Defaults to B2C; B2B requires a compatible --template.",
+			options: ["b2c", "b2b"]
 		}),
 		"template-branch": Flags.string({
 			char: "b",
@@ -310,6 +363,7 @@ var CreateStorefront = class CreateStorefront extends Command {
 			name: flags.name,
 			template: flags.template,
 			vertical: flags.vertical,
+			commerceBackend: flags["commerce-backend"],
 			templateBranch: flags["template-branch"],
 			localPackagesDir: flags["local-packages-dir"],
 			defaults: flags.defaults,

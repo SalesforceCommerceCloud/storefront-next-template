@@ -35,6 +35,8 @@ declare function extensionRoutes(options?: {
  * 2. Scan `src/extensions/` for extension routes and merge them into the route tree.
  * 3. If `process.env.VERTICAL` is set, scan `src/verticals/${VERTICAL}/routes/` and
  *    merge any matching overrides on top (vertical wins on file-id collision).
+ *    If the vertical has an `inherited-routes.json`, drop the `src/routes/` routes it does
+ *    not list (see `applyInheritedRoutes`).
  * 4. Load `config.server.ts` from the project root and compile configured SEO aliases.
  * 5. If `app.url.prefix` is configured, wrap routes under the URL prefix
  *    (e.g. `/:siteId/:localeId`).

@@ -404,6 +404,95 @@ describe('mergeRoutes', () => {
                 },
             ]);
         });
+
+        it('should recursively replace matching children when the replacing route carries children', () => {
+            const routes: RouteConfigEntry[] = [
+                {
+                    id: 'routes/_app',
+                    file: 'routes/_app.tsx',
+                    children: [
+                        {
+                            id: 'routes/_app._index',
+                            file: 'routes/_app._index.tsx',
+                        },
+                    ],
+                },
+            ];
+
+            const extensionRoutes: RouteConfigEntry[] = [
+                {
+                    id: `${extensionIdPrefix}routes/_app`,
+                    file: 'routes/_app.extension.tsx',
+                    children: [
+                        {
+                            id: `${extensionIdPrefix}routes/_app._index`,
+                            file: 'routes/_app._index.extension.tsx',
+                        },
+                    ],
+                },
+            ];
+
+            mergeRoutes(routes, extensionRoutes, extensionIdPrefix);
+
+            // The top-level `_app` file is swapped AND the nested `_app._index`
+            // child is recursively merged (its file swapped too). Without the
+            // recursive mergeRoutes(children) call, the nested child would keep
+            // its original `routes/_app._index.tsx` file.
+            expect(routes).toEqual([
+                {
+                    id: 'routes/_app',
+                    file: 'routes/_app.extension.tsx',
+                    children: [
+                        {
+                            id: 'routes/_app._index',
+                            file: 'routes/_app._index.extension.tsx',
+                        },
+                    ],
+                },
+            ]);
+        });
+
+        it('should recursively add new children when the replacing route carries children', () => {
+            const routes: RouteConfigEntry[] = [
+                {
+                    id: 'routes/_app',
+                    file: 'routes/_app.tsx',
+                    children: [],
+                },
+            ];
+
+            const extensionRoutes: RouteConfigEntry[] = [
+                {
+                    id: `${extensionIdPrefix}routes/_app`,
+                    file: 'routes/_app.extension.tsx',
+                    children: [
+                        {
+                            id: `${extensionIdPrefix}routes/_app.dashboard`,
+                            file: 'routes/_app.dashboard.tsx',
+                            path: 'dashboard',
+                        },
+                    ],
+                },
+            ];
+
+            mergeRoutes(routes, extensionRoutes, extensionIdPrefix);
+
+            // The replacing route's brand-new child is recursively merged into
+            // the target's (previously empty) children array.
+            expect(routes).toEqual([
+                {
+                    id: 'routes/_app',
+                    file: 'routes/_app.extension.tsx',
+                    children: [
+                        {
+                            id: 'routes/_app.dashboard',
+                            file: 'routes/_app.dashboard.tsx',
+                            path: 'dashboard',
+                        },
+                    ],
+                },
+            ]);
+        });
     });
 
     describe('routes without IDs', () => {

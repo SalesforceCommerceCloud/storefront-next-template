@@ -1,12 +1,13 @@
 import { t as logger } from "./logger.js";
 import { c as loadRuntimeConfig } from "./config.js";
+import { r as validateIntegrations } from "./config2.js";
 import { t as importTypescript } from "./ts-import.js";
 import path from "path";
 import chalk from "chalk";
-import express from "express";
-import { createRequestHandler } from "@react-router/express";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join as join$1, resolve } from "node:path";
+import express from "express";
+import { createRequestHandler } from "@react-router/express";
 import { pathToFileURL } from "node:url";
 import compression from "compression";
 import zlib from "node:zlib";
@@ -791,7 +792,7 @@ function createHealthCheckHandler(options) {
 }
 
 //#endregion
-//#region src/server/index.ts
+//#region src/server/platform.ts
 /** Relative path to the middleware registry TypeScript source (development). Must match appDirectory + server dir + filename used by buildMiddlewareRegistry plugin. */
 const RELATIVE_MIDDLEWARE_REGISTRY_SOURCE = "src/server/middleware-registry.ts";
 /** Extensions to try for the built middlewares module (ESM first, then CJS for backwards compatibility). */
@@ -804,23 +805,14 @@ const MIDDLEWARE_REGISTRY_BUILT_EXTENSIONS = [
 const RELATIVE_MIDDLEWARE_REGISTRY_BUILT_PATHS = ["bld/server/middleware-registry", "build/server/middleware-registry"].flatMap((base) => MIDDLEWARE_REGISTRY_BUILT_EXTENSIONS.map((ext) => `${base}${ext}`));
 const DEFAULT_BUNDLE_ID = "local";
 /**
-* Load MRT_ENV_BASE_PATH from config.server.ts so getBasePath() works in local dev/preview.
-* On MRT production, this env var is already set by the Lambda from ssrParameters.envBasePath.
-*
-* In dev mode this must be called before Vite starts, since the React Router preset
-* reads getBasePath() at config time to set the basename.
-*
-* @param projectDirectory - Project root directory
+* Create the generic Express server for development, preview, or production mode.
+* Commerce configuration and middleware are owned by the selected integration.
+* @env BUNDLE_ID Optional deployed bundle identifier, e.g. `123`; defaults to `local`.
+* @env NODE_ENV Optional React Router request mode, e.g. `production`.
+* @env NODE_OPTIONS Optional Node flags; `--enable-source-maps` enables readable request errors in local preview only.
 */
-async function initBasePathEnv(projectDirectory) {
-	const runtimeConfig = await loadRuntimeConfig(projectDirectory);
-	if (runtimeConfig?.ssrParameters?.envBasePath) process.env.MRT_ENV_BASE_PATH = String(runtimeConfig.ssrParameters.envBasePath);
-}
-/**
-* Create a unified Express server for development, preview, or production mode
-*/
-async function createServer(options) {
-	const { mode, projectDirectory = process.cwd(), vite, build, streaming = false, enableStaticServing = ServerModeFeatureMap[mode].enableStaticServing, enableCompression = ServerModeFeatureMap[mode].enableCompression, enableLogging = ServerModeFeatureMap[mode].enableLogging, enableAssetUrlPatching = ServerModeFeatureMap[mode].enableAssetUrlPatching, enableRootPublicFiles = ServerModeFeatureMap[mode].enableRootPublicFiles } = options;
+async function createPlatformServer(options) {
+	const { mode, projectDirectory = process.cwd(), middleware = [], vite, build, streaming = false, enableStaticServing = ServerModeFeatureMap[mode].enableStaticServing, enableCompression = ServerModeFeatureMap[mode].enableCompression, enableLogging = ServerModeFeatureMap[mode].enableLogging, enableAssetUrlPatching = ServerModeFeatureMap[mode].enableAssetUrlPatching, enableRootPublicFiles = ServerModeFeatureMap[mode].enableRootPublicFiles } = options;
 	if (mode === "development" && !vite) throw new Error("Vite dev server instance is required for development mode");
 	if ((mode === "preview" || mode === "production") && !build) throw new Error("React Router server build is required for preview/production mode");
 	const bundleId = process.env.BUNDLE_ID ?? DEFAULT_BUNDLE_ID;
@@ -855,6 +847,7 @@ async function createServer(options) {
 		app.use(entry.handler);
 	});
 	if (mode === "development" && vite) app.use(vite.middlewares);
+	for (const { path: path$2, handler } of middleware) app.use(path$2, handler);
 	const basePath = getBasePath();
 	if (enableRootPublicFiles && build) {
 		const rootPublicFiles = createRootPublicFilesMiddleware({
@@ -899,13 +892,29 @@ async function createSSRHandler(mode, bundleId, vite, build, enableAssetUrlPatch
 	} else if (build) {
 		let patchedBuild = build;
 		if (enableAssetUrlPatching) patchedBuild = patchReactRouterBuild(build, bundleId);
-		let requestHandlerMode = process.env.NODE_OPTIONS?.includes("--enable-source-maps") ? "development" : process.env.NODE_ENV;
-		if (mode === "production") requestHandlerMode = "production";
+		const sourceMapsEnabled = process.env.NODE_OPTIONS?.includes("--enable-source-maps");
+		const requestHandlerMode = mode === "production" ? "production" : sourceMapsEnabled ? "development" : process.env.NODE_ENV;
 		return createRequestHandler({
 			build: patchedBuild,
 			mode: requestHandlerMode
 		});
 	} else throw new Error("Invalid server configuration: no vite or build provided");
+}
+
+//#endregion
+//#region src/server/index.ts
+/**
+* Load the configured base path before local dev/preview imports the application.
+* @env MRT_ENV_BASE_PATH Optional base-path override, e.g. `/storefront`; populated from runtime config when configured.
+*/
+async function initBasePathEnv(projectDirectory) {
+	const runtimeConfig = await loadRuntimeConfig(projectDirectory);
+	if (runtimeConfig?.ssrParameters?.envBasePath) process.env.MRT_ENV_BASE_PATH = String(runtimeConfig.ssrParameters.envBasePath);
+}
+/** Check the integrations, then create the server. */
+async function createServer({ integrations = [],...options }) {
+	validateIntegrations(integrations, { env: process.env });
+	return createPlatformServer(options);
 }
 
 //#endregion

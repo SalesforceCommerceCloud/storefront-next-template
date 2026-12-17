@@ -53,8 +53,6 @@ export interface AggregateExtensionLocalesOptions {
     dirs?: Dirs;
     /** Only include extensions selected for the generated storefront. */
     selectedExtensions?: Record<string, boolean>;
-    /** Map extension folder names to their config keys for trim markers. */
-    extensionKeys?: Record<string, string>;
     silent?: boolean;
 }
 
@@ -87,10 +85,8 @@ export function toCamelCase(str: string): string {
 }
 
 /**
- * The `selectedExtensions` and `extensionKeys` options for a project's extension registry: the folders of the
- * registered extensions, and the registry key each belongs to (the key is what the `@sfdc-extension-line` markers
- * name, so a later trim can remove the lines of a deselected extension). Without a registry nothing is selected, so
- * every extension folder counts.
+ * The `selectedExtensions` option for a project's extension registry: the folders of the registered extensions.
+ * Without a registry nothing is selected, so every extension folder counts.
  *
  * Extensions that are disabled are left out.
  *
@@ -98,14 +94,13 @@ export function toCamelCase(str: string): string {
  */
 export function selectExtensions(
     registry: ExtensionRegistry | undefined
-): Pick<AggregateExtensionLocalesOptions, 'selectedExtensions' | 'extensionKeys'> {
+): Pick<AggregateExtensionLocalesOptions, 'selectedExtensions'> {
     if (!registry) return {};
     const selected = Object.entries(registry.extensions).filter(
         ([, extension]) => extension.folder && isExtensionEnabled(extension)
     );
     return {
         selectedExtensions: Object.fromEntries(selected.map(([, extension]) => [extension.folder as string, true])),
-        extensionKeys: Object.fromEntries(selected.map(([key, extension]) => [extension.folder as string, key])),
     };
 }
 
@@ -193,10 +188,7 @@ export async function findExtensionsWithLocale(
 }
 
 /** Generate the locale index file content that re-exports extension translations under `extPascalCase` namespaces. */
-export function generateLocaleFile(
-    extensions: Array<{ name: string; path: string }>,
-    extensionKeys?: Record<string, string>
-): string {
+export function generateLocaleFile(extensions: Array<{ name: string; path: string }>): string {
     const licenseLines = APACHE_LICENSE_HEADER.split('\n');
     const licenseHeader = `/**\n${licenseLines.map((line) => (line ? ` * ${line}` : ' *')).join('\n')}\n */`;
 
@@ -214,8 +206,7 @@ export function generateLocaleFile(
     const imports = extensions
         .map((ext) => {
             const varName = `${toCamelCase(ext.name)}Translations`;
-            const marker = extensionKeys?.[ext.name] ? `// @sfdc-extension-line ${extensionKeys[ext.name]}\n` : '';
-            return `${marker}import ${varName} from '${ext.path}';`;
+            return `import ${varName} from '${ext.path}';`;
         })
         .join('\n');
 
@@ -223,8 +214,7 @@ export function generateLocaleFile(
         .map((ext) => {
             const namespace = `ext${toPascalCase(ext.name)}`;
             const varName = `${toCamelCase(ext.name)}Translations`;
-            const marker = extensionKeys?.[ext.name] ? `    // @sfdc-extension-line ${extensionKeys[ext.name]}\n` : '';
-            return `${marker}    ${namespace}: ${varName},`;
+            return `    ${namespace}: ${varName},`;
         })
         .join('\n');
 
@@ -244,7 +234,7 @@ ${exports}
 export async function aggregateExtensionLocales(
     options: AggregateExtensionLocalesOptions = {}
 ): Promise<AggregateResult> {
-    const { projectDirectory = process.cwd(), silent = false, selectedExtensions, extensionKeys } = options;
+    const { projectDirectory = process.cwd(), silent = false, selectedExtensions } = options;
     const dirs = options.dirs ?? getDefaultDirs(projectDirectory);
     const { OUTPUT_DIR, EXTENSIONS_DIR } = dirs;
 
@@ -269,7 +259,7 @@ export async function aggregateExtensionLocales(
         const results: AggregateResult['locales'] = [];
         for (const locale of locales) {
             const extensions = await findExtensionsWithLocale(locale, EXTENSIONS_DIR, selectedExtensions);
-            const content = generateLocaleFile(extensions, extensionKeys);
+            const content = generateLocaleFile(extensions);
 
             const outputPath = join(OUTPUT_DIR, locale);
             await mkdir(outputPath, { recursive: true });
@@ -307,6 +297,6 @@ export async function aggregateProjectExtensionLocales({
     silent?: boolean;
 }): Promise<AggregateResult> {
     const registry = await readExtensionRegistry(join(projectDirectory, 'src', 'extensions'));
-    const { selectedExtensions, extensionKeys } = selectExtensions(registry);
-    return aggregateExtensionLocales({ projectDirectory, selectedExtensions, extensionKeys, silent });
+    const { selectedExtensions } = selectExtensions(registry);
+    return aggregateExtensionLocales({ projectDirectory, selectedExtensions, silent });
 }

@@ -78,6 +78,15 @@ export function mergeRoutes(
             if (nearestRoute.id === routeId) {
                 // Replacing an existing route, we assume we can just swap out the implementation
                 nearestRouteResult.routes[nearestRouteResult.routeIndex].file = route.file;
+                // Recursively merge any children from the extension/vertical route into the
+                // target route's children so nested overrides (e.g. _app._index under _app) are
+                // also applied. Without this, only the top-level match gets its file replaced.
+                if (route.children && route.children.length > 0) {
+                    if (!nearestRoute.children) {
+                        nearestRoute.children = [];
+                    }
+                    mergeRoutes(nearestRoute.children, route.children, extensionIdPrefix);
+                }
             } else {
                 // This is a new child of an existing route, insert it at the beginning of the children array
                 // and clip out the parent path from the route path

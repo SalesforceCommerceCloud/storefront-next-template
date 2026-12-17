@@ -124,14 +124,14 @@ export function compiledRoutesPlugin(): Plugin {
         },
         async resolveId(id, _importer, options) {
             if (id !== publicId) return;
+            // Vite scans raw route sources before React Router removes server exports.
+            // Keep this virtual module external to that scan; actual client resolution
+            // still fails below, and the server manifest is never loaded by the scanner.
+            if ((options as typeof options & { scan?: boolean })?.scan) return { id: publicId, external: true };
             if (typeof serverBundles === 'function') {
                 await assertSingleServerBundle(serverBundles as ServerBundles, routeEntries);
             }
-            // The dep optimizer scan walks `.server` modules as raw source in the client
-            // environment. It only collects imports and never serves the module, so allow it.
-            // Vite passes `scan` at runtime but omits it from the public hook types.
-            const scan = (options as { scan?: boolean } | undefined)?.scan;
-            if (!(options?.ssr || scan || this.environment?.config.consumer === 'server')) {
+            if (!(options?.ssr || this.environment?.config.consumer === 'server')) {
                 throw new Error(`${publicId} is server-only`);
             }
             return resolvedId;

@@ -1,26 +1,27 @@
 import { t as logger } from "./chunks/logger.js";
 import { n as loadGraphqlOperationsPlugin } from "./chunks/graphqlOperationsLoader.js";
 import { createRequire, findPackageJSON } from "node:module";
-import path, { isAbsolute, join, relative, resolve } from "node:path";
+import path, { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import fs from "fs-extra";
 import { createRequire as createRequire$1 } from "module";
 import path$1, { basename as basename$1, dirname as dirname$1, join as join$1, relative as relative$1, resolve as resolve$1 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import fs$1, { existsSync, readFileSync, realpathSync } from "node:fs";
+import { EXTENSION_MARKER, getEnabledExtensionKeys, getExtensionRegistryFiles, importWithExtensionStates, isExtensionEnabled, isExtensionFolderEnabled, readExtensionRegistry, readExtensionRegistrySync, resolveExtensionStates, trimSource } from "@salesforce/storefront-next-runtime/extensions";
+import { resolveIntegrationIds } from "@salesforce/storefront-next-runtime/config/integrations";
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
-import { EXTENSION_MARKER, getEnabledExtensionKeys, getExtensionRegistryFiles, importWithExtensionStates, isExtensionEnabled, isExtensionFolderEnabled, readExtensionRegistry, readExtensionRegistrySync, resolveExtensionStates, trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import { generate } from "@babel/generator";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
 import { mkdir, readFile, readdir, writeFile } from "fs/promises";
-import fs$1, { existsSync, readFileSync } from "node:fs";
 import { existsSync as existsSync$1, mkdirSync as mkdirSync$1, readFileSync as readFileSync$1, unlinkSync, writeFileSync as writeFileSync$1 } from "fs";
 import { glob } from "glob";
 import { Node, Project, ts } from "ts-morph";
 import { spawnSync } from "child_process";
 import { Runtime } from "@salesforce/storefront-next-runtime/runtime";
+import { mergeConfig, normalizePath } from "vite";
 import { deadCodeElimination, findReferencedIdentifiers } from "babel-dead-code-elimination";
 import { fileURLToPath as fileURLToPath$1, pathToFileURL as pathToFileURL$1 } from "node:url";
-import { normalizePath } from "vite";
 import { readFile as readFile$1 } from "node:fs/promises";
 import process$1 from "node:process";
 import httpProxy from "http-proxy";
@@ -192,6 +193,202 @@ const getMrtEntryFile = (mode) => {
 };
 
 //#endregion
+//#region src/config.ts
+const SFNEXT_BASE_CARTRIDGE_NAME = "app_storefrontnext_base";
+/** Metadata directory relative to `cartridges/`, for the given cartridge name. */
+function cartridgeExperienceDir(cartridgeName = SFNEXT_BASE_CARTRIDGE_NAME) {
+	return `${cartridgeName}/cartridge/experience`;
+}
+const SFNEXT_BASE_CARTRIDGE_OUTPUT_DIR = cartridgeExperienceDir();
+/**
+* Merge override patterns with defaults while preserving required defaults.
+*
+* Overrides are prepended so they can add additional globs or exclusions, while
+* defaults remain in the list to prevent breaking essential artifacts.
+*
+* @example
+* const defaults = ['server/**', 'loader.js'];
+* const overrides = ['custom/**', '!static/**'];
+* mergePatterns(defaults, overrides);
+* // => ['custom/**', '!static/**', 'server/**', 'loader.js']
+*/
+const mergePatterns = (defaults, overrides) => {
+	if (!overrides?.length) return defaults;
+	return Array.from(new Set([...overrides, ...defaults]));
+};
+/**
+* Load runtime config from config.server.ts for MRT bundle settings.
+*
+* Keep in sync with @salesforce/storefront-next-runtime/src/config/load-config.ts.
+* @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
+*/
+async function loadRuntimeConfig(projectDirectory) {
+	if (!projectDirectory) return;
+	const configPath = resolve(projectDirectory, process.env.SFNEXT_CONFIG_ENTRY ?? "config.server.ts");
+	if (!existsSync(configPath)) {
+		if (process.env.SFNEXT_CONFIG_ENTRY) throw new Error(`[storefront-next-dev] Selected configuration entry was not found at ${configPath}.`);
+		return;
+	}
+	try {
+		const { createJiti } = await import("jiti");
+		const mod = await importWithExtensionStates(createJiti(import.meta.url, {
+			fsCache: false,
+			interopDefault: true
+		}), configPath, projectDirectory);
+		return (mod.default ?? mod).runtime;
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(`[storefront-next-dev] Found config.server.ts at ${configPath} but failed to import it.\n${reason}`, { cause: error });
+	}
+}
+/**
+* Build the MRT SSR configuration from the `runtime` section of `config.server.ts`.
+*
+* Patterns from `runtime` are merged with the defaults rather than replacing them. Pure and
+* synchronous so build tooling that already has the runtime config loaded can reuse the defaults.
+*
+* @param runtime - The `runtime` section of `config.server.ts`, if any
+* @param mode - Build mode; `production` selects the streaming entry point unless `MRT_BUNDLE_TYPE=ssr`
+*/
+const buildMrtSsrConfig = (runtime, mode = "production") => {
+	const ssrEntryPoint = getMrtEntryFile(mode);
+	const defaultSsrOnly = [
+		"server/**/*",
+		"package.json",
+		"loader.js",
+		`${ssrEntryPoint}.{js,mjs,cjs}`,
+		`${ssrEntryPoint}.{js,mjs,cjs}.map`,
+		"!static/**/*",
+		"sfnext-server-*.mjs",
+		"sfnext-server-*.mjs.map"
+	];
+	const defaultSsrShared = [
+		"client/**/*",
+		"static/**/*",
+		"**/*.css",
+		"**/*.png",
+		"**/*.jpg",
+		"**/*.jpeg",
+		"**/*.gif",
+		"**/*.svg",
+		"**/*.ico",
+		"**/*.woff",
+		"**/*.woff2",
+		"**/*.ttf",
+		"**/*.eot"
+	];
+	const defaultSsrParameters = { ssrFunctionNodeVersion: "24.x" };
+	const ssrOnly = mergePatterns(defaultSsrOnly, runtime?.ssrOnly);
+	const ssrShared = mergePatterns(defaultSsrShared, runtime?.ssrShared);
+	const ssrParameters = {
+		...defaultSsrParameters,
+		...runtime?.ssrParameters ?? {}
+	};
+	if (!ssrParameters.envBasePath) delete ssrParameters.envBasePath;
+	return {
+		ssrOnly,
+		ssrShared,
+		ssrParameters
+	};
+};
+
+//#endregion
+//#region src/integrations/scapi.ts
+/** The commerce API settings from `config.server.ts` when loaded, otherwise from the environment. */
+function commerceApi({ env, app }) {
+	if (app !== void 0) return app?.commerce?.api;
+	return {
+		shortCode: env.PUBLIC__app__commerce__api__shortCode,
+		organizationId: env.PUBLIC__app__commerce__api__organizationId,
+		clientId: env.PUBLIC__app__commerce__api__clientId
+	};
+}
+/**
+* Salesforce Commerce API (SCAPI). The default integration for projects that don't declare `runtime.integrations`.
+*
+* @env PUBLIC__app__commerce__api__shortCode Required unless `SCAPI_PROXY_HOST` is set, e.g. `kv7kzm78`.
+* @env PUBLIC__app__commerce__api__organizationId Required, e.g. `f_ecom_example`.
+* @env PUBLIC__app__commerce__api__clientId Required, e.g. `shopper-client`.
+* @env SCAPI_PROXY_HOST Optional. Base URL of a SCAPI proxy, e.g. `http://scw:25010`. Turns on workspace dev mode:
+*   DIS off, image paths proxied, every source file scanned at startup.
+* @env JWEB_TARGET Optional. Proxy target for `/dw/image` and `/on/demandware.static`; defaults to `SCAPI_PROXY_HOST`,
+*   e.g. `http://jweb:8080`.
+* @env PUBLIC__app__images__enableDis Set to `'false'` in workspace mode unless already set.
+*/
+const scapiIntegration = {
+	id: "scapi",
+	validate(context) {
+		const proxyHost = context.env.SCAPI_PROXY_HOST;
+		const api = commerceApi(context);
+		if (context.app !== void 0) {
+			if (!api) throw new Error("Invalid config.server.ts: missing app.commerce.api configuration.\nPlease ensure your config.server.ts has the commerce API configuration.");
+			if (!api.shortCode && !proxyHost) throw new Error("Missing shortCode in config.server.ts commerce.api configuration");
+			if (!api.organizationId) throw new Error("Missing organizationId in config.server.ts commerce.api configuration");
+			if (!api.clientId) throw new Error("Missing clientId in config.server.ts commerce.api configuration");
+			return;
+		}
+		const missing = (name) => /* @__PURE__ */ new Error(`Missing ${name} environment variable.\nPlease set it in your .env file or environment.`);
+		if (!api?.shortCode && !proxyHost) throw missing("PUBLIC__app__commerce__api__shortCode");
+		if (!api?.organizationId) throw missing("PUBLIC__app__commerce__api__organizationId");
+		if (!api?.clientId) throw missing("PUBLIC__app__commerce__api__clientId");
+	},
+	serverInfo(context) {
+		const api = commerceApi(context);
+		if (!api?.shortCode) return [];
+		return [
+			["Short Code", api.shortCode],
+			...api.organizationId ? [["Organization ID", api.organizationId]] : [],
+			...api.clientId ? [["Client ID", api.clientId]] : []
+		];
+	},
+	configureViteWhen: ["SCAPI_PROXY_HOST"],
+	configureVite(_config, { mode }) {
+		const scapiProxyHost = process.env.SCAPI_PROXY_HOST;
+		if (!scapiProxyHost) return;
+		process.env.PUBLIC__app__images__enableDis ??= "false";
+		if (mode !== "development") return;
+		const jwebTarget = process.env.JWEB_TARGET;
+		return {
+			server: {
+				allowedHosts: true,
+				proxy: Object.fromEntries(["/dw/image", "/on/demandware.static"].map((path$2) => [path$2, {
+					target: jwebTarget || scapiProxyHost,
+					changeOrigin: true,
+					secure: false
+				}]))
+			},
+			optimizeDeps: { entries: [
+				"./src/**/*.{ts,tsx}",
+				"!./src/**/*.{test,spec}.{ts,tsx}",
+				"!./src/**/*.stories.{ts,tsx}",
+				"!./src/**/*-snapshot.tsx",
+				"!./src/**/*.d.ts"
+			] }
+		};
+	}
+};
+
+//#endregion
+//#region src/integrations/index.ts
+/** Integrations the SDK host knows. Adding a backend means adding a module and a line here. */
+const BUILT_IN = { [scapiIntegration.id]: scapiIntegration };
+/**
+* The integrations selected by `runtime.integrations` (omitted → the default list).
+* @throws If the list is malformed or names an integration the SDK doesn't know.
+*/
+function resolveIntegrations(value) {
+	return resolveIntegrationIds(value).map((id) => {
+		const integration = BUILT_IN[id];
+		if (!integration) throw new Error(`Unknown integration "${id}" in runtime.integrations. Known integrations: ${Object.keys(BUILT_IN).join(", ")}.`);
+		return integration;
+	});
+}
+/** Whether any known integration could contribute Vite config in this environment. */
+function integrationsMayConfigureVite(env) {
+	return Object.values(BUILT_IN).some((integration) => integration.configureVite !== void 0 && (integration.configureViteWhen === void 0 || integration.configureViteWhen.some((name) => env[name])));
+}
+
+//#endregion
 //#region src/plugins/managedRuntimeBundle.ts
 const __dirname$1 = path$1.dirname(fileURLToPath(import.meta.url));
 /**
@@ -216,13 +413,15 @@ const managedRuntimeBundlePlugin = () => {
 		const loaderPath = path$1.resolve(buildDirectory, "loader.js");
 		const mrtEntryFile = `${getMrtEntryFile(resolvedConfig?.mode)}.mjs`;
 		const mrtEntryPath = path$1.resolve(buildDirectory, mrtEntryFile);
+		const integrations = resolveIntegrations((await loadRuntimeConfig(resolvedConfig.root))?.integrations).map((integration) => integration.id);
+		const mrtDir = path$1.resolve(__dirname$1, "./mrt");
 		await fs.ensureDir(buildDirectory);
+		for (const file of await fs.readdir(buildDirectory)) if (/^(?:ssr|streamingHandler|sfnext-server-.+)\.mjs(?:\.map)?$/.test(file)) await fs.remove(path$1.resolve(buildDirectory, file));
 		await fs.outputFile(loaderPath, "// This file is intentionally empty");
-		const prebuiltMrtEntryPath = path$1.resolve(__dirname$1, `./mrt/${mrtEntryFile}`);
+		const prebuiltMrtEntryPath = path$1.resolve(mrtDir, mrtEntryFile);
 		await fs.copy(prebuiltMrtEntryPath, mrtEntryPath);
 		const prebuiltMrtEntryMapPath = `${prebuiltMrtEntryPath}.map`;
 		if (await fs.pathExists(prebuiltMrtEntryMapPath)) await fs.copy(prebuiltMrtEntryMapPath, `${mrtEntryPath}.map`);
-		const mrtDir = path$1.resolve(__dirname$1, "./mrt");
 		if (await fs.pathExists(mrtDir)) {
 			const files = await fs.readdir(mrtDir);
 			for (const file of files) if (file.startsWith("sfnext-server-") && file.endsWith(".mjs")) {
@@ -237,6 +436,7 @@ const managedRuntimeBundlePlugin = () => {
 		const packageJson = await fs.readJson(packageJsonPath);
 		delete packageJson.type;
 		await fs.writeJson(buildPackageJsonPath, packageJson, { spaces: 2 });
+		await fs.writeJson(path$1.resolve(buildDirectory, "server/platform-config.json"), { integrations }, { spaces: 2 });
 	};
 	return {
 		name: "storefront-next:managed-runtime-bundle",
@@ -318,7 +518,7 @@ const patchReactRouterPlugin = () => {
 
 //#endregion
 //#region src/extensibility/target-utils.ts
-const traverse$1 = _traverse.default || _traverse;
+const traverse$1 = traverseModule.default || traverseModule;
 const TARGET_COMPONENT_TAG = "UITarget";
 const TARGET_PROVIDERS_TAG = "UITargetProviders";
 const TARGET_ID_ATTRIBUTE = "targetId";
@@ -1061,10 +1261,8 @@ function toCamelCase(str) {
 	return pascal.charAt(0).toLowerCase() + pascal.slice(1);
 }
 /**
-* The `selectedExtensions` and `extensionKeys` options for a project's extension registry: the folders of the
-* registered extensions, and the registry key each belongs to (the key is what the `@sfdc-extension-line` markers
-* name, so a later trim can remove the lines of a deselected extension). Without a registry nothing is selected, so
-* every extension folder counts.
+* The `selectedExtensions` option for a project's extension registry: the folders of the registered extensions.
+* Without a registry nothing is selected, so every extension folder counts.
 *
 * Extensions that are disabled are left out.
 *
@@ -1073,10 +1271,7 @@ function toCamelCase(str) {
 function selectExtensions(registry) {
 	if (!registry) return {};
 	const selected = Object.entries(registry.extensions).filter(([, extension]) => extension.folder && isExtensionEnabled(extension));
-	return {
-		selectedExtensions: Object.fromEntries(selected.map(([, extension]) => [extension.folder, true])),
-		extensionKeys: Object.fromEntries(selected.map(([key, extension]) => [extension.folder, key]))
-	};
+	return { selectedExtensions: Object.fromEntries(selected.map(([, extension]) => [extension.folder, true])) };
 }
 /** Scan main app and extension directories to find all available locale codes. */
 async function discoverLocales(dirs) {
@@ -1122,7 +1317,7 @@ async function findExtensionsWithLocale(locale, extensionsDir, selectedExtension
 	return extensions.sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Generate the locale index file content that re-exports extension translations under `extPascalCase` namespaces. */
-function generateLocaleFile(extensions, extensionKeys) {
+function generateLocaleFile(extensions) {
 	const header = `${`/**\n${APACHE_LICENSE_HEADER.split("\n").map((line) => line ? ` * ${line}` : " *").join("\n")}\n */`}
 
 // NOTE: This file is auto-generated. Do not edit manually.
@@ -1131,16 +1326,13 @@ function generateLocaleFile(extensions, extensionKeys) {
 `;
 	if (extensions.length === 0) return `${header}// No extension translations found for this locale\nexport default {};\n`;
 	return `${header}${extensions.map((ext) => {
-		const varName = `${toCamelCase(ext.name)}Translations`;
-		return `${extensionKeys?.[ext.name] ? `// @sfdc-extension-line ${extensionKeys[ext.name]}\n` : ""}import ${varName} from '${ext.path}';`;
+		return `import ${`${toCamelCase(ext.name)}Translations`} from '${ext.path}';`;
 	}).join("\n")}
 
 // Namespace is based on the following convention: extPascalCase, and it's the pascal case of the folder name (e.g. store-locator -> extStoreLocator)
 export default {
 ${extensions.map((ext) => {
-		const namespace = `ext${toPascalCase(ext.name)}`;
-		const varName = `${toCamelCase(ext.name)}Translations`;
-		return `${extensionKeys?.[ext.name] ? `    // @sfdc-extension-line ${extensionKeys[ext.name]}\n` : ""}    ${namespace}: ${varName},`;
+		return `    ${`ext${toPascalCase(ext.name)}`}: ${`${toCamelCase(ext.name)}Translations`},`;
 	}).join("\n")}
 };
 `;
@@ -1150,7 +1342,7 @@ ${extensions.map((ext) => {
 * Main app translations in `/src/locales/` are NOT aggregated — only per-extension `translations.json` files.
 */
 async function aggregateExtensionLocales(options = {}) {
-	const { projectDirectory = process.cwd(), silent = false, selectedExtensions, extensionKeys } = options;
+	const { projectDirectory = process.cwd(), silent = false, selectedExtensions } = options;
 	const dirs = options.dirs ?? getDefaultDirs(projectDirectory);
 	const { OUTPUT_DIR, EXTENSIONS_DIR } = dirs;
 	const log = (message, ...args) => {
@@ -1171,7 +1363,7 @@ async function aggregateExtensionLocales(options = {}) {
 		const results = [];
 		for (const locale of locales) {
 			const extensions = await findExtensionsWithLocale(locale, EXTENSIONS_DIR, selectedExtensions);
-			const content = generateLocaleFile(extensions, extensionKeys);
+			const content = generateLocaleFile(extensions);
 			const outputPath = join(OUTPUT_DIR, locale);
 			await mkdir(outputPath, { recursive: true });
 			const filePath = join(outputPath, "index.ts");
@@ -1204,11 +1396,10 @@ async function aggregateExtensionLocales(options = {}) {
 * @param options.silent - Suppress output.
 */
 async function aggregateProjectExtensionLocales({ projectDirectory, silent = false }) {
-	const { selectedExtensions, extensionKeys } = selectExtensions(await readExtensionRegistry(join(projectDirectory, "src", "extensions")));
+	const { selectedExtensions } = selectExtensions(await readExtensionRegistry(join(projectDirectory, "src", "extensions")));
 	return aggregateExtensionLocales({
 		projectDirectory,
 		selectedExtensions,
-		extensionKeys,
 		silent
 	});
 }
@@ -2343,64 +2534,28 @@ function platformEntryPlugin(options = {}) {
 }
 
 //#endregion
-//#region src/plugins/workspace.ts
+//#region src/plugins/integrations.ts
 /**
-* Vite plugin that automatically configures workspace-specific settings when
-* SCAPI_PROXY_HOST is set. This includes:
-* - Disabling DIS (Dynamic Imaging Service) via PUBLIC__app__images__enableDis
-* - Adding dev server proxy rules for image paths (/dw/image, /on/demandware.static)
-* - Allowing all hosts for the dev server (workspace proxies use dynamic hostnames)
-*
-* Environment variables:
-* - `SCAPI_PROXY_HOST` — (Required) Base URL of the SCAPI proxy in workspace environments.
-*    Enables workspace mode when set. Used as the proxy target for SCAPI requests and,
-*    if JWEB_TARGET is not set, for static asset/image paths.
-*    Example: `http://scw:25010`
-* - `JWEB_TARGET` — (Optional) Separate proxy target for JWeb static asset paths
-*    (`/dw/image`, `/on/demandware.static`). Falls back to SCAPI_PROXY_HOST if not set.
-*    Example: `http://jweb:8080`
-* - `PUBLIC__app__images__enableDis` — (Auto-set) Set to `'false'` when SCAPI_PROXY_HOST
-*    is present, unless already explicitly configured. Controls whether the template
-*    uses DIS for image format conversion and responsive srcsets.
-*
-* In workspace dev mode, this plugin also configures `optimizeDeps.entries` to scan all
-* source files upfront. Without this, Vite discovers deps lazily per-route and invalidates
-* the SSR module cache mid-session, leaving React in a partially-initialized state:
-*   TypeError: Cannot read properties of null (reading 'useContext'/'useMemo')
+* Applies the Vite config contributed by the project's integrations (`runtime.integrations`).
+* `config.server.ts` is only loaded when an integration's trigger variables are set.
 */
-const workspacePlugin = () => {
-	return {
-		name: "storefront-next-workspace",
-		config(_, { mode }) {
-			const scapiProxyHost = process.env.SCAPI_PROXY_HOST;
-			if (!scapiProxyHost) return;
-			process.env.PUBLIC__app__images__enableDis ??= "false";
-			if (mode !== "development") return;
-			const jwebTarget = process.env.JWEB_TARGET;
-			return {
-				server: {
-					allowedHosts: true,
-					proxy: Object.fromEntries(["/dw/image", "/on/demandware.static"].map((path$2) => [path$2, {
-						target: jwebTarget || scapiProxyHost,
-						changeOrigin: true,
-						secure: false
-					}]))
-				},
-				optimizeDeps: { entries: [
-					"./src/**/*.{ts,tsx}",
-					"!./src/**/*.{test,spec}.{ts,tsx}",
-					"!./src/**/*.stories.{ts,tsx}",
-					"!./src/**/*-snapshot.tsx",
-					"!./src/**/*.d.ts"
-				] }
-			};
+const integrationsPlugin = () => ({
+	name: "storefront-next:integrations",
+	async config(config, env) {
+		if (!integrationsMayConfigureVite(process.env)) return;
+		const runtime = await loadRuntimeConfig(config.root ?? process.cwd());
+		let contributed = {};
+		for (const integration of resolveIntegrations(runtime?.integrations)) {
+			const next = integration.configureVite?.(config, env);
+			if (next) contributed = mergeConfig(contributed, next);
 		}
-	};
-};
+		return contributed;
+	}
+});
 
 //#endregion
 //#region src/plugins/componentLoaders.ts
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const generate$1 = generate.default || generate;
 /**
 * Names of exports to strip per environment.
@@ -2909,9 +3064,12 @@ function compiledRoutesPlugin() {
 		},
 		async resolveId(id, _importer, options) {
 			if (id !== publicId) return;
+			if (options?.scan) return {
+				id: publicId,
+				external: true
+			};
 			if (typeof serverBundles === "function") await assertSingleServerBundle(serverBundles, routeEntries);
-			const scan = options?.scan;
-			if (!(options?.ssr || scan || this.environment?.config.consumer === "server")) throw new Error(`${publicId} is server-only`);
+			if (!(options?.ssr || this.environment?.config.consumer === "server")) throw new Error(`${publicId} is server-only`);
 			return resolvedId;
 		},
 		load(id) {
@@ -3644,7 +3802,7 @@ function storefrontNextTargets(config = {}) {
 	] : [
 		baseConfigPlugin(),
 		extensionGatePlugin(),
-		...process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : [],
+		integrationsPlugin(),
 		i18nPlugin(),
 		...runtime === Runtime.VERCEL ? [vercelPlugin()] : [managedRuntimeBundlePlugin(), fixReactRouterManifestUrlsPlugin()],
 		patchReactRouterPlugin(),
@@ -3664,6 +3822,140 @@ function storefrontNextTargets(config = {}) {
 	if (readableChunkNames) plugins.push(readableChunkFileNamesPlugin());
 	if (graphql) plugins.push(loadGraphqlOperationsPlugin(graphql.root ?? root, graphql));
 	return plugins;
+}
+
+//#endregion
+//#region src/extensibility/commerce-backend.ts
+const DEFAULT_COMMERCE_BACKEND = "b2c";
+/** Validate the single architectural choice before any source is stripped. */
+function parseCommerceBackend(value) {
+	if (value !== "b2c" && value !== "b2b") throw new Error("Commerce backend must be exactly one of \"b2c\" or \"b2b\".");
+	return value;
+}
+/** Templates and older extension definitions without compatibility metadata are B2C-only. */
+function supportedBackends(value) {
+	if (value === void 0) return [DEFAULT_COMMERCE_BACKEND];
+	if (!Array.isArray(value) || value.length === 0) throw new Error("supportedCommerceBackends must be a non-empty array of \"b2c\" and/or \"b2b\".");
+	return value.map(parseCommerceBackend);
+}
+/** A fixed/generated project cannot be converted to another backend by stripping source. */
+function validateTemplateBackend(metadata, backend) {
+	if (!(metadata.commerceBackend === void 0 ? supportedBackends(metadata.supportedCommerceBackends) : [parseCommerceBackend(metadata.commerceBackend)]).includes(backend)) throw new Error(`This template does not support ${backend.toUpperCase()}. Choose a compatible --template.`);
+}
+
+//#endregion
+//#region src/extensibility/backend-markers.ts
+const MARKER = /^\s*(?:\/\/|\/\*|\{\/\*|<!--)\s*@sfdc-backend-/;
+const COMPLETE_MARKER = /^\s*(?:\/\/\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*|\/\*\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*\*\/|\{\/\*\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*\*\/\}|<!--\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*-->)\s*$/;
+/**
+* Select only explicit backend exceptions; unmarked code is shared and retained verbatim.
+* Markers occupy their own comment line. Retained markers are removed too, so generated
+* projects contain the selected implementation, not a runtime B2B/B2C switch.
+* Returns null for a whole file belonging to the other backend. Validation is side-effect-free.
+*/
+function stripBackendMarkers(source$1, backend, filePath) {
+	const newline = source$1.includes("\r\n") ? "\r\n" : "\n";
+	const lines = source$1.split(/\r?\n/);
+	const blocks = [];
+	const output = [];
+	let fileBackend;
+	let skipNext = false;
+	let lineGuard = false;
+	let found = false;
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index];
+		if (!MARKER.test(line)) {
+			if (!skipNext && blocks.every((owner$1) => owner$1 === backend)) output.push(line);
+			skipNext = false;
+			lineGuard = false;
+			continue;
+		}
+		const fail = (message) => {
+			throw new Error(`Backend marker error in ${filePath}:${index + 1}: ${message}`);
+		};
+		if (index > 0 && /^\s*(?:\/\/|\/\*|\{\/\*)\s*@sfdc-extension-line\b/.test(lines[index - 1])) fail("Use an extension block, not an extension-line marker, around backend markers.");
+		if (lineGuard) fail("A line marker must be followed by a source line, not another marker.");
+		const match = COMPLETE_MARKER.exec(line);
+		if (!match) return fail("Expected a standalone @sfdc-backend line, block-start, block-end or file marker.");
+		const kind = match[1] ?? match[3] ?? match[5] ?? match[7];
+		const rawBackend = match[2] ?? match[4] ?? match[6] ?? match[8];
+		if (rawBackend !== "b2c" && rawBackend !== "b2b") fail("Backend must be \"b2c\" or \"b2b\".");
+		const owner = parseCommerceBackend(rawBackend);
+		found = true;
+		if (kind === "file") {
+			if (fileBackend || blocks.length) fail("Use one file marker outside any block.");
+			fileBackend = owner;
+		} else if (kind === "block-start") blocks.push(owner);
+		else if (kind === "block-end") {
+			if (blocks.pop() !== owner) fail(`Unmatched block-end for ${owner}.`);
+		} else {
+			if (index + 1 >= lines.length || !lines[index + 1].trim()) fail("Line marker has no following source line.");
+			if (/^\s*(?:\/\/|\/\*|\{\/\*)\s*@sfdc-extension-/.test(lines[index + 1])) fail("Use a backend block, not a backend-line marker, around extension markers.");
+			lineGuard = true;
+			skipNext = owner !== backend;
+		}
+	}
+	if (blocks.length) throw new Error(`Backend marker error in ${filePath}: Unclosed ${blocks.at(-1)} block.`);
+	if (fileBackend && fileBackend !== backend) return null;
+	return found ? output.join(newline) : source$1;
+}
+
+//#endregion
+//#region src/plugins/commerceBackend.ts
+/** Apply the same backend exceptions as project generation before Vite parses imports or JSX. */
+function commerceBackendPlugin(options = {}) {
+	let root;
+	let backend;
+	const isProjectSource = (file) => {
+		const local = relative(root, file);
+		return /\.tsx?$/.test(file) && !local.startsWith("..") && !isAbsolute(local) && !local.split(/[\\/]/).includes("node_modules");
+	};
+	const select = (source$1, file) => {
+		const selected = stripBackendMarkers(source$1, backend, file);
+		if (selected === null) throw new Error(`Cannot import ${file}: it is excluded from the ${backend.toUpperCase()} backend.`);
+		return selected;
+	};
+	const scanPlugin = {
+		name: "storefront-next:commerce-backend-scan",
+		setup(build) {
+			build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
+				if (!isProjectSource(file)) return;
+				const source$1 = readFileSync(file, "utf8");
+				if (!source$1.includes("@sfdc-backend-")) return;
+				return {
+					contents: select(source$1, file),
+					loader: file.endsWith(".tsx") ? "tsx" : "ts",
+					resolveDir: dirname(file)
+				};
+			});
+		}
+	};
+	return {
+		name: "storefront-next:commerce-backend",
+		enforce: "pre",
+		config() {
+			return { optimizeDeps: { esbuildOptions: { plugins: [scanPlugin] } } };
+		},
+		configResolved(config) {
+			root = realpathSync.native(config.root);
+			const packagePath = resolve(root, "package.json");
+			const metadata = existsSync(packagePath) ? JSON.parse(readFileSync(packagePath, "utf8")).storefrontNext ?? {} : {};
+			backend = parseCommerceBackend(options.backend ?? metadata.commerceBackend ?? DEFAULT_COMMERCE_BACKEND);
+			if (metadata.commerceBackend !== void 0 || metadata.supportedCommerceBackends !== void 0) validateTemplateBackend(metadata, backend);
+		},
+		transform: {
+			order: "pre",
+			handler(source$1, id) {
+				const file = id.split("?")[0];
+				if (!isProjectSource(file) || !source$1.includes("@sfdc-backend-")) return;
+				const selected = select(source$1, file);
+				if (selected !== source$1) return {
+					code: selected,
+					map: null
+				};
+			}
+		}
+	};
 }
 
 //#endregion
@@ -4181,80 +4473,5 @@ function shouldRouteToNext(pathname, routingRules) {
 }
 
 //#endregion
-//#region src/config.ts
-const SFNEXT_BASE_CARTRIDGE_NAME = "app_storefrontnext_base";
-/** Metadata directory relative to `cartridges/`, for the given cartridge name. */
-function cartridgeExperienceDir(cartridgeName = SFNEXT_BASE_CARTRIDGE_NAME) {
-	return `${cartridgeName}/cartridge/experience`;
-}
-const SFNEXT_BASE_CARTRIDGE_OUTPUT_DIR = cartridgeExperienceDir();
-/**
-* Merge override patterns with defaults while preserving required defaults.
-*
-* Overrides are prepended so they can add additional globs or exclusions, while
-* defaults remain in the list to prevent breaking essential artifacts.
-*
-* @example
-* const defaults = ['server/**', 'loader.js'];
-* const overrides = ['custom/**', '!static/**'];
-* mergePatterns(defaults, overrides);
-* // => ['custom/**', '!static/**', 'server/**', 'loader.js']
-*/
-const mergePatterns = (defaults, overrides) => {
-	if (!overrides?.length) return defaults;
-	return Array.from(new Set([...overrides, ...defaults]));
-};
-/**
-* Build the MRT SSR configuration from the `runtime` section of `config.server.ts`.
-*
-* Patterns from `runtime` are merged with the defaults rather than replacing them. Pure and
-* synchronous so build tooling that already has the runtime config loaded can reuse the defaults.
-*
-* @param runtime - The `runtime` section of `config.server.ts`, if any
-* @param mode - Build mode; `production` selects the streaming entry point unless `MRT_BUNDLE_TYPE=ssr`
-*/
-const buildMrtSsrConfig = (runtime, mode = "production") => {
-	const ssrEntryPoint = getMrtEntryFile(mode);
-	const defaultSsrOnly = [
-		"server/**/*",
-		"package.json",
-		"loader.js",
-		`${ssrEntryPoint}.{js,mjs,cjs}`,
-		`${ssrEntryPoint}.{js,mjs,cjs}.map`,
-		"!static/**/*",
-		"sfnext-server-*.mjs",
-		"sfnext-server-*.mjs.map"
-	];
-	const defaultSsrShared = [
-		"client/**/*",
-		"static/**/*",
-		"**/*.css",
-		"**/*.png",
-		"**/*.jpg",
-		"**/*.jpeg",
-		"**/*.gif",
-		"**/*.svg",
-		"**/*.ico",
-		"**/*.woff",
-		"**/*.woff2",
-		"**/*.ttf",
-		"**/*.eot"
-	];
-	const defaultSsrParameters = { ssrFunctionNodeVersion: "24.x" };
-	const ssrOnly = mergePatterns(defaultSsrOnly, runtime?.ssrOnly);
-	const ssrShared = mergePatterns(defaultSsrShared, runtime?.ssrShared);
-	const ssrParameters = {
-		...defaultSsrParameters,
-		...runtime?.ssrParameters ?? {}
-	};
-	if (!ssrParameters.envBasePath) delete ssrParameters.envBasePath;
-	return {
-		ssrOnly,
-		ssrShared,
-		ssrParameters
-	};
-};
-
-//#endregion
-export { buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
+export { buildMrtSsrConfig, commerceBackendPlugin, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
 //# sourceMappingURL=index.js.map

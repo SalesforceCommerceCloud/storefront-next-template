@@ -64,6 +64,19 @@ describe('loadConfig', () => {
         await expect(loadConfig()).rejects.toThrow('config.server.ts is required but not found');
     });
 
+    test('loads the application-selected entry during route discovery', async () => {
+        vi.stubEnv('SFNEXT_CONFIG_ENTRY', 'config.custom.server.ts');
+        vi.mocked(fs.existsSync).mockReturnValue(true);
+        const config = { runtime: { integrations: [] }, app: {} };
+        mockJitiImport.mockResolvedValue({ default: config });
+        try {
+            expect(await loadConfig()).toEqual(config);
+            expect(mockJitiImport).toHaveBeenCalledWith(path.resolve(process.cwd(), 'config.custom.server.ts'));
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     test('should return the full config object including app, metadata, and runtime', async () => {
         vi.mocked(fs.existsSync).mockReturnValue(true);
 

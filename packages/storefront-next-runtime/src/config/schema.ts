@@ -41,6 +41,11 @@ export type BaseConfig<App extends Record<string, unknown> = Record<string, unkn
         projectSlug: string;
     };
     runtime?: {
+        /**
+         * Platform integrations the SDK host sets up for this app, by id (for example `['scapi']`).
+         * Omitted means `['scapi']`; `[]` means none. Protected from `PUBLIC__` overrides.
+         */
+        integrations?: readonly string[];
         defaultMrtProject?: string;
         defaultMrtTarget?: string;
         ssrOnly?: string[];
@@ -95,7 +100,7 @@ export interface DefineConfigOptions {
  */
 export function defineConfig<T extends BaseConfig>(config: T, options?: DefineConfigOptions): T {
     const envOverrides = mergeEnvConfig(process.env, config as unknown as Record<string, unknown>, {
-        protectedPaths: options?.protectedPaths,
+        protectedPaths: ['runtime__integrations', ...(options?.protectedPaths ?? [])],
     });
     return deepMerge(config, envOverrides);
 }

@@ -36,9 +36,10 @@ import type { BaseConfig } from './schema';
  *
  * @returns The full configuration object.
  * @throws If `config.server.ts` is not found or fails to import.
+ * @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
  */
 export async function loadConfig<T extends BaseConfig = BaseConfig>(): Promise<T> {
-    const configPath = path.resolve(process.cwd(), 'config.server.ts');
+    const configPath = path.resolve(process.cwd(), process.env.SFNEXT_CONFIG_ENTRY ?? 'config.server.ts');
 
     if (!fs.existsSync(configPath)) {
         throw new Error(

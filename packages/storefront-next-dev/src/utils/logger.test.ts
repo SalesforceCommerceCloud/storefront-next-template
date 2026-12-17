@@ -359,16 +359,22 @@ describe('logger utils', () => {
     });
 
     describe('printServerConfig', () => {
-        it('should print commerce API configuration', () => {
+        it('should print the integration details, aligned as before', () => {
             printServerConfig({
                 mode: 'development',
                 port: 5173,
                 enableStaticServing: false,
                 enableCompression: false,
-                shortCode: 'test-sc',
-                organizationId: 'org-123',
-                clientId: 'client-456',
+                details: [
+                    ['Short Code', 'test-sc'],
+                    ['Organization ID', 'org-123'],
+                    ['Client ID', 'client-456'],
+                ],
             });
+            const logs = mockConsoleLog.mock.calls.map((call) => String(call[0]));
+            expect(logs.some((line) => line.includes('Short Code:      '))).toBe(true);
+            expect(logs.some((line) => line.includes('Organization ID: '))).toBe(true);
+            expect(logs.some((line) => line.includes('Client ID:       '))).toBe(true);
 
             expect(mockConsoleLog).not.toHaveBeenCalledWith(expect.stringContaining('Proxy:'));
             expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('test-sc'));
@@ -445,7 +451,7 @@ describe('logger utils', () => {
             printServerConfig({
                 mode: 'development',
                 port: 5173,
-                shortCode: 'test-sc',
+                details: [['Short Code', 'test-sc']],
             });
 
             // Should not contain these IDs

@@ -1,5 +1,8 @@
 import { t as logger } from "./logger.js";
 import { n as formatFilesWithBundledBiome } from "./format-with-project-biome.js";
+import { o as readAllSchemaMetadata } from "./schema-utils.js";
+import { t as generateCustomClientsFile } from "./generate-custom-clients.js";
+import { t as aggregateExtensionLocales } from "./aggregate-extension-locales.js";
 import path from "path";
 import { trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import fs from "fs";
@@ -521,7 +524,140 @@ function resolveDependentsForMultiple(extensionKeys, config) {
 }
 
 //#endregion
+//#region src/extensibility/commerce-backend.ts
+const DEFAULT_COMMERCE_BACKEND = "b2c";
+/** Validate the single architectural choice before any source is stripped. */
+function parseCommerceBackend(value) {
+	if (value !== "b2c" && value !== "b2b") throw new Error("Commerce backend must be exactly one of \"b2c\" or \"b2b\".");
+	return value;
+}
+/** Templates and older extension definitions without compatibility metadata are B2C-only. */
+function supportedBackends(value) {
+	if (value === void 0) return [DEFAULT_COMMERCE_BACKEND];
+	if (!Array.isArray(value) || value.length === 0) throw new Error("supportedCommerceBackends must be a non-empty array of \"b2c\" and/or \"b2b\".");
+	return value.map(parseCommerceBackend);
+}
+/** A fixed/generated project cannot be converted to another backend by stripping source. */
+function validateTemplateBackend(metadata, backend) {
+	if (!(metadata.commerceBackend === void 0 ? supportedBackends(metadata.supportedCommerceBackends) : [parseCommerceBackend(metadata.commerceBackend)]).includes(backend)) throw new Error(`This template does not support ${backend.toUpperCase()}. Choose a compatible --template.`);
+}
+/**
+* Filter choices including their transitive dependencies. Keep the complete configuration for
+* trimming: unsupported choices still need their folders and guarded references removed.
+*/
+function getCompatibleExtensionKeys(config, backend) {
+	const compatible = /* @__PURE__ */ new Map();
+	const visiting = /* @__PURE__ */ new Set();
+	const supports = (key) => {
+		const known = compatible.get(key);
+		if (known !== void 0) return known;
+		const extension = config.extensions[key];
+		if (!extension) throw new Error(`Unknown extension dependency "${key}".`);
+		const declared = supportedBackends(extension.supportedCommerceBackends);
+		if (visiting.has(key)) throw new Error(`Circular extension dependency involving "${key}".`);
+		visiting.add(key);
+		const dependenciesSupported = (extension.dependencies ?? []).map(supports).every(Boolean);
+		visiting.delete(key);
+		const result = declared.includes(backend) && dependenciesSupported;
+		compatible.set(key, result);
+		return result;
+	};
+	return Object.keys(config.extensions).filter(supports);
+}
+
+//#endregion
+//#region src/extensibility/backend-markers.ts
+const MARKER = /^\s*(?:\/\/|\/\*|\{\/\*|<!--)\s*@sfdc-backend-/;
+const COMPLETE_MARKER = /^\s*(?:\/\/\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*|\/\*\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*\*\/|\{\/\*\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*\*\/\}|<!--\s*@sfdc-backend-(line|block-start|block-end|file)\s+(\S+)\s*-->)\s*$/;
+/**
+* Select only explicit backend exceptions; unmarked code is shared and retained verbatim.
+* Markers occupy their own comment line. Retained markers are removed too, so generated
+* projects contain the selected implementation, not a runtime B2B/B2C switch.
+* Returns null for a whole file belonging to the other backend. Validation is side-effect-free.
+*/
+function stripBackendMarkers(source, backend, filePath) {
+	const newline = source.includes("\r\n") ? "\r\n" : "\n";
+	const lines = source.split(/\r?\n/);
+	const blocks = [];
+	const output = [];
+	let fileBackend;
+	let skipNext = false;
+	let lineGuard = false;
+	let found = false;
+	for (let index = 0; index < lines.length; index++) {
+		const line = lines[index];
+		if (!MARKER.test(line)) {
+			if (!skipNext && blocks.every((owner$1) => owner$1 === backend)) output.push(line);
+			skipNext = false;
+			lineGuard = false;
+			continue;
+		}
+		const fail = (message) => {
+			throw new Error(`Backend marker error in ${filePath}:${index + 1}: ${message}`);
+		};
+		if (index > 0 && /^\s*(?:\/\/|\/\*|\{\/\*)\s*@sfdc-extension-line\b/.test(lines[index - 1])) fail("Use an extension block, not an extension-line marker, around backend markers.");
+		if (lineGuard) fail("A line marker must be followed by a source line, not another marker.");
+		const match = COMPLETE_MARKER.exec(line);
+		if (!match) return fail("Expected a standalone @sfdc-backend line, block-start, block-end or file marker.");
+		const kind = match[1] ?? match[3] ?? match[5] ?? match[7];
+		const rawBackend = match[2] ?? match[4] ?? match[6] ?? match[8];
+		if (rawBackend !== "b2c" && rawBackend !== "b2b") fail("Backend must be \"b2c\" or \"b2b\".");
+		const owner = parseCommerceBackend(rawBackend);
+		found = true;
+		if (kind === "file") {
+			if (fileBackend || blocks.length) fail("Use one file marker outside any block.");
+			fileBackend = owner;
+		} else if (kind === "block-start") blocks.push(owner);
+		else if (kind === "block-end") {
+			if (blocks.pop() !== owner) fail(`Unmatched block-end for ${owner}.`);
+		} else {
+			if (index + 1 >= lines.length || !lines[index + 1].trim()) fail("Line marker has no following source line.");
+			if (/^\s*(?:\/\/|\/\*|\{\/\*)\s*@sfdc-extension-/.test(lines[index + 1])) fail("Use a backend block, not a backend-line marker, around extension markers.");
+			lineGuard = true;
+			skipNext = owner !== backend;
+		}
+	}
+	if (blocks.length) throw new Error(`Backend marker error in ${filePath}: Unclosed ${blocks.at(-1)} block.`);
+	if (fileBackend && fileBackend !== backend) return null;
+	return found ? output.join(newline) : source;
+}
+
+//#endregion
 //#region src/extensibility/trim-extensions.ts
+/** Traverse the same supported source files for backend and optional-extension stripping. */
+function processSourceDirectory(directory, process$1, includeDocs = false) {
+	const modifiedFiles = [];
+	for (const file of fs.readdirSync(directory)) {
+		if (file === "node_modules" || file === ".git") continue;
+		const filePath = path.join(directory, file);
+		const stats = fs.lstatSync(filePath);
+		if (stats.isSymbolicLink()) continue;
+		if (stats.isDirectory()) modifiedFiles.push(...processSourceDirectory(filePath, process$1, includeDocs));
+		else if ((isSupportedFileExtension(file) || includeDocs && /\.(md|html)$/.test(file)) && process$1(filePath)) modifiedFiles.push(filePath);
+	}
+	return modifiedFiles;
+}
+/**
+* Apply the required backend choice independently of optional extensions, including when
+* no extensions exist. Validate every backend fence before changing any source files.
+* Unmarked files are retained; this pass does not infer file ownership or repair imports.
+*/
+function trimCommerceBackend(directory, backend = DEFAULT_COMMERCE_BACKEND) {
+	parseCommerceBackend(backend);
+	const changes = [];
+	processSourceDirectory(directory, (filePath) => {
+		const original = fs.readFileSync(filePath, "utf8");
+		const source = stripBackendMarkers(original, backend, filePath);
+		if (source !== original) changes.push({
+			filePath,
+			source
+		});
+		return false;
+	}, true);
+	for (const { filePath, source } of changes) if (source === null) fs.unlinkSync(filePath);
+	else fs.writeFileSync(filePath, source);
+	formatFilesWithBundledBiome(directory, changes.filter((change) => change.source !== null && isSupportedFileExtension(change.filePath)).map((change) => change.filePath));
+}
 async function trimExtensions(directory, selectedExtensions, extensionConfig, options = {}) {
 	const startTime = Date.now();
 	const configuredExtensions = extensionConfig?.extensions || {};
@@ -553,29 +689,40 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 			scriptEdits.push(...edited.filter((filePath) => filePath.endsWith(".json")));
 		}
 	}
-	const processDirectory = (dir) => {
-		const modifiedFiles$1 = [];
-		fs.readdirSync(dir).forEach((file) => {
-			const filePath = path.join(dir, file);
-			const stats = fs.statSync(filePath);
-			if (!filePath.includes("node_modules")) {
-				if (stats.isDirectory()) modifiedFiles$1.push(...processDirectory(filePath));
-				else if (isSupportedFileExtension(file)) {
-					if (processFile(filePath, extensions)) modifiedFiles$1.push(filePath);
-				}
-			}
-		});
-		return modifiedFiles$1;
-	};
-	const modifiedFiles = [...scriptEdits, ...processDirectory(directory)];
+	const modifiedFiles = [...scriptEdits, ...processSourceDirectory(directory, (filePath) => processFile(filePath, extensions))];
 	if (extensionConfig?.extensions) {
 		modifiedFiles.push(updateExtensionConfig(directory, extensions));
 		for (const key of disabledKeys) removeExtensionFiles(directory, configuredExtensions[key]);
 		deleteExtensionFolders(directory, extensions, extensionConfig);
 	}
+	await regenerateExtensionOutputs(directory, extensions, configuredExtensions);
 	formatFilesWithBundledBiome(directory, modifiedFiles.filter((filePath) => fs.existsSync(filePath)));
 	const endTime = Date.now();
 	logger.debug(`Trim extensions took ${endTime - startTime}ms`);
+}
+/**
+* Regenerate the SCAPI custom-client registry and the extension locale files from what the
+* selection keeps, instead of trimming extension markers out of generated code.
+*
+* A schema whose metadata names a disabled extension (`"extension": "<key>"` in its
+* `.meta.json`) is deleted, with its generated types, before the registry is rebuilt.
+*/
+async function regenerateExtensionOutputs(directory, extensions, configuredExtensions) {
+	const scapiDir = path.join(directory, "src", "scapi");
+	if (fs.existsSync(path.join(scapiDir, "custom-clients.ts"))) {
+		const schemasDir = path.join(scapiDir, "schemas");
+		const generatedDir = path.join(scapiDir, "generated");
+		for (const schema of readAllSchemaMetadata(schemasDir)) {
+			if (!schema.extension || extensions[schema.extension] !== false) continue;
+			for (const dir of [schemasDir, generatedDir].filter((d) => fs.existsSync(d))) for (const file of fs.readdirSync(dir)) if (file.startsWith(`${schema.schemaName}.`)) fs.unlinkSync(path.join(dir, file));
+		}
+		generateCustomClientsFile(scapiDir);
+	}
+	await aggregateExtensionLocales({
+		projectDirectory: directory,
+		selectedExtensions: Object.fromEntries(Object.entries(configuredExtensions).filter(([key, meta]) => extensions[key] && meta.folder).map(([, meta]) => [meta.folder, true])),
+		silent: true
+	});
 }
 /**
 * Update the extension config file to only include the selected extensions.
@@ -653,4 +800,4 @@ function deleteExtensionFolders(projectRoot, extensions, extensionConfig) {
 }
 
 //#endregion
-export { resolveDependentsForMultiple as a, assertRequiredExtensions as c, assertExtensionFilesInstallable as d, copyExtensionFilesFromSource as f, resolveExtensionFolder as g, isInside as h, resolveDependenciesForMultiple as i, getPinnedExtensions as l, assertDestinationInsideProject as m, getMissingDependencies as n, validateNoCycles as o, hoistExtensionFiles as p, resolveDependencies as r, validateNoOverlappingKeys as s, trimExtensions as t, isUninstallScript as u };
+export { copyExtensionFilesFromSource as _, parseCommerceBackend as a, isInside as b, resolveDependencies as c, validateNoCycles as d, validateNoOverlappingKeys as f, assertExtensionFilesInstallable as g, isUninstallScript as h, getCompatibleExtensionKeys as i, resolveDependenciesForMultiple as l, getPinnedExtensions as m, trimExtensions as n, validateTemplateBackend as o, assertRequiredExtensions as p, DEFAULT_COMMERCE_BACKEND as r, getMissingDependencies as s, trimCommerceBackend as t, resolveDependentsForMultiple as u, hoistExtensionFiles as v, resolveExtensionFolder as x, assertDestinationInsideProject as y };

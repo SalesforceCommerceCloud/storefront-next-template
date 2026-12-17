@@ -36,10 +36,6 @@ vi.mock('@react-router/express', () => ({
     createRequestHandler: vi.fn(),
 }));
 
-vi.mock('./config', () => ({
-    loadConfigFromEnv: vi.fn(),
-}));
-
 vi.mock('../utils/paths', () => ({
     getBundlePath: vi.fn(),
     getBasePath: vi.fn().mockReturnValue(''),
@@ -95,7 +91,6 @@ const { createServer } = await import('./index');
 import type { ServerOptions } from './index';
 const express = (await import('express')).default;
 const { createRequestHandler } = await import('@react-router/express');
-const { loadConfigFromEnv } = await import('./config');
 const { getBundlePath, getBasePath } = await import('../utils/paths');
 const { createStaticMiddleware } = await import('./middleware/static');
 const { createRootPublicFilesMiddleware } = await import('./middleware/root-public-files');
@@ -149,6 +144,28 @@ describe('server/index', () => {
 
     describe('createServer', () => {
         describe('validation', () => {
+            it.each(['preview', 'production'] as const)('starts %s without integrations', async (mode) => {
+                await createServer({ mode, build: mockBuild });
+                expect(mockExpressApp.use).not.toHaveBeenCalledWith('/mobify/proxy/api', expect.anything());
+                expect(mockExpressApp.all).toHaveBeenCalled();
+            });
+
+            it("runs each integration's check against the environment before building the server", async () => {
+                const validate = vi.fn();
+                await createServer({ mode: 'production', build: mockBuild, integrations: [{ id: 'a', validate }] });
+                expect(validate).toHaveBeenCalledWith({ env: process.env });
+                expect(mockExpressApp.all).toHaveBeenCalled();
+            });
+
+            it('stops before building the server when an integration check fails', async () => {
+                const validate = () => {
+                    throw new Error('Missing X');
+                };
+                await expect(
+                    createServer({ mode: 'production', build: mockBuild, integrations: [{ id: 'a', validate }] })
+                ).rejects.toThrow('Missing X');
+                expect(mockExpressApp.all).not.toHaveBeenCalled();
+            });
             it('should throw error when development mode is missing vite instance', async () => {
                 const options: ServerOptions = {
                     mode: 'development',
@@ -202,7 +219,6 @@ describe('server/index', () => {
                 expect(mockExpressApp.disable).toHaveBeenCalledWith('x-powered-by');
                 expect(mockExpressApp.set).toHaveBeenCalledWith('trust proxy', true);
                 expect(mockExpressApp.use).toHaveBeenCalledWith(mockVite.middlewares);
-                expect(vi.mocked(loadConfigFromEnv)).not.toHaveBeenCalled();
             });
 
             it('should apply host header middleware', async () => {

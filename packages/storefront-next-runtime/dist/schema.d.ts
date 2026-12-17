@@ -25,6 +25,11 @@ type BaseConfig<App extends Record<string, unknown> = Record<string, unknown>> =
     projectSlug: string;
   };
   runtime?: {
+    /**
+     * Platform integrations the SDK host sets up for this app, by id (for example `['scapi']`).
+     * Omitted means `['scapi']`; `[]` means none. Protected from `PUBLIC__` overrides.
+     */
+    integrations?: readonly string[];
     defaultMrtProject?: string;
     defaultMrtTarget?: string;
     ssrOnly?: string[];

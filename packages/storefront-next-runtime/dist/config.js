@@ -1,3 +1,4 @@
+import { n as isIntegrationEnabled, r as resolveIntegrationIds, t as DEFAULT_INTEGRATIONS } from "./integrations.js";
 import { n as defaultSecurityHeaders } from "./defaults.js";
 import { createContext, useContext } from "react";
 import { jsx } from "react/jsx-runtime";
@@ -290,7 +291,7 @@ const mergeEnvConfig = (env = typeof process !== "undefined" ? process.env : {},
 * }, { protectedPaths: ['app__analytics'] });
 */
 function defineConfig(config, options) {
-	return deepMerge(config, mergeEnvConfig(process.env, config, { protectedPaths: options?.protectedPaths }));
+	return deepMerge(config, mergeEnvConfig(process.env, config, { protectedPaths: ["runtime__integrations", ...options?.protectedPaths ?? []] }));
 }
 
 //#endregion
@@ -362,5 +363,5 @@ function useConfig() {
 }
 
 //#endregion
-export { ConfigProvider, appConfigContext, clientAppConfigContext, defaultSecurityHeaders, defineConfig, getConfig, useConfig };
+export { ConfigProvider, DEFAULT_INTEGRATIONS, appConfigContext, clientAppConfigContext, defaultSecurityHeaders, defineConfig, getConfig, isIntegrationEnabled, resolveIntegrationIds, useConfig };
 //# sourceMappingURL=config.js.map

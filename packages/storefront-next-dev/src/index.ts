@@ -26,6 +26,8 @@ export { transformTargetPlaceholderPlugin } from './plugins/transformTargets';
 // Strip server-only Page Designer loaders in standalone browser tooling such as Storybook.
 export { componentLoadersPlugin, type ComponentLoadersPluginConfig } from './plugins/componentLoaders';
 
+export { commerceBackendPlugin } from './plugins/commerceBackend';
+
 // Named export: Target dev mode plugin (DEPRECATED — no-op for backward compatibility)
 export { uiTargetDevModePlugin, type UITargetDevModeConfig } from './plugins/uiTargetDevMode';
 

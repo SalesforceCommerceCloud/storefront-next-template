@@ -15,12 +15,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs-extra';
-import { join, resolve, dirname } from 'path';
+import { join, resolve, dirname, sep } from 'path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, execSync } from 'child_process';
 import prompts from 'prompts';
-import trimExtensions from './extensibility/trim-extensions';
+import trimExtensions, { trimCommerceBackend } from './extensibility/trim-extensions';
 import { prepareForLocalDev } from './utils/local-dev-setup';
 
 // The real template file — read once at import time using real node:fs (not the mocked fs-extra).
@@ -51,6 +51,7 @@ vi.mock('fs-extra', () => ({
 vi.mock('./extensibility/trim-extensions', () => ({
     __esModule: true,
     default: vi.fn(),
+    trimCommerceBackend: vi.fn(),
 }));
 
 // Create a flexible prompts mock that supports both direct mocking and inject-style behavior
@@ -98,6 +99,7 @@ vi.mock('child_process', () => ({
 }));
 
 let createStorefront: (args?: any) => Promise<void>;
+let generateStorefront: typeof import('./create-storefront').createStorefront;
 const exitMock = vi.fn();
 // @ts-expect-error Needed for test hack
 process.exit = exitMock;
@@ -113,7 +115,9 @@ describe('create-storefront', () => {
         promptsInjectedValues = [];
         promptsCallCount = 0;
         // Dynamically import after mocks are in place
-        ({ createStorefront } = await import('./create-storefront'));
+        ({ createStorefront: generateStorefront } = await import('./create-storefront'));
+        // Existing suites focus on templates/extensions. Exercise the new required prompt separately.
+        createStorefront = (args = {}) => generateStorefront({ commerceBackend: 'b2c', ...args });
     });
 
     afterEach(() => {
@@ -1070,7 +1074,11 @@ describe('create-storefront', () => {
             expect(fs.copySync).not.toHaveBeenCalled();
         });
 
-        it('should treat a bare absolute path as a local path', async () => {
+        it.each([
+            resolve('local', 'template'),
+            `.${sep}local${sep}template`,
+            `..${sep}local${sep}template`,
+        ])('should treat %s as a local path', async (template) => {
             vi.mocked(fs.existsSync).mockImplementation((p: any) => {
                 if (String(p).endsWith('.git')) return false;
                 if (String(p).includes('config.json') || String(p).endsWith('.env.default')) return false;
@@ -1083,16 +1091,17 @@ describe('create-storefront', () => {
 
             await createStorefront({
                 name: 'my-storefront',
-                template: '/abs/path/to/template',
+                template,
                 defaults: true,
             });
 
-            // Bare absolute path should trigger copySync (not a git repo)
+            // Local non-git paths should be copied rather than cloned.
             expect(fs.copySync).toHaveBeenCalledWith(
-                resolve('/abs/path/to/template'),
+                resolve(template),
                 'my-storefront',
                 expect.objectContaining({ filter: expect.any(Function) })
             );
+            expect(execFileSync).not.toHaveBeenCalledWith('git', expect.arrayContaining(['clone']));
         });
     });
 
@@ -1184,6 +1193,239 @@ describe('create-storefront', () => {
             });
 
             expect(console.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('storefrontNext'));
+        });
+    });
+
+    describe('commerce backend selection', () => {
+        const mockTemplate = (metadata: Record<string, unknown> = {}) => {
+            vi.mocked(fs.existsSync).mockImplementation((file) => {
+                const name = String(file);
+                return (
+                    name.endsWith('package.json') ||
+                    name.endsWith('config-meta.json') ||
+                    name.endsWith('pnpm-workspace.yaml')
+                );
+            });
+            vi.mocked(fs.readFileSync).mockImplementation((file) => {
+                if (String(file).endsWith('package.json')) {
+                    return JSON.stringify({
+                        name: 'my-storefront',
+                        storefrontNext: { templateRelease: 'December 2026', ...metadata },
+                    });
+                }
+                return JSON.stringify({ configs: [] });
+            });
+        };
+
+        it('asks for exactly one backend before choosing a template, with B2C highlighted', async () => {
+            mockTemplate({ supportedCommerceBackends: ['b2c', 'b2b'] });
+            vi.mocked(prompts)
+                .mockResolvedValueOnce({ commerceBackend: 'b2b' })
+                .mockResolvedValueOnce({ template: '/local/b2b' });
+            await generateStorefront({ name: 'my-storefront' });
+            expect(prompts).toHaveBeenNthCalledWith(
+                1,
+                expect.objectContaining({
+                    type: 'select',
+                    name: 'commerceBackend',
+                    initial: 0,
+                    choices: [expect.objectContaining({ value: 'b2c' }), expect.objectContaining({ value: 'b2b' })],
+                })
+            );
+            expect(trimCommerceBackend).toHaveBeenCalledWith('my-storefront', 'b2b');
+            expect(fs.writeFileSync).toHaveBeenCalledWith(
+                join('my-storefront', 'package.json'),
+                expect.stringContaining('"commerceBackend": "b2b"')
+            );
+        });
+
+        it('defaults to B2C without prompting in automation and trims without an extension config', async () => {
+            mockTemplate();
+            await generateStorefront({ name: 'my-storefront', defaults: true });
+            expect(prompts).not.toHaveBeenCalled();
+            expect(trimCommerceBackend).toHaveBeenCalledWith('my-storefront', 'b2c');
+            expect(execFileSync).toHaveBeenCalledWith(
+                'git',
+                expect.arrayContaining(['https://github.com/SalesforceCommerceCloud/storefront-next-template'])
+            );
+        });
+
+        it.each([
+            undefined,
+            '',
+            ['b2c', 'b2b'],
+            'other',
+        ])('rejects an invalid or cancelled prompt response %j before copying', async (value) => {
+            vi.mocked(prompts).mockResolvedValue({ commerceBackend: value });
+            await expect(generateStorefront({ name: 'my-storefront' })).rejects.toThrow(
+                'Commerce backend must be exactly one'
+            );
+            expect(execFileSync).not.toHaveBeenCalled();
+            expect(fs.copySync).not.toHaveBeenCalled();
+            expect(trimCommerceBackend).not.toHaveBeenCalled();
+        });
+
+        it('rejects an invalid programmatic backend rather than falling back to B2C', async () => {
+            await expect(
+                generateStorefront({ name: 'my-storefront', commerceBackend: 'both' as never, defaults: true })
+            ).rejects.toThrow('Commerce backend');
+            expect(execFileSync).not.toHaveBeenCalled();
+        });
+
+        it('requires a B2B template rather than cloning the B2C default', async () => {
+            await expect(
+                generateStorefront({ name: 'my-storefront', commerceBackend: 'b2b', defaults: true })
+            ).rejects.toThrow('requires a compatible --template');
+            expect(execFileSync).not.toHaveBeenCalled();
+        });
+
+        it('rejects a B2C published vertical for B2B', async () => {
+            await expect(
+                generateStorefront({
+                    name: 'my-storefront',
+                    commerceBackend: 'b2b',
+                    vertical: 'fashion',
+                    defaults: true,
+                })
+            ).rejects.toThrow('currently support B2C only');
+            expect(execFileSync).not.toHaveBeenCalled();
+        });
+
+        it('does not convert an undeclared B2C template into B2B', async () => {
+            mockTemplate();
+            await expect(
+                generateStorefront({
+                    name: 'my-storefront',
+                    template: 'https://example.com/template',
+                    commerceBackend: 'b2b',
+                    defaults: true,
+                })
+            ).rejects.toThrow('does not support B2B');
+            expect(trimCommerceBackend).not.toHaveBeenCalled();
+            expect(prepareForLocalDev).not.toHaveBeenCalled();
+        });
+
+        it('rejects an already-generated B2B project when B2C is requested', async () => {
+            mockTemplate({ commerceBackend: 'b2b', supportedCommerceBackends: ['b2c', 'b2b'] });
+            await expect(
+                generateStorefront({ name: 'my-storefront', template: 'https://example.com/template', defaults: true })
+            ).rejects.toThrow('does not support B2C');
+            expect(trimCommerceBackend).not.toHaveBeenCalled();
+        });
+
+        it('preserves dependency edits from local setup when recording the chosen backend', async () => {
+            mockTemplate({ supportedCommerceBackends: ['b2b'] });
+            vi.mocked(prepareForLocalDev).mockImplementation(() => {
+                vi.mocked(fs.readFileSync).mockImplementation((file) =>
+                    String(file).endsWith('package.json')
+                        ? JSON.stringify({
+                              dependencies: { sdk: 'file:../sdk' },
+                              storefrontNext: { templateRelease: 'December 2026' },
+                          })
+                        : JSON.stringify({ configs: [] })
+                );
+                return Promise.resolve();
+            });
+            await generateStorefront({
+                name: 'my-storefront',
+                template: '/local/b2b',
+                commerceBackend: 'b2b',
+                defaults: true,
+            });
+            const write = vi
+                .mocked(fs.writeFileSync)
+                .mock.calls.find(([file]) => String(file).endsWith('package.json'));
+            const saved = JSON.parse(String(write?.[1]));
+            expect(saved.dependencies.sdk).toBe('file:../sdk');
+            expect(saved.storefrontNext).toEqual({ templateRelease: 'December 2026', commerceBackend: 'b2b' });
+        });
+
+        it('skips the B2B extension prompt while trimming the complete unsupported extension inventory', async () => {
+            mockTemplate({ supportedCommerceBackends: ['b2b'] });
+            const extensions = { RETAIL: { name: 'Retail only', description: '', dependencies: [], folder: 'retail' } };
+            const exists = vi.mocked(fs.existsSync).getMockImplementation();
+            const read = vi.mocked(fs.readFileSync).getMockImplementation();
+            vi.mocked(fs.existsSync).mockImplementation(
+                (file) => String(file).endsWith(join('extensions', 'config.json')) || (exists?.(file) ?? false)
+            );
+            vi.mocked(fs.readFileSync).mockImplementation((file, options) =>
+                String(file).endsWith(join('extensions', 'config.json'))
+                    ? JSON.stringify({ extensions })
+                    : (read?.(file, options) ?? '')
+            );
+            await generateStorefront({
+                name: 'my-storefront',
+                template: 'https://example.com/b2b',
+                commerceBackend: 'b2b',
+            });
+            expect(prompts).not.toHaveBeenCalled();
+            expect(trimExtensions).toHaveBeenCalledWith('my-storefront', {}, { extensions });
+            expect(vi.mocked(trimCommerceBackend).mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(trimExtensions).mock.invocationCallOrder[0]
+            );
+        });
+
+        it('shows only B2B-compatible extensions whose dependencies are also compatible', async () => {
+            mockTemplate({ supportedCommerceBackends: ['b2b'] });
+            const extensions = {
+                RETAIL: { name: 'Retail', description: '', dependencies: [] },
+                SHARED: {
+                    name: 'Shared',
+                    description: '',
+                    dependencies: [],
+                    supportedCommerceBackends: ['b2c', 'b2b'],
+                },
+                BLOCKED: {
+                    name: 'Blocked',
+                    description: '',
+                    dependencies: ['RETAIL'],
+                    supportedCommerceBackends: ['b2b'],
+                },
+            };
+            const exists = vi.mocked(fs.existsSync).getMockImplementation();
+            const read = vi.mocked(fs.readFileSync).getMockImplementation();
+            vi.mocked(fs.existsSync).mockImplementation(
+                (file) => String(file).endsWith(join('extensions', 'config.json')) || (exists?.(file) ?? false)
+            );
+            vi.mocked(fs.readFileSync).mockImplementation((file, options) =>
+                String(file).endsWith(join('extensions', 'config.json'))
+                    ? JSON.stringify({ extensions })
+                    : (read?.(file, options) ?? '')
+            );
+            vi.mocked(prompts).mockResolvedValue({ selectedExtensions: ['SHARED'] });
+            await generateStorefront({
+                name: 'my-storefront',
+                template: 'https://example.com/b2b',
+                commerceBackend: 'b2b',
+            });
+            expect(prompts).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    name: 'selectedExtensions',
+                    choices: [expect.objectContaining({ value: 'SHARED' })],
+                })
+            );
+            expect(trimExtensions).toHaveBeenCalledWith('my-storefront', { SHARED: true }, { extensions });
+        });
+
+        it('accepts no optional extensions for B2C without confusing that with the required backend', async () => {
+            mockTemplate();
+            const extensions = { RETAIL: { name: 'Retail', description: '', dependencies: [] } };
+            const exists = vi.mocked(fs.existsSync).getMockImplementation();
+            const read = vi.mocked(fs.readFileSync).getMockImplementation();
+            vi.mocked(fs.existsSync).mockImplementation(
+                (file) => String(file).endsWith(join('extensions', 'config.json')) || (exists?.(file) ?? false)
+            );
+            vi.mocked(fs.readFileSync).mockImplementation((file, options) =>
+                String(file).endsWith(join('extensions', 'config.json'))
+                    ? JSON.stringify({ extensions })
+                    : (read?.(file, options) ?? '')
+            );
+            vi.mocked(prompts)
+                .mockResolvedValueOnce({ commerceBackend: 'b2c' })
+                .mockResolvedValueOnce({ selectedExtensions: [] });
+            await generateStorefront({ name: 'my-storefront', template: 'https://example.com/b2c' });
+            expect(trimCommerceBackend).toHaveBeenCalledWith('my-storefront', 'b2c');
+            expect(trimExtensions).toHaveBeenCalledWith('my-storefront', {}, { extensions });
         });
     });
 

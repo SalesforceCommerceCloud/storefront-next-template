@@ -191,29 +191,22 @@ export function printServerInfo(mode: ServerMode, port: number, startTime: numbe
 }
 
 /**
- * Print server configuration details (commerce API, static serving, and compression).
+ * Print server configuration details (integration settings, static serving, and compression).
  */
 export function printServerConfig(config: {
     mode: ServerMode;
     port: number;
     enableStaticServing?: boolean;
     enableCompression?: boolean;
-    shortCode?: string;
-    organizationId?: string;
-    clientId?: string;
+    /** Label/value lines contributed by the project's integrations. */
+    details?: Array<[label: string, value: string]>;
 }): void {
-    const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId } = config;
+    const { port, enableStaticServing, enableCompression, details = [] } = config;
 
     console.log(`  ${chalk.bold('Environment Configuration:')}`);
 
-    if (shortCode) {
-        console.log(`      ${chalk.dim('Short Code:      ')}${chalk.dim(shortCode)}`);
-        if (organizationId) {
-            console.log(`      ${chalk.dim('Organization ID: ')}${chalk.dim(organizationId)}`);
-        }
-        if (clientId) {
-            console.log(`      ${chalk.dim('Client ID:       ')}${chalk.dim(clientId)}`);
-        }
+    for (const [label, value] of details) {
+        console.log(`      ${chalk.dim(`${label}:`.padEnd(17))}${chalk.dim(value)}`);
     }
 
     if (enableStaticServing) {

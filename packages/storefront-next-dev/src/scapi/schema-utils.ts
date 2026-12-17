@@ -124,6 +124,8 @@ export interface SchemaMetadata {
      * tokens are independent of the shopper session.
      */
     serviceAccount?: boolean;
+    /** Optional extension config key owning this schema; selection removes its input before regeneration. */
+    extension?: string;
 }
 
 /**

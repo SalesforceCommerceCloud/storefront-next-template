@@ -17,7 +17,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Express } from 'express';
 import type { ViteDevServer } from 'vite';
-import type { ServerConfig } from '../server/config';
+import type { ProjectConfig } from '../server/config';
+import { scapiIntegration } from '../integrations/scapi';
 import { pathsEqual } from '../test-utils';
 
 // Mock node:http — created before Vite so it can be passed as hmr.server
@@ -59,17 +60,14 @@ vi.mock('../server/index', () => ({
     initBasePathEnv: vi.fn().mockResolvedValue(undefined),
 }));
 
-const mockConfig: ServerConfig = {
-    commerce: {
-        api: {
-            shortCode: 'test-short-code',
-            organizationId: 'test-org-id',
-            clientId: 'test-client-id',
-        },
+const mockConfig: ProjectConfig = {
+    integrations: [scapiIntegration],
+    app: {
+        commerce: { api: { shortCode: 'test-short-code', organizationId: 'test-org-id', clientId: 'test-client-id' } },
     },
 };
 
-const mockLoadProjectConfig = vi.fn(() => Promise.resolve(mockConfig));
+const mockLoadProjectConfig = vi.fn<() => Promise<ProjectConfig>>(() => Promise.resolve(mockConfig));
 
 vi.mock('../server/config', () => ({
     loadProjectConfig: mockLoadProjectConfig,
@@ -112,6 +110,22 @@ describe('dev command', () => {
     });
 
     describe('dev', () => {
+        it('starts projects without integrations and prints no integration fields', async () => {
+            mockLoadProjectConfig.mockResolvedValueOnce({ integrations: [], app: {} });
+            const { dev } = await import('./dev');
+            await dev();
+            expect(mockCreateServer).toHaveBeenCalledWith(
+                expect.not.objectContaining({ integrations: expect.anything() })
+            );
+            expect(mockPrintServerConfig).toHaveBeenCalledWith({
+                mode: 'development',
+                port: 5173,
+                enableStaticServing: false,
+                enableCompression: false,
+                details: [],
+            });
+            expect(mockGetCommerceCloudApiUrl).not.toHaveBeenCalled();
+        });
         it('should start the development server with default options', async () => {
             const { dev } = await import('./dev');
 
@@ -156,9 +170,11 @@ describe('dev command', () => {
                 port: 5173,
                 enableStaticServing: false,
                 enableCompression: false,
-                shortCode: 'test-short-code',
-                organizationId: 'test-org-id',
-                clientId: 'test-client-id',
+                details: [
+                    ['Short Code', 'test-short-code'],
+                    ['Organization ID', 'test-org-id'],
+                    ['Client ID', 'test-client-id'],
+                ],
             });
         });
 

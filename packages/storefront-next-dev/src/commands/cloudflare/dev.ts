@@ -18,6 +18,7 @@ import { Command, Flags } from '@oclif/core';
 import { resolve } from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { loadProjectConfig } from '../../server/config';
+import { integrationServerInfo } from '../../integrations';
 import { printServerInfo, printServerConfig, printShutdownMessage } from '../../utils/logger';
 
 /**
@@ -69,7 +70,7 @@ export default class Dev extends Command {
         process.env.RUNTIME_TARGET = 'cloudflare';
         process.env.NODE_ENV = process.env.NODE_ENV ?? 'development';
 
-        const config = await loadProjectConfig(projectDir);
+        const project = await loadProjectConfig(projectDir);
 
         // The Cloudflare plugin runs the local Cloudflare emulator and intercepts requests
         // itself, so we leave Vite in its default (non-middleware) mode.
@@ -91,9 +92,7 @@ export default class Dev extends Command {
             port,
             enableStaticServing: false,
             enableCompression: false,
-            shortCode: config.commerce.api.shortCode,
-            organizationId: config.commerce.api.organizationId,
-            clientId: config.commerce.api.clientId,
+            details: integrationServerInfo(project.integrations, { env: process.env, app: project.app }),
         });
 
         ['SIGTERM', 'SIGINT'].forEach((signal) => {

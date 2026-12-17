@@ -20,6 +20,7 @@ import { t as BaseConfig } from "./schema.js";
  *
  * @returns The full configuration object.
  * @throws If `config.server.ts` is not found or fails to import.
+ * @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
  */
 declare function loadConfig<T extends BaseConfig = BaseConfig>(): Promise<T>;
 //#endregion

@@ -18,6 +18,12 @@
         "default": "./dist/index.js"
       }
     },
+    "./commerce-backend": {
+      "import": {
+        "types": "./dist/commerce-backend/index.d.ts",
+        "default": "./dist/commerce-backend/index.js"
+      }
+    },
     "./logger": {
       "import": {
         "types": "./dist/logger/index.d.ts",

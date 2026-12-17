@@ -1,5 +1,5 @@
 import { t as logger } from "./logger.js";
-import { a as resolveDependentsForMultiple, c as assertRequiredExtensions, d as assertExtensionFilesInstallable, f as copyExtensionFilesFromSource, g as resolveExtensionFolder, h as isInside, l as getPinnedExtensions, m as assertDestinationInsideProject, n as getMissingDependencies, p as hoistExtensionFiles, r as resolveDependencies, s as validateNoOverlappingKeys, t as trimExtensions, u as isUninstallScript } from "./trim-extensions.js";
+import { _ as copyExtensionFilesFromSource, a as parseCommerceBackend, b as isInside, c as resolveDependencies, f as validateNoOverlappingKeys, g as assertExtensionFilesInstallable, h as isUninstallScript, i as getCompatibleExtensionKeys, m as getPinnedExtensions, n as trimExtensions, p as assertRequiredExtensions, r as DEFAULT_COMMERCE_BACKEND, s as getMissingDependencies, t as trimCommerceBackend, u as resolveDependentsForMultiple, v as hoistExtensionFiles, x as resolveExtensionFolder, y as assertDestinationInsideProject } from "./trim-extensions.js";
 import { execFileSync } from "child_process";
 import os from "os";
 import path from "path";
@@ -295,12 +295,31 @@ const handleInstall = async (extensionConfig, options) => {
 		consoleLog(`No extensions found in the source project, please check ${path.join(...CONFIG_PATH)} exists in ${sourceGitUrl} and contains at least one extension.`, "error");
 		return;
 	}
-	const selectedExtensions = options.extensions ? options.extensions : await getExtensionSelection("select", srcExtensionConfig, "🔌 Which extension would you like to install?", Object.keys(srcExtensionConfig), Object.keys(extensionConfig));
+	const packagePath = path.join(options.projectDirectory, "package.json");
+	const backend = parseCommerceBackend((fs.existsSync(packagePath) ? JSON.parse(fs.readFileSync(packagePath, "utf8")) : {}).storefrontNext?.commerceBackend ?? DEFAULT_COMMERCE_BACKEND);
+	const compatible = getCompatibleExtensionKeys({ extensions: srcExtensionConfig }, backend);
+	if (compatible.length === 0) {
+		consoleLog(`No source extensions support ${backend.toUpperCase()}.`, "info");
+		fs.rmSync(tmpDir, {
+			recursive: true,
+			force: true
+		});
+		return;
+	}
+	const selectedExtensions = options.extensions ? options.extensions : await getExtensionSelection("select", srcExtensionConfig, "🔌 Which extension would you like to install?", compatible, Object.keys(extensionConfig));
 	if (selectedExtensions == null || selectedExtensions.length !== 1 || selectedExtensions[0] == null) {
 		consoleLog("Please select exactly one extension to install.", "error");
 		return;
 	}
 	const extensionKey = selectedExtensions[0];
+	if (!compatible.includes(extensionKey)) {
+		consoleLog(`Extension "${extensionKey}" does not support ${backend.toUpperCase()} or has incompatible dependencies.`, "error");
+		fs.rmSync(tmpDir, {
+			recursive: true,
+			force: true
+		});
+		return;
+	}
 	const extension = srcExtensionConfig[extensionKey];
 	if (Object.values(srcExtensionConfig).some((ext) => ext.installationInstructions)) try {
 		execFileSync("cursor-agent", ["-v"], { stdio: "ignore" });
@@ -340,6 +359,7 @@ const handleInstall = async (extensionConfig, options) => {
 			}
 		}
 		for (const depKey of missingDeps) if (!installSingleExtension(depKey, srcExtensionConfig, extensionConfig, tmpDir, options.projectDirectory)) hasError = true;
+		trimCommerceBackend(options.projectDirectory, backend);
 	} finally {
 		fs.rmSync(tmpDir, {
 			recursive: true,

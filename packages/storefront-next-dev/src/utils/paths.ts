@@ -22,12 +22,7 @@ export function toPosixPath(filePath: string): string {
     return filePath.replace(/\\/g, '/');
 }
 
-/**
- * Get the Commerce Cloud API URL from a short code
- */
-export function getCommerceCloudApiUrl(shortCode: string, proxyHost?: string): string {
-    return proxyHost || `https://${shortCode}.api.commercecloud.salesforce.com`;
-}
+export { getCommerceCloudApiUrl } from './commerce-api-url';
 
 /**
  * Get the configurable base path for the application.

@@ -36,6 +36,60 @@ import { validateNoOverlappingKeys } from './dependency-utils';
 import { trimSource, type ExtensionStates } from '@salesforce/storefront-next-runtime/extensions';
 import { logger } from '../logger';
 import { formatFilesWithBundledBiome } from '../utils/format-with-project-biome';
+import { stripBackendMarkers } from './backend-markers';
+import { DEFAULT_COMMERCE_BACKEND, parseCommerceBackend, type CommerceBackend } from './commerce-backend';
+import { generateCustomClientsFile } from '../scapi/generate-custom-clients';
+import { readAllSchemaMetadata } from '../scapi/schema-utils';
+import { aggregateExtensionLocales } from '../i18n/aggregate-extension-locales';
+
+/** Traverse the same supported source files for backend and optional-extension stripping. */
+function processSourceDirectory(
+    directory: string,
+    process: (filePath: string) => boolean,
+    includeDocs = false
+): string[] {
+    const modifiedFiles: string[] = [];
+    for (const file of fs.readdirSync(directory)) {
+        if (file === 'node_modules' || file === '.git') continue;
+        const filePath = path.join(directory, file);
+        const stats = fs.lstatSync(filePath);
+        if (stats.isSymbolicLink()) continue;
+        if (stats.isDirectory()) modifiedFiles.push(...processSourceDirectory(filePath, process, includeDocs));
+        else if ((isSupportedFileExtension(file) || (includeDocs && /\.(md|html)$/.test(file))) && process(filePath))
+            modifiedFiles.push(filePath);
+    }
+    return modifiedFiles;
+}
+
+/**
+ * Apply the required backend choice independently of optional extensions, including when
+ * no extensions exist. Validate every backend fence before changing any source files.
+ * Unmarked files are retained; this pass does not infer file ownership or repair imports.
+ */
+export function trimCommerceBackend(directory: string, backend: CommerceBackend = DEFAULT_COMMERCE_BACKEND): void {
+    parseCommerceBackend(backend);
+    const changes: Array<{ filePath: string; source: string | null }> = [];
+    processSourceDirectory(
+        directory,
+        (filePath) => {
+            const original = fs.readFileSync(filePath, 'utf8');
+            const source = stripBackendMarkers(original, backend, filePath);
+            if (source !== original) changes.push({ filePath, source });
+            return false;
+        },
+        true
+    );
+    for (const { filePath, source } of changes) {
+        if (source === null) fs.unlinkSync(filePath);
+        else fs.writeFileSync(filePath, source);
+    }
+    formatFilesWithBundledBiome(
+        directory,
+        changes
+            .filter((change) => change.source !== null && isSupportedFileExtension(change.filePath))
+            .map((change) => change.filePath)
+    );
+}
 
 export type TrimOptions = {
     /**
@@ -105,27 +159,10 @@ export default async function trimExtensions(
         }
     }
 
-    const processDirectory = (dir: string): string[] => {
-        const modifiedFiles: string[] = [];
-        const files = fs.readdirSync(dir);
-        files.forEach((file) => {
-            const filePath = path.join(dir, file);
-            const stats = fs.statSync(filePath);
-
-            if (!filePath.includes('node_modules')) {
-                if (stats.isDirectory()) {
-                    modifiedFiles.push(...processDirectory(filePath));
-                } else if (isSupportedFileExtension(file)) {
-                    if (processFile(filePath, extensions)) {
-                        modifiedFiles.push(filePath);
-                    }
-                }
-            }
-        });
-        return modifiedFiles;
-    };
-
-    const modifiedFiles = [...scriptEdits, ...processDirectory(directory)];
+    const modifiedFiles = [
+        ...scriptEdits,
+        ...processSourceDirectory(directory, (filePath) => processFile(filePath, extensions)),
+    ];
     if (extensionConfig?.extensions) {
         // Rewrite config.json BEFORE deleting anything. `updateExtensionConfig` reads and rewrites
         // config.json; if it threw after files or folders were already removed, the project would be
@@ -136,6 +173,7 @@ export default async function trimExtensions(
         for (const key of disabledKeys) removeExtensionFiles(directory, configuredExtensions[key]);
         deleteExtensionFolders(directory, extensions, extensionConfig);
     }
+    await regenerateExtensionOutputs(directory, extensions, configuredExtensions);
     formatFilesWithBundledBiome(
         directory,
         // Disabled extension folders are deleted after their files are trimmed. Do not pass
@@ -144,6 +182,40 @@ export default async function trimExtensions(
     );
     const endTime = Date.now();
     logger.debug(`Trim extensions took ${endTime - startTime}ms`);
+}
+
+/**
+ * Regenerate the SCAPI custom-client registry and the extension locale files from what the
+ * selection keeps, instead of trimming extension markers out of generated code.
+ *
+ * A schema whose metadata names a disabled extension (`"extension": "<key>"` in its
+ * `.meta.json`) is deleted, with its generated types, before the registry is rebuilt.
+ */
+async function regenerateExtensionOutputs(
+    directory: string,
+    extensions: ExtensionStates,
+    configuredExtensions: Record<string, ExtensionMeta>
+): Promise<void> {
+    const scapiDir = path.join(directory, 'src', 'scapi');
+    if (fs.existsSync(path.join(scapiDir, 'custom-clients.ts'))) {
+        const schemasDir = path.join(scapiDir, 'schemas');
+        const generatedDir = path.join(scapiDir, 'generated');
+        for (const schema of readAllSchemaMetadata(schemasDir)) {
+            if (!schema.extension || extensions[schema.extension] !== false) continue;
+            for (const dir of [schemasDir, generatedDir].filter((d) => fs.existsSync(d))) {
+                for (const file of fs.readdirSync(dir)) {
+                    if (file.startsWith(`${schema.schemaName}.`)) fs.unlinkSync(path.join(dir, file));
+                }
+            }
+        }
+        generateCustomClientsFile(scapiDir);
+    }
+    const selectedFolders = Object.fromEntries(
+        Object.entries(configuredExtensions)
+            .filter(([key, meta]) => extensions[key] && meta.folder)
+            .map(([, meta]) => [meta.folder as string, true])
+    );
+    await aggregateExtensionLocales({ projectDirectory: directory, selectedExtensions: selectedFolders, silent: true });
 }
 
 /**

@@ -17,7 +17,7 @@ import prompts from 'prompts';
 import path from 'path';
 import fs from 'fs-extra';
 import type { ExtensionMeta } from './extension-config';
-import trimExtensions from './trim-extensions';
+import trimExtensions, { trimCommerceBackend } from './trim-extensions';
 import { assertExtensionFilesInstallable, copyExtensionFilesFromSource, hoistExtensionFiles } from './extension-files';
 import { isUninstallScript } from './run-uninstall-script';
 import { assertDestinationInsideProject, isInside, resolveExtensionFolder } from './path-util';
@@ -34,6 +34,7 @@ import {
 } from './dependency-utils';
 import { isExtensionEnabled } from '@salesforce/storefront-next-runtime/extensions';
 import { logger } from '../logger';
+import { DEFAULT_COMMERCE_BACKEND, getCompatibleExtensionKeys, parseCommerceBackend } from './commerce-backend';
 
 const EXTENSIONS_DIR = ['src', 'extensions'];
 const CONFIG_PATH = [...EXTENSIONS_DIR, 'config.json'];
@@ -414,13 +415,22 @@ const handleInstall = async (
         );
         return;
     }
+    const packagePath = path.join(options.projectDirectory, 'package.json');
+    const packageJson = fs.existsSync(packagePath) ? JSON.parse(fs.readFileSync(packagePath, 'utf8')) : {};
+    const backend = parseCommerceBackend(packageJson.storefrontNext?.commerceBackend ?? DEFAULT_COMMERCE_BACKEND);
+    const compatible = getCompatibleExtensionKeys({ extensions: srcExtensionConfig }, backend);
+    if (compatible.length === 0) {
+        consoleLog(`No source extensions support ${backend.toUpperCase()}.`, 'info');
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        return;
+    }
     const selectedExtensions = options.extensions
         ? options.extensions
         : await getExtensionSelection(
               'select',
               srcExtensionConfig,
               '🔌 Which extension would you like to install?',
-              Object.keys(srcExtensionConfig),
+              compatible,
               Object.keys(extensionConfig)
           );
     if (selectedExtensions == null || selectedExtensions.length !== 1 || selectedExtensions[0] == null) {
@@ -429,6 +439,14 @@ const handleInstall = async (
     }
 
     const extensionKey = selectedExtensions[0];
+    if (!compatible.includes(extensionKey)) {
+        consoleLog(
+            `Extension "${extensionKey}" does not support ${backend.toUpperCase()} or has incompatible dependencies.`,
+            'error'
+        );
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        return;
+    }
     const extension = srcExtensionConfig[extensionKey];
 
     // Check if cursor cli is installed (needed for any extension with installation instructions)
@@ -511,6 +529,7 @@ const handleInstall = async (
                 // Already-installed dependencies remain in config.json
             }
         }
+        trimCommerceBackend(options.projectDirectory, backend);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }

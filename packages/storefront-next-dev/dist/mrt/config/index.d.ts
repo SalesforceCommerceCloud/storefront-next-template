@@ -31,6 +31,7 @@ interface MrtSsrConfig {
  */
 type RuntimeConfig = {
   runtime?: {
+    integrations?: readonly string[];
     ssrOnly?: string[];
     ssrShared?: string[];
     ssrParameters?: Record<string, string | number | boolean>;
@@ -40,6 +41,7 @@ type RuntimeConfig = {
  * Load runtime config from config.server.ts for MRT bundle settings.
  *
  * Keep in sync with @salesforce/storefront-next-runtime/src/config/load-config.ts.
+ * @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
  */
 
 /**

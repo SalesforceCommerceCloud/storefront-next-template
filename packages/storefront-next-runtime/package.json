@@ -9,6 +9,12 @@
   },
   "type": "module",
   "exports": {
+    "./auth/session-expiry": {
+      "import": {
+        "types": "./dist/auth-session-expiry.d.ts",
+        "default": "./dist/auth-session-expiry.js"
+      }
+    },
     "./scapi/inventory": {
       "import": {
         "types": "./dist/scapi-inventory.d.ts",
@@ -77,6 +83,12 @@
       "import": {
         "types": "./dist/config-load.d.ts",
         "default": "./dist/config-load.js"
+      }
+    },
+    "./config/integrations": {
+      "import": {
+        "types": "./dist/config-integrations.d.ts",
+        "default": "./dist/config-integrations.js"
       }
     },
     "./env": {

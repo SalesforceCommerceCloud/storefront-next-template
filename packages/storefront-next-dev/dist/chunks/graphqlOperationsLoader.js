@@ -1,7 +1,7 @@
 import { t as logger } from "./logger.js";
 import { resolve } from "node:path";
-import { isExtensionEnabled, readExtensionRegistrySync } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync } from "node:fs";
+import { isExtensionEnabled, readExtensionRegistrySync } from "@salesforce/storefront-next-runtime/extensions";
 
 //#region src/plugins/graphqlOperationsLoader.ts
 /**

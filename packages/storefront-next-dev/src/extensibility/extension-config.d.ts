@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { CommerceBackend } from './commerce-backend';
+
 export type ExtensionMeta = {
     name: string;
     description: string;
@@ -44,6 +46,8 @@ export type ExtensionMeta = {
      * registry at mirror time.
      */
     defaultOn?: boolean;
+    /** Missing metadata preserves the existing B2C-only compatibility assumption. */
+    supportedCommerceBackends?: CommerceBackend[];
     /**
      * Whether the extension is part of this project. A disabled extension stays on disk but is kept out of the
      * build: its routes, targets, locales, config and marker-guarded code are not bundled. A missing value falls

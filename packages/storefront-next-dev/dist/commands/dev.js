@@ -2,9 +2,9 @@ import "../package.js";
 import { i as printShutdownMessage, n as printServerConfig, r as printServerInfo } from "../logger.js";
 import "../logger2.js";
 import "../config.js";
+import { n as integrationServerInfo, t as loadProjectConfig } from "../config2.js";
 import "../ts-import.js";
 import { n as initBasePathEnv, t as createServer$2 } from "../server.js";
-import { t as loadProjectConfig } from "../config2.js";
 import { i as commonFlags } from "../flags.js";
 import { Command, Flags } from "@oclif/core";
 import path from "path";
@@ -21,8 +21,7 @@ import { createServer as createServer$1 } from "vite";
 * would require its own OAuth2 login and return a 302 redirect that WebSocket
 * clients cannot follow.
 *
-* This is exported separately from the plugin because it requires the `httpServer`
-* reference created in `dev.ts`.
+* It needs the `httpServer` reference created in `dev.ts`.
 *
 * @param httpServer - The Node HTTP server to attach the HMR WebSocket to.
 *
@@ -87,7 +86,7 @@ async function dev(options = {}) {
 	process.env.NODE_ENV = process.env.NODE_ENV ?? "development";
 	await initBasePathEnv(projectDir);
 	process.env.EXTERNAL_DOMAIN_NAME = process.env.EXTERNAL_DOMAIN_NAME ?? `localhost:${port}`;
-	const config = await loadProjectConfig(projectDir);
+	const project = await loadProjectConfig(projectDir);
 	const httpServer = createServer();
 	const hmr = getWorkspaceHmrConfig(httpServer);
 	const resolveConditions = getNodeResolveConditions();
@@ -120,9 +119,10 @@ async function dev(options = {}) {
 			port,
 			enableStaticServing: false,
 			enableCompression: false,
-			shortCode: config.commerce.api.shortCode,
-			organizationId: config.commerce.api.organizationId,
-			clientId: config.commerce.api.clientId
+			details: integrationServerInfo(project.integrations, {
+				env: process.env,
+				app: project.app
+			})
 		});
 	});
 	["SIGTERM", "SIGINT"].forEach((signal) => {

@@ -1,8 +1,8 @@
 import { p as AUDIT_ROOT } from "./results.js";
 import path from "node:path";
+import { parse } from "yaml";
 import { readFile, readdir } from "node:fs/promises";
 import { z } from "zod";
-import { parse } from "yaml";
 
 //#region src/audit/catalog.ts
 const metadataSchema = z.object({

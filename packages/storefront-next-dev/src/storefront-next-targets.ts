@@ -29,7 +29,7 @@ import {
 } from './plugins/eventInstrumentationValidator';
 import { buildMiddlewareRegistryPlugin } from './plugins/buildMiddlewareRegistry';
 import { platformEntryPlugin } from './plugins/platformEntry';
-import { workspacePlugin } from './plugins/workspace';
+import { integrationsPlugin } from './plugins/integrations';
 import { componentLoadersPlugin } from './plugins/componentLoaders';
 import { ssrSourcemapFixPlugin } from './plugins/ssrSourcemapFix';
 import { i18nPlugin } from './plugins/i18n';
@@ -259,7 +259,7 @@ export function storefrontNextTargets(config: StorefrontNextTargetsConfig = {}):
             : [
                   baseConfigPlugin(),
                   extensionGatePlugin(),
-                  ...(process.env.SCAPI_PROXY_HOST ? [workspacePlugin()] : []),
+                  integrationsPlugin(),
                   i18nPlugin(),
                   // Vercel replaces the Managed Runtime bundle plugins (MRT entry files, asset-URL
                   // runtime rewriting) with `vercelPlugin()`; everything else is shared.

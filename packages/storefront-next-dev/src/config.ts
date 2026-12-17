@@ -74,6 +74,7 @@ export const GENERATE_AND_DEPLOY_CARTRIDGE_ON_MRT_PUSH = false;
  */
 type RuntimeConfig = {
     runtime?: {
+        integrations?: readonly string[];
         ssrOnly?: string[];
         ssrShared?: string[];
         ssrParameters?: Record<string, string | number | boolean>;
@@ -104,14 +105,17 @@ const mergePatterns = (defaults: string[], overrides?: string[]): string[] => {
  * Load runtime config from config.server.ts for MRT bundle settings.
  *
  * Keep in sync with @salesforce/storefront-next-runtime/src/config/load-config.ts.
+ * @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
  */
 export async function loadRuntimeConfig(projectDirectory?: string): Promise<RuntimeConfig['runtime'] | undefined> {
     if (!projectDirectory) {
         return undefined;
     }
 
-    const configPath = resolve(projectDirectory, 'config.server.ts');
+    const configPath = resolve(projectDirectory, process.env.SFNEXT_CONFIG_ENTRY ?? 'config.server.ts');
     if (!existsSync(configPath)) {
+        if (process.env.SFNEXT_CONFIG_ENTRY)
+            throw new Error(`[storefront-next-dev] Selected configuration entry was not found at ${configPath}.`);
         return undefined;
     }
 

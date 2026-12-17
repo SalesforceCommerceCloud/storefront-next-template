@@ -1,3 +1,18 @@
+/**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 import { globSync } from 'node:fs';
 import { defineConfig } from 'tsdown';
 
@@ -56,6 +71,18 @@ export default defineConfig([
                     ? 'graphql/chunks/[name].js'
                     : 'chunks/[name].js',
         },
+        hash: false,
+    },
+    // Backend selection for template authoring and flattening tools.
+    {
+        entry: { index: 'src/commerce-backend.ts' },
+        platform: 'node',
+        target: 'node24',
+        format: ['esm'],
+        dts: true,
+        outDir: 'dist/commerce-backend',
+        clean: false,
+        external: [/node_modules/],
         hash: false,
     },
     // 1b. Public logger subpath export

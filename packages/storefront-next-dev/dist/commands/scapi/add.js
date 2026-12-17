@@ -3,9 +3,9 @@ import { t as generateCustomClientsFile } from "../../generate-custom-clients.js
 import { Args, Flags } from "@oclif/core";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import YAML, { parse } from "yaml";
 import { OAuthCommand } from "@salesforce/b2c-tooling-sdk/cli";
 import { createScapiSchemasClient, toOrganizationId } from "@salesforce/b2c-tooling-sdk/clients";
-import YAML, { parse } from "yaml";
 
 //#region src/scapi/generate-operation-map.ts
 /**

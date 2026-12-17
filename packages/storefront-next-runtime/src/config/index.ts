@@ -39,6 +39,9 @@ export type { Locale, SeoRoutesConfig, Site, Url } from './types';
 export type { BaseConfig, DefineConfigOptions } from './schema';
 export type { AppConfigShape, ClientFacingAppConfigShape, ClientFacingAppConfig } from './get-config';
 
+// Platform integrations (isomorphic, dependency-free; also at ./config/integrations)
+export { DEFAULT_INTEGRATIONS, isIntegrationEnabled, resolveIntegrationIds } from './integrations';
+
 // Config definition (server-only by convention — reads process.env at call time)
 export { defineConfig } from './schema';
 

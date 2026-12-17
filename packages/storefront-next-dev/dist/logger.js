@@ -137,16 +137,12 @@ function printServerInfo(mode, port, startTime, projectDir) {
 	console.log();
 }
 /**
-* Print server configuration details (commerce API, static serving, and compression).
+* Print server configuration details (integration settings, static serving, and compression).
 */
 function printServerConfig(config) {
-	const { port, enableStaticServing, enableCompression, shortCode, organizationId, clientId } = config;
+	const { port, enableStaticServing, enableCompression, details = [] } = config;
 	console.log(`  ${chalk.bold("Environment Configuration:")}`);
-	if (shortCode) {
-		console.log(`      ${chalk.dim("Short Code:      ")}${chalk.dim(shortCode)}`);
-		if (organizationId) console.log(`      ${chalk.dim("Organization ID: ")}${chalk.dim(organizationId)}`);
-		if (clientId) console.log(`      ${chalk.dim("Client ID:       ")}${chalk.dim(clientId)}`);
-	}
+	for (const [label, value] of details) console.log(`      ${chalk.dim(`${label}:`.padEnd(17))}${chalk.dim(value)}`);
 	if (enableStaticServing) console.log(`    ${chalk.bold("Static:          ")} ${chalk.dim("enabled")}`);
 	if (enableCompression) console.log(`    ${chalk.bold("Compression:     ")} ${chalk.dim("enabled")}`);
 	const localUrl = `http://localhost:${port}`;

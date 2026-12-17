@@ -21,9 +21,10 @@ import path from "node:path";
 *
 * @returns The full configuration object.
 * @throws If `config.server.ts` is not found or fails to import.
+* @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
 */
 async function loadConfig() {
-	const configPath = path.resolve(process.cwd(), "config.server.ts");
+	const configPath = path.resolve(process.cwd(), process.env.SFNEXT_CONFIG_ENTRY ?? "config.server.ts");
 	if (!fs.existsSync(configPath)) throw new Error(`[storefront-next-runtime] config.server.ts is required but not found at ${configPath}. Create this file with defineConfig() to configure your storefront application.`);
 	try {
 		const { createJiti } = await import("jiti");

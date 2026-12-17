@@ -270,6 +270,16 @@ interface ComponentLoadersPluginConfig {
  */
 declare function componentLoadersPlugin(config?: ComponentLoadersPluginConfig): Plugin;
 //#endregion
+//#region src/extensibility/commerce-backend.d.ts
+declare const COMMERCE_BACKENDS: readonly ["b2c", "b2b"];
+type CommerceBackend = (typeof COMMERCE_BACKENDS)[number];
+//#endregion
+//#region src/plugins/commerceBackend.d.ts
+/** Apply the same backend exceptions as project generation before Vite parses imports or JSX. */
+declare function commerceBackendPlugin(options?: {
+  backend?: CommerceBackend;
+}): Plugin;
+//#endregion
 //#region src/plugins/uiTargetDevMode.d.ts
 /**
  * @deprecated This plugin has been removed. It was an internal-only debugging aid
@@ -308,7 +318,6 @@ interface UITargetDevModeConfig {
 declare function uiTargetDevModePlugin(_config?: UITargetDevModeConfig): Plugin;
 //#endregion
 //#region src/plugins/hybridProxy.d.ts
-
 interface HybridProxyPluginOptions {
   /** Whether hybrid proxying is enabled */
   enabled: boolean;
@@ -437,6 +446,7 @@ interface MrtSsrConfig {
  */
 type RuntimeConfig = {
   runtime?: {
+    integrations?: readonly string[];
     ssrOnly?: string[];
     ssrShared?: string[];
     ssrParameters?: Record<string, string | number | boolean>;
@@ -446,6 +456,7 @@ type RuntimeConfig = {
  * Load runtime config from config.server.ts for MRT bundle settings.
  *
  * Keep in sync with @salesforce/storefront-next-runtime/src/config/load-config.ts.
+ * @env SFNEXT_CONFIG_ENTRY Optional application-selected config entry, relative to the project root, e.g. `config.custom.server.ts`.
  */
 
 /**
@@ -498,5 +509,5 @@ declare function detectRuntime(env?: NodeJS.ProcessEnv, runtime?: Runtime): Runt
  */
 declare function getRuntime(projectDirectory?: string, env?: NodeJS.ProcessEnv, runtime?: Runtime): Runtime;
 //#endregion
-export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextGraphqlConfig, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
+export { type ComponentLoadersPluginConfig, type HybridProxyPluginOptions, type StorefrontNextGraphqlConfig, type StorefrontNextTargetsConfig, type UITargetDevModeConfig, buildMrtSsrConfig, commerceBackendPlugin, componentLoadersPlugin, storefrontNextTargets as default, detectRuntime, getRuntime, hybridProxyPlugin, shouldRouteToNext, transformTargetPlaceholderPlugin, uiTargetDevModePlugin };
 //# sourceMappingURL=index.d.ts.map

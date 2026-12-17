@@ -21,6 +21,8 @@ export default defineConfig([
             'design-react-core': 'src/design/react/core/index.ts',
             config: 'src/config/index.ts',
             'config-load': 'src/config/load-config.ts',
+            'config-integrations': 'src/config/integrations.ts',
+            'auth-session-expiry': 'src/auth/session-expiry.ts',
             assets: 'src/assets/index.ts',
             env: 'src/env/index.ts',
             // Pure, dependency-free cookie `Domain` validator. Its own tiny entry so the templates'

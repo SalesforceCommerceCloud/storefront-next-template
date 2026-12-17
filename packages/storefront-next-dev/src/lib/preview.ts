@@ -20,6 +20,8 @@ import { execSync } from 'child_process';
 import type { ServerBuild } from 'react-router';
 import { createServer, initBasePathEnv } from '../server/index';
 import { loadProjectConfig } from '../server/config';
+import { loadPlatformConfig } from '../server/platform-config';
+import { integrationServerInfo } from '../integrations';
 import { logger } from '../logger';
 import { printServerInfo, printServerConfig, printShutdownMessage } from '../utils/logger';
 
@@ -85,7 +87,15 @@ export async function preview(options: ServeOptions = {}): Promise<void> {
     const build = buildModule.default;
 
     // TODO: this should load the config from /build
-    const config = await loadProjectConfig(projectDir);
+    const project = await loadProjectConfig(projectDir);
+    const built = await loadPlatformConfig(pathToFileURL(path.join(projectDir, 'build/server/platform-config.json')));
+    const configured = project.integrations.map((integration) => integration.id);
+    if ([...built.integrations].sort().join() !== [...configured].sort().join()) {
+        throw new Error(
+            `Integrations differ from the production build (built: [${built.integrations.join(', ')}], ` +
+                `configured: [${configured.join(', ')}]). Rebuild before previewing.`
+        );
+    }
 
     // Create unified server in serve mode
     const app = await createServer({
@@ -105,9 +115,7 @@ export async function preview(options: ServeOptions = {}): Promise<void> {
             port,
             enableStaticServing: true,
             enableCompression: true,
-            shortCode: config.commerce.api.shortCode,
-            organizationId: config.commerce.api.organizationId,
-            clientId: config.commerce.api.clientId,
+            details: integrationServerInfo(project.integrations, { env: process.env, app: project.app }),
         });
     });
 

@@ -237,8 +237,13 @@ function mergeRoutes(routes, extensionRoutes$1, extensionIdPrefix) {
 		const nearestRouteResult = findNearestRoute(routes, routeId);
 		if (nearestRouteResult) {
 			const nearestRoute = nearestRouteResult.routes[nearestRouteResult.routeIndex];
-			if (nearestRoute.id === routeId) nearestRouteResult.routes[nearestRouteResult.routeIndex].file = route.file;
-			else {
+			if (nearestRoute.id === routeId) {
+				nearestRouteResult.routes[nearestRouteResult.routeIndex].file = route.file;
+				if (route.children && route.children.length > 0) {
+					if (!nearestRoute.children) nearestRoute.children = [];
+					mergeRoutes(nearestRoute.children, route.children, extensionIdPrefix);
+				}
+			} else {
 				let path$1 = route.path?.slice(nearestRouteResult.path.length);
 				if (path$1?.startsWith("/")) path$1 = path$1.slice(1);
 				path$1 = path$1 ? path$1 : void 0;
@@ -417,6 +422,47 @@ async function discoverVerticalRoutes(ignoredRouteFiles, routes) {
 	}), `${VERTICALS_DIR}/${vertical}/`);
 }
 /**
+* Keeps only the canonical routes a vertical declares it inherits. Applies when
+* `src/verticals/${VERTICAL}/inherited-routes.json` exists (`{ "routes": ["_checkout.tsx", …] }`,
+* file names under `src/routes/`); a vertical without the file inherits every canonical route.
+*
+* Runs after the vertical merge, so a route whose `file` lives under the vertical's
+* `routes/` directory is the vertical's own and always kept. Unlisted `src/routes/` routes
+* are removed with their children. Extension routes are untouched: extension selection
+* decides those. A removed layout that still has kept descendants is an authoring error:
+* inherit the layout explicitly.
+*
+* Generated projects have no `verticals/` directory and no `VERTICAL`, so this is a no-op there.
+*/
+async function applyInheritedRoutes(routes) {
+	const vertical = process.env.VERTICAL;
+	if (!vertical) return;
+	const listPath = path.join(".", APP_SRC_DIR, VERTICALS_DIR, vertical, "inherited-routes.json");
+	let inherited;
+	try {
+		const { routes: names } = JSON.parse(await fs.readFile(listPath, "utf8"));
+		inherited = new Set(names.map((name) => `routes/${name}`));
+	} catch (error) {
+		if (error.code === "ENOENT") return;
+		throw new Error(`Invalid ${listPath}: ${error.message}`);
+	}
+	const ownPrefix = `${VERTICALS_DIR}/${vertical}/`;
+	const isKept = (route) => route.file.startsWith(ownPrefix) || !route.file.startsWith("routes/") || inherited.has(route.file);
+	const hasKeptDescendant = (route) => (route.children ?? []).some((child) => isKept(child) || hasKeptDescendant(child));
+	const prune = (entries) => {
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const route = entries[i];
+			if (isKept(route)) {
+				if (route.children) prune(route.children);
+				continue;
+			}
+			if (hasKeptDescendant(route)) throw new Error(`Route "${route.file}" contains ${vertical} routes but is not inherited. Add "${route.file.replace(/^routes\//, "")}" to ${listPath}.`);
+			entries.splice(i, 1);
+		}
+	};
+	prune(routes);
+}
+/**
 * Discovers all file-based routes, merges extension routes, merges any per-vertical
 * route overrides, and applies site context URL configuration if defined in the
 * project's `config.server.ts`.
@@ -425,6 +471,8 @@ async function discoverVerticalRoutes(ignoredRouteFiles, routes) {
 * 2. Scan `src/extensions/` for extension routes and merge them into the route tree.
 * 3. If `process.env.VERTICAL` is set, scan `src/verticals/${VERTICAL}/routes/` and
 *    merge any matching overrides on top (vertical wins on file-id collision).
+*    If the vertical has an `inherited-routes.json`, drop the `src/routes/` routes it does
+*    not list (see `applyInheritedRoutes`).
 * 4. Load `config.server.ts` from the project root and compile configured SEO aliases.
 * 5. If `app.url.prefix` is configured, wrap routes under the URL prefix
 *    (e.g. `/:siteId/:localeId`).
@@ -441,6 +489,7 @@ async function flatRoutes(options) {
 	});
 	await discoverExtensionRoutes(ignoredRouteFiles, routes);
 	await discoverVerticalRoutes(ignoredRouteFiles, routes);
+	await applyInheritedRoutes(routes);
 	const { app } = await loadConfig();
 	const urlConfig = app?.url;
 	if (urlConfig?.prefix || urlConfig?.seoRoutes) try {

@@ -1,6 +1,6 @@
-import { i as commonFlags } from "../../flags.js";
 import { o as readAllSchemaMetadata } from "../../schema-utils.js";
 import { t as generateCustomClientsFile } from "../../generate-custom-clients.js";
+import { i as commonFlags } from "../../flags.js";
 import { Args, Command } from "@oclif/core";
 import { existsSync, unlinkSync } from "node:fs";
 import { join, relative } from "node:path";

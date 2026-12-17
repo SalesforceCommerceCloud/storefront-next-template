@@ -19,6 +19,8 @@ import type { Express } from 'express';
 import type { ServerBuild } from 'react-router';
 import { createServer } from '../server/index';
 import { createStreamingLambdaAdapter } from './create-lambda-adapter';
+import { loadPlatformConfig } from '../server/platform-config';
+import { resolveIntegrations } from '../integrations';
 
 // type AsyncStreamingHandlerFunction = (event: APIGatewayProxyEvent, responseStream: Writable, context: Context) => Promise<void>;
 
@@ -43,6 +45,9 @@ const app = await createServer({
     mode: 'production',
     build,
     streaming: true,
+    integrations: resolveIntegrations(
+        (await loadPlatformConfig(new URL('./server/platform-config.json', import.meta.url))).integrations
+    ),
 });
 
 export const buildHandler = createBuildHandler(app);

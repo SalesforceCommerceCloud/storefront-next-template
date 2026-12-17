@@ -19,7 +19,7 @@ import path from 'path';
 import { manageExtensions, createExtension, listExtensions } from './manage-extensions';
 import { execFileSync } from 'child_process';
 import prompts from 'prompts';
-import trimExtensions from './trim-extensions';
+import trimExtensions, { trimCommerceBackend } from './trim-extensions';
 import { assertExtensionFilesInstallable, copyExtensionFilesFromSource, hoistExtensionFiles } from './extension-files';
 import type { ExtensionMeta } from './extension-config';
 import { createPathRegex, pathsEqual } from '../test-utils';
@@ -50,6 +50,7 @@ vi.mock('os', () => {
 
 vi.mock('./trim-extensions', () => ({
     default: vi.fn(),
+    trimCommerceBackend: vi.fn(),
 }));
 
 // Moving the files touches the file system; validating their paths does not, so it stays real.
@@ -122,6 +123,34 @@ describe('manageExtensions', () => {
             expect.stringContaining('[sfnext:error]'),
             expect.stringContaining('Please select either install or uninstall, not both.')
         );
+    });
+
+    it('does not offer or install B2C-only source extensions in a generated B2B project', async () => {
+        const exists = fs.existsSync;
+        const existing = vi.mocked(exists).getMockImplementation();
+        const read = vi.mocked(fs.readFileSync).getMockImplementation();
+        vi.mocked(fs.existsSync).mockImplementation(
+            (file) => String(file).endsWith('package.json') || (existing?.(file) ?? false)
+        );
+        vi.mocked(fs.readFileSync).mockImplementation((file, options) =>
+            String(file).endsWith('package.json')
+                ? JSON.stringify({ storefrontNext: { commerceBackend: 'b2b' } })
+                : (read?.(file, options) ?? '{}')
+        );
+        vi.mocked(prompts).mockResolvedValueOnce({ sourceGitUrl: SOURCE_GIT_URL });
+        await manageExtensions({
+            projectDirectory: '/test-project',
+            install: true,
+            extensions: ['SFDC_EXT_STORE_LOCATOR'],
+        });
+        expect(fs.copySync).not.toHaveBeenCalled();
+        expect(trimCommerceBackend).not.toHaveBeenCalled();
+        expect(execFileSync).not.toHaveBeenCalledWith('cursor-agent', ['-v'], expect.anything());
+        expect(console.log).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.stringContaining('No source extensions support B2B')
+        );
+        expect(fs.rmSync).toHaveBeenCalledWith(`/tmp/sfnext-extensions-${MOCK_NOW}`, { recursive: true, force: true });
     });
 
     it('should ask for operation if not provided', async () => {

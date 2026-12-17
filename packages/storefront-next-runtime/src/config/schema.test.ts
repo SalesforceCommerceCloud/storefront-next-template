@@ -69,6 +69,11 @@ describe('defineConfig', () => {
         process.env = originalEnv;
     });
 
+    it('keeps platform integration selection application-owned', () => {
+        process.env = { ...getCleanEnv(), PUBLIC__runtime__integrations: '["scapi"]' };
+        expect(() => defineConfig({ ...minimalConfig, runtime: { integrations: [] } })).toThrow();
+    });
+
     it('should return config with structure preserved when no env overrides', () => {
         process.env = getCleanEnv();
         const result = defineConfig(minimalConfig);

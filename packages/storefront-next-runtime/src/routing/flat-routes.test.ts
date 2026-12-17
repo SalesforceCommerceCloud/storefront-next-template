@@ -615,6 +615,110 @@ describe('flatRoutes', () => {
             delete process.env.VERTICAL;
         }
     });
+
+    describe('inherited-routes.json', () => {
+        const inheritedPath = path.join('.', 'src', 'verticals', 'b2b', 'inherited-routes.json');
+        const withInherited = (contents: string) =>
+            vi
+                .mocked(fs.readFile)
+                .mockImplementation((p) =>
+                    String(p) === inheritedPath
+                        ? Promise.resolve(contents)
+                        : Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+                );
+        const verticalRoutesDirOnly = () =>
+            vi
+                .mocked(fs.access)
+                .mockImplementation((p) =>
+                    String(p) === path.join('.', 'src', 'verticals', 'b2b', 'routes')
+                        ? Promise.resolve()
+                        : Promise.reject(new Error('ENOENT'))
+                );
+
+        it('keeps vertical, listed canonical and extension routes, and drops other canonical routes', async () => {
+            process.env.VERTICAL = 'b2b';
+            try {
+                const baseRoutes: RouteConfigEntry[] = [
+                    layoutRoute('routes/_app', 'routes/_app.tsx', [
+                        route('routes/_app.cart', 'routes/_app.cart.tsx', 'cart'),
+                        route('routes/_app.account', 'routes/_app.account.tsx', 'account'),
+                    ]),
+                    layoutRoute('routes/_checkout', 'routes/_checkout.tsx', [
+                        route('routes/_checkout.checkout', 'routes/_checkout.checkout.tsx', 'checkout'),
+                    ]),
+                    route(
+                        'routes/action.set-site-context',
+                        'routes/action.set-site-context.ts',
+                        'action/set-site-context'
+                    ),
+                    route('routes/action.cart-item-add', 'routes/action.cart-item-add.ts', 'action/cart-item-add'),
+                    route(
+                        'routes/action.add-review',
+                        'extensions/ratings-reviews/routes/action.add-review.tsx',
+                        'action/add-review'
+                    ),
+                ];
+                const verticalRoutes: RouteConfigEntry[] = [
+                    layoutRoute('verticals/b2b/routes/_app', 'verticals/b2b/routes/_app.tsx', [
+                        route('verticals/b2b/routes/_app.cart', 'verticals/b2b/routes/_app.cart.tsx', 'cart'),
+                    ]),
+                    route(
+                        'verticals/b2b/routes/action.b2b-payment',
+                        'verticals/b2b/routes/action.b2b-payment.ts',
+                        'action/b2b-payment'
+                    ),
+                ];
+                mockFlatRoutes.mockResolvedValueOnce(baseRoutes).mockResolvedValueOnce(verticalRoutes);
+                verticalRoutesDirOnly();
+                withInherited(JSON.stringify({ routes: ['_checkout.tsx', 'action.set-site-context.ts'] }));
+
+                const result = await flatRoutes();
+
+                expect(findRoute(result, 'routes/_app')?.file).toBe('verticals/b2b/routes/_app.tsx');
+                expect(findRoute(result, 'routes/_app.cart')?.file).toBe('verticals/b2b/routes/_app.cart.tsx');
+                expect(findRoute(result, 'routes/action.b2b-payment')).toBeDefined();
+                expect(findRoute(result, 'routes/_checkout')).toBeDefined();
+                expect(findRoute(result, 'routes/action.set-site-context')).toBeDefined();
+                // Extension routes follow extension selection, not the inherited list.
+                expect(findRoute(result, 'routes/action.add-review')).toBeDefined();
+                // Unlisted canonical routes and their children are dropped.
+                expect(findRoute(result, 'routes/_app.account')).toBeUndefined();
+                expect(findRoute(result, 'routes/_checkout.checkout')).toBeUndefined();
+                expect(findRoute(result, 'routes/action.cart-item-add')).toBeUndefined();
+            } finally {
+                delete process.env.VERTICAL;
+            }
+        });
+
+        it('throws when an unlisted canonical layout contains vertical routes', async () => {
+            process.env.VERTICAL = 'b2b';
+            try {
+                mockFlatRoutes
+                    .mockResolvedValueOnce([layoutRoute('routes/_empty', 'routes/_empty.tsx', [])])
+                    .mockResolvedValueOnce([
+                        route('verticals/b2b/routes/_empty.login', 'verticals/b2b/routes/_empty.login.tsx', 'login'),
+                    ]);
+                verticalRoutesDirOnly();
+                withInherited(JSON.stringify({ routes: [] }));
+
+                await expect(flatRoutes()).rejects.toThrow('Add "_empty.tsx"');
+            } finally {
+                delete process.env.VERTICAL;
+            }
+        });
+
+        it('rejects an invalid inherited-routes.json', async () => {
+            process.env.VERTICAL = 'b2b';
+            try {
+                mockFlatRoutes.mockResolvedValue([]);
+                withInherited('{ not json');
+
+                await expect(flatRoutes()).rejects.toThrow('Invalid');
+            } finally {
+                delete process.env.VERTICAL;
+            }
+        });
+    });
 });
 
 describe('extensionRoutes', () => {

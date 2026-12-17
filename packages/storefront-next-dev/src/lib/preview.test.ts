@@ -17,7 +17,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Express } from 'express';
 import type { ServerBuild } from 'react-router';
-import type { ServerConfig } from '../server/config';
+import type { ProjectConfig } from '../server/config';
+import { scapiIntegration } from '../integrations/scapi';
 import path from 'path';
 import { normalizePath, pathsEqual } from '../test-utils';
 
@@ -40,17 +41,16 @@ vi.mock('../server/index', () => ({
     initBasePathEnv: vi.fn().mockResolvedValue(undefined),
 }));
 
-const mockConfig: ServerConfig = {
-    commerce: {
-        api: {
-            shortCode: 'test-short-code',
-            organizationId: 'test-org-id',
-            clientId: 'test-client-id',
-        },
+const mockConfig: ProjectConfig = {
+    integrations: [scapiIntegration],
+    app: {
+        commerce: { api: { shortCode: 'test-short-code', organizationId: 'test-org-id', clientId: 'test-client-id' } },
     },
 };
 
-const mockLoadProjectConfig = vi.fn(() => Promise.resolve(mockConfig));
+const mockLoadProjectConfig = vi.fn<() => Promise<ProjectConfig>>(() => Promise.resolve(mockConfig));
+const mockLoadPlatformConfig = vi.fn(() => Promise.resolve({ integrations: ['scapi'] }));
+vi.mock('../server/platform-config', () => ({ loadPlatformConfig: mockLoadPlatformConfig }));
 
 vi.mock('../server/config', () => ({
     loadProjectConfig: mockLoadProjectConfig,
@@ -140,6 +140,29 @@ describe('preview command', () => {
     });
 
     describe('preview', () => {
+        it('previews builds without integrations and prints no integration fields', async () => {
+            mockLoadProjectConfig.mockResolvedValueOnce({ integrations: [], app: {} });
+            mockLoadPlatformConfig.mockResolvedValueOnce({ integrations: [] });
+            const { preview } = await import('./preview');
+            await preview();
+            expect(mockPrintServerConfig).toHaveBeenCalledWith({
+                mode: 'preview',
+                port: 3000,
+                enableStaticServing: true,
+                enableCompression: true,
+                details: [],
+            });
+            expect(mockGetCommerceCloudApiUrl).not.toHaveBeenCalled();
+        });
+
+        it('requires a rebuild when the configured integrations differ from the build', async () => {
+            mockLoadPlatformConfig.mockResolvedValueOnce({ integrations: [] });
+            const { preview } = await import('./preview');
+            await expect(preview()).rejects.toThrow(
+                'Integrations differ from the production build (built: [], configured: [scapi]). Rebuild before previewing.'
+            );
+            expect(mockCreateServer).not.toHaveBeenCalled();
+        });
         it('should start the production server with default options', async () => {
             const { preview } = await import('./preview');
 
@@ -173,9 +196,11 @@ describe('preview command', () => {
                 port: 3000,
                 enableStaticServing: true,
                 enableCompression: true,
-                shortCode: 'test-short-code',
-                organizationId: 'test-org-id',
-                clientId: 'test-client-id',
+                details: [
+                    ['Short Code', 'test-short-code'],
+                    ['Organization ID', 'test-org-id'],
+                    ['Client ID', 'test-client-id'],
+                ],
             });
         });
 

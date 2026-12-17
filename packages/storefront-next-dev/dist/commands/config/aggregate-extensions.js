@@ -1,8 +1,8 @@
 import "../../package.js";
 import { t as logger } from "../../logger.js";
 import "../../logger2.js";
-import { i as commonFlags } from "../../flags.js";
 import { t as GENERATED_EXTENSION_DIRS } from "../../constants.js";
+import { i as commonFlags } from "../../flags.js";
 import { Command, Flags } from "@oclif/core";
 import { isExtensionFolderEnabled, readExtensionRegistry } from "@salesforce/storefront-next-runtime/extensions";
 import { existsSync } from "node:fs";

@@ -13,297 +13,76 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock dependencies
 const mockExistsSync = vi.fn();
 const mockImportTypescript = vi.fn();
 
-vi.mock('node:fs', () => ({
-    existsSync: mockExistsSync,
-}));
+vi.mock('node:fs', () => ({ existsSync: mockExistsSync }));
+vi.mock('./ts-import', () => ({ importTypescript: mockImportTypescript }));
 
-vi.mock('./ts-import', () => ({
-    importTypescript: mockImportTypescript,
-}));
+const { loadProjectConfig } = await import('./config');
 
-// Import after mocks are set up
-const { loadConfigFromEnv, loadProjectConfig } = await import('./config');
+const api = { shortCode: 'config-short-code', organizationId: 'config-org-id', clientId: 'config-client-id' };
+const ids = async () => (await loadProjectConfig('/test/project')).integrations.map((i) => i.id);
 
-describe('server config', () => {
-    describe('loadConfigFromEnv', () => {
-        const originalEnv = process.env;
+describe('loadProjectConfig', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockExistsSync.mockReturnValue(true);
+    });
+    afterEach(() => vi.unstubAllEnvs());
 
-        beforeEach(() => {
-            process.env = { ...originalEnv };
-        });
+    it('throws when config.server.ts does not exist', async () => {
+        mockExistsSync.mockReturnValue(false);
+        await expect(loadProjectConfig('/test/project')).rejects.toThrow('config.server.ts not found at');
+    });
 
-        afterEach(() => {
-            process.env = originalEnv;
-        });
-
-        it('should successfully load config from environment variables', () => {
-            process.env.PUBLIC__app__commerce__api__shortCode = 'test-short-code';
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            const config = loadConfigFromEnv();
-
-            expect(config).toEqual({
-                commerce: {
-                    api: {
-                        shortCode: 'test-short-code',
-                        organizationId: 'test-org-id',
-                        clientId: 'test-client-id',
-                    },
-                },
-            });
-        });
-
-        it('should ignore the retired proxy environment variable', () => {
-            process.env.PUBLIC__app__commerce__api__shortCode = 'test-short-code';
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            process.env.PUBLIC__app__commerce__api__proxy = '/legacy/proxy';
-
-            const config = loadConfigFromEnv();
-
-            expect(config.commerce.api).not.toHaveProperty('proxy');
-        });
-
-        it('should include proxyHost when SCAPI_PROXY_HOST is set', () => {
-            process.env.PUBLIC__app__commerce__api__shortCode = 'test-short-code';
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            process.env.SCAPI_PROXY_HOST = 'https://scw:25010';
-
-            const config = loadConfigFromEnv();
-
-            expect(config.commerce.api.proxyHost).toBe('https://scw:25010');
-        });
-
-        it('should not require shortCode when SCAPI_PROXY_HOST is set', () => {
-            delete process.env.PUBLIC__app__commerce__api__shortCode;
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            process.env.SCAPI_PROXY_HOST = 'https://scw:25010';
-
-            const config = loadConfigFromEnv();
-
-            expect(config.commerce.api.shortCode).toBe('');
-            expect(config.commerce.api.proxyHost).toBe('https://scw:25010');
-        });
-
-        it('should throw error when PUBLIC__app__commerce__api__shortCode is missing', () => {
-            delete process.env.PUBLIC__app__commerce__api__shortCode;
-            delete process.env.SCAPI_PROXY_HOST;
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            expect(() => loadConfigFromEnv()).toThrow(
-                'Missing PUBLIC__app__commerce__api__shortCode environment variable'
-            );
-        });
-
-        it('should throw error when PUBLIC__app__commerce__api__organizationId is missing', () => {
-            process.env.PUBLIC__app__commerce__api__shortCode = 'test-short-code';
-            delete process.env.PUBLIC__app__commerce__api__organizationId;
-            process.env.PUBLIC__app__commerce__api__clientId = 'test-client-id';
-
-            expect(() => loadConfigFromEnv()).toThrow(
-                'Missing PUBLIC__app__commerce__api__organizationId environment variable'
-            );
-        });
-
-        it('should throw error when PUBLIC__app__commerce__api__clientId is missing', () => {
-            process.env.PUBLIC__app__commerce__api__shortCode = 'test-short-code';
-            process.env.PUBLIC__app__commerce__api__organizationId = 'test-org-id';
-            delete process.env.PUBLIC__app__commerce__api__clientId;
-
-            expect(() => loadConfigFromEnv()).toThrow(
-                'Missing PUBLIC__app__commerce__api__clientId environment variable'
-            );
+    it('loads the application-selected entry', async () => {
+        vi.stubEnv('SFNEXT_CONFIG_ENTRY', 'config.custom.server.ts');
+        mockImportTypescript.mockResolvedValue({ default: { runtime: { integrations: [] }, app: {} } });
+        await loadProjectConfig('/test/project');
+        expect(mockImportTypescript).toHaveBeenCalledWith(resolve('/test/project', 'config.custom.server.ts'), {
+            projectDirectory: '/test/project',
+            tsconfigPath: resolve('/test/project', 'tsconfig.json'),
         });
     });
 
-    describe('loadProjectConfig', () => {
-        beforeEach(() => {
-            vi.clearAllMocks();
-        });
+    it('enables the default integrations and returns the app section for projects that declare none', async () => {
+        const app = { commerce: { api } };
+        mockImportTypescript.mockResolvedValue({ default: { app } });
+        await expect(loadProjectConfig('/test/project')).resolves.toMatchObject({ app });
+        expect(await ids()).toEqual(['scapi']);
+    });
 
-        it('should throw error when config.server.ts does not exist', async () => {
-            mockExistsSync.mockReturnValue(false);
+    it('runs the integrations’ checks against the app section', async () => {
+        mockImportTypescript.mockResolvedValue({ default: { app: {} } });
+        await expect(loadProjectConfig('/test/project')).rejects.toThrow(
+            'Invalid config.server.ts: missing app.commerce.api configuration'
+        );
+    });
 
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow('config.server.ts not found at');
-        });
+    it('checks a config without a default export too', async () => {
+        mockImportTypescript.mockResolvedValue({});
+        await expect(loadProjectConfig('/test/project')).rejects.toThrow(
+            'Invalid config.server.ts: missing app.commerce.api configuration'
+        );
+    });
 
-        it('should successfully load config from config.server.ts', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                shortCode: 'config-short-code',
-                                organizationId: 'config-org-id',
-                                clientId: 'config-client-id',
+    it('runs no checks for a project without integrations, even with a residual proxy host', async () => {
+        vi.stubEnv('SCAPI_PROXY_HOST', 'https://unused.example');
+        mockImportTypescript.mockResolvedValue({ default: { runtime: { integrations: [] }, app: {} } });
+        expect(await ids()).toEqual([]);
+    });
 
-                                proxy: '/config/proxy',
-                            },
-                        },
-                    },
-                },
-            });
+    it.each([{ scapi: false }, 'scapi', [1]])('rejects a malformed list %j', async (integrations) => {
+        mockImportTypescript.mockResolvedValue({ default: { runtime: { integrations }, app: {} } });
+        await expect(loadProjectConfig('/test/project')).rejects.toThrow('runtime.integrations must be a list');
+    });
 
-            const config = await loadProjectConfig('/test/project');
-
-            expect(config).toEqual({
-                commerce: {
-                    api: {
-                        shortCode: 'config-short-code',
-                        organizationId: 'config-org-id',
-                        clientId: 'config-client-id',
-                    },
-                },
-            });
-
-            expect(mockImportTypescript).toHaveBeenCalledWith(
-                expect.stringContaining('config.server.ts'),
-                expect.objectContaining({
-                    projectDirectory: '/test/project',
-                    tsconfigPath: expect.stringContaining('tsconfig.json'),
-                })
-            );
-        });
-
-        it('should load API configuration without a proxy setting', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                shortCode: 'config-short-code',
-                                organizationId: 'config-org-id',
-                                clientId: 'config-client-id',
-                            },
-                        },
-                    },
-                },
-            });
-
-            const config = await loadProjectConfig('/test/project');
-
-            expect(config.commerce.api).not.toHaveProperty('proxy');
-        });
-
-        it('should throw error when config.server.ts is missing commerce.api', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {},
-                },
-            });
-
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow(
-                'Invalid config.server.ts: missing app.commerce.api configuration'
-            );
-        });
-
-        it('should throw error when config.server.ts has no default export', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({});
-
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow(
-                'Invalid config.server.ts: missing app.commerce.api configuration'
-            );
-        });
-
-        it('should not require shortCode when SCAPI_PROXY_HOST is set', async () => {
-            process.env.SCAPI_PROXY_HOST = 'https://scw:25010';
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                organizationId: 'config-org-id',
-                                clientId: 'config-client-id',
-                            },
-                        },
-                    },
-                },
-            });
-
-            const config = await loadProjectConfig('/test/project');
-
-            expect(config.commerce.api.shortCode).toBe('');
-            expect(config.commerce.api.proxyHost).toBe('https://scw:25010');
-            delete process.env.SCAPI_PROXY_HOST;
-        });
-
-        it('should throw error when shortCode is missing', async () => {
-            delete process.env.SCAPI_PROXY_HOST;
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                organizationId: 'config-org-id',
-                                clientId: 'config-client-id',
-                            },
-                        },
-                    },
-                },
-            });
-
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow(
-                'Missing shortCode in config.server.ts commerce.api configuration'
-            );
-        });
-
-        it('should throw error when organizationId is missing', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                shortCode: 'config-short-code',
-                                clientId: 'config-client-id',
-                            },
-                        },
-                    },
-                },
-            });
-
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow(
-                'Missing organizationId in config.server.ts commerce.api configuration'
-            );
-        });
-
-        it('should throw error when clientId is missing', async () => {
-            mockExistsSync.mockReturnValue(true);
-            mockImportTypescript.mockResolvedValue({
-                default: {
-                    app: {
-                        commerce: {
-                            api: {
-                                shortCode: 'config-short-code',
-                                organizationId: 'config-org-id',
-                            },
-                        },
-                    },
-                },
-            });
-
-            await expect(loadProjectConfig('/test/project')).rejects.toThrow(
-                'Missing clientId in config.server.ts commerce.api configuration'
-            );
-        });
+    it('rejects an unknown integration', async () => {
+        mockImportTypescript.mockResolvedValue({ default: { runtime: { integrations: ['connect'] }, app: {} } });
+        await expect(loadProjectConfig('/test/project')).rejects.toThrow('Unknown integration "connect"');
     });
 });

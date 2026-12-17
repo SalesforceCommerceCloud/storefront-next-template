@@ -186,8 +186,20 @@ const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
 // Shopper Agent locale forwarding (W-25010610) adds the locale/translation option mapping to the shared
 // client code. Grocery measured 547779 B in all seven CI runs, so retain the usual ~1.5 KB headroom.
+// Shared-baseline cart measurements (seven identical CI runs each): fashion 535833,
+// cosmetic 537848, foundations 535595, furniture 536882, luxury 545527 B.
 const cartScriptSizeLimit =
-    vertical === 'footwear' ? 543000 : vertical === 'luxury' ? 543000 : vertical === 'grocery' ? 549300 : 535000;
+    vertical === 'footwear'
+        ? 543000
+        : vertical === 'luxury'
+          ? 546000
+          : vertical === 'grocery'
+            ? 549300
+            : vertical === 'cosmetic'
+              ? 538500
+              : vertical === 'furniture'
+                ? 537500
+                : 536000;
 /**
  * Lighthouse route configuration.
  *
