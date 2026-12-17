@@ -55,7 +55,11 @@ const PreviewProvider = ({ children, targetOrigin, clientId, usid, clientConnect
 		clientConnectionInterval,
 		usid
 	]);
-	const notifyClientRouteChanged = useCallback((url) => clientApi.notifyClientRouteChanged({ url }), [clientApi]);
+	const notifyClientRouteChanged = useCallback((url, { siteId, localeId } = {}) => clientApi.notifyClientRouteChanged({
+		url,
+		...siteId && { siteId },
+		...localeId && { localeId }
+	}), [clientApi]);
 	const contextValue = useMemo(() => ({
 		isPreviewMode: true,
 		clientApi,

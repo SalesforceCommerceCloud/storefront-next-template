@@ -4,6 +4,7 @@ import "./DesignContext.js";
 import "./modeDetection.js";
 import "./pageDesignerUrl.js";
 import "./PreviewContext.js";
+import "./site-context2.js";
 import { _ as usePageDesignerMode, s as useDesignContext } from "./core.js";
 import { useEffect } from "react";
 import { Fragment, jsx } from "react/jsx-runtime";

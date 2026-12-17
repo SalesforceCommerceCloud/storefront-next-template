@@ -267,6 +267,14 @@ interface ClientRouteChangedEvent extends WithBaseEvent {
    * The fully-qualified URL the client has navigated to.
    */
   url: string;
+  /**
+   * The Commerce site ID the storefront is rendering. Omitted when the storefront has no site context.
+   */
+  siteId?: string;
+  /**
+   * The locale ID the storefront is rendering (for example, `en-GB`). Omitted when the storefront has no site context.
+   */
+  localeId?: string;
 }
 /**
  * Emits when the host disconnects from the client.
@@ -1079,7 +1087,7 @@ interface ClientApi extends IsomorphicApi {
   /**
    * Notifies the host that the storefront has navigated to a new URL inside the preview iframe.
    *
-   * @param event - The route change event containing the fully-qualified URL
+   * @param event - The route change event containing the fully-qualified URL and, when known, the site and locale IDs
    * @stability development
    *
    * @example

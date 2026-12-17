@@ -51,7 +51,8 @@ export type SiteContextValue = {
     currency: string;
 };
 
-const SiteContext = createContext<SiteContextValue | undefined>(undefined);
+// oxlint-disable-next-line react-refresh/only-export-components
+export const SiteContext = createContext<SiteContextValue | undefined>(undefined);
 
 /**
  * Provides the current site context (site, locale, language, currency) to the component tree.

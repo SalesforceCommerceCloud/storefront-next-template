@@ -1,10 +1,11 @@
 import "./modeDetection.js";
 import "./pageDesignerUrl.js";
+import "./site-context2.js";
 import "./cloudflare-wire.js";
 import "./env2.js";
 import "./cookie-domain2.js";
-import { s as requestToLocaleMap } from "./site-context2.js";
 import "./apply-url-config.js";
+import { s as requestToLocaleMap } from "./site-context3.js";
 import { createContext } from "react-router";
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";

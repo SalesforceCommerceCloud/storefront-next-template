@@ -4,6 +4,7 @@ import { a as useComponentDiscovery, n as useDesignSelector, r as useThrottledCa
 import "./modeDetection.js";
 import "./pageDesignerUrl.js";
 import "./PreviewContext.js";
+import "./site-context2.js";
 import { f as useIsWithinEmbeddedSubtree, m as useRegionContext, n as RootComponentResetProvider, r as useIsRootComponent, s as useDesignContext } from "./core.js";
 import { a as useComponentType, n as useComponentContext, o as useNodeToTargetStore, r as DesignFrame, t as ComponentContext } from "./ComponentContext.js";
 import React, { useCallback, useRef } from "react";

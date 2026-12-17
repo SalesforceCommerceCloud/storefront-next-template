@@ -65,6 +65,8 @@ import { ComponentRegistry } from '../../registry';
 import { PageDesignerProvider, PageDesignerContext, usePageDesignerMode, useRegistry } from './PageDesignerProvider';
 import { patchApisForPageDesignerParams } from './patchApisForPageDesignerParams';
 import { isDesignModeActive, isPreviewModeActive } from './modeDetection';
+import { SiteProvider } from '../../../site-context/site-context';
+import type { Locale, Site } from '../../../site-context/types';
 
 const asMock = <T,>(fn: T) => fn as unknown as ReturnType<typeof vi.fn>;
 
@@ -519,6 +521,7 @@ describe('PageDesignerProvider', () => {
     });
 
     describe('preview route reporting', () => {
+        const noSiteContext = { siteId: undefined, localeId: undefined };
         let navigation = new EventTarget();
         let navigationDescriptor: PropertyDescriptor | undefined;
 
@@ -549,7 +552,8 @@ describe('PageDesignerProvider', () => {
             );
 
             expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(
-                new URL('/shop/?mode=PREVIEW&pdToken=fake#home', window.location.origin).href
+                new URL('/shop/?mode=PREVIEW&pdToken=fake#home', window.location.origin).href,
+                noSiteContext
             );
 
             act(() => {
@@ -558,9 +562,100 @@ describe('PageDesignerProvider', () => {
             });
 
             expect(notifyClientRouteChangedMock).toHaveBeenLastCalledWith(
-                new URL('/shop/product/abc?color=blue#details', window.location.origin).href
+                new URL('/shop/product/abc?color=blue#details', window.location.origin).href,
+                noSiteContext
             );
             expect(notifyClientRouteChangedMock).toHaveBeenCalledTimes(2);
+        });
+
+        describe('site context', () => {
+            const enGB: Locale = { id: 'en-GB', preferredCurrency: 'GBP' };
+            const frFR: Locale = { id: 'fr-FR', preferredCurrency: 'EUR' };
+            const makeSite = (id: string): Site => ({
+                id,
+                defaultCurrency: 'GBP',
+                defaultLocale: 'en-GB',
+                supportedCurrencies: ['GBP', 'EUR'],
+                supportedLocales: [enGB, frFR],
+            });
+
+            const renderWithSite = (site: Site, locale: Locale) => (
+                <SiteProvider site={site} locale={locale} language={locale.id} currency="GBP">
+                    <PageDesignerProvider
+                        clientId="test-client"
+                        targetOrigin="https://host.example.com"
+                        mode="PREVIEW"
+                        registry={testRegistry}>
+                        <Child />
+                    </PageDesignerProvider>
+                </SiteProvider>
+            );
+
+            beforeEach(() => {
+                window.history.replaceState({}, '', '/site-a/?mode=PREVIEW');
+            });
+
+            it('reports the site and locale with the initial URL', () => {
+                render(renderWithSite(makeSite('SiteA'), enGB));
+
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(
+                    new URL('/site-a/?mode=PREVIEW', window.location.origin).href,
+                    { siteId: 'SiteA', localeId: 'en-GB' }
+                );
+            });
+
+            it('reports the new site when only the site changes', () => {
+                const { rerender } = render(renderWithSite(makeSite('SiteA'), enGB));
+                notifyClientRouteChangedMock.mockClear();
+
+                rerender(renderWithSite(makeSite('SiteB'), enGB));
+
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledTimes(1);
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(expect.any(String), {
+                    siteId: 'SiteB',
+                    localeId: 'en-GB',
+                });
+            });
+
+            it('reports the new locale when only the locale changes', () => {
+                const site = makeSite('SiteA');
+                const { rerender } = render(renderWithSite(site, enGB));
+                notifyClientRouteChangedMock.mockClear();
+
+                rerender(renderWithSite(site, frFR));
+
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledTimes(1);
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(expect.any(String), {
+                    siteId: 'SiteA',
+                    localeId: 'fr-FR',
+                });
+            });
+
+            it('does not report again for a new site object with the same IDs', () => {
+                const { rerender } = render(renderWithSite(makeSite('SiteA'), enGB));
+                notifyClientRouteChangedMock.mockClear();
+
+                rerender(renderWithSite(makeSite('SiteA'), { ...enGB }));
+
+                expect(notifyClientRouteChangedMock).not.toHaveBeenCalled();
+            });
+
+            it('reports the current site on navigation after a site change', () => {
+                const { rerender } = render(renderWithSite(makeSite('SiteA'), enGB));
+                rerender(renderWithSite(makeSite('SiteB'), enGB));
+                notifyClientRouteChangedMock.mockClear();
+
+                act(() => {
+                    window.history.replaceState({}, '', '/site-b/product/abc');
+                    navigation.dispatchEvent(new Event('currententrychange'));
+                });
+
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledTimes(1);
+                expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(
+                    new URL('/site-b/product/abc', window.location.origin).href,
+                    { siteId: 'SiteB', localeId: 'en-GB' }
+                );
+            });
         });
 
         it('reports the initial URL in PREVIEW without a router provider', async () => {
@@ -578,7 +673,8 @@ describe('PageDesignerProvider', () => {
 
             await screen.findByTestId('preview-provider');
             expect(notifyClientRouteChangedMock).toHaveBeenCalledWith(
-                new URL('/shop/?mode=PREVIEW', window.location.origin).href
+                new URL('/shop/?mode=PREVIEW', window.location.origin).href,
+                noSiteContext
             );
         });
 

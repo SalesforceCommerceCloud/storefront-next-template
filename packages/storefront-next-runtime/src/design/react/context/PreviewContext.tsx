@@ -91,7 +91,12 @@ export const PreviewProvider = ({
     }, [clientApi, clientConnectionTimeout, clientConnectionInterval, usid]);
 
     const notifyClientRouteChanged = useCallback(
-        (url: string) => clientApi.notifyClientRouteChanged({ url }),
+        (url: string, { siteId, localeId }: { siteId?: string; localeId?: string } = {}) =>
+            clientApi.notifyClientRouteChanged({
+                url,
+                ...(siteId && { siteId }),
+                ...(localeId && { localeId }),
+            }),
         [clientApi]
     );
 

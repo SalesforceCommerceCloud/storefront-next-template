@@ -106,16 +106,20 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // ceiling per tier (cosmetic/furniture take main's 438100). Cart, document and score limits are unchanged.
 // W-25126602 grocery delivery-slots overlays (store-locator badge, home-store-prompt, StoreLocator)
 // add extra code to the grocery home bundle. CI median: grocery 461989 B. Tier raised to ~1.5 KB headroom.
+// W-25301401 preview route reporting reads SiteContext in PageDesignerProvider and adds siteId/localeId to
+// ClientRouteChanged, adding ~650 B to the shared client chunk. CI, all seven runs, home: fashion 434442,
+// foundations 433759, cosmetic 439471, furniture 438885, footwear 440403, luxury 444813 B. Each failing tier is
+// raised to ~1.5 KB above its highest measurement; grocery, cart, document and score limits are unchanged.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 443300
+        ? 446300
         : vertical === 'footwear'
-          ? 440400
+          ? 441900
           : vertical === 'grocery'
             ? 463500
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 438100
-              : 433600;
+              ? 441000
+              : 435900;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -161,20 +165,23 @@ const homeScriptSizeLimit =
 // luxury 441790; PDP footwear 527837, luxury 513092, furniture 525747, grocery 527401, foundations 509523. Each failing
 // tier is raised to ~1.5 KB above its measurement; cosmetic and the cart/document limits are unchanged.
 // W-25126602 grocery delivery-slots overlays add extra PDP code. CI median: grocery 535188 B after main merge. Tier raised to ~1.5 KB headroom.
+// W-25301401 preview route reporting (same shared-chunk growth as home). CI, all seven runs: fashion 510502 B,
+// cosmetic 513436 B; after rebasing onto main, foundations 511210 B, grocery 537192 B, luxury 515145 B. Only
+// those five tiers failed; each is raised to ~1.5 KB above its measurement.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 529400
         : vertical === 'luxury'
-          ? 514600
+          ? 516600
           : vertical === 'furniture'
             ? 527300
             : vertical === 'cosmetic'
-              ? 513000
+              ? 514900
               : vertical === 'grocery'
-                ? 536700
+                ? 538700
                 : vertical === 'foundations'
-                  ? 511100
-                  : 510000;
+                  ? 512700
+                  : 512000;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
 // Shopper Agent locale forwarding (W-25010610) adds the locale/translation option mapping to the shared

@@ -308,6 +308,14 @@ export interface ClientRouteChangedEvent extends WithBaseEvent {
      * The fully-qualified URL the client has navigated to.
      */
     url: string;
+    /**
+     * The Commerce site ID the storefront is rendering. Omitted when the storefront has no site context.
+     */
+    siteId?: string;
+    /**
+     * The locale ID the storefront is rendering (for example, `en-GB`). Omitted when the storefront has no site context.
+     */
+    localeId?: string;
 }
 
 /// /////////////////////////////////////////////////////////////////

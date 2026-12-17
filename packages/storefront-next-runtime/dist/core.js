@@ -2,6 +2,7 @@ import { t as collectClientComponentData } from "./collectComponentData.js";
 import { a as isPreviewModeActive, i as isDesignModeActive } from "./modeDetection.js";
 import { i as stripPageDesignerParams, t as PD_TOKEN_QUERY_PARAM } from "./pageDesignerUrl.js";
 import { n as usePreviewContext } from "./PreviewContext.js";
+import { t as SiteContext } from "./site-context2.js";
 import React, { Suspense, createContext, lazy, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
@@ -13,15 +14,26 @@ const noopLogger = () => {};
 /** Reports browser navigations to the Page Designer host. */
 const PreviewRouteReporter = () => {
 	const { isPreviewMode, notifyClientRouteChanged } = usePreviewContext();
+	const siteContext = useContext(SiteContext);
+	const siteId = siteContext?.site.id;
+	const localeId = siteContext?.locale.id;
 	useEffect(() => {
 		if (!isPreviewMode) return;
-		const reportCurrentUrl = () => notifyClientRouteChanged(stripPageDesignerParams(window.location.href));
+		const reportCurrentUrl = () => notifyClientRouteChanged(stripPageDesignerParams(window.location.href), {
+			siteId,
+			localeId
+		});
 		const navigation = window.navigation;
 		reportCurrentUrl();
 		if (!navigation) return;
 		navigation.addEventListener("currententrychange", reportCurrentUrl);
 		return () => navigation.removeEventListener("currententrychange", reportCurrentUrl);
-	}, [isPreviewMode, notifyClientRouteChanged]);
+	}, [
+		isPreviewMode,
+		notifyClientRouteChanged,
+		siteId,
+		localeId
+	]);
 	return null;
 };
 const PageDesignerContext = createContext({

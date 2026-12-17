@@ -4,6 +4,7 @@ import { i as isComponentTypeAllowedInRegion, n as useDesignSelector } from "./D
 import "./modeDetection.js";
 import "./pageDesignerUrl.js";
 import "./PreviewContext.js";
+import "./site-context2.js";
 import { f as useIsWithinEmbeddedSubtree, p as RegionContext } from "./core.js";
 import { i as useLabels, n as useComponentContext, o as useNodeToTargetStore, r as DesignFrame } from "./ComponentContext.js";
 import React, { useCallback, useMemo } from "react";

@@ -30,11 +30,12 @@ export interface PreviewContextType {
     /** Whether the client is connected to the host. */
     isConnected: boolean;
     /**
-     * Emits a `ClientRouteChanged` event to the host with the current URL.
+     * Emits a `ClientRouteChanged` event to the host with the current URL and,
+     * when known, the site and locale the storefront is rendering.
      * A no-op outside a `PreviewProvider`. Mirrors `setClientPage` on
      * `DesignContext`, which fires `ClientPageChanged`.
      */
-    notifyClientRouteChanged: (url: string) => void;
+    notifyClientRouteChanged: (url: string, siteContext?: { siteId?: string; localeId?: string }) => void;
 }
 
 const noop = () => {

@@ -485,7 +485,7 @@ export interface ClientApi extends IsomorphicApi {
     /**
      * Notifies the host that the storefront has navigated to a new URL inside the preview iframe.
      *
-     * @param event - The route change event containing the fully-qualified URL
+     * @param event - The route change event containing the fully-qualified URL and, when known, the site and locale IDs
      * @stability development
      *
      * @example

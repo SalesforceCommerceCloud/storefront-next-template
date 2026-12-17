@@ -19,6 +19,7 @@ import { PD_TOKEN_QUERY_PARAM, stripPageDesignerParams } from './pageDesignerUrl
 import type { IsomorphicConfiguration } from '../../messaging-api';
 import { usePreviewContext } from './PreviewContext';
 import type { ComponentRegistry } from '../../registry';
+import { SiteContext } from '../../../site-context/site-context';
 
 // Lazy load the context providers so that they are only loaded when needed and don't impact runtime performance
 const LazyDesignProvider = lazy(() =>
@@ -46,12 +47,16 @@ const noopLogger: IsomorphicConfiguration['logger'] = () => {
 /** Reports browser navigations to the Page Designer host. */
 const PreviewRouteReporter = () => {
     const { isPreviewMode, notifyClientRouteChanged } = usePreviewContext();
+    const siteContext = useContext(SiteContext);
+    const siteId = siteContext?.site.id;
+    const localeId = siteContext?.locale.id;
 
     useEffect(() => {
         if (!isPreviewMode) return;
 
         // Report the shopper-facing URL; the host adds its own mode when it reloads the frame.
-        const reportCurrentUrl = () => notifyClientRouteChanged(stripPageDesignerParams(window.location.href));
+        const reportCurrentUrl = () =>
+            notifyClientRouteChanged(stripPageDesignerParams(window.location.href), { siteId, localeId });
         const navigation = (window as Window & { navigation?: EventTarget }).navigation;
 
         // Report the initial URL explicitly; currententrychange only covers later navigations.
@@ -61,7 +66,7 @@ const PreviewRouteReporter = () => {
 
         navigation.addEventListener('currententrychange', reportCurrentUrl);
         return () => navigation.removeEventListener('currententrychange', reportCurrentUrl);
-    }, [isPreviewMode, notifyClientRouteChanged]);
+    }, [isPreviewMode, notifyClientRouteChanged, siteId, localeId]);
 
     return null;
 };
