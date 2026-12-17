@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createHash } from 'node:crypto';
 import type { RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getShopperContextHelpers, type ShopperContext } from '@/lib/api/shopper-context.server';
@@ -24,6 +25,7 @@ import {
     QUALIFIER_MAPPING_API_FIELD_NAME,
     SOURCE_CODE_API_FIELD_NAME,
     SHOPPER_CONTEXT_COOKIE_NAME_BASE,
+    SHOPPER_CONTEXT_REVISION_COOKIE_NAME,
     SOURCE_CODE_COOKIE_NAME_BASE,
     SHOPPER_CONTEXT_COOKIE_EXPIRY_SECONDS,
     SOURCE_CODE_COOKIE_EXPIRY_SECONDS,
@@ -32,6 +34,15 @@ import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
 import { parseJsonToStringRecord } from '@/lib/utils';
 import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 import { isNativeStoreSelectionEnabled } from '@/lib/shopper-context/store-selection';
+
+/** Opaque, order-independent digest of the effective context: equal contexts give equal revisions. */
+function getContextRevision(shopperContext: Record<string, string>, sourceCodeContext: Record<string, string>): string {
+    const sorted = (record: Record<string, string>) => Object.entries(record).sort(([a], [b]) => a.localeCompare(b));
+    return createHash('sha256')
+        .update(JSON.stringify([sorted(shopperContext), sorted(sourceCodeContext)]))
+        .digest('base64url')
+        .slice(0, 16);
+}
 
 /**
  * Check if Page Designer edit or preview mode is active
@@ -259,6 +270,12 @@ export async function updateShopperContext({
     const cookieConfig = getCookieConfig({ httpOnly: true }, context);
     const shopperContextCookieHandler = createCookie<string>(SHOPPER_CONTEXT_COOKIE_NAME_BASE, cookieConfig, context);
     const sourceCodeCookieHandler = createCookie<string>(SOURCE_CODE_COOKIE_NAME_BASE, cookieConfig, context);
+    // The two cookies above are invisible to scripts; this one only carries a digest (see its constant).
+    const revisionCookieHandler = createCookie<string>(
+        SHOPPER_CONTEXT_REVISION_COOKIE_NAME,
+        getCookieConfig({ httpOnly: false }, context),
+        context
+    );
 
     const cookieContext = cookieHeader
         ? parseJsonToStringRecord(await shopperContextCookieHandler.parse(cookieHeader))
@@ -313,6 +330,14 @@ export async function updateShopperContext({
             const header = await shopperContextCookieHandler.serialize(JSON.stringify(effectiveShopperContext), {
                 maxAge: SHOPPER_CONTEXT_COOKIE_EXPIRY_SECONDS,
             });
+            setCookieHeaders.push(header);
+        }
+
+        if (hasNewContext || hasNewSourceCodeContext) {
+            const header = await revisionCookieHandler.serialize(
+                getContextRevision(effectiveShopperContext, effectiveSourceCodeContext),
+                { maxAge: SHOPPER_CONTEXT_COOKIE_EXPIRY_SECONDS }
+            );
             setCookieHeaders.push(header);
         }
     } catch (cookieError) {

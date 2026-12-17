@@ -126,6 +126,10 @@ vi.mock('@/hooks/use-attribution', async (importOriginal) => ({
     applyAttribution: vi.fn(),
 }));
 
+vi.mock('@/hooks/use-history-cache-invalidation', () => ({
+    useHistoryCacheInvalidation: vi.fn(),
+}));
+
 // @sfdc-extension-block-start SFDC_EXT_HYBRID_PROXY
 vi.mock('@/extensions/hybrid-proxy/navigation-interceptor', () => ({
     HybridProxyNavigationInterceptor: () => <div data-testid="hybrid-proxy-interceptor">Hybrid Proxy Interceptor</div>,

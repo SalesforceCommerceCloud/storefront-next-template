@@ -41,6 +41,9 @@ import CategoryBreadcrumbs from '@/components/category-breadcrumbs';
 import CategoryPagination from '@/components/category-pagination';
 import LoadMore from '@/components/product-grid/load-more';
 import { useLoadMoreProducts } from '@/hooks/use-load-more-products';
+import { useListingLoaderCache } from '@/hooks/use-listing-loader-cache';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
+import { createListingClientLoader } from '@/lib/product/listing-loader-cache';
 import type { CategoryProductsResult } from '@/routes/resource.category-products';
 import ActiveFilters from '@/components/category-refinements/active-filters';
 import FiltersButton from '@/components/category-refinements/filters-button';
@@ -185,7 +188,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
     // Pagination params. Which ones are honored depends on the merchant's pagination mode:
     // - `traditional`: `?offset=N` drives the numbered page window (existing behavior).
-    // - `load-more`: the client persists loaded count to sessionStorage for back-nav restoration;
+    // - `load-more`: the client keeps the loaded products in the history cache for back/forward restoration;
     //   `?page=N` is the crawler/no-JS fallback that server-renders a single traditional page window.
     const paginationConfig = uiConfig.pages.category.pagination;
     const isLoadMoreMode = paginationConfig.mode === 'load-more';
@@ -411,6 +414,11 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/category';
 
+// Deliberate exception to the no-`clientLoader` rule: it only answers Back/Forward arrivals from the listing history
+// cache and otherwise defers to the server loader. See docs/README-DATA.md#listing-history-cache.
+// oxlint-disable-next-line no-restricted-exports
+export const clientLoader = createListingClientLoader<CategoryPageData>();
+
 /**
  * Category page component that displays a product category with filtering, sorting, and pagination.
  * This component uses the createPage factory to handle Suspense patterns.
@@ -448,8 +456,9 @@ function CategoryJsonLd({
     return categorySchema ? <JsonLd data={categorySchema} id="category-schema" nonce={nonce} /> : null;
 }
 
-function CategoryPage({
-    loaderData: {
+function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
+    useListingLoaderCache(loaderData);
+    const {
         category,
         searchResultCritical,
         searchResultNonCritical,
@@ -466,10 +475,7 @@ function CategoryPage({
         initialCount,
         inventoryStore,
         offset = 0,
-    },
-}: {
-    loaderData: CategoryPageData;
-}) {
+    } = loaderData;
     const config = useConfig();
     const { site } = useSite();
     const { t } = useTranslation();
@@ -478,7 +484,9 @@ function CategoryPage({
     const limit = config.search.products.hits.limit;
 
     // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
-    const nonCriticalCount = getNonCriticalSkeletonCount(initialCount, searchResultCritical.hits?.length ?? 0);
+    const nonCriticalCount = peekResolved(searchResultNonCritical)
+        ? 0
+        : getNonCriticalSkeletonCount(initialCount, searchResultCritical.hits?.length ?? 0);
 
     const analytics = useAnalytics();
     const analyticsRef = useRef(analytics);
@@ -545,10 +553,12 @@ function CategoryPage({
         );
     }, [location.search, navigation.location, navigation.state]);
 
-    const nonCriticalPromise = useMemo(
-        () => searchResultNonCritical.then((r) => r.hits ?? []),
-        [searchResultNonCritical]
-    );
+    // Data restored from the history cache is already settled: derive its hits as a settled promise so the
+    // grid renders them in the first frame instead of suspending on a fresh one.
+    const nonCriticalPromise = useMemo(() => {
+        const settled = peekResolved(searchResultNonCritical);
+        return settled ? resolvedPromise(settled.value.hits ?? []) : searchResultNonCritical.then((r) => r.hits ?? []);
+    }, [searchResultNonCritical]);
 
     // Pagination mode is merchant-configurable: `load-more` (button + infinite scroll, the default)
     // or `traditional` (numbered prev/next that navigates the URL offset). See @/lib/config.ui.
@@ -566,8 +576,8 @@ function CategoryPage({
 
     // "Load more" / infinite scroll: the loader renders the first page (`initialCount` products) and
     // this hook appends further pages via a non-navigating fetch, resetting whenever the underlying
-    // query changes (category / sort / refinements). On bfcache-miss back-nav, the hook reads
-    // `sfnextLoaded` from history.state and auto-fetches to restore the prior scroll depth.
+    // query changes (category / sort / refinements). On back/forward the hook restores the loaded
+    // products from the history cache (see `useListingLoaderCache`), so no catch-up request is made.
     const {
         appended,
         loadedCount,
@@ -575,8 +585,6 @@ function CategoryPage({
         hasMore,
         capReached,
         isLoading: isLoadingMore,
-        isRestoring,
-        restorationTarget,
         hasError: loadMoreError,
         firstNewIndex,
         loadMore,
@@ -612,32 +620,6 @@ function CategoryPage({
         node.addEventListener('blur', onBlur, { once: true });
         return () => node.removeEventListener('blur', onBlur);
     }, [focusTargetKey]);
-
-    // Persist loaded count in sessionStorage keyed by React Router's history key. React Router
-    // overwrites history.state with { key } on navigation, so history.state is not safe for custom
-    // data. sessionStorage survives SPA navigations and is the same mechanism React Router uses
-    // for its own scroll positions. URL stays clean — no params exposed to users.
-    const STORAGE_KEY = 'sfnext:loadMore';
-    useEffect(() => {
-        if (!isLoadMoreMode || typeof window === 'undefined' || isRestoring) {
-            return;
-        }
-        const historyKey = (window.history.state as { key?: string } | null)?.key;
-        if (!historyKey) return;
-        try {
-            if (loadedCount > initialCount) {
-                const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '{}');
-                stored[historyKey] = loadedCount;
-                sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-            } else {
-                const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '{}');
-                delete stored[historyKey];
-                sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-            }
-        } catch {
-            // sessionStorage full or unavailable — non-critical, skip
-        }
-    }, [isLoadMoreMode, isRestoring, loadedCount, initialCount]);
 
     // Compare on the meaningful search only. Opening/closing the filters panel writes a client-only
     // `filters` param (see use-filters-panel-state); that toggle must not steal focus up to the
@@ -871,43 +853,26 @@ function CategoryPage({
 
                             <UITarget targetId="sfcc.plp.agent.categoryHelper" />
                             <UITarget targetId="sfcc.plp.search.results">
-                                {isRestoring ? (
-                                    <div
-                                        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-8"
-                                        aria-busy="true">
-                                        {Array.from({ length: restorationTarget }, (_, i) => (
-                                            <ProductTileSkeleton
-                                                key={`restore-skeleton-${i}`}
-                                                imgAspectRatio={
-                                                    config.global.productListing.defaultProductTileImgAspectRatio
-                                                }
-                                            />
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <DeferredProductGrid
-                                        key={productGridDataKey}
-                                        critical={searchResultCritical.hits ?? []}
-                                        nonCritical={nonCriticalPromise}
-                                        appended={isLoadMoreMode ? appended : undefined}
-                                        firstNewIndex={isLoadMoreMode ? firstNewIndex : undefined}
-                                        firstNewItemRef={isLoadMoreMode ? firstNewItemRef : undefined}
-                                        appendPending={isLoadMoreMode ? isLoadingMore : undefined}
-                                        nonCriticalCount={nonCriticalCount}
-                                        hasRefinementsPanel={filtersOpen}
-                                        isLoading={isProductGridLoading}
-                                        handleProductClick={handleProductClick}
-                                        topCategoryName={
-                                            category.parentCategoryTree?.find((p) => p.id !== 'root')?.name ??
-                                            category.name
-                                        }
-                                        errorElement={<ProductGridError />}
-                                    />
-                                )}
+                                <DeferredProductGrid
+                                    key={productGridDataKey}
+                                    critical={searchResultCritical.hits ?? []}
+                                    nonCritical={nonCriticalPromise}
+                                    appended={isLoadMoreMode ? appended : undefined}
+                                    firstNewIndex={isLoadMoreMode ? firstNewIndex : undefined}
+                                    firstNewItemRef={isLoadMoreMode ? firstNewItemRef : undefined}
+                                    appendPending={isLoadMoreMode ? isLoadingMore : undefined}
+                                    nonCriticalCount={nonCriticalCount}
+                                    hasRefinementsPanel={filtersOpen}
+                                    isLoading={isProductGridLoading}
+                                    handleProductClick={handleProductClick}
+                                    topCategoryName={
+                                        category.parentCategoryTree?.find((p) => p.id !== 'root')?.name ?? category.name
+                                    }
+                                    errorElement={<ProductGridError />}
+                                />
                             </UITarget>
 
                             {!isProductGridLoading &&
-                                (!isRestoring || loadMoreError) &&
                                 (isLoadMoreMode ? (
                                     <div className="mt-10">
                                         <LoadMore

@@ -273,7 +273,7 @@ describe('shopper-context.server', () => {
             // Verify cookies were set
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -324,7 +324,7 @@ describe('shopper-context.server', () => {
             expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -363,7 +363,7 @@ describe('shopper-context.server', () => {
             expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -396,7 +396,7 @@ describe('shopper-context.server', () => {
                 });
                 expect(result).toBeInstanceOf(Response);
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(1);
+                expect(setCookieHeaders.length).toBe(2);
 
                 // Verify context cookie was set with correct data (not sourceCode cookie)
                 const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -433,7 +433,7 @@ describe('shopper-context.server', () => {
                 });
                 expect(result).toBeInstanceOf(Response);
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(2);
+                expect(setCookieHeaders.length).toBe(3);
 
                 // Verify both cookies were set with correct data. Source-code is a bare string
                 // (SFRA-compatible); context is JSON. Disambiguate by namespaced cookie name.
@@ -672,7 +672,7 @@ describe('shopper-context.server', () => {
                     sourceCode: expected,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(1);
+                expect(setCookieHeaders.length).toBe(2);
                 const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
                 expect(sourceCodeCookieValue).toBe(expectedCookie);
                 cookieForNextRequest = setCookieHeaders[0].split(';')[0];
@@ -787,7 +787,7 @@ describe('shopper-context.server', () => {
                     couponCodes: expectedBody,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toEqual(1);
+                expect(setCookieHeaders.length).toEqual(2);
                 expect(await getContextCookieValue(setCookieHeaders)).toEqual({
                     couponCodes: expectedCookie,
                 });
@@ -803,7 +803,7 @@ describe('shopper-context.server', () => {
             expectPatch({
                 customQualifiers: { deviceType: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({
                 deviceType: '',
             });
@@ -815,7 +815,7 @@ describe('shopper-context.server', () => {
             expectPatch({
                 customQualifiers: { deviceType: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({
                 deviceType: '',
             });
@@ -828,7 +828,7 @@ describe('shopper-context.server', () => {
                 customQualifiers: { deviceType: 'null' },
             });
             const setCookieHeadersNull = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersNull.length).toEqual(1);
+            expect(setCookieHeadersNull.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersNull)).toEqual({ deviceType: 'null' });
 
             // Valid string → included
@@ -839,7 +839,7 @@ describe('shopper-context.server', () => {
                 customQualifiers: { deviceType: 'mobile' },
             });
             const setCookieHeadersValid = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersValid.length).toEqual(1);
+            expect(setCookieHeadersValid.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersValid)).toEqual({
                 deviceType: 'mobile',
             });
@@ -853,7 +853,7 @@ describe('shopper-context.server', () => {
             expectPatch({
                 assignmentQualifiers: { store: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({ store: '' });
 
             // Whitespace only → trimmed to ''
@@ -863,7 +863,7 @@ describe('shopper-context.server', () => {
             expectPatch({
                 assignmentQualifiers: { store: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({ store: '' });
 
             // Valid string → included
@@ -874,7 +874,7 @@ describe('shopper-context.server', () => {
                 assignmentQualifiers: { store: 'store123' },
             });
             const setCookieHeadersValid = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersValid.length).toEqual(1);
+            expect(setCookieHeadersValid.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersValid)).toEqual({
                 store: 'store123',
             });
@@ -904,7 +904,7 @@ describe('shopper-context.server', () => {
             expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
             const sourceCodeCookieHandler = createCookie('dwsourcecode', cookieConfig, mockContext);
             const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
@@ -922,7 +922,7 @@ describe('shopper-context.server', () => {
             expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
             const sourceCodeCookieHandler = createCookie('dwsourcecode', cookieConfig, mockContext);
             const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);

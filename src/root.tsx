@@ -133,6 +133,7 @@ import CimulateAgent, { isCimulateEnabled, resolveShopperAgentConfig } from '@/c
 import { useExecutePendingAction } from '@/hooks/use-execute-pending-action';
 import { applyAttribution, useAttribution } from '@/hooks/use-attribution';
 import { useTrackingConsent } from '@/hooks/use-tracking-consent';
+import { useHistoryCacheInvalidation } from '@/hooks/use-history-cache-invalidation';
 
 // Lib/Utils
 import type { PublicSessionData } from '@/lib/api/types';
@@ -981,6 +982,9 @@ export default function App({
 }: {
     loaderData: LoaderData;
 }) {
+    // Drops the history-cached listings when an ambient change (login, currency, ...) makes them stale.
+    useHistoryCacheInvalidation();
+
     // Currency is always provided by loader (which reads from middleware)
     if (!loaderCurrency) {
         throw new Error('Currency is required but not provided by loader');

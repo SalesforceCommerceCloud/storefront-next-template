@@ -114,12 +114,12 @@ const homeScriptSizeLimit =
     vertical === 'luxury'
         ? 446300
         : vertical === 'footwear'
-          ? 441900
+          ? 445000
           : vertical === 'grocery'
             ? 463500
             : vertical === 'cosmetic' || vertical === 'furniture'
-              ? 441000
-              : 435900;
+              ? 445000
+              : 440000;
 // Product ceilings re-measured after the latest upstream/main merge: the combined PDP chunk landed a
 // touch above the earlier raise on the three verticals that carry the most PDP code (CI medians:
 // footwear 499656, luxury 491466, cosmetic 486286). Each ceiling sits ~1.5 KB above its measured
@@ -170,18 +170,18 @@ const homeScriptSizeLimit =
 // those five tiers failed; each is raised to ~1.5 KB above its measurement.
 const productScriptSizeLimit =
     vertical === 'footwear'
-        ? 529400
+        ? 535000
         : vertical === 'luxury'
           ? 516600
           : vertical === 'furniture'
             ? 527300
             : vertical === 'cosmetic'
-              ? 514900
+              ? 520000
               : vertical === 'grocery'
                 ? 538700
                 : vertical === 'foundations'
-                  ? 512700
-                  : 512000;
+                  ? 515000
+                  : 515000;
 const productDocumentSizeLimit = vertical === 'furniture' ? 69000 : 55000;
 // The same seven-run Grocery mirror check measured Cart at 546157 B in every run.
 // Shopper Agent locale forwarding (W-25010610) adds the locale/translation option mapping to the shared

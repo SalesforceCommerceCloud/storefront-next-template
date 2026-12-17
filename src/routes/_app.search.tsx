@@ -37,6 +37,9 @@ import CategorySorting from '@/components/category-sorting';
 import DeferredProductGrid from '@/components/product-grid';
 import { useTranslation } from 'react-i18next';
 import { useAnalytics } from '@/hooks/use-analytics';
+import { useListingLoaderCache } from '@/hooks/use-listing-loader-cache';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
+import { createListingClientLoader } from '@/lib/product/listing-loader-cache';
 import { PageType } from '@/lib/decorators/page-type';
 import { RegionDefinition } from '@/lib/decorators/region-definition';
 import { Region } from '@/components/region';
@@ -182,6 +185,11 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/category';
 
+// Deliberate exception to the no-`clientLoader` rule: it only answers Back/Forward arrivals from the listing history
+// cache and otherwise defers to the server loader. See docs/README-DATA.md#listing-history-cache.
+// oxlint-disable-next-line no-restricted-exports
+export const clientLoader = createListingClientLoader<SearchPageData>();
+
 function ProductGridError() {
     const rawError = useAsyncError();
     const error = rawError instanceof NormalizedApiError ? rawError : null;
@@ -199,8 +207,9 @@ function ProductGridError() {
     );
 }
 
-function SearchPage({
-    loaderData: {
+function SearchPage({ loaderData }: { loaderData: SearchPageData }) {
+    useListingLoaderCache(loaderData);
+    const {
         searchTerm,
         searchResultCritical,
         searchResultNonCritical,
@@ -210,10 +219,7 @@ function SearchPage({
         currency,
         locale,
         initialFiltersOpen,
-    },
-}: {
-    loaderData: SearchPageData;
-}) {
+    } = loaderData;
     const { t } = useTranslation('search');
     const config = useConfig();
     const { site } = useSite();
@@ -222,10 +228,13 @@ function SearchPage({
     const [filtersOpen, toggleFiltersOpen] = useFiltersPanelState(initialFiltersOpen);
 
     // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
-    const nonCriticalCount = getNonCriticalSkeletonCount(
-        getFirstPageCount(limit, searchResultCritical.total, searchResultCritical.offset),
-        searchResultCritical.hits?.length ?? 0
-    );
+    // Data restored from the history cache is already settled and renders in the first frame, without placeholders.
+    const nonCriticalCount = peekResolved(searchResultNonCritical)
+        ? 0
+        : getNonCriticalSkeletonCount(
+              getFirstPageCount(limit, searchResultCritical.total, searchResultCritical.offset),
+              searchResultCritical.hits?.length ?? 0
+          );
 
     const analytics = useAnalytics();
     const consentKey = analytics?.consentKey;
@@ -273,6 +282,11 @@ function SearchPage({
     }, [location.search, navigation.location, navigation.state]);
 
     const nonCriticalPromise = useMemo(() => {
+        // Settled (cache-restored) data: a settled promise, so the grid renders it without suspending.
+        const settled = peekResolved(searchResultNonCritical);
+        if (settled) {
+            return resolvedPromise(settled.value.hits ?? []);
+        }
         const hitsPromise = searchResultNonCritical.then((r) => r.hits ?? []);
         // Observe immediately: DeferredProductGrid never mounts <Await> during the SSR render
         // pass (useDeferredRender's idle callback is a client-only useEffect), so this derived

@@ -13,21 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { StrictMode, type ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useFetcher } from 'react-router';
+import { useFetcher, useLocation } from 'react-router';
 import { resourceRoutes } from '@/route-paths';
 import { minWidthQuery } from '@/lib/theme/breakpoints';
+import { listingCache, readListingLoadMore, writeListingLoadMore } from '@/lib/product/listing-loader-cache';
 import { useLoadMoreProducts, type UseLoadMoreProductsOptions } from './use-load-more-products';
 
 vi.mock('react-router', () => ({
     useFetcher: vi.fn(),
     useFormAction: () => '.',
+    useLocation: vi.fn(),
 }));
 
 type FetcherShape = { state: 'idle' | 'loading'; data: unknown; load: ReturnType<typeof vi.fn> };
 
 let fetcher: FetcherShape;
+let locationKey: string;
 
 const setFetcher = (patch: Partial<FetcherShape>) => {
     fetcher = { ...fetcher, ...patch };
@@ -46,11 +50,19 @@ const baseOptions: UseLoadMoreProductsOptions = {
     identity: 'womens-GBP-en-GB',
 };
 
+/** What saved load-more products must match: query identity (with no inventory store), first page and total. */
+const validityFor = (identity: string, total: number) => `${JSON.stringify([identity, undefined])}|24|0|${total}`;
+
+/** The first page of the listing on history entry `key`: load-more products are only kept alongside it. */
+const seedFirstPage = (key = 'k1') => listingCache.write(key, '/c/womens', { firstPage: true });
+
 beforeEach(() => {
+    listingCache.clear();
+    locationKey = 'k1';
+    seedFirstPage();
     fetcher = { state: 'idle', data: undefined, load: vi.fn() };
     vi.mocked(useFetcher).mockReturnValue(fetcher as never);
-    sessionStorage.clear();
-    window.history.replaceState({}, '');
+    vi.mocked(useLocation).mockImplementation(() => ({ key: locationKey }) as never);
 });
 
 afterEach(() => vi.clearAllMocks());
@@ -162,30 +174,6 @@ describe('useLoadMoreProducts', () => {
             offset: 24,
             limit: 24,
         });
-    });
-
-    it('does not report a restored back-navigation batch', () => {
-        const historyKey = 'category-history';
-        window.history.replaceState({ key: historyKey }, '');
-        sessionStorage.setItem('sfnext:loadMore', JSON.stringify({ [historyKey]: 36 }));
-        const onLoad = vi.fn();
-        const { result, rerender } = renderHook(() => useLoadMoreProducts({ ...baseOptions, onLoad }));
-        const restoredHits = Array.from({ length: 12 }, (_, index) => ({ productId: `p${index + 25}` }));
-
-        expect(fetcher.load).toHaveBeenCalledTimes(1);
-        act(() => setFetcher({ state: 'loading' }));
-        rerender();
-        act(() =>
-            setFetcher({
-                state: 'idle',
-                data: { hits: restoredHits, total: 218, offset: 24, limit: 12 },
-            })
-        );
-        rerender();
-
-        expect(result.current.appended).toEqual(restoredHits);
-        expect(result.current.isRestoring).toBe(false);
-        expect(onLoad).not.toHaveBeenCalled();
     });
 
     it('does not report a later non-shopper result after a failed load', () => {
@@ -329,32 +317,6 @@ describe('useLoadMoreProducts', () => {
             expect(result.current.loadedCount).toBe(25);
         });
 
-        it('stops restoring when the query changes while the restoration fetch is in flight', () => {
-            window.history.replaceState({ key: 'k1' }, '');
-            sessionStorage.setItem('sfnext:loadMore', JSON.stringify({ k1: 60 }));
-            const { result, rerender } = render();
-            // Restoration fetch fired on mount for the saved depth of the original query.
-            expect(fetcher.load).toHaveBeenCalledTimes(1);
-            expect(result.current.isRestoring).toBe(true);
-
-            rerender(mens);
-            act(() =>
-                setFetcher({
-                    data: {
-                        hits: Array.from({ length: 36 }, (_, i) => ({ productId: `s${i}` })),
-                        total: 218,
-                        offset: 24,
-                        limit: 36,
-                    },
-                })
-            );
-            rerender(mens);
-
-            expect(result.current.appended).toHaveLength(0);
-            expect(result.current.isRestoring).toBe(false);
-            expect(result.current.restorationTarget).toBe(0);
-        });
-
         it('does not surface a failure from the previous query as an error on the new one', () => {
             const { result, rerender } = render();
             act(() => result.current.loadMore());
@@ -418,12 +380,10 @@ describe('useLoadMoreProducts', () => {
 });
 
 describe('load-more store identity', () => {
-    it.each(['store-a', ''])('sends source store %j with regular and restored windows', (inventoryStore) => {
-        window.history.replaceState({ key: 'store-window' }, '');
-        sessionStorage.setItem('sfnext:loadMore', JSON.stringify({ 'store-window': 48 }));
+    it.each(['store-a', ''])('sends source store %j with every load-more window', (inventoryStore) => {
         const { result } = renderHook(() => useLoadMoreProducts({ ...baseOptions, inventoryStore }));
         act(() => result.current.loadMore());
-        expect(fetcher.load.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(fetcher.load).toHaveBeenCalledTimes(1);
         for (const [url] of fetcher.load.mock.calls) {
             expect(new URL(url, 'https://shop.example.com').searchParams.get('inventoryStore')).toBe(inventoryStore);
         }
@@ -478,5 +438,262 @@ describe('load-more store identity', () => {
         expect(result.current.appended).toHaveLength(1);
         rerender({ ...baseOptions, inventoryStore: '' });
         expect(result.current.appended).toEqual([]);
+    });
+});
+
+describe('useLoadMoreProducts back-navigation restore', () => {
+    const batch = { hits: [{ productId: 'p25' }, { productId: 'p26' }], total: 218, offset: 24, limit: 24 };
+    const validity = validityFor(baseOptions.identity, 218);
+
+    /** Loads a batch, then unmounts - what leaving the listing for a product page does. */
+    const loadBatchAndLeave = (options: UseLoadMoreProductsOptions = baseOptions) => {
+        setFetcher({ data: batch });
+        const first = renderHook(() => useLoadMoreProducts(options));
+        expect(first.result.current.appended).toHaveLength(2);
+        first.unmount();
+        // The remounted listing gets a brand-new fetcher without data.
+        fetcher = { state: 'idle', data: undefined, load: vi.fn() };
+        vi.mocked(useFetcher).mockReturnValue(fetcher as never);
+    };
+
+    it('ignores a batch that only repeats products already shown', () => {
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+        act(() => setFetcher({ data: { hits: [{ productId: 'p25' }], total: 218, offset: 24, limit: 24 } }));
+        rerender();
+        act(() => setFetcher({ data: { hits: [{ productId: 'p25' }], total: 218, offset: 24, limit: 24 } }));
+        rerender();
+
+        expect(result.current.appended).toHaveLength(1);
+        expect(result.current.firstNewIndex).toBe(0);
+    });
+
+    it('restores the loaded products on remount without any request', () => {
+        loadBatchAndLeave();
+
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended.map((h) => h.productId)).toEqual(['p25', 'p26']);
+        expect(result.current.loadedCount).toBe(26);
+        expect(result.current.firstNewIndex).toBeNull();
+        expect(fetcher.load).not.toHaveBeenCalled();
+    });
+
+    it('does not report restored products to onLoad', () => {
+        loadBatchAndLeave();
+        const onLoad = vi.fn();
+
+        renderHook(() => useLoadMoreProducts({ ...baseOptions, onLoad }));
+
+        expect(onLoad).not.toHaveBeenCalled();
+    });
+
+    it('keeps the restored products under StrictMode double effects', () => {
+        loadBatchAndLeave();
+
+        const wrapper = ({ children }: { children: ReactNode }) => <StrictMode>{children}</StrictMode>;
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions), { wrapper });
+
+        expect(result.current.appended).toHaveLength(2);
+        expect(fetcher.load).not.toHaveBeenCalled();
+    });
+
+    it('continues loading from the restored offset', () => {
+        loadBatchAndLeave();
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        act(() => result.current.loadMore());
+
+        const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
+        expect(params.get('offset')).toBe('26');
+    });
+
+    it('does not de-duplicate restored products against a new batch twice', () => {
+        loadBatchAndLeave();
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        act(() => result.current.loadMore());
+        act(() =>
+            setFetcher({
+                data: { hits: [{ productId: 'p26' }, { productId: 'p27' }], total: 218, offset: 26, limit: 24 },
+            })
+        );
+        rerender();
+
+        expect(result.current.appended.map((h) => h.productId)).toEqual(['p25', 'p26', 'p27']);
+    });
+
+    it('does not restore into a different history entry (e.g. a page refresh or a new visit)', () => {
+        loadBatchAndLeave();
+        locationKey = 'k2';
+
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended).toHaveLength(0);
+    });
+
+    it('does not restore when the first page changed since the products were loaded', () => {
+        loadBatchAndLeave();
+
+        const { result } = renderHook(() => useLoadMoreProducts({ ...baseOptions, total: 230 }));
+
+        expect(result.current.appended).toHaveLength(0);
+    });
+
+    it('does not restore when the query identity differs', () => {
+        loadBatchAndLeave();
+
+        const { result } = renderHook(() => useLoadMoreProducts({ ...baseOptions, identity: 'mens-GBP-en-GB' }));
+
+        expect(result.current.appended).toHaveLength(0);
+    });
+
+    it('restores the products held for a history entry when it is revisited in place, without scrolling to top', () => {
+        const scrollTo = vi.fn();
+        vi.stubGlobal('scrollTo', scrollTo);
+        seedFirstPage('k2');
+        setFetcher({ data: batch });
+        const { result, rerender } = renderHook((props: UseLoadMoreProductsOptions) => useLoadMoreProducts(props), {
+            initialProps: baseOptions,
+        });
+        expect(result.current.appended).toHaveLength(2);
+
+        // Change filter (new history entry): fresh first page, scrolls to top.
+        locationKey = 'k2';
+        rerender({ ...baseOptions, identity: 'mens-GBP-en-GB', total: 40 });
+        expect(result.current.appended).toHaveLength(0);
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+
+        // Browser back to the first entry: products return from memory, scroll position is left to the router.
+        locationKey = 'k1';
+        rerender(baseOptions);
+        expect(result.current.appended).toHaveLength(2);
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+        expect(fetcher.load).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+
+    it('never reads or writes sessionStorage, and ignores a legacy saved depth', () => {
+        sessionStorage.setItem('sfnext:loadMore', JSON.stringify({ k1: 100 }));
+        const getItem = vi.spyOn(Storage.prototype, 'getItem');
+        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+        loadBatchAndLeave();
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended).toHaveLength(2);
+        expect(fetcher.load).not.toHaveBeenCalled();
+        expect(getItem).not.toHaveBeenCalled();
+        expect(setItem).not.toHaveBeenCalled();
+        getItem.mockRestore();
+        setItem.mockRestore();
+        sessionStorage.clear();
+    });
+
+    it('discards a batch that was requested for a previous query', () => {
+        const { result, rerender } = renderHook((props: UseLoadMoreProductsOptions) => useLoadMoreProducts(props), {
+            initialProps: baseOptions,
+        });
+        act(() => result.current.loadMore());
+
+        // Filter changes while the request is in flight, then the old batch arrives.
+        locationKey = 'k2';
+        rerender({ ...baseOptions, identity: 'mens-GBP-en-GB', total: 40 });
+        act(() => setFetcher({ data: batch }));
+        rerender({ ...baseOptions, identity: 'mens-GBP-en-GB', total: 40 });
+
+        expect(result.current.appended).toHaveLength(0);
+        act(() => result.current.loadMore());
+        const params = new URLSearchParams((fetcher.load.mock.calls[1][0] as string).split('?')[1]);
+        expect(params.get('offset')).toBe('24');
+    });
+
+    it('does not store a batch that was requested before an ambient change (login/logout) cleared the cache', () => {
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+        act(() => result.current.loadMore());
+
+        // The shopper logs in while the guest batch is still in flight; the listing is loaded again meanwhile.
+        listingCache.clear();
+        seedFirstPage();
+        act(() => setFetcher({ data: batch }));
+        rerender();
+
+        expect(result.current.appended).toHaveLength(2);
+        expect(readListingLoadMore('k1', validity)).toBeNull();
+    });
+
+    it('keeps no products without a cached first page to belong to', () => {
+        listingCache.clear();
+        setFetcher({ data: batch });
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended).toHaveLength(2);
+        expect(readListingLoadMore('k1', validity)).toBeNull();
+    });
+
+    it('does not store products that were loaded before an ambient change, even when a later batch is fetched after it', () => {
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+        act(() => setFetcher({ data: batch }));
+        rerender();
+        expect(result.current.appended).toHaveLength(2);
+
+        // Shopper context changes: the cache is cleared and the same listing is loaded again, but the products
+        // already on screen (priced for the old context) stay mounted.
+        listingCache.clear();
+        seedFirstPage();
+        act(() => result.current.loadMore());
+        act(() => setFetcher({ data: { hits: [{ productId: 'p27' }], total: 218, offset: 26, limit: 24 } }));
+        rerender();
+
+        expect(result.current.appended).toHaveLength(3);
+        expect(readListingLoadMore('k1', validity)).toBeNull();
+    });
+
+    it('keeps the loaded products when the same results get a new history entry (filter panel toggle)', () => {
+        const scrollTo = vi.fn();
+        vi.stubGlobal('scrollTo', scrollTo);
+        setFetcher({ data: batch });
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+        expect(result.current.appended).toHaveLength(2);
+
+        locationKey = 'k2';
+        rerender();
+
+        expect(result.current.appended).toHaveLength(2);
+        expect(scrollTo).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+
+    it('stores products loaded after an ambient change when the list was empty before it', () => {
+        const { result, rerender } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        listingCache.clear();
+        seedFirstPage();
+        act(() => result.current.loadMore());
+        act(() => setFetcher({ data: batch }));
+        rerender();
+
+        expect(readListingLoadMore('k1', validity)?.items).toHaveLength(2);
+    });
+
+    it('keeps storing load-more batches after a restored list follows an ambient change', () => {
+        const { result, rerender } = renderHook((props: UseLoadMoreProductsOptions) => useLoadMoreProducts(props), {
+            initialProps: baseOptions,
+        });
+
+        // Logged in elsewhere: the cache is cleared, then the (re-fetched) listing and its products are cached again.
+        listingCache.clear();
+        seedFirstPage('k2');
+        const newOptions = { ...baseOptions, identity: 'mens-GBP-en-GB', total: 40 };
+        const newValidity = validityFor('mens-GBP-en-GB', 40);
+        writeListingLoadMore('k2', newValidity, { items: [{ productId: 'm1' }] as never, nextOffset: 25 });
+        locationKey = 'k2';
+        rerender(newOptions);
+        expect(result.current.appended.map((h) => h.productId)).toEqual(['m1']);
+
+        act(() => result.current.loadMore());
+        act(() => setFetcher({ data: { hits: [{ productId: 'm2' }], total: 40, offset: 25, limit: 24 } }));
+        rerender(newOptions);
+
+        expect(readListingLoadMore('k2', newValidity)?.items).toHaveLength(2);
     });
 });

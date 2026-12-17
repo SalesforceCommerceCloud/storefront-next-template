@@ -22,8 +22,7 @@ import { isHomeStorePromptDismissed } from '@/extensions/store-locator/home-stor
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { SELECTED_STORE_MAX_AGE_SECONDS } from '@/extensions/store-locator/lib/selected-store-max-age';
-
-const COOKIE_SELECTED_STORE = 'selectedStoreInfo';
+import { SELECTED_STORE_COOKIE_NAME } from '@/extensions/store-locator/lib/selected-store-cookie';
 
 /**
  * Router context holding the resolved selected store info (or null).
@@ -46,7 +45,7 @@ export const selectedStoreStorageContext = createRouterContext<Map<string, strin
  */
 export const createSelectedStoreCookie = (context: Parameters<MiddlewareFunction>[0]['context']) => {
     return createCookie<string>(
-        COOKIE_SELECTED_STORE,
+        SELECTED_STORE_COOKIE_NAME,
         getCookieConfig(
             {
                 path: '/',

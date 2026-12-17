@@ -20,10 +20,17 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router';
 import type { ShopperExperience, ShopperSearch } from '@/scapi';
-import SearchPage, { loader, shouldRevalidate, type SearchPageData, SearchPageMetadata } from './_app.search';
+import SearchPage, {
+    clientLoader,
+    loader,
+    shouldRevalidate,
+    type SearchPageData,
+    SearchPageMetadata,
+} from './_app.search';
 import { shouldRevalidate as sharedShouldRevalidate } from '@/lib/revalidation/routes/category';
 import { createLoaderArgs, createTestContext } from '@/lib/test-utils';
 import { fetchSearchProducts } from '@/lib/api/search.server';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { AppConfig } from '@/types/config';
@@ -163,9 +170,12 @@ vi.mock('@/components/region', async () => {
 
 // Mock DeferredProductGrid component
 vi.mock('@/components/product-grid', () => ({
-    default: function DeferredProductGridMock({ critical, nonCriticalCount, handleProductClick }: any) {
+    default: function DeferredProductGridMock({ critical, nonCritical, nonCriticalCount, handleProductClick }: any) {
         return (
             <div data-testid="product-grid">
+                <div data-testid="non-critical-settled" style={{ display: 'none' }}>
+                    {peekResolved(nonCritical) ? 'settled' : 'pending'}
+                </div>
                 <div data-testid="critical-count" style={{ display: 'none' }}>
                     {critical?.length ?? 0}
                 </div>
@@ -1181,6 +1191,68 @@ describe('SearchPage', () => {
             });
         });
 
+        test('renders settled (cache-restored) first-page data without placeholders', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: mockSearchResult.hits?.slice(0, 1),
+                    total: 100,
+                    offset: 0,
+                },
+                searchResultNonCritical: resolvedPromise(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('settled');
+            });
+        });
+
+        test('keeps streamed first-page data pending until it resolves', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: mockSearchResult.hits?.slice(0, 1),
+                    total: 100,
+                    offset: 0,
+                },
+                searchResultNonCritical: new Promise(() => {}),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(Number(screen.getByTestId('non-critical-skeleton-count').textContent)).toBeGreaterThan(0);
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('pending');
+            });
+        });
+
         test('should show 0 skeletons when total is 0 (empty results)', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
@@ -1943,6 +2015,14 @@ describe('SearchPage', () => {
                 expect(screen.getByText('shoes (25)')).toBeInTheDocument();
             });
         });
+    });
+});
+
+describe('SearchPage clientLoader', () => {
+    test('is the listing history cache loader', () => {
+        expect(clientLoader).toEqual(expect.any(Function));
+        // Document loads keep the server data: a `hydrate` flag would run the client loader on them.
+        expect(clientLoader).not.toHaveProperty('hydrate', true);
     });
 });
 

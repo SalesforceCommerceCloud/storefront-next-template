@@ -21,9 +21,10 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { ApiError, type ShopperExperience, type ShopperProducts, type ShopperSearch } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
-import CategoryPage, { loader, ProductListingPageMetadata, shouldRevalidate } from './_app.c.$';
+import CategoryPage, { clientLoader, loader, ProductListingPageMetadata, shouldRevalidate } from './_app.c.$';
 import { shouldRevalidate as sharedShouldRevalidate } from '@/lib/revalidation/routes/category';
 import { createTestContext } from '@/lib/test-utils';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchCategory } from '@/lib/api/categories.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
@@ -137,9 +138,12 @@ vi.mock('@/components/region', () => ({
 
 // Mock DeferredProductGrid component
 vi.mock('@/components/product-grid', () => ({
-    default: function DeferredProductGridMock({ critical, nonCriticalCount, handleProductClick }: any) {
+    default: function DeferredProductGridMock({ critical, nonCritical, nonCriticalCount, handleProductClick }: any) {
         return (
             <div data-testid="product-grid">
+                <div data-testid="non-critical-settled" style={{ display: 'none' }}>
+                    {peekResolved(nonCritical) ? 'settled' : 'pending'}
+                </div>
                 <div data-testid="critical-count" style={{ display: 'none' }}>
                     {critical?.length ?? 0}
                 </div>
@@ -1857,6 +1861,65 @@ describe('CategoryPage', () => {
             });
         });
 
+        test('renders settled (cache-restored) first-page data without placeholders', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: { ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1), total: 100 },
+                searchResultNonCritical: resolvedPromise(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 10,
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('settled');
+            });
+        });
+
+        test('keeps streamed first-page data pending until it resolves', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: { ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1), total: 100 },
+                searchResultNonCritical: new Promise(() => {}),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 10,
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('pending');
+            });
+        });
+
         test('should never show negative skeleton count', async () => {
             const tenHits = Array.from({ length: 10 }, (_, i) => ({
                 productId: `product-${i}`,
@@ -2684,6 +2747,14 @@ describe('CategoryPage', () => {
                 expect(screen.getByText('Electronics (25)')).toBeInTheDocument();
             });
         });
+    });
+});
+
+describe('CategoryPage clientLoader', () => {
+    test('is the listing history cache loader', () => {
+        expect(clientLoader).toEqual(expect.any(Function));
+        // Document loads keep the server data: a `hydrate` flag would run the client loader on them.
+        expect(clientLoader).not.toHaveProperty('hydrate', true);
     });
 });
 
