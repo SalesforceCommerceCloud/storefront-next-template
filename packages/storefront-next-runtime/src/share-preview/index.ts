@@ -13,5 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export { createSharePreviewMiddleware, SHARE_PREVIEW_QUERY_PARAM, hasPreviewContext } from './middleware';
+export {
+    createSharePreviewMiddleware,
+    SHARE_PREVIEW_QUERY_PARAM,
+    SHARE_PREVIEW_COOKIE_NAME,
+    hasPreviewContext,
+    isPreviewActive,
+    getPreviewExpiry,
+    serializePreviewCookie,
+    serializeClearPreviewCookie,
+} from './middleware';
 export type { SharePreviewMiddlewareOptions, SharePreviewLogger } from './middleware';

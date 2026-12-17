@@ -205,6 +205,7 @@ export const resourceRoutes = {
     passkeyDeleteCredential: '/action/passkey-delete-credential',
     passkeyStartAuthentication: '/action/passkey-start-authentication',
     passkeyFinishAuthentication: '/action/passkey-finish-authentication',
+    exitSharePreview: '/action/exit-share-preview',
 } as const;
 
 /**

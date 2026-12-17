@@ -16,6 +16,7 @@
 import type { MiddlewareFunction, RouterContextProvider } from 'react-router';
 
 export const SHARE_PREVIEW_QUERY_PARAM = 'previewContext';
+export const SHARE_PREVIEW_COOKIE_NAME = '__sfdc_preview';
 
 export interface SharePreviewLogger {
     info(message: string, meta?: Record<string, unknown>): void;
@@ -39,6 +40,52 @@ export function hasPreviewContext(request: Request): boolean {
     return !!new URL(request.url).searchParams.get(SHARE_PREVIEW_QUERY_PARAM);
 }
 
+export function isPreviewActive(request: Request): boolean {
+    const cookieHeader = request.headers.get('Cookie') ?? '';
+    return cookieHeader.split(';').some((c) => c.trim().startsWith(`${SHARE_PREVIEW_COOKIE_NAME}=`));
+}
+
+function getJwtExpiry(token: string): number | undefined {
+    try {
+        const payload = token.split('.')[1];
+        if (!payload) return undefined;
+        const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+        return typeof decoded.exp === 'number' ? decoded.exp : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function serializePreviewCookie(token?: string): string {
+    let maxAge = '';
+    let cookieValue = '1';
+    if (token) {
+        const exp = getJwtExpiry(token);
+        if (exp) {
+            const seconds = Math.max(0, exp - Math.floor(Date.now() / 1000));
+            maxAge = `; Max-Age=${seconds}`;
+            cookieValue = String(exp);
+        }
+    }
+    return `${SHARE_PREVIEW_COOKIE_NAME}=${cookieValue}; Path=/; SameSite=Lax; Secure${maxAge}`;
+}
+
+export function getPreviewExpiry(request: Request): number | undefined {
+    const cookieHeader = request.headers.get('Cookie') ?? '';
+    for (const c of cookieHeader.split(';')) {
+        const trimmed = c.trim();
+        if (trimmed.startsWith(`${SHARE_PREVIEW_COOKIE_NAME}=`)) {
+            const value = Number(trimmed.split('=')[1]);
+            return Number.isFinite(value) && value > 0 ? value : undefined;
+        }
+    }
+    return undefined;
+}
+
+export function serializeClearPreviewCookie(): string {
+    return `${SHARE_PREVIEW_COOKIE_NAME}=; Path=/; SameSite=Lax; Secure; Max-Age=0`;
+}
+
 export function createSharePreviewMiddleware(options: SharePreviewMiddlewareOptions): MiddlewareFunction<Response> {
     return async ({ request, context }, next) => {
         const isEnabled = typeof options.enabled === 'function' ? options.enabled(context) : (options.enabled ?? true);
@@ -60,10 +107,12 @@ export function createSharePreviewMiddleware(options: SharePreviewMiddlewareOpti
         }
 
         const logger = options.getLogger?.(context) ?? fallbackLogger;
+        let applied = false;
 
         try {
             await options.applyPreviewContext(context, token);
             logger.info('SharePreview: applied successfully');
+            applied = true;
         } catch (error) {
             const normalized =
                 error instanceof Error ? { message: error.message, stack: error.stack } : { value: error };
@@ -71,9 +120,10 @@ export function createSharePreviewMiddleware(options: SharePreviewMiddlewareOpti
         }
 
         url.searchParams.delete(SHARE_PREVIEW_QUERY_PARAM);
-        return new Response(null, {
-            status: 302,
-            headers: { Location: url.href },
-        });
+        const headers = new Headers({ Location: url.href });
+        if (applied) {
+            headers.append('Set-Cookie', serializePreviewCookie(token));
+        }
+        return new Response(null, { status: 302, headers });
     };
 }

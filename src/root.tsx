@@ -65,6 +65,7 @@ import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
 import createBasketMiddleware, { basketResourceContext } from '@/middlewares/basket.server';
 import type { BasketSnapshot } from '@/lib/basket/cookie';
 import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
+import { isPreviewActive, getPreviewExpiry } from '@salesforce/storefront-next-runtime/share-preview';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
 import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
@@ -180,6 +181,8 @@ const PasskeyRegistrationTrigger = lazy(() => import('@/components/passkey-regis
 const ContextDegradedBanner = lazy(() => import('@/extensions/store-locator/components/context-degraded-banner'));
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
+const SharePreviewBanner = lazy(() => import('@/components/share-preview-banner'));
+
 export const links: Route.LinksFunction = () => {
     return [
         // Preload critical fonts
@@ -288,6 +291,8 @@ export const loader = async ({
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     contextReadiness: PublicContextReadiness;
     correlationId: string;
+    isSharePreviewActive: boolean;
+    sharePreviewExpiry: number | undefined;
     pageDesignerMode: 'EDIT' | 'PREVIEW' | undefined;
     // Pre-computed in the loader (server-only) so seo.ts stays out of the client bundle
     seoMeta: MetaDescriptor[];
@@ -388,6 +393,8 @@ export const loader = async ({
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         contextReadiness: toPublicContextReadiness(getContextReadiness(context)),
         correlationId,
+        isSharePreviewActive: appConfig.features.sharePreview.enabled && isPreviewActive(request),
+        sharePreviewExpiry: appConfig.features.sharePreview.enabled ? getPreviewExpiry(request) : undefined,
         maintenance,
         clientAuth,
         seoMeta,
@@ -958,6 +965,8 @@ export default function App({
         getI18next,
         currency: loaderCurrency,
         correlationId,
+        isSharePreviewActive,
+        sharePreviewExpiry,
         pageDesignerMode,
         agentLifecycle = false,
         site,
@@ -1074,6 +1083,11 @@ export default function App({
 
     const innerTree = (
         <UITargetProviders>
+            {isSharePreviewActive && (
+                <Suspense fallback={null}>
+                    <SharePreviewBanner expiry={sharePreviewExpiry} />
+                </Suspense>
+            )}
             {typeof window !== 'undefined' && <EngagementConsentObserver />}
             <TrustedAgentBanner />
             {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}

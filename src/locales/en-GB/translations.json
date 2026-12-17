@@ -2330,5 +2330,14 @@
         "account": "Account",
         "cartWithCount_one": "Cart, {{count}} item",
         "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "sharePreview": {
+        "banner": {
+            "title": "You are viewing a custom preview",
+            "titleWithExpiry": "You are viewing a custom preview which expires in {{timeRemaining}}.",
+            "description": "Exiting resets your preview settings.",
+            "exitButton": "Reset context",
+            "exiting": "Resetting..."
+        }
     }
 }

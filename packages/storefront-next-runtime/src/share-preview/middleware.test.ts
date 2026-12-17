@@ -13,9 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+// @vitest-environment node
 import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { RouterContextProvider } from 'react-router';
-import { createSharePreviewMiddleware, hasPreviewContext, SHARE_PREVIEW_QUERY_PARAM } from './middleware';
+import {
+    createSharePreviewMiddleware,
+    hasPreviewContext,
+    isPreviewActive,
+    getPreviewExpiry,
+    serializePreviewCookie,
+    serializeClearPreviewCookie,
+    SHARE_PREVIEW_QUERY_PARAM,
+    SHARE_PREVIEW_COOKIE_NAME,
+} from './middleware';
 
 const JWT_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3NjE5NDI0MDB9.MOCK';
 
@@ -187,6 +198,101 @@ describe('createSharePreviewMiddleware', () => {
             consoleSpy.mockRestore();
         });
     });
+
+    describe('preview cookie', () => {
+        test('should set preview cookie on successful apply', async () => {
+            const url = `https://example.com/product/123?${SHARE_PREVIEW_QUERY_PARAM}=${JWT_TOKEN}`;
+
+            const result = await middleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
+
+            const response = result as Response;
+            expect(response.headers.get('Set-Cookie')).toBe(serializePreviewCookie(JWT_TOKEN));
+        });
+
+        test('should not set preview cookie when apply fails', async () => {
+            mockApplyPreviewContext.mockRejectedValueOnce(new Error('API error'));
+            const url = `https://example.com/product/123?${SHARE_PREVIEW_QUERY_PARAM}=${JWT_TOKEN}`;
+
+            const result = await middleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
+
+            const response = result as Response;
+            expect(response.headers.has('Set-Cookie')).toBe(false);
+        });
+
+        test('should not set preview cookie when stripping empty param', async () => {
+            const url = `https://example.com/?${SHARE_PREVIEW_QUERY_PARAM}=`;
+
+            const result = await middleware(createMiddlewareArgs(new Request(url), mockContext), mockNext);
+
+            const response = result as Response;
+            expect(response.headers.has('Set-Cookie')).toBe(false);
+        });
+    });
+});
+
+describe('isPreviewActive', () => {
+    function requestWithCookie(cookie?: string): Request {
+        const request = new Request('https://example.com/');
+        if (cookie) {
+            request.headers.set('Cookie', cookie);
+        }
+        return request;
+    }
+
+    test('should return true when preview cookie is present', () => {
+        expect(isPreviewActive(requestWithCookie(`${SHARE_PREVIEW_COOKIE_NAME}=1`))).toBe(true);
+    });
+
+    test('should return true when preview cookie is among other cookies', () => {
+        expect(isPreviewActive(requestWithCookie(`other=val; ${SHARE_PREVIEW_COOKIE_NAME}=1; another=abc`))).toBe(true);
+    });
+
+    test('should return false when preview cookie is absent', () => {
+        expect(isPreviewActive(requestWithCookie())).toBe(false);
+    });
+
+    test('should return false when only other cookies are present', () => {
+        expect(isPreviewActive(requestWithCookie('session=abc; other=123'))).toBe(false);
+    });
+});
+
+describe('serializePreviewCookie', () => {
+    test('should return a session cookie when no token is provided', () => {
+        const cookie = serializePreviewCookie();
+        expect(cookie).toBe(`${SHARE_PREVIEW_COOKIE_NAME}=1; Path=/; SameSite=Lax; Secure`);
+    });
+
+    test('should store exp timestamp as cookie value and include Max-Age', () => {
+        const futureExp = Math.floor(Date.now() / 1000) + 3600;
+        const payload = btoa(JSON.stringify({ exp: futureExp }));
+        const token = `eyJhbGciOiJIUzI1NiJ9.${payload}.MOCK`;
+        const cookie = serializePreviewCookie(token);
+        expect(cookie).toMatch(
+            new RegExp(`${SHARE_PREVIEW_COOKIE_NAME}=${futureExp}; Path=/; SameSite=Lax; Secure; Max-Age=\\d+`)
+        );
+    });
+
+    test('should fall back to value "1" when JWT has no exp claim', () => {
+        const payload = btoa(JSON.stringify({ sub: 'test' }));
+        const token = `eyJhbGciOiJIUzI1NiJ9.${payload}.MOCK`;
+        const cookie = serializePreviewCookie(token);
+        expect(cookie).toBe(`${SHARE_PREVIEW_COOKIE_NAME}=1; Path=/; SameSite=Lax; Secure`);
+    });
+
+    test('should set Max-Age=0 when JWT is already expired', () => {
+        const pastExp = Math.floor(Date.now() / 1000) - 100;
+        const payload = btoa(JSON.stringify({ exp: pastExp }));
+        const token = `eyJhbGciOiJIUzI1NiJ9.${payload}.MOCK`;
+        const cookie = serializePreviewCookie(token);
+        expect(cookie).toContain('Max-Age=0');
+    });
+});
+
+describe('serializeClearPreviewCookie', () => {
+    test('should return a cookie with Max-Age=0', () => {
+        const cookie = serializeClearPreviewCookie();
+        expect(cookie).toBe(`${SHARE_PREVIEW_COOKIE_NAME}=; Path=/; SameSite=Lax; Secure; Max-Age=0`);
+    });
 });
 
 describe('hasPreviewContext', () => {
@@ -203,5 +309,41 @@ describe('hasPreviewContext', () => {
     test('should return false when the query param is empty', () => {
         expect(hasPreviewContext(new Request(`https://example.com/?${SHARE_PREVIEW_QUERY_PARAM}=`))).toBe(false);
         expect(hasPreviewContext(new Request(`https://example.com/?${SHARE_PREVIEW_QUERY_PARAM}`))).toBe(false);
+    });
+});
+
+describe('getPreviewExpiry', () => {
+    test('should return the exp timestamp from the cookie value', () => {
+        const exp = Math.floor(Date.now() / 1000) + 86400;
+        const request = new Request('https://example.com/', {
+            headers: { Cookie: `${SHARE_PREVIEW_COOKIE_NAME}=${exp}` },
+        });
+        expect(getPreviewExpiry(request)).toBe(exp);
+    });
+
+    test('should return undefined when cookie value is "1" (no exp)', () => {
+        const request = new Request('https://example.com/', {
+            headers: { Cookie: `${SHARE_PREVIEW_COOKIE_NAME}=1` },
+        });
+        expect(getPreviewExpiry(request)).toBe(1);
+    });
+
+    test('should return undefined when cookie is not present', () => {
+        const request = new Request('https://example.com/');
+        expect(getPreviewExpiry(request)).toBeUndefined();
+    });
+
+    test('should return undefined for non-numeric cookie value', () => {
+        const request = new Request('https://example.com/', {
+            headers: { Cookie: `${SHARE_PREVIEW_COOKIE_NAME}=abc` },
+        });
+        expect(getPreviewExpiry(request)).toBeUndefined();
+    });
+
+    test('should return undefined for empty cookie value', () => {
+        const request = new Request('https://example.com/', {
+            headers: { Cookie: `${SHARE_PREVIEW_COOKIE_NAME}=` },
+        });
+        expect(getPreviewExpiry(request)).toBeUndefined();
     });
 });
