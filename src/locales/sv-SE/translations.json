@@ -336,6 +336,9 @@
         "insufficientStock": "Otillräckligt lager"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Du kanske också gillar"
+        },
         "handoffWarning": "Du är inloggad, men vi kunde inte bekräfta att din kundvagn överfördes. Kontrollera kundvagnen innan du betalar.",
         "title": "Kundvagn",
         "delivery": {

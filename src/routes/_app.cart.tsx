@@ -20,10 +20,11 @@ import { CartReviewProvider } from '@/extensions/store-locator/providers/cart-re
 import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { useCommerceResponseCurrent } from '@/extensions/store-locator/providers/commerce-response';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-import { type ReactElement, lazy, Suspense, useLayoutEffect, useState } from 'react';
+import { type ReactElement, lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 
 // React Router
-import { Await, useLoaderData } from 'react-router';
+import { Await, useLoaderData, useRouteLoaderData } from 'react-router';
+import type { loader as appLoader } from '@/routes/_app';
 import type { Route } from './+types/_app.cart';
 
 // Revalidation policy — see lib/revalidation/routes/cart.ts.
@@ -50,6 +51,7 @@ import { fetchPromotionsForBasket } from '@/lib/cart/basket-promotions.server';
 import { fetchWishlistProductIdsForCart } from '@/lib/cart/cart-wishlist.server';
 import { fetchRuleBasedBonusProductsForBasket } from '@/lib/cart/rule-based-bonus.server';
 import { fetchProductRecommendations } from '@/lib/product/recommendations.server';
+import { filterCartRecommendations } from '@/lib/cart/filter-cart-recommendations';
 import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 import { uiConfig } from '@/lib/config.ui';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
@@ -229,6 +231,7 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
                       }
                   );
               })
+              .then(filterCartRecommendations)
               .catch((): Recommendation => ({}))
         : Promise.resolve<Recommendation>({});
 
@@ -237,7 +240,7 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         ? fetchProductRecommendations(
               { context, request },
               { name: EINSTEIN_RECOMMENDERS.CART_RECENTLY_VIEWED, ...(currency ? { currency } : {}) }
-          )
+          ).then(filterCartRecommendations)
         : Promise.resolve<Recommendation>({});
 
     // Rule-based bonus carousels live below the fold. Defer them so the cart shell paints without waiting on N
@@ -275,11 +278,8 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
  *
  *   - Outer: `basketDataPromise`. On rejection, `<CartLoadError/>` renders an in-page error
  *     with retry. HTTP status stays 200.
- *   - Inner (over wishlist seed): `<CartBody>` is rendered identically in both the Suspense
- *     fallback (with `wishlistProductIds={[]}`) and the resolved branch (with the real ids),
- *     so the cart appears immediately and React reconciles the same `<CartBody>` tree without
- *     unmounting/remounting when wishlist resolves. The wishlist promise is pinned via lazy
- *     `useState` so cart-mutating revalidations cannot re-suspend this Await.
+ *   - Wishlist controls suspend independently, so deferred wishlist data cannot remount
+ *     the cart or replace a shopper's action with an older initial snapshot.
  *
  * Wishlist failure silently degrades — `errorElement` renders `<CartBody>` with `[]`.
  */
@@ -289,6 +289,7 @@ export default function Cart(): ReactElement {
     const pageData = useLoaderData<typeof loader>();
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const commerceCurrent = useCommerceResponseCurrent(pageData.contextRevision, pageData);
+    const navigationRoot = useRouteLoaderData<typeof appLoader>('routes/_app')?.root;
 
     // Pin the wishlist promise to its first reference for the lifetime of this component
     // instance. The wishlist seed is a one-shot init value (cart-line wishlist hooks track
@@ -311,7 +312,7 @@ export default function Cart(): ReactElement {
     // shape under the basket-loading skeleton (gate A) and under the rec Suspense fallbacks.
     // Recommendations gated per-vertical (see loader). When off, both the reserved-space skeleton
     // and the live slot are undefined so CartContent / CartSkeleton render no recommendation region.
-    const mayAlsoLikeTitle = tProduct('recommendations.youMightAlsoLike');
+    const mayAlsoLikeTitle = t('recommendations.youMightAlsoLike');
     const recentlyViewedTitle = tProduct('recommendations.recentlyViewed');
     const recommendationsSkeleton = uiConfig.pages.cart.showRecommendations ? (
         <div className="mt-16 space-y-16">
@@ -369,35 +370,13 @@ export default function Cart(): ReactElement {
             <Suspense fallback={basketLoadingFallback}>
                 <Await resolve={pageData.basketDataPromise} errorElement={<CartLoadError />}>
                     {(basketData) => (
-                        <Suspense
-                            fallback={
-                                <CartBody
-                                    basketData={basketData}
-                                    wishlistProductIds={[]}
-                                    recommendationsSlot={recommendationsSlot}
-                                    ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                />
-                            }>
-                            <Await
-                                resolve={pinnedWishlistPromise}
-                                errorElement={
-                                    <CartBody
-                                        basketData={basketData}
-                                        wishlistProductIds={[]}
-                                        recommendationsSlot={recommendationsSlot}
-                                        ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                    />
-                                }>
-                                {(wishlistProductIds: string[]) => (
-                                    <CartBody
-                                        basketData={basketData}
-                                        wishlistProductIds={wishlistProductIds}
-                                        recommendationsSlot={recommendationsSlot}
-                                        ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                    />
-                                )}
-                            </Await>
-                        </Suspense>
+                        <CartBody
+                            navigationRoot={navigationRoot}
+                            basketData={basketData}
+                            wishlistProductIdsPromise={pinnedWishlistPromise}
+                            recommendationsSlot={recommendationsSlot}
+                            ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
+                        />
                     )}
                 </Await>
             </Suspense>
@@ -411,35 +390,42 @@ export default function Cart(): ReactElement {
  * and stripped-BOPIS code paths.
  */
 function CartBody({
+    navigationRoot,
     basketData,
-    wishlistProductIds,
+    wishlistProductIdsPromise,
     recommendationsSlot,
     ruleBasedBonusProductsPromise,
 }: {
+    navigationRoot?: Promise<ShopperProducts.schemas['Category'] | undefined>;
     basketData: Awaited<CartPageData['basketDataPromise']>;
-    wishlistProductIds: string[];
+    wishlistProductIdsPromise: Promise<string[]>;
     recommendationsSlot?: ReactElement;
     ruleBasedBonusProductsPromise: CartPageData['ruleBasedBonusProductsPromise'];
 }): ReactElement {
     const { basket } = basketData;
     const isEmpty = !basket.productItems?.length;
     const updateBasket = useBasketUpdater();
+    const emptyHeading = useRef<HTMLDivElement>(null);
+    const wasPopulated = useRef(!isEmpty);
 
     // Populated carts sync in CartContent. The empty path still publishes the basket
     // when the last item is removed, so the header and mini cart can reconcile.
     useLayoutEffect(() => {
         if (isEmpty && basket.basketId) updateBasket(basket);
+        if (isEmpty && wasPopulated.current && document.activeElement === document.body) emptyHeading.current?.focus();
+        wasPopulated.current = !isEmpty;
     }, [basket, isEmpty, updateBasket]);
 
-    if (isEmpty) return <CartEmpty />;
+    if (isEmpty) return <CartEmpty headingRef={emptyHeading} />;
 
     const content = (
         <CartContent
+            navigationRoot={navigationRoot}
             basket={basketData.basket}
             productsByItemId={basketData.productsByItemId}
             bonusProductsById={basketData.bonusProductsById}
             promotions={basketData.promotions}
-            wishlistProductIds={wishlistProductIds}
+            wishlistProductIdsPromise={wishlistProductIdsPromise}
             recommendationsSlot={recommendationsSlot}
             ruleBasedBonusProductsPromise={ruleBasedBonusProductsPromise}
         />

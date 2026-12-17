@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { resourceRoutes } from '@/route-paths';
@@ -43,13 +43,14 @@ export function useChangePickupStore() {
     const { t } = useTranslation('extBopis');
     const fetcher = useFetcher<typeof cartPickupStoreUpdateAction>();
     const { addToast } = useToast();
+    const notifiedData = useRef<typeof fetcher.data>(undefined);
 
-    // Process response and show toast when data is available in 'loading' state
-    // React Router automatically revalidates after successful action submissions,
-    // so we don't need to manually trigger revalidation
+    // A fast revalidation can skip a rendered loading state. Process each action response
+    // once whether it is first observed during revalidation or after the fetcher becomes idle.
     useEffect(() => {
-        if (fetcher.state === 'loading' && fetcher.data) {
+        if (fetcher.state !== 'submitting' && fetcher.data && fetcher.data !== notifiedData.current) {
             const result = fetcher.data;
+            notifiedData.current = result;
 
             if (result.success) {
                 addToast(t('cart.pickupStoreInfo.storeChanged'), 'success');

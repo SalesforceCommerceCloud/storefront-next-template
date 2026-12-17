@@ -336,6 +336,9 @@
         "insufficientStock": "Estoque insuficiente"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Talvez você também queira"
+        },
         "handoffWarning": "Sessão iniciada, mas não foi possível confirmar a transferência do carrinho. Verifique o carrinho antes de pagar.",
         "title": "Carrinho",
         "delivery": {

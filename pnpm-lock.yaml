@@ -6767,8 +6767,8 @@ packages:
     resolution: {integrity: sha512-0qWUglt9JEqLFr3w1I1pbrChn1grhaiAR2ocX1PP/flRmxgtwTzPFFFnfIlD6aMOLQZgSuCRlidD70lvx8yhzg==}
     engines: {node: '>=14'}
 
-  ansis@4.5.0:
-    resolution: {integrity: sha512-KwIVkfFfJSSzBmZhDGuTmkhWqTdyB5oNVzzznBJbBZ5bZtHiqSrcugRF0RKJKT4Ss3d7ZrcjnlFVDlQNmtWfWw==}
+  ansis@4.5.1:
+    resolution: {integrity: sha512-2YNYi/Tu5BEzJw94iAS0W5WC7crcZBY5uLTc+rh360JQ6kIRQoNdRBqu7DSpu/hv2Y+PKkknZGI4H1SJzWdEig==}
     engines: {node: '>=14'}
 
   any-promise@1.3.0:
@@ -8047,8 +8047,8 @@ packages:
     engines: {node: '>=0.12.18'}
     hasBin: true
 
-  electron-to-chromium@1.5.506:
-    resolution: {integrity: sha512-JhFskueBono6E/zOUXtRaCigBZ/jMcHXk5xhm3yIoQxTTSjmtff89uj8JbI7xUxRYuTJ5FhArUlfqF1MkD+wjw==}
+  electron-to-chromium@1.5.507:
+    resolution: {integrity: sha512-uR9fQz2A5gviIOJueAb53QLIG6TnKByiRDREx3qSw1lNNt1shbwkMd6Is4VvZiJMvSadFtIq4GjmvDpp5HaNbw==}
 
   embla-carousel-react@8.6.0:
     resolution: {integrity: sha512-0/PjqU7geVmo6F734pmPqpyHqiM99olvyecY7zdweCw+6tKEXnrE90pBiBbMMU8s5tICemzpQ3hi5EpxzGW+JA==}
@@ -10342,8 +10342,8 @@ packages:
   neo-async@2.6.2:
     resolution: {integrity: sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==}
 
-  netmask@2.1.2:
-    resolution: {integrity: sha512-In/qjEgPWP3EEKRBrATKSHRCcempKN/gUl97rrB1mTreVQfvPGthTJVwNXwbQHtIzzLf1bYyh8M50xpeYk0r6Q==}
+  netmask@2.1.3:
+    resolution: {integrity: sha512-kyhQjDqtI6i5blau5urEL5I3q0uJlowDrLiRwxv4o2gJ/6lnjsZFBLp+HLf8tWva6vyjEvaaUtcu1Tn3p8Y5fQ==}
     engines: {node: '>= 0.4.0'}
 
   nice-try@1.0.5:
@@ -19657,7 +19657,7 @@ snapshots:
 
   ansis@3.17.0: {}
 
-  ansis@4.5.0: {}
+  ansis@4.5.1: {}
 
   any-promise@1.3.0: {}
 
@@ -20080,7 +20080,7 @@ snapshots:
     dependencies:
       baseline-browser-mapping: 2.11.44
       caniuse-lite: 1.0.30001833
-      electron-to-chromium: 1.5.506
+      electron-to-chromium: 1.5.507
       node-releases: 2.0.69
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
 
@@ -21166,7 +21166,7 @@ snapshots:
 
   ejs@6.0.1: {}
 
-  electron-to-chromium@1.5.506: {}
+  electron-to-chromium@1.5.507: {}
 
   embla-carousel-react@8.6.0(react@19.2.3):
     dependencies:
@@ -24218,7 +24218,7 @@ snapshots:
 
   neo-async@2.6.2: {}
 
-  netmask@2.1.2: {}
+  netmask@2.1.3: {}
 
   nice-try@1.0.5: {}
 
@@ -24623,7 +24623,7 @@ snapshots:
   pac-resolver@7.0.1:
     dependencies:
       degenerator: 5.0.1
-      netmask: 2.1.2
+      netmask: 2.1.3
 
   package-hash@4.0.1:
     dependencies:
@@ -26392,7 +26392,7 @@ snapshots:
 
   tsdown@0.15.12(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(oxc-resolver@11.21.2)(typescript@5.9.2):
     dependencies:
-      ansis: 4.5.0
+      ansis: 4.5.1
       cac: 6.7.14
       chokidar: 4.0.3
       debug: 4.4.3(supports-color@10.2.2)

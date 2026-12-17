@@ -40,6 +40,7 @@ describe('cart shouldRevalidate', () => {
         test.each([
             ['cart-item-add', resourceRoutes.cartItemAdd],
             ['cart-item-remove', resourceRoutes.cartItemRemove],
+            ['cart-items-remove', resourceRoutes.cartItemsRemove],
             ['cart-item-update', resourceRoutes.cartItemUpdate],
             ['cart-bundle-add', resourceRoutes.cartBundleAdd],
             ['cart-bundle-update', resourceRoutes.cartBundleUpdate],

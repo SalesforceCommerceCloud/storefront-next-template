@@ -571,7 +571,7 @@ describe('CimulateAgent context observation', () => {
     it('keeps an already mounted UI mounted when context changes', async () => {
         const view = render(<Harness loadImmediately />);
         await screen.findByTestId('cimulate-ui');
-        expect(mocks.mount).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(1));
 
         view.rerender(<Harness siteId="OtherSite" loadImmediately />);
         expect(readSession()?.context.siteId).toBe('OtherSite');

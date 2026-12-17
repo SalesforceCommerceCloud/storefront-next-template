@@ -23,6 +23,8 @@ import { cn } from '@/lib/utils';
 
 interface OrderSummaryMobileAccordionProps {
     basket: OrderSummaryBasket;
+    /** Override the default sum of quantities, for carts that count distinct lines. */
+    itemCount?: number;
     defaultExpanded?: boolean;
     // When true, displays the total price alongside the heading.
     showPrice?: boolean;
@@ -55,6 +57,7 @@ interface OrderSummaryMobileAccordionProps {
  */
 export function OrderSummaryMobileAccordion({
     basket,
+    itemCount,
     // Collapsed by default on mobile unless a caller opts in.
     defaultExpanded = false,
     showPrice = false,
@@ -75,7 +78,7 @@ export function OrderSummaryMobileAccordion({
                 <AccordionTrigger className="px-[var(--cart-summary-px)] py-4 hover:no-underline items-center">
                     <span className="flex-1 flex items-center justify-between font-semibold text-primary">
                         <span className="text-left text-base">
-                            {getOrderSummaryMobileHeading(t, basket, isEstimate)}
+                            {getOrderSummaryMobileHeading(t, basket, isEstimate, itemCount)}
                         </span>
                         {showPrice && (
                             <span className="text-base shrink-0 ml-2">

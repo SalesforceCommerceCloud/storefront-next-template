@@ -49,6 +49,7 @@ const ROOT_IRRELEVANT_MUTATIONS: readonly string[] = [
     // Cart & wishlist — state propagates via cookie/provider, never the root loader.
     resourceRoutes.cartItemAdd,
     resourceRoutes.cartItemRemove,
+    resourceRoutes.cartItemsRemove,
     resourceRoutes.cartItemUpdate,
     resourceRoutes.cartItemSubstitute,
     resourceRoutes.cartBundleAdd,

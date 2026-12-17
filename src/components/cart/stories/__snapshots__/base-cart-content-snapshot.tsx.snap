@@ -27,6 +27,7 @@ exports[`retained canonical CartContent > Empty renders the actual implementatio
       </svg>
       <h2
         class="tracking-tight text-2xl text-center font-semibold text-foreground mb-2"
+        tabindex="-1"
       >
         Your cart is empty.
       </h2>
@@ -63,19 +64,24 @@ exports[`retained canonical CartContent > WithItems renders the actual implement
   <div
     class="section-container inert:opacity-60"
   >
-    <h1
-      class="text-4xl font-bold tracking-tight text-left mb-6 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
-      data-cart-heading="true"
-      tabindex="-1"
+    <div
+      class="mb-6"
     >
-      Cart (1 item)
-    </h1>
+      <h1
+        class="text-4xl font-bold tracking-tight text-left focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
+        data-cart-heading="true"
+        tabindex="-1"
+      >
+        Cart (1 item)
+      </h1>
+    </div>
     <div
       class="md:hidden mb-3"
     >
       <div
-        class="bg-background border-t border-border fixed bottom-[var(--tab-bar-height,0px)] left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
+        class="bg-background border-t border-border fixed left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
         data-testid="sf-cart-mobile-summary-panel"
+        style="bottom: var(--tab-bar-height, 0px);"
       >
         <div
           class="w-full border-b border-border"

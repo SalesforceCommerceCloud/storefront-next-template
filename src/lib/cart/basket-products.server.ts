@@ -21,6 +21,8 @@ import { fetchProductsByIds, type FetchProductsByIdsOptions } from '@/lib/api/pr
 import { projectAssignedInventory } from '@/lib/cart/local-inventory';
 import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { uiConfig } from '@/lib/config.ui';
+import { getCartLayout } from '@/lib/cart/cart-layout';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { getInventoryIdsFromPickupShipments } from '@/extensions/bopis/lib/basket-utils';
@@ -95,6 +97,10 @@ export async function fetchProductsInBasket(
             'prices',
             'promotions',
             ...getSeoSlugExpansion(config.url?.seoRoutes),
+            ...(getCartLayout(uiConfig.pages.cart).departmentOrder.length ||
+            getCartLayout(uiConfig.pages.cart).catalogDepartmentGrouping
+                ? (['primary_category'] as const)
+                : []),
             'variations',
             ...cartProductMetadataExpansions,
         ],

@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { useState } from 'react';
-import ProductRecommendations from '..';
+import { useState, type ReactNode } from 'react';
+import ProductRecommendations from '@/components/product-recommendations';
 import { ProductRecommendationSkeleton } from '@/components/product/skeletons';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 import {
@@ -145,7 +145,13 @@ type Story = StoryObj<PlaygroundArgs>;
 // hook (the inline `render: () => …` arrow would trip
 // `react-hooks/rules-of-hooks` because the linter doesn't recognize the arrow
 // as a component).
-function PlaygroundRender({ recommenderTitle, recommenderSubtitle, shopAllText, productCount }: PlaygroundArgs) {
+function PlaygroundRender({
+    recommenderTitle,
+    recommenderSubtitle,
+    shopAllText,
+    productCount,
+    fallback,
+}: PlaygroundArgs & { fallback?: ReactNode }) {
     // Suspense tracks promises by identity — building a fresh promise inline on
     // every render would re-suspend the boundary forever. `useState(() => …)`
     // pins the promise to this component instance, exactly as the loader-driven
@@ -178,6 +184,7 @@ function PlaygroundRender({ recommenderTitle, recommenderSubtitle, shopAllText, 
             subtitle={recommenderSubtitle || undefined}
             shopAllText={shopAllText || undefined}
             data={dataPromise}
+            fallback={fallback}
         />
     );
 }
@@ -264,4 +271,68 @@ export const Loading: Story = {
             },
         },
     },
+};
+
+const cartArgs: PlaygroundArgs = {
+    recommenderTitle: 'You might have forgotten…',
+    recommenderSubtitle: '',
+    shopAllText: '',
+    productCount: 4,
+};
+
+/** Cart states use the real loader-driven view with one stable promise per mount. */
+export const CartPopulated: Story = {
+    args: cartArgs,
+    tags: ['interaction'],
+    parameters: { snapshot: false },
+    render: (args) => (
+        <PlaygroundRender
+            key={`${args.productCount}:${args.recommenderTitle}`}
+            {...args}
+            fallback={
+                <p role="status" data-testid="cart-rail-loading">
+                    Loading recommendations
+                </p>
+            }
+        />
+    ),
+    play: async ({ canvasElement, args }) => {
+        await waitForStorybookReady(canvasElement);
+        const canvas = within(canvasElement);
+        await waitFor(() => expect(canvas.queryByTestId('cart-rail-loading')).not.toBeInTheDocument());
+        await expect(canvas.getByRole('heading', { name: args.recommenderTitle })).toBeVisible();
+        await expect(canvas.getAllByRole('heading', { level: 3 })).toHaveLength(args.productCount);
+    },
+};
+
+export const CartEmpty: Story = {
+    args: { ...cartArgs, productCount: 0 },
+    tags: ['interaction'],
+    render: (args) => (
+        <PlaygroundRender
+            key={`${args.productCount}:${args.recommenderTitle}`}
+            {...args}
+            fallback={
+                <p role="status" data-testid="cart-rail-loading">
+                    Loading recommendations
+                </p>
+            }
+        />
+    ),
+    parameters: {
+        snapshot: false,
+        docs: { description: { story: 'Resolved empty recommendations leave the cart rail hidden.' } },
+    },
+    play: async ({ canvasElement, args }) => {
+        await waitForStorybookReady(canvasElement);
+        const canvas = within(canvasElement);
+        await waitFor(() => expect(canvas.queryByTestId('cart-rail-loading')).not.toBeInTheDocument());
+        await expect(canvas.queryByRole('heading', { name: args.recommenderTitle })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
+    },
+};
+
+export const CartLoading: Story = {
+    args: cartArgs,
+    render: ({ recommenderTitle }) => <ProductRecommendationSkeleton title={recommenderTitle} />,
 };

@@ -15,7 +15,9 @@
  */
 import {
     useState,
+    memo,
     useCallback,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     useEffect,
     useLayoutEffect,
     useMemo,
@@ -24,6 +26,7 @@ import {
     Suspense,
     type ReactElement,
     type ReactNode,
+    type ComponentProps,
 } from 'react';
 
 // Commerce SDK
@@ -44,6 +47,11 @@ import { useConfig } from '@salesforce/storefront-next-runtime/config';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 import CartTitle from '@/components/cart/cart-title';
+import CartSelection from '@/components/cart/cart-selection';
+
+import { Await } from 'react-router';
+import { getCartLayout } from '@/lib/cart/cart-layout';
+import { uiConfig } from '@/lib/config.ui';
 import OrderSummary from '@/components/order-summary';
 import { OrderSummaryMobileAccordion } from '@/components/order-summary/mobile-heading';
 import { Link } from '@/components/link';
@@ -55,6 +63,7 @@ import { Label } from '@/components/ui/label';
 import { Typography } from '@/components/typography';
 import { useTranslation } from 'react-i18next';
 import { violatesFulfillmentPolicy } from '@/lib/cart/fulfillment-policy';
+import { useToast } from '@/components/toast';
 import { useBasketUpdater } from '@/providers/basket';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import CartDeliveryOption from '@/components/fulfillment/cart-delivery-option';
@@ -64,7 +73,6 @@ import { getFirstPickupStore, filterPickupProductItems } from '@/extensions/bopi
 import { usePickup } from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-import CartDeliverySlot from '@/extensions/delivery-slots/components/CartDeliverySlot';
 import { readPreSelectedSlot } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
 import type { AppConfig } from '@/types/config';
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
@@ -83,7 +91,7 @@ import {
     isRuleBasedPromotion,
     type EnrichedProductItem,
 } from '@/lib/product/product-utils';
-import { useCartInventoryValidation } from '@/lib/cart/inventory-validation';
+import { useCartInventoryValidation, type DeliveryInventoryOverride } from '@/lib/cart/inventory-validation';
 import { getBonusDiscountSlotsForPromotion, getPromotionCalloutTextFromProduct } from '@/lib/cart/bonus-product-utils';
 import { CartInventoryErrorBanner } from '@/components/cart/cart-inventory-error-banner';
 import { routes } from '@/route-paths';
@@ -91,7 +99,88 @@ import { routes } from '@/route-paths';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 const LazyCartSubstitutionButton = lazy(() => import('@/components/cart/cart-substitution-button'));
 const UnavailableGroup = lazy(() => import('@/components/cart/unavailable-group'));
+const MemoizedOrderSummary = memo(OrderSummary);
+
 const LazyBonusProductSelection = lazy(() => import('@/components/cart/bonus-product-selection'));
+const EMPTY_WISHLIST: string[] = [];
+
+export type CartLineRenderer = (
+    item: ShopperBasketsV2.schemas['ProductItem'],
+    product: ShopperProducts.schemas['Product'] | undefined,
+    selection: ReactNode,
+    onRemoved: (focusedRow: HTMLElement | null) => void,
+    headingLevel: 2 | 3 | 4,
+    extras: ReactNode,
+    delivery: ReactNode
+) => ReactElement | undefined;
+
+function CartProductItems({
+    selectionEnabled,
+    renderCheckbox,
+    renderGift,
+    renderCartLine,
+    onCartLineRemoved,
+    renderCartLineActions,
+    headingLevel,
+    deliveryActions,
+    ...props
+}: Omit<ComponentProps<typeof ProductItemsList>, 'lineItemExtra' | 'renderItem'> & {
+    selectionEnabled: boolean;
+    renderCheckbox: (itemId: string) => ReactNode;
+    renderGift: (product: EnrichedProductItem) => ReactElement | undefined;
+    renderCartLine?: CartLineRenderer;
+    onCartLineRemoved: (focusedRow: HTMLElement | null) => void;
+    renderCartLineActions: (product: EnrichedProductItem) => ReactNode;
+}) {
+    const renderLeading = useCallback(
+        (product: EnrichedProductItem) => (product.itemId ? renderCheckbox(product.itemId) : null),
+        [renderCheckbox]
+    );
+    const renderItem = useMemo(
+        () =>
+            renderCartLine
+                ? (
+                      item: ShopperBasketsV2.schemas['ProductItem'],
+                      product: ShopperProducts.schemas['Product'] | undefined,
+                      enriched: EnrichedProductItem
+                  ) =>
+                      renderCartLine(
+                          item,
+                          product,
+                          selectionEnabled && item.itemId ? renderCheckbox(item.itemId) : null,
+                          onCartLineRemoved,
+                          headingLevel === 'h4' ? 4 : headingLevel === 'h3' ? 3 : 2,
+                          <>
+                              {renderGift(enriched)}
+                              {renderCartLineActions(enriched)}
+                          </>,
+                          deliveryActions?.(enriched)
+                      )
+                : undefined,
+        [
+            renderCartLine,
+            renderCheckbox,
+            selectionEnabled,
+            onCartLineRemoved,
+            headingLevel,
+            deliveryActions,
+            renderGift,
+            renderCartLineActions,
+        ]
+    );
+    return (
+        <ProductItemsList
+            {...props}
+            headingLevel={headingLevel}
+            deliveryActions={deliveryActions}
+            lineItemExtra={renderGift}
+            lineItemLeading={selectionEnabled ? renderLeading : undefined}
+            renderItem={renderItem}
+        />
+    );
+}
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+const CartDeliverySlot = lazy(() => import('@/extensions/delivery-slots/components/CartDeliverySlot'));
 const LazyBonusProductModal = lazy(() =>
     import('@/components/bonus-product-modal').then((m) => ({ default: m.BonusProductModal }))
 );
@@ -117,8 +206,22 @@ interface CartContentProps {
     bonusProductsById: Record<string, ShopperProducts.schemas['Product']>;
     promotions?: Record<string, ShopperPromotions.schemas['Promotion']>;
     wishlistProductIds?: readonly string[];
+    wishlistProductIdsPromise?: Promise<string[]>;
+    renderCartLine?: CartLineRenderer;
+    checkoutPending?: boolean;
+    deliveryInventoryOverride?: DeliveryInventoryOverride;
+    checkoutBlocked?: boolean;
+    checkoutBlockReason?: ReactNode;
+    unifiedFulfillmentRows?: boolean;
+    renderEmptyCart?: (headingRef: (node: HTMLElement | null) => void) => ReactElement;
     recommendationsSlot?: ReactNode;
     ruleBasedBonusProductsPromise: Promise<Record<string, ShopperSearch.schemas['ProductSearchHit'][]>>;
+    onBulkRemovalStarting?: (ids: readonly string[]) => void;
+    onBulkRemovalSettled?: () => void;
+    onEmptyHeading?: (node: HTMLElement | null) => void;
+    departmentOrder?: readonly string[];
+    navigationRoot?: Promise<ShopperProducts.schemas['Category'] | undefined>;
+    selectionHeaderStyle?: { icon: ReactNode; triggerClassName?: string };
 }
 
 /**
@@ -147,9 +250,22 @@ function CartContentBody({
     productsByItemId,
     bonusProductsById,
     promotions,
-    wishlistProductIds = [],
+    wishlistProductIds = EMPTY_WISHLIST,
+    wishlistProductIdsPromise,
+    renderCartLine,
+    checkoutPending = false,
+    checkoutBlocked = false,
+    checkoutBlockReason,
+    unifiedFulfillmentRows = false,
+    renderEmptyCart,
     recommendationsSlot,
     ruleBasedBonusProductsPromise,
+    onBulkRemovalStarting,
+    onBulkRemovalSettled,
+    onEmptyHeading,
+    departmentOrder,
+    deliveryInventoryOverride,
+    selectionHeaderStyle,
 }: CartContentProps): ReactElement {
     const { t } = useTranslation('cart');
     const swapping = useCartSwapPending();
@@ -182,9 +298,22 @@ function CartContentBody({
     const unavailable = (config.pages.cart.enableSubstitutions === true ? (basket?.productItems ?? []) : []).flatMap(
         (item) => {
             const product = item.itemId ? productsByItemId[item.itemId] : undefined;
+            const isPickup = Boolean(
+                item.shipmentId &&
+                    basket?.shipments?.some(
+                        (shipment) => shipment.shipmentId === item.shipmentId && shipment.c_fromStoreId
+                    )
+            );
+            const nativeDeliveryAvailable =
+                product &&
+                !isPickup &&
+                !selected.inventoryId &&
+                typeof product.c_localInventoryId !== 'string' &&
+                deliveryInventoryOverride?.(item, product) === true;
             return product &&
                 (selected.assessedShortageIds?.has(item.itemId ?? '') ||
                     (!isBonusProduct(item) &&
+                        !nativeDeliveryAvailable &&
                         hasCartStockShortage(
                             basket ?? {},
                             item,
@@ -230,9 +359,44 @@ function CartContentBody({
     const fulfillmentBlockedReason = violatesFulfillmentPolicy(basket, config.pages.cart.allowMixedFulfillment)
         ? t('mixedFulfillmentRestricted')
         : undefined;
+    const cartHeading = useRef<HTMLElement>(null);
+    const removedLineFocus = useRef<HTMLElement | null>(null);
+    const onCartLineRemoved = useCallback((focusedRow: HTMLElement | null) => {
+        removedLineFocus.current = focusedRow;
+    }, []);
+    useLayoutEffect(() => {
+        const previous = removedLineFocus.current;
+        if (!previous) return;
+        removedLineFocus.current = null;
+        if (!previous.isConnected && document.activeElement === document.body) cartHeading.current?.focus();
+    }, [basket]);
+    const bulkRemovalPending = useRef<readonly string[] | null>(null);
+    const { addToast } = useToast();
+    const restoreBulkRemovalFocus = () => {
+        const focused = document.activeElement;
+        if (focused === document.body || focused?.closest('[data-slot="select-bar-actions"]')) {
+            cartHeading.current?.focus();
+        }
+    };
+    useLayoutEffect(() => {
+        if (
+            bulkRemovalPending.current !== null &&
+            basket?.productItems &&
+            bulkRemovalPending.current.every((id) => !basket.productItems?.some((item) => item.itemId === id))
+        ) {
+            const count = bulkRemovalPending.current.length;
+            bulkRemovalPending.current = null;
+            restoreBulkRemovalFocus();
+            if (basket.productItems.length === 0) addToast(t('selection.removed', { count }), 'success');
+        }
+    }, [addToast, basket, t]);
+    const cartLayout = getCartLayout(uiConfig.pages.cart);
+    const resolvedDepartmentOrder = departmentOrder ?? cartLayout.departmentOrder;
 
     // Calculate total item count for page heading
-    const totalItems = countCartItems(basket?.productItems);
+    const lineCount = (items: readonly ShopperBasketsV2.schemas['ProductItem'][]) =>
+        cartLayout.countMode === 'lines' ? items.length : countCartItems(items);
+    const totalItems = lineCount(basket?.productItems ?? []);
     const pageHeading = t('itemCount', { count: totalItems });
 
     // TEMPORARY: State to facilitate bonus product modal development
@@ -258,6 +422,7 @@ function CartContentBody({
             : undefined;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
+    const cartTitleVisibility = { show: true };
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
     const deliverySlotsConfig = (useConfig() as AppConfig).deliverySlots;
     const deliverySlotsMode = deliverySlotsConfig?.mode ?? 'address';
@@ -279,10 +444,11 @@ function CartContentBody({
             window.removeEventListener('sfcc:delivery-slot-cleared', onCleared);
         };
     }, []);
+    cartTitleVisibility.show = deliverySlotsMode !== 'store' || !slotMode;
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     // Validate cart-wide inventory for checkout button state
-    const inventoryValidation = useCartInventoryValidation(basket, productsByItemId);
+    const inventoryValidation = useCartInventoryValidation(basket, productsByItemId, deliveryInventoryOverride);
     let showExpressCheckout = !inventoryValidation.hasInventoryIssues && !fulfillmentBlockedReason;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     showExpressCheckout = showExpressCheckout && !reviewBlockedReason;
@@ -436,9 +602,151 @@ function CartContentBody({
         };
     }, []);
 
+    // Render prop function for cart-specific secondary actions
+    const cartSecondaryActions = useCallback(
+        (product: EnrichedProductItem, includeRemove = true) => {
+            // Return undefined if no itemId - this will hide the buttons in the UI
+            const itemId = product.itemId;
+            if (!itemId) {
+                return undefined;
+            }
+
+            const isBonusProd = isBonusProduct(product);
+            const isStandardProd = isStandardProduct(product);
+            let showStandardEdit = false;
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            showStandardEdit = !!review && !!productsByItemId[itemId];
+            const shouldShowEditButton = (!isStandardProd || showStandardEdit) && !isBonusProd;
+            const shouldShowWishlist = !isBonusProd;
+
+            return (
+                <div className="flex flex-wrap gap-2">
+                    {includeRemove && (
+                        <RemoveItemButtonWithConfirmation
+                            itemId={itemId}
+                            className="pl-0"
+                            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                            buttonRef={(element) => {
+                                if (element) removeControls.current.set(itemId, element);
+                                else removeControls.current.delete(itemId);
+                            }}
+                            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                        />
+                    )}
+                    {shouldShowEditButton && (
+                        <CartItemEditButton
+                            product={product}
+                            className="pl-0"
+                            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                            buttonRef={(element) => {
+                                if (element) editControls.current.set(itemId, element);
+                                else editControls.current.delete(itemId);
+                            }}
+                            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                        />
+                    )}
+                    {shouldShowWishlist && (
+                        <Suspense fallback={null}>
+                            {wishlistProductIdsPromise ? (
+                                <Await
+                                    resolve={wishlistProductIdsPromise}
+                                    errorElement={
+                                        <LazyCartItemAddToWishlistButton
+                                            product={product}
+                                            wishlistProductIds={EMPTY_WISHLIST}
+                                            className="pl-0"
+                                        />
+                                    }>
+                                    {(ids: string[]) => (
+                                        <LazyCartItemAddToWishlistButton
+                                            product={product}
+                                            wishlistProductIds={ids}
+                                            className="pl-0"
+                                        />
+                                    )}
+                                </Await>
+                            ) : (
+                                <LazyCartItemAddToWishlistButton
+                                    product={product}
+                                    wishlistProductIds={wishlistProductIds}
+                                    className="pl-0"
+                                />
+                            )}
+                        </Suspense>
+                    )}
+                </div>
+            );
+        },
+        [
+            wishlistProductIds,
+            wishlistProductIdsPromise,
+            productsByItemId,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            review,
+        ]
+    );
+
+    const renderCartLineActions = useCallback(
+        (product: EnrichedProductItem) => cartSecondaryActions(product, false),
+        [cartSecondaryActions]
+    );
+
+    /**
+     * Gift checkbox rendered at the end of each cart line-item's right column (layout only).
+     * Not persisted: no SCAPI / basket update is wired yet.
+     * Wire to updateItemInBasket (or equivalent) when line-level gift is supported — see e2e/specs/checkout/gift-message.spec.md.
+     * "Learn more" is a non-navigating control until a destination (e.g. modal or policy page) is defined.
+     */
+    const CartLineItemGift = useCallback(
+        (product: EnrichedProductItem): ReactElement | undefined => {
+            if (!product.itemId || isBonusProduct(product)) {
+                return undefined;
+            }
+            const fieldId = `cart-gift-${product.itemId}`;
+            return (
+                <div className="flex flex-wrap items-center justify-start gap-x-2 gap-y-1 md:justify-end">
+                    <Checkbox id={fieldId} />
+                    <div className="flex flex-wrap items-center gap-1">
+                        <Label
+                            htmlFor={fieldId}
+                            className="text-sm font-normal leading-none text-foreground cursor-pointer">
+                            {t('lineItem.giftLabel')}
+                        </Label>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            className="text-sm font-normal leading-none text-foreground cursor-pointer shrink-0 p-0 h-auto">
+                            {t('lineItem.giftLearnMore')}
+                        </Button>
+                    </div>
+                </div>
+            );
+        },
+        [t]
+    );
+
+    // Per-line pickup vs delivery (BOPIS). Defined only inside the extension block so a
+    // storefront that strips SFDC_EXT_BOPIS does not reference CartDeliveryOption after its import is removed.
+    const cartDeliveryActionsState: { value: ((product: EnrichedProductItem) => ReactElement) | undefined } = {
+        value: undefined,
+    };
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    cartDeliveryActionsState.value = useCallback(
+        (product: EnrichedProductItem) => (
+            <CartDeliveryOption key={product.itemId || product.productId} product={product} />
+        ),
+        []
+    );
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    const cartDeliveryActions = cartDeliveryActionsState.value;
+
     // Check if cart is empty
     if (!basket || !basket.productItems || basket.productItems.length === 0) {
-        return <CartEmpty />;
+        const headingRef = (node: HTMLElement | null) => {
+            cartHeading.current = node;
+            onEmptyHeading?.(node);
+        };
+        return renderEmptyCart ? renderEmptyCart(headingRef) : <CartEmpty headingRef={headingRef} />;
     }
 
     const deliveryItemsState = { value: basket.productItems.filter((item) => !unavailableIds.has(item.itemId)) };
@@ -448,8 +756,9 @@ function CartContentBody({
     // If no store exists, render all items as delivery items
     const pickupShipmentId = new Set(basket?.shipments?.filter((s) => s.c_fromStoreId).map((s) => s.shipmentId));
     deliveryItemsState.value = store
-        ? deliveryItemsState.value.filter((item) => item.shipmentId && !pickupShipmentId.has(item.shipmentId))
+        ? deliveryItemsState.value.filter((item) => !item.shipmentId || !pickupShipmentId.has(item.shipmentId))
         : deliveryItemsState.value;
+
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const deliveryItems = deliveryItemsState.value;
 
@@ -490,101 +799,49 @@ function CartContentBody({
         setBonusModalOpen(true);
     };
 
-    // Render prop function for cart-specific secondary actions
-    const cartSecondaryActions = (product: EnrichedProductItem) => {
-        // Return undefined if no itemId - this will hide the buttons in the UI
-        const itemId = product.itemId;
-        if (!itemId) {
-            return undefined;
-        }
-
-        const isBonusProd = isBonusProduct(product);
-        const isStandardProd = isStandardProduct(product);
-        let showStandardEdit = false;
-        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-        showStandardEdit = !!review && !!productsByItemId[itemId];
-        const shouldShowEditButton = (!isStandardProd || showStandardEdit) && !isBonusProd;
-        const shouldShowWishlist = !isBonusProd;
-
+    const renderCartItems = (
+        items: ShopperBasketsV2.schemas['ProductItem'][],
+        renderCheckbox: (itemId: string) => ReactNode,
+        sections?: ComponentProps<typeof ProductItemsList>['sections'],
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        isPickup = false
+    ) => {
         return (
-            <div className="flex flex-wrap gap-2">
-                <RemoveItemButtonWithConfirmation
-                    itemId={itemId}
-                    className="pl-0"
-                    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-                    buttonRef={(element) => {
-                        if (element) removeControls.current.set(itemId, element);
-                        else removeControls.current.delete(itemId);
-                    }}
-                    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-                />
-                {shouldShowEditButton && (
-                    <CartItemEditButton
-                        product={product}
-                        className="pl-0"
-                        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-                        buttonRef={(element) => {
-                            if (element) editControls.current.set(itemId, element);
-                            else editControls.current.delete(itemId);
-                        }}
-                        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-                    />
-                )}
-                {shouldShowWishlist && (
-                    <Suspense fallback={null}>
-                        <LazyCartItemAddToWishlistButton
-                            product={product}
-                            wishlistProductIds={wishlistProductIds}
-                            className="pl-0"
-                        />
-                    </Suspense>
-                )}
-            </div>
+            <CartProductItems
+                headingLevel={resolvedDepartmentOrder.length ? 'h4' : sections ? 'h3' : undefined}
+                sections={sections}
+                promotions={promotions}
+                productItems={items}
+                allProductItems={basket?.productItems}
+                productsByItemId={productsByItemId}
+                bonusDiscountLineItems={bonusDiscountItems}
+                secondaryActions={cartSecondaryActions}
+                deliveryActions={cartDeliveryActions}
+                selectionEnabled={cartLayout.bulkSelection}
+                renderCheckbox={renderCheckbox}
+                renderGift={CartLineItemGift}
+                renderCartLine={renderCartLine}
+                onCartLineRemoved={onCartLineRemoved}
+                renderCartLineActions={renderCartLineActions}
+                departmentGrouping={
+                    cartLayout.catalogDepartmentGrouping || resolvedDepartmentOrder.length || sections
+                        ? {
+                              departmentOrder: resolvedDepartmentOrder,
+                              otherLabel: t('departments.other'),
+                              headingLevel: 3,
+                          }
+                        : undefined
+                }
+                // @sfdc-extension-line SFDC_EXT_BOPIS
+                isPickup={isPickup}
+                // @sfdc-extension-block-start SFDC_EXT_BOPIS
+                isPickupForItem={
+                    sections ? (item) => !!item.shipmentId && pickupShipmentId.has(item.shipmentId) : undefined
+                }
+                // @sfdc-extension-block-end SFDC_EXT_BOPIS
+            />
         );
     };
-
-    /**
-     * Gift checkbox rendered at the end of each cart line-item's right column (layout only).
-     * Not persisted: no SCAPI / basket update is wired yet.
-     * Wire to updateItemInBasket (or equivalent) when line-level gift is supported — see e2e/specs/checkout/gift-message.spec.md.
-     * "Learn more" is a non-navigating control until a destination (e.g. modal or policy page) is defined.
-     */
-    function CartLineItemGift(product: EnrichedProductItem): ReactElement | undefined {
-        if (!product.itemId || isBonusProduct(product)) {
-            return undefined;
-        }
-        const fieldId = `cart-gift-${product.itemId}`;
-        return (
-            <div className="flex flex-wrap items-center justify-start gap-x-2 gap-y-1 md:justify-end">
-                <Checkbox id={fieldId} />
-                <div className="flex flex-wrap items-center gap-1">
-                    <Label
-                        htmlFor={fieldId}
-                        className="text-sm font-normal leading-none text-foreground cursor-pointer">
-                        {t('lineItem.giftLabel')}
-                    </Label>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        className="text-sm font-normal leading-none text-foreground cursor-pointer shrink-0 p-0 h-auto">
-                        {t('lineItem.giftLearnMore')}
-                    </Button>
-                </div>
-            </div>
-        );
-    }
-
-    // Per-line pickup vs delivery (BOPIS). Defined only inside the extension block so a
-    // storefront that strips SFDC_EXT_BOPIS does not reference CartDeliveryOption after its import is removed.
-    const cartDeliveryActionsState: { value: ((product: EnrichedProductItem) => ReactElement) | undefined } = {
-        value: undefined,
-    };
-    // @sfdc-extension-block-start SFDC_EXT_BOPIS
-    cartDeliveryActionsState.value = (product: EnrichedProductItem) => (
-        <CartDeliveryOption key={product.itemId || product.productId} product={product} />
-    );
-    // @sfdc-extension-block-end SFDC_EXT_BOPIS
-    const cartDeliveryActions = cartDeliveryActionsState.value;
 
     return (
         <div
@@ -596,205 +853,357 @@ function CartContentBody({
                 inert={swapping || undefined}
                 aria-busy={swapping || undefined}
                 className="section-container inert:opacity-60">
-                <Typography
-                    variant="h1"
-                    as="h1"
-                    tabIndex={-1}
-                    data-cart-heading
-                    className="mb-6 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4">
-                    {pageHeading}
-                </Typography>
-
-                {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
-                {review && !warningOwnsReview && (
-                    <div className="mb-6" data-testid="store-cart-review">
-                        <StoreCartReview
-                            {...review}
-                            storeName={review.storeName || tReview('storeLocator.cartReview.selectedStore')}
-                            lineActions={reviewLineActions}
-                            coveredItemIds={unavailableIds}
-                            onRetry={review.retry}
-                            onKeep={review.keepItem}
-                            renderSubstitutionTrigger={(itemId) => {
-                                const item = basket.productItems?.find((entry) => entry.itemId === itemId);
-                                const product = productsByItemId[itemId];
-                                return item && product ? (
-                                    <Suspense fallback={null}>
-                                        <LazyCartSubstitutionButton basket={basket} product={{ ...product, ...item }} />
-                                    </Suspense>
-                                ) : null;
-                            }}
-                            onRemove={(itemId) => openCartControl(removeControls.current, itemId)}
-                            onChangeQuantity={(itemId) => openCartControl(editControls.current, itemId)}
-                        />
-                    </div>
-                )}
-                {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
-
-                {/* Mobile Order Summary - visible only on mobile */}
-                <div className="md:hidden mb-3">
-                    <div
-                        ref={syncMobileSummarySpacer}
-                        data-testid="sf-cart-mobile-summary-panel"
-                        className="bg-background border-t border-border fixed bottom-[var(--tab-bar-height,0px)] left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
-                        <OrderSummaryMobileAccordion
-                            basket={basket}
-                            defaultExpanded={false}
-                            contentClassName="max-h-[40vh] overflow-y-auto">
-                            <OrderSummary
-                                basket={basket}
-                                showCartItems={false}
-                                showHeading={false}
-                                isEstimate={true}
-                                productsByItemId={productsByItemId}
-                                showPromoCodeForm={true}
-                                showCheckoutAction={false}
-                                className="border-none !py-0 [--cart-summary-px:1rem]"
-                            />
-                        </OrderSummaryMobileAccordion>
-                        <div className="px-[var(--cart-summary-px)] py-4">
-                            {/* Inventory error banner */}
-                            {fulfillmentBlockedReason && (
-                                <p id="cart-fulfillment-error-mobile" role="alert" className="text-sm text-destructive">
-                                    {fulfillmentBlockedReason}
-                                </p>
-                            )}
-                            <CartInventoryErrorBanner
-                                issues={inventoryValidation.itemsExceedingInventory}
-                                className="mb-3"
-                                id="cart-inventory-error-mobile"
-                            />
-                            {reviewCheckoutState.reason && (
-                                <p id="store-cart-review-mobile-block" role="status" className="mb-3 text-sm">
-                                    {reviewCheckoutState.reason}
-                                </p>
-                            )}
-                            <Button
-                                asChild={!(inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason)}
-                                className="w-full text-sm"
-                                disabled={inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason}
-                                aria-disabled={inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason}
-                                aria-describedby={
-                                    fulfillmentBlockedReason
-                                        ? 'cart-fulfillment-error-mobile'
-                                        : reviewCheckoutState.reason
-                                          ? 'store-cart-review-mobile-block'
-                                          : inventoryValidation.hasInventoryIssues
-                                            ? 'cart-inventory-error-mobile'
-                                            : undefined
-                                }>
-                                {inventoryValidation.hasInventoryIssues || !!reviewCheckoutState.reason ? (
-                                    <span>{t('checkout.continueToCheckout')}</span>
+                <CartSelection
+                    actionsInChildren
+                    enabled={cartLayout.bulkSelection}
+                    pending={checkoutPending}
+                    basket={basket}
+                    excludedItemIds={unavailableIds}
+                    onRemoved={(updatedBasket) => {
+                        restoreBulkRemovalFocus();
+                        if (updatedBasket.productItems?.length) onBulkRemovalSettled?.();
+                    }}
+                    onStarting={(ids) => {
+                        if (onBulkRemovalStarting) onBulkRemovalStarting(ids);
+                        else bulkRemovalPending.current = ids;
+                    }}
+                    onSettled={() => {
+                        bulkRemovalPending.current = null;
+                        onBulkRemovalSettled?.();
+                    }}
+                    triggerVariant={selectionHeaderStyle ? 'secondary' : 'outline'}
+                    triggerIcon={selectionHeaderStyle?.icon}
+                    triggerClassName={selectionHeaderStyle?.triggerClassName}
+                    renderHeader={(trigger) => (
+                        <div
+                            className={
+                                selectionHeaderStyle ? 'mb-6 flex flex-wrap items-center justify-between gap-3' : 'mb-6'
+                            }>
+                            <Typography
+                                ref={(node) => {
+                                    cartHeading.current = node;
+                                }}
+                                tabIndex={-1}
+                                data-cart-heading
+                                variant="h1"
+                                as="h1"
+                                aria-label={selectionHeaderStyle ? pageHeading : undefined}
+                                className={`focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4${
+                                    selectionHeaderStyle ? ' flex items-baseline gap-2 text-3xl md:text-4xl' : ''
+                                }`}>
+                                {selectionHeaderStyle ? (
+                                    <>
+                                        <span aria-hidden="true">{t('title')}</span>
+                                        <span
+                                            aria-hidden="true"
+                                            className="text-sm font-normal text-muted-foreground md:text-base">
+                                            {t('headingCount', { count: totalItems })}
+                                        </span>
+                                    </>
                                 ) : (
-                                    <Link to={routes.checkout} onClick={() => getOrCreateCheckoutCorrelationId()}>
-                                        {t('checkout.continueToCheckout')}
-                                    </Link>
+                                    pageHeading
                                 )}
-                            </Button>
-                            {showExpressCheckout && <UITarget targetId="sfcc.cart.payments.expressCheckout" />}
+                            </Typography>
+                            {trigger}
                         </div>
-                    </div>
-                    <UITarget targetId="sfcc.cart.bnpl.message" />
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-[66%_1fr] lg:gap-11">
-                    <div className="md:order-2 lg:order-1">
-                        <UITarget targetId="sfcc.cart.promotions.approachingDiscounts" />
-                        {config.pages.cart.enableSubstitutions === true && shortageMounted.current.needed && (
-                            <Suspense fallback={null}>
-                                <UnavailableGroup
-                                    basket={basket}
-                                    products={basket.productItems.flatMap((item) => {
-                                        const product = item.itemId ? productsByItemId[item.itemId] : undefined;
-                                        return product ? [{ ...product, ...item }] : [];
-                                    })}
-                                    unavailableIds={unavailableIds}
-                                    renderRemove={(product) => {
-                                        const itemId = product.itemId;
-                                        if (!itemId) return null;
-                                        return (
-                                            <RemoveItemButtonWithConfirmation
-                                                itemId={itemId}
-                                                productName={product.productName || product.name || product.productId}
-                                                className="px-0 font-bold text-foreground"
-                                                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-                                                buttonRef={(element) => {
-                                                    if (element) removeControls.current.set(itemId, element);
-                                                    else removeControls.current.delete(itemId);
-                                                }}
-                                                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-                                            />
-                                        );
-                                    }}
-                                />
-                            </Suspense>
-                        )}
-                        {/* @sfdc-extension-block-start SFDC_EXT_BOPIS */}
-                        {/* Group store info cards with their product items */}
-                        {pickupItems.length > 0 && store && (
-                            <div key={store.id} className="md:p-8 p-3 rounded-ui border border-border mb-3">
-                                <CartPickup
-                                    store={store}
-                                    pickupCount={countCartItems(pickupItems)}
-                                    totalCount={totalItems}
-                                    pickupContext={pickupContext}
-                                />
-                                <div className="mt-4">
-                                    <ProductItemsList
-                                        promotions={promotions}
-                                        productItems={pickupItems}
-                                        productsByItemId={productsByItemId}
-                                        bonusDiscountLineItems={bonusDiscountItems}
-                                        secondaryActions={cartSecondaryActions}
-                                        deliveryActions={cartDeliveryActions}
-                                        lineItemExtra={CartLineItemGift}
-                                        isPickup={true}
+                    )}>
+                    {(renderCheckbox, selectionActions) => (
+                        <>
+                            {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
+                            {review && !warningOwnsReview && (
+                                <div className="mb-6" data-testid="store-cart-review">
+                                    <StoreCartReview
+                                        {...review}
+                                        storeName={review.storeName || tReview('storeLocator.cartReview.selectedStore')}
+                                        lineActions={reviewLineActions}
+                                        coveredItemIds={unavailableIds}
+                                        onRetry={review.retry}
+                                        onKeep={review.keepItem}
+                                        renderSubstitutionTrigger={(itemId) => {
+                                            const item = basket.productItems?.find((entry) => entry.itemId === itemId);
+                                            const product = productsByItemId[itemId];
+                                            return item && product ? (
+                                                <Suspense fallback={null}>
+                                                    <LazyCartSubstitutionButton
+                                                        basket={basket}
+                                                        product={{ ...product, ...item }}
+                                                    />
+                                                </Suspense>
+                                            ) : null;
+                                        }}
+                                        onRemove={(itemId) => openCartControl(removeControls.current, itemId)}
+                                        onChangeQuantity={(itemId) => openCartControl(editControls.current, itemId)}
                                     />
                                 </div>
+                            )}
+                            {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
+
+                            {/* Mobile Order Summary - visible only on mobile */}
+                            <div className="md:hidden mb-3">
+                                <div
+                                    ref={syncMobileSummarySpacer}
+                                    data-testid="sf-cart-mobile-summary-panel"
+                                    className="bg-background border-t border-border fixed left-0 right-0 z-50 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain"
+                                    style={{ bottom: 'var(--tab-bar-height, 0px)' }}>
+                                    <OrderSummaryMobileAccordion
+                                        basket={basket}
+                                        itemCount={totalItems}
+                                        defaultExpanded={false}
+                                        contentClassName="max-h-[40vh] overflow-y-auto">
+                                        <MemoizedOrderSummary
+                                            basket={basket}
+                                            showCartItems={false}
+                                            showHeading={false}
+                                            isEstimate={true}
+                                            productsByItemId={productsByItemId}
+                                            showPromoCodeForm={true}
+                                            showCheckoutAction={false}
+                                            checkoutPending={checkoutPending}
+                                            checkoutBlocked={checkoutBlocked}
+                                            checkoutBlockReason={checkoutBlockReason}
+                                            className="border-none !py-0 [--cart-summary-px:1rem]"
+                                        />
+                                    </OrderSummaryMobileAccordion>
+                                    <div className="px-[var(--cart-summary-px)] py-4">
+                                        {/* Inventory error banner */}
+                                        {fulfillmentBlockedReason && (
+                                            <p
+                                                id="cart-fulfillment-error-mobile"
+                                                role="alert"
+                                                className="text-sm text-destructive">
+                                                {fulfillmentBlockedReason}
+                                            </p>
+                                        )}
+                                        <CartInventoryErrorBanner
+                                            issues={inventoryValidation.itemsExceedingInventory}
+                                            className="mb-3"
+                                            id="cart-inventory-error-mobile"
+                                        />
+                                        {reviewCheckoutState.reason &&
+                                            reviewCheckoutState.reason !== fulfillmentBlockedReason && (
+                                                <p role="status" id="store-cart-review-mobile-block">
+                                                    {reviewCheckoutState.reason}
+                                                </p>
+                                            )}
+                                        {checkoutBlocked && (
+                                            <p role="status" id="cart-checkout-unavailable">
+                                                {checkoutBlockReason}
+                                            </p>
+                                        )}
+                                        <Button
+                                            asChild={
+                                                !inventoryValidation.hasInventoryIssues &&
+                                                !checkoutPending &&
+                                                !checkoutBlocked &&
+                                                !reviewCheckoutState.reason
+                                            }
+                                            className="w-full text-sm"
+                                            disabled={
+                                                inventoryValidation.hasInventoryIssues ||
+                                                checkoutPending ||
+                                                checkoutBlocked ||
+                                                !!reviewCheckoutState.reason
+                                            }
+                                            aria-disabled={
+                                                inventoryValidation.hasInventoryIssues ||
+                                                checkoutPending ||
+                                                checkoutBlocked ||
+                                                !!reviewCheckoutState.reason
+                                            }
+                                            aria-describedby={
+                                                fulfillmentBlockedReason
+                                                    ? 'cart-fulfillment-error-mobile'
+                                                    : reviewCheckoutState.reason
+                                                      ? 'store-cart-review-mobile-block'
+                                                      : inventoryValidation.hasInventoryIssues
+                                                        ? 'cart-inventory-error-mobile'
+                                                        : checkoutBlocked
+                                                          ? 'cart-checkout-unavailable'
+                                                          : undefined
+                                            }>
+                                            {inventoryValidation.hasInventoryIssues ||
+                                            checkoutPending ||
+                                            checkoutBlocked ||
+                                            !!reviewCheckoutState.reason ? (
+                                                <span>{t('checkout.continueToCheckout')}</span>
+                                            ) : (
+                                                <Link
+                                                    to={routes.checkout}
+                                                    onClick={() => getOrCreateCheckoutCorrelationId()}>
+                                                    {t('checkout.continueToCheckout')}
+                                                </Link>
+                                            )}
+                                        </Button>
+                                        {showExpressCheckout && !checkoutPending && !checkoutBlocked && (
+                                            <UITarget targetId="sfcc.cart.payments.expressCheckout" />
+                                        )}
+                                    </div>
+                                </div>
+                                <UITarget targetId="sfcc.cart.bnpl.message" />
                             </div>
-                        )}
-                        {/* @sfdc-extension-block-end SFDC_EXT_BOPIS */}
-                        {/* Show delivery items if any exist */}
-                        {deliveryItems.length > 0 && (
-                            <div
-                                data-slot="cart-delivery-group"
-                                className="md:p-8 p-3 rounded-ui border border-muted-foreground/10 mb-3">
-                                {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                                {/* Store mode: swap CartTitle ↔ CartDeliverySlot based on booked slot state */}
-                                {/* Address mode: always CartTitle — slot selection is at checkout */}
-                                {(deliverySlotsMode !== 'store' || !slotMode) && (
-                                    <CartTitle basket={basket} deliveryCount={countCartItems(deliveryItems)} />
-                                )}
-                                {deliverySlotsMode === 'store' && slotMode && <CartDeliverySlot />}
-                                {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
-                                <ProductItemsList
-                                    promotions={promotions}
-                                    productItems={deliveryItems}
-                                    productsByItemId={productsByItemId}
-                                    bonusDiscountLineItems={bonusDiscountItems}
-                                    secondaryActions={cartSecondaryActions}
-                                    deliveryActions={cartDeliveryActions}
-                                    lineItemExtra={CartLineItemGift}
-                                />
+
+                            <div className="grid grid-cols-1 lg:grid-cols-[66%_1fr] lg:gap-11">
+                                <div className="md:order-2 lg:order-1">
+                                    <UITarget targetId="sfcc.cart.promotions.approachingDiscounts" />
+                                    {config.pages.cart.enableSubstitutions === true &&
+                                        shortageMounted.current.needed && (
+                                            <Suspense fallback={null}>
+                                                <UnavailableGroup
+                                                    basket={basket}
+                                                    products={(basket.productItems ?? []).flatMap((item) => {
+                                                        const product = item.itemId
+                                                            ? productsByItemId[item.itemId]
+                                                            : undefined;
+                                                        return product ? [{ ...product, ...item }] : [];
+                                                    })}
+                                                    unavailableIds={unavailableIds}
+                                                    renderRemove={(product) => {
+                                                        const itemId = product.itemId;
+                                                        if (!itemId) return null;
+                                                        return (
+                                                            <RemoveItemButtonWithConfirmation
+                                                                itemId={itemId}
+                                                                productName={
+                                                                    product.productName ||
+                                                                    product.name ||
+                                                                    product.productId
+                                                                }
+                                                                className="px-0 font-bold text-foreground"
+                                                                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                                                                buttonRef={(element) => {
+                                                                    if (element)
+                                                                        removeControls.current.set(itemId, element);
+                                                                    else removeControls.current.delete(itemId);
+                                                                }}
+                                                                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                                                            />
+                                                        );
+                                                    }}
+                                                />
+                                            </Suspense>
+                                        )}
+
+                                    {unifiedFulfillmentRows ? (
+                                        renderCartItems(basket.productItems ?? [], renderCheckbox, [
+                                            // @sfdc-extension-block-start SFDC_EXT_BOPIS
+                                            {
+                                                id: 'pickup',
+                                                items: store ? pickupItems : [],
+                                                header: store ? (
+                                                    <CartPickup
+                                                        store={store}
+                                                        pickupCount={lineCount(pickupItems)}
+                                                        totalCount={totalItems}
+                                                        pickupContext={pickupContext}
+                                                    />
+                                                ) : undefined,
+                                            },
+                                            // @sfdc-extension-block-end SFDC_EXT_BOPIS
+                                            {
+                                                id: 'delivery',
+                                                items: deliveryItems,
+                                                header: (
+                                                    <>
+                                                        {cartTitleVisibility.show && (
+                                                            <CartTitle
+                                                                basket={basket}
+                                                                deliveryCount={lineCount(deliveryItems)}
+                                                                totalCount={totalItems}
+                                                            />
+                                                        )}
+                                                        {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+                                                        {deliverySlotsMode === 'store' && slotMode && (
+                                                            <Suspense
+                                                                fallback={
+                                                                    <CartTitle
+                                                                        basket={basket}
+                                                                        deliveryCount={lineCount(deliveryItems)}
+                                                                        totalCount={totalItems}
+                                                                    />
+                                                                }>
+                                                                <CartDeliverySlot />
+                                                            </Suspense>
+                                                        )}
+                                                        {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+                                                    </>
+                                                ),
+                                            },
+                                        ])
+                                    ) : (
+                                        <>
+                                            {/* @sfdc-extension-block-start SFDC_EXT_BOPIS */}
+                                            {/* Group store info cards with their product items */}
+                                            {pickupItems.length > 0 && store && (
+                                                <div
+                                                    key={store.id}
+                                                    className="md:p-8 p-3 rounded-ui border border-border mb-3">
+                                                    <CartPickup
+                                                        store={store}
+                                                        pickupCount={lineCount(pickupItems)}
+                                                        totalCount={totalItems}
+                                                        pickupContext={pickupContext}
+                                                    />
+                                                    <div className="mt-4">
+                                                        {renderCartItems(pickupItems, renderCheckbox, undefined, true)}
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {/* @sfdc-extension-block-end SFDC_EXT_BOPIS */}
+                                            {/* Show delivery items if any exist */}
+                                            {deliveryItems.length > 0 && (
+                                                <div
+                                                    data-slot="cart-delivery-group"
+                                                    className="md:p-8 p-3 rounded-ui border border-muted-foreground/10 mb-3">
+                                                    {cartTitleVisibility.show && (
+                                                        <CartTitle
+                                                            basket={basket}
+                                                            deliveryCount={lineCount(deliveryItems)}
+                                                            totalCount={totalItems}
+                                                        />
+                                                    )}
+                                                    {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+                                                    {deliverySlotsMode === 'store' && slotMode && (
+                                                        <Suspense
+                                                            fallback={
+                                                                <CartTitle
+                                                                    basket={basket}
+                                                                    deliveryCount={lineCount(deliveryItems)}
+                                                                    totalCount={totalItems}
+                                                                />
+                                                            }>
+                                                            <CartDeliverySlot />
+                                                        </Suspense>
+                                                    )}
+                                                    {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+                                                    {renderCartItems(deliveryItems, renderCheckbox)}
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                    {selectionActions}
+                                </div>
+                                <div data-slot="order-summary" className="hidden md:block md:order-1 lg:order-2">
+                                    <UITarget targetId="sfcc.cart.orderSummary.before" />
+                                    <MemoizedOrderSummary
+                                        basket={basket}
+                                        surface="cart"
+                                        showCartItems={false}
+                                        isEstimate={true}
+                                        productsByItemId={productsByItemId}
+                                        showPromoCodeForm={true}
+                                        showCheckoutAction={true}
+                                        inventoryValidation={inventoryValidation}
+                                        checkoutBlockedReason={reviewCheckoutState.reason}
+                                        checkoutPending={checkoutPending}
+                                        checkoutBlocked={checkoutBlocked}
+                                        checkoutBlockReason={checkoutBlockReason}
+                                    />
+                                    <UITarget targetId="sfcc.cart.bnpl.message" />
+                                </div>
                             </div>
-                        )}
-                    </div>
-                    <div data-slot="order-summary" className="hidden md:block md:order-1 lg:order-2">
-                        <UITarget targetId="sfcc.cart.orderSummary.before" />
-                        <OrderSummary
-                            basket={basket}
-                            surface="cart"
-                            showCartItems={false}
-                            isEstimate={true}
-                            productsByItemId={productsByItemId}
-                            showPromoCodeForm={true}
-                            showCheckoutAction={true}
-                            inventoryValidation={inventoryValidation}
-                            checkoutBlockedReason={reviewCheckoutState.reason}
-                        />
-                        <UITarget targetId="sfcc.cart.bnpl.message" />
-                    </div>
-                </div>
+                        </>
+                    )}
+                </CartSelection>
 
                 {/* Bonus Product Carousels - one per bonusDiscountLineItem (lazy chunks reduce cart script size) */}
                 {bonusDiscountItems.map((bonusItem, index) => {

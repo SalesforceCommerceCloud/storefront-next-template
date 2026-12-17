@@ -116,7 +116,7 @@ describe('CartContent', () => {
             };
         };
 
-        test('renders delivery items when no pickup items exist', () => {
+        test('renders delivery items when no pickup items exist', async () => {
             vi.mocked(usePickup).mockReturnValue(null);
 
             renderCartContent({
@@ -125,6 +125,8 @@ describe('CartContent', () => {
                 bonusProductsById: mockBonusProductsById,
             });
 
+            await screen.findByTestId('sf-product-item-product-1');
+
             // All items should be rendered as delivery items
             expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();
             expect(screen.getByTestId('sf-product-item-product-2')).toBeInTheDocument();
@@ -132,7 +134,7 @@ describe('CartContent', () => {
             expect(screen.queryByTestId('cart-pickup-card')).not.toBeInTheDocument();
         });
 
-        test('renders pickup items grouped with store info when pickup items exist', () => {
+        test('renders pickup items grouped with store info when pickup items exist', async () => {
             const pickupContext = createPickupContext(['product-1'], mockStore);
             vi.mocked(usePickup).mockReturnValue(pickupContext);
 
@@ -159,6 +161,8 @@ describe('CartContent', () => {
                 bonusProductsById: mockBonusProductsById,
             });
 
+            await screen.findByTestId('sf-product-item-product-1');
+
             // Pickup store info should be rendered
             expect(screen.getByTestId('cart-pickup-card')).toBeInTheDocument();
             expect(screen.getByText(/Pick up in/i)).toBeInTheDocument();
@@ -170,7 +174,7 @@ describe('CartContent', () => {
             expect(screen.getByTestId('sf-product-item-product-2')).toBeInTheDocument();
         });
 
-        test('filters pickup items from delivery items', () => {
+        test('filters pickup items from delivery items', async () => {
             const pickupContext = createPickupContext(['product-1'], mockStore);
             vi.mocked(usePickup).mockReturnValue(pickupContext);
 
@@ -203,6 +207,8 @@ describe('CartContent', () => {
                 bonusProductsById: mockBonusProductsById,
             });
 
+            await screen.findByTestId('sf-product-item-product-1');
+
             // Pickup item (product-1) should be in pickup section
             expect(screen.getByTestId('cart-pickup-card')).toBeInTheDocument();
             expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();
@@ -212,7 +218,7 @@ describe('CartContent', () => {
             expect(screen.getByTestId('sf-product-item-product-3')).toBeInTheDocument();
         });
 
-        test('renders only delivery items when all items are for pickup but no store info', () => {
+        test('renders only delivery items when all items are for pickup but no store info', async () => {
             const pickupContext = createPickupContext(['product-1', 'product-2'], undefined);
             vi.mocked(usePickup).mockReturnValue(pickupContext);
 
@@ -222,6 +228,8 @@ describe('CartContent', () => {
                 bonusProductsById: mockBonusProductsById,
             });
 
+            await screen.findByTestId('sf-product-item-product-1');
+
             // No pickup store info should be rendered (no store available)
             expect(screen.queryByTestId('cart-pickup-card')).not.toBeInTheDocument();
             // Items should still be rendered as delivery items
@@ -229,7 +237,7 @@ describe('CartContent', () => {
             expect(screen.getByTestId('sf-product-item-product-2')).toBeInTheDocument();
         });
 
-        test('handles items without productId in pickup context', () => {
+        test('handles items without productId in pickup context', async () => {
             const pickupContext = createPickupContext(['product-1'], mockStore);
             vi.mocked(usePickup).mockReturnValue(pickupContext);
 
@@ -256,13 +264,15 @@ describe('CartContent', () => {
                 bonusProductsById: mockBonusProductsById,
             });
 
+            await screen.findByTestId('sf-product-item-product-1');
+
             // Pickup item should be rendered
             expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();
             // Item without productId should be rendered as delivery (not filtered out)
             expect(screen.getByTestId('sf-product-item-product-2')).toBeInTheDocument();
         });
 
-        test('renders all items as delivery when pickup context returns empty map', () => {
+        test('renders all items as delivery when pickup context returns empty map', async () => {
             const pickupContext = {
                 pickupBasketItems: new Map(),
                 pickupStores: new Map(),
@@ -277,6 +287,8 @@ describe('CartContent', () => {
                 productsByItemId: mockProductMap,
                 bonusProductsById: mockBonusProductsById,
             });
+
+            await screen.findByTestId('sf-product-item-product-1');
 
             // All items should be rendered as delivery items
             expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();

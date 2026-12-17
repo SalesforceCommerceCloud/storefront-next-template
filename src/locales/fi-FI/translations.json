@@ -337,6 +337,9 @@
         "insufficientStock": "Varastossa ei ole riittävästi"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Saatat myös pitää näistä"
+        },
         "handoffWarning": "Olet kirjautunut sisään, mutta emme voineet vahvistaa ostoskorisi siirtoa. Tarkista ostoskorisi ennen maksamista.",
         "title": "Ostoskori",
         "delivery": {

@@ -88,23 +88,35 @@ export function localeFallback({ language }: { language?: string } = {}): Plugin
             files.add(file);
             targets.set(fallbackFile, files);
             const labels = fill(target, fallback);
-            // Share substantial, wholly missing namespaces across locale chunks.
+            // Share substantial missing namespaces and at most one smaller namespace per locale,
+            // balancing repeated fallback bytes against additional requests on a cold load.
             const namespaces = new Map<Labels, string>();
+            const sharedSize = 2048;
+            let largestSmaller: { value: Labels; path: string[]; size: number } | undefined;
+            function share(value: Labels, path: string[]) {
+                const namespaceId = `${SHARED_NAMESPACE}${createHash('sha256')
+                    .update(JSON.stringify([fallbackFile, path]))
+                    .digest('hex')}`;
+                namespaceSources.set(namespaceId, { file: fallbackFile, value });
+                namespaces.set(value, namespaceId);
+            }
             function shareMissing(current: Labels, defaults: Labels, path: string[] = []) {
                 for (const [key, value] of Object.entries(defaults)) {
                     const childPath = [...path, key];
-                    if (!Object.hasOwn(current, key) && isObject(value) && JSON.stringify(value).length >= 2048) {
-                        const namespaceId = `${SHARED_NAMESPACE}${createHash('sha256')
-                            .update(JSON.stringify([fallbackFile, childPath]))
-                            .digest('hex')}`;
-                        namespaceSources.set(namespaceId, { file: fallbackFile, value });
-                        namespaces.set(value, namespaceId);
+                    if (!Object.hasOwn(current, key) && isObject(value)) {
+                        const size = JSON.stringify(value).length;
+                        if (size >= sharedSize) share(value, childPath);
+                        else if (size >= sharedSize / 4 && size > (largestSmaller?.size ?? 0))
+                            largestSmaller = { value, path: childPath, size };
                     } else if (Object.hasOwn(current, key) && isObject(current[key]) && isObject(value)) {
                         shareMissing(current[key], value, childPath);
                     }
                 }
             }
-            if (shareNamespaces) shareMissing(target, fallback);
+            if (shareNamespaces) {
+                shareMissing(target, fallback);
+                if (largestSmaller) share(largestSmaller.value, largestSmaller.path);
+            }
             filled.set(file, { labels, namespaces });
             return { code: JSON.stringify(labels), map: null };
         },

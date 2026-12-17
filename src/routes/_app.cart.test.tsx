@@ -14,19 +14,35 @@
  * limitations under the License.
  */
 
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { Await, createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import { uiConfig } from '@/lib/config.ui';
+import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 // CartContent is heavy and not what's under test — render its `recommendationsSlot`
 // inline so the route-level Suspense + ProductRecommendationSkeleton fallback wiring
 // is the only thing being exercised.
 vi.mock('@/components/cart/cart-content', () => ({
-    default: ({ recommendationsSlot }: { recommendationsSlot?: ReactNode }) => (
-        <div data-testid="cart-content-stub">{recommendationsSlot}</div>
+    default: ({
+        recommendationsSlot,
+        wishlistProductIdsPromise,
+    }: {
+        recommendationsSlot?: ReactNode;
+        wishlistProductIdsPromise?: Promise<string[]>;
+    }) => (
+        <div data-testid="cart-content-stub">
+            {recommendationsSlot}
+            {wishlistProductIdsPromise && (
+                <Suspense fallback={null}>
+                    <Await resolve={wishlistProductIdsPromise}>
+                        {(ids: string[]) => <span data-testid="wishlist-seed">{ids.join(',')}</span>}
+                    </Await>
+                </Suspense>
+            )}
+        </div>
     ),
 }));
 
@@ -48,14 +64,14 @@ vi.mock('@/components/product/skeletons', async () => {
 // `data` is pending" contract: the test only needs the Suspense behaviour, not the
 // resolved carousel rendering.
 vi.mock('@/components/product-recommendations', async () => {
-    const { Suspense, use } = await import('react');
+    const { Suspense: DeferredSuspense, use } = await import('react');
     const Resolved = ({ promise }: { promise: Promise<{ recs?: unknown[] }> }) => {
         const value = use(promise);
         return <div data-testid="product-recommendations-resolved">{(value?.recs?.length ?? 0).toString()}</div>;
     };
     return {
         default: ({ data, fallback }: { data?: Promise<{ recs?: unknown[] }>; fallback?: ReactNode }) => (
-            <Suspense fallback={fallback ?? null}>{data ? <Resolved promise={data} /> : null}</Suspense>
+            <DeferredSuspense fallback={fallback ?? null}>{data ? <Resolved promise={data} /> : null}</DeferredSuspense>
         ),
     };
 });
@@ -108,6 +124,7 @@ const renderCartRoute = async (loaderData: {
     cartMayAlsoLikePromise: Promise<any>;
     cartRecentlyViewedPromise: Promise<any>;
     basketDataPromise?: Promise<typeof mockBasketData>;
+    wishlistProductIdsPromise?: Promise<string[]>;
     basketSnapshot?: { uniqueProductCount: number } | null;
 }) => {
     const Cart = (await import('./_app.cart')).default;
@@ -118,7 +135,7 @@ const renderCartRoute = async (loaderData: {
                 element: <Cart />,
                 loader: () => ({
                     basketDataPromise: loaderData.basketDataPromise ?? Promise.resolve(mockBasketData),
-                    wishlistProductIdsPromise: Promise.resolve([]),
+                    wishlistProductIdsPromise: loaderData.wishlistProductIdsPromise ?? Promise.resolve([]),
 
                     cartMayAlsoLikePromise: loaderData.cartMayAlsoLikePromise,
                     cartRecentlyViewedPromise: loaderData.cartRecentlyViewedPromise,
@@ -131,11 +148,12 @@ const renderCartRoute = async (loaderData: {
         { initialEntries: ['/cart'] }
     );
 
-    return render(
+    const view = render(
         <AllProvidersWrapper>
             <RouterProvider router={router} />
         </AllProvidersWrapper>
     );
+    return { ...view, router };
 };
 
 describe('Cart route component', () => {
@@ -143,6 +161,93 @@ describe('Cart route component', () => {
         vi.clearAllMocks();
         // Reset to the canonical default — the gating test mutates this.
         uiConfig.pages.cart.showRecommendations = true;
+    });
+
+    test('keeps the cart mounted when deferred wishlist data resolves', async () => {
+        let resolveWishlist!: (ids: string[]) => void;
+        const wishlistProductIdsPromise = new Promise<string[]>((resolve) => {
+            resolveWishlist = resolve;
+        });
+        await renderCartRoute({
+            cartMayAlsoLikePromise: Promise.resolve(null),
+            cartRecentlyViewedPromise: Promise.resolve(null),
+            wishlistProductIdsPromise,
+        });
+        const cart = await screen.findByTestId('cart-content-stub');
+        await act(async () => {
+            resolveWishlist(['p1']);
+            await wishlistProductIdsPromise;
+        });
+        expect(screen.getByTestId('cart-content-stub')).toBe(cart);
+        expect(await screen.findByTestId('wishlist-seed')).toHaveTextContent('p1');
+    });
+
+    test('keeps the cart mounted while a revalidated basket is pending', async () => {
+        const input = {
+            cartMayAlsoLikePromise: Promise.resolve(null),
+            cartRecentlyViewedPromise: Promise.resolve(null),
+            basketDataPromise: Promise.resolve(mockBasketData),
+        };
+        const { router } = await renderCartRoute(input);
+        const cart = await screen.findByTestId('cart-content-stub');
+        let finish!: (basket: typeof mockBasketData) => void;
+        input.basketDataPromise = new Promise((resolve) => {
+            finish = resolve;
+        });
+        await act(async () => {
+            await router.revalidate();
+        });
+        expect(screen.getByTestId('cart-content-stub')).toBe(cart);
+        expect(cart).toBeVisible();
+        await act(async () => {
+            finish(mockBasketData);
+            await input.basketDataPromise;
+        });
+        expect(screen.getByTestId('cart-content-stub')).toBe(cart);
+    });
+
+    test('focuses the empty heading when a populated basket becomes empty after revalidation', async () => {
+        const input = {
+            basketDataPromise: Promise.resolve(mockBasketData),
+            cartMayAlsoLikePromise: Promise.resolve(null),
+            cartRecentlyViewedPromise: Promise.resolve(null),
+        };
+        const { router } = await renderCartRoute(input);
+        expect(await screen.findByTestId('cart-content-stub')).toBeInTheDocument();
+        input.basketDataPromise = Promise.resolve({
+            ...mockBasketData,
+            basket: { basketId: 'b1', productItems: [] },
+            productsByItemId: {},
+        });
+        await act(async () => {
+            await router.revalidate();
+        });
+        const empty = await screen.findByTestId('sf-cart-empty');
+        expect(empty.querySelector('h2')).toHaveFocus();
+    });
+
+    test('preserves focus outside the cart when revalidation empties it', async () => {
+        const input = {
+            basketDataPromise: Promise.resolve(mockBasketData),
+            cartMayAlsoLikePromise: Promise.resolve(null),
+            cartRecentlyViewedPromise: Promise.resolve(null),
+        };
+        const { router } = await renderCartRoute(input);
+        expect(await screen.findByTestId('cart-content-stub')).toBeInTheDocument();
+        const externalControl = document.createElement('button');
+        document.body.append(externalControl);
+        externalControl.focus();
+        input.basketDataPromise = Promise.resolve({
+            ...mockBasketData,
+            basket: { basketId: 'b1', productItems: [] },
+            productsByItemId: {},
+        });
+        await act(async () => {
+            await router.revalidate();
+        });
+        expect(await screen.findByTestId('sf-cart-empty')).toBeInTheDocument();
+        expect(externalControl).toHaveFocus();
+        externalControl.remove();
     });
 
     test('renders an empty basket without its item controls', async () => {
@@ -201,7 +306,7 @@ describe('Cart route component', () => {
             // promise resolves.
             const titles = skeletons.map((el) => el.textContent);
             expect(titles).toHaveLength(1);
-            expect(titles[0]).toBe('You might also like');
+            expect(titles[0]).toBe(getTranslation().t('cart:recommendations.youMightAlsoLike'));
         });
 
         test('renders the rec skeleton via the CartSkeleton fallback while basketDataPromise is pending', async () => {
@@ -251,7 +356,7 @@ describe('Cart route component', () => {
             expect(skeletons).toHaveLength(1);
             const titles = skeletons.map((el) => el.textContent);
             expect(titles).toHaveLength(1);
-            expect(titles[0]).toBe('You might also like');
+            expect(titles[0]).toBe(getTranslation().t('cart:recommendations.youMightAlsoLike'));
         });
 
         test.each([

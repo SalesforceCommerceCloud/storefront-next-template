@@ -102,6 +102,35 @@ describe('OrderSummary mobile heading helpers', () => {
         expect(screen.queryByTestId('mobile-content')).not.toBeInTheDocument();
     });
 
+    test.each([
+        { itemCount: undefined, expected: 3.75 },
+        { itemCount: 3, expected: 3 },
+        { itemCount: 0, expected: 0 },
+    ])('uses count override $itemCount while preserving native amounts and the default unit count', ({
+        itemCount,
+        expected,
+    }) => {
+        const mixedAmounts = {
+            ...basket,
+            productItems: [
+                { itemId: 'milk', productId: 'milk', quantity: 2 },
+                { itemId: 'apples', productId: 'apples', quantity: 0.75 },
+                { itemId: 'bread', productId: 'bread', quantity: 1 },
+            ],
+        };
+        render(
+            <AllProvidersWrapper>
+                <OrderSummaryMobileAccordion basket={mixedAmounts} itemCount={itemCount}>
+                    Summary content
+                </OrderSummaryMobileAccordion>
+            </AllProvidersWrapper>
+        );
+        expect(
+            screen.getByRole('button', { name: t('cart:summary.mobileHeading', { count: expected }) })
+        ).toBeInTheDocument();
+        expect(mixedAmounts.productItems[1].quantity).toBe(0.75);
+    });
+
     test('OrderSummaryMobileAccordion shows price alongside heading when showPrice is true', () => {
         render(
             <AllProvidersWrapper>

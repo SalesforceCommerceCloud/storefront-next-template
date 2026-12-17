@@ -19,6 +19,8 @@ import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { fetchProductsByIds } from '@/lib/api/products.server';
+import { uiConfig } from '@/lib/config.ui';
+import { getCartLayout } from '@/lib/cart/cart-layout';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { getInventoryIdsFromPickupShipments } from '@/extensions/bopis/lib/basket-utils';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
@@ -106,6 +108,10 @@ describe('fetchProductsInBasket', () => {
                     'images',
                     'prices',
                     'promotions',
+                    ...(getCartLayout(uiConfig.pages.cart).departmentOrder.length ||
+                    getCartLayout(uiConfig.pages.cart).catalogDepartmentGrouping
+                        ? ['primary_category']
+                        : []),
                     'variations',
                     ...cartProductMetadataExpansions,
                 ],
@@ -194,6 +200,10 @@ describe('fetchProductsInBasket', () => {
                     'images',
                     'prices',
                     'promotions',
+                    ...(getCartLayout(uiConfig.pages.cart).departmentOrder.length ||
+                    getCartLayout(uiConfig.pages.cart).catalogDepartmentGrouping
+                        ? ['primary_category']
+                        : []),
                     'variations',
                     ...cartProductMetadataExpansions,
                 ],

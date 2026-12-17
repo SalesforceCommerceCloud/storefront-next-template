@@ -50,6 +50,14 @@ export interface UIConfig {
              * @default true
              */
             showRecommendations: boolean;
+            /** Enable controlled bulk removal. @default false */
+            bulkSelection?: boolean;
+            /** Count basket lines independently of native selling amounts. @default units */
+            countMode?: 'units' | 'lines';
+            /** Root category IDs in display order; omitted disables department grouping. */
+            departmentOrder?: readonly string[];
+            /** Group Grocery cart lines using the visible navigation departments. */
+            catalogDepartmentGrouping?: boolean;
             /**
              * When true, the cart line item (default variant) shows the
              * variation-attributes row (e.g. "Color: …", "Size: …").

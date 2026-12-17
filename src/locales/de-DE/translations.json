@@ -336,6 +336,9 @@
         "insufficientStock": "Nicht genügend Bestand verfügbar"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Das könnte Ihnen auch gefallen"
+        },
         "handoffWarning": "Sie sind angemeldet, aber wir konnten die Übertragung Ihres Warenkorbs nicht bestätigen. Prüfen Sie Ihren Warenkorb vor dem Bezahlen.",
         "title": "Warenkorb",
         "delivery": {

@@ -74,7 +74,7 @@ export const WithItems: Story = {
         await waitForStorybookReady(canvasElement);
         const canvas = within(canvasElement);
         await expect(canvas.getByRole('heading', { level: 1 })).toHaveTextContent('1');
-        await expect(canvas.getByText('Button Front Jacket')).toBeVisible();
+        await expect(await canvas.findByText('Button Front Jacket')).toBeVisible();
         // The real cart lazy-loads this action. Settle its Suspense boundary before checking or snapshotting the line.
         await expect(await canvas.findByRole('button', { name: 'Add to Wishlist' })).toBeVisible();
         const gift = canvas.getByRole('checkbox', { name: 'This is a gift.' });

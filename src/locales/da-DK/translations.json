@@ -337,6 +337,9 @@
         "insufficientStock": "Ikke nok på lager"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Du vil måske også synes om"
+        },
         "handoffWarning": "Du er logget ind, men vi kunne ikke bekræfte, at din kurv blev overført. Kontrollér din kurv før betaling.",
         "title": "Kurv",
         "delivery": {

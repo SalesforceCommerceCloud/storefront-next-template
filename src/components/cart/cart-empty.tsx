@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ReactElement } from 'react';
+import type { ReactElement, Ref } from 'react';
 
 // React Router
 import { Link } from '@/components/link';
@@ -33,7 +33,7 @@ import { routes } from '@/route-paths';
  *
  * @see {@link CartContent} - Cart component that uses this for empty state
  */
-export default function EmptyCart(): ReactElement {
+export default function EmptyCart({ headingRef }: { headingRef?: Ref<HTMLDivElement> }): ReactElement {
     const { t } = useTranslation('cart');
     const isRegistered = useAuth()?.userType === 'registered';
 
@@ -60,6 +60,8 @@ export default function EmptyCart(): ReactElement {
 
                     {/* Empty Cart Message */}
                     <Typography
+                        ref={headingRef}
+                        tabIndex={-1}
                         variant="h2"
                         as="h2"
                         className="text-2xl text-center font-semibold text-foreground mb-2">

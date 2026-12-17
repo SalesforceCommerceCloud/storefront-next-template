@@ -251,7 +251,7 @@ describe('CartContent', () => {
         expect(screen.queryByTestId('sf-cart-container')).not.toBeInTheDocument();
     });
 
-    test('exposes the cart-delivery-group, order-summary, and bonus-products-rail data-slot hooks', () => {
+    test('exposes the cart-delivery-group, order-summary, and bonus-products-rail data-slot hooks', async () => {
         // These data-slot attributes are the styling contract verticals hook into
         // (cosmetic restyles all three via base.css). A bonus discount line item is
         // included so the bonus rail branch renders alongside delivery + summary.
@@ -274,7 +274,7 @@ describe('CartContent', () => {
             promotions: mockPromotionMap as any,
         });
 
-        expect(container.querySelector('[data-slot="cart-delivery-group"]')).toBeInTheDocument();
+        await waitFor(() => expect(container.querySelector('[data-slot="cart-delivery-group"]')).toBeInTheDocument());
         expect(container.querySelector('[data-slot="order-summary"]')).toBeInTheDocument();
         expect(container.querySelector('[data-slot="bonus-products-rail"]')).toBeInTheDocument();
     });

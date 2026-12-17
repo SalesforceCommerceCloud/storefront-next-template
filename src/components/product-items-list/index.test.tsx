@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 
 // React Router
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -134,6 +135,32 @@ describe('ProductItemsList', () => {
         vi.clearAllMocks();
     });
 
+    test('updates controlled row content when basket and product references stay unchanged', () => {
+        const items = [mockProductItem];
+        const products = { 'item-1': mockProduct };
+        function ControlledRows() {
+            const [selected, setSelected] = useState(false);
+            return (
+                <>
+                    <button type="button" onClick={() => setSelected((value) => !value)}>
+                        Toggle selection
+                    </button>
+                    <ProductItemsList
+                        productItems={items}
+                        productsByItemId={products}
+                        lineItemExtra={() => (
+                            <input aria-label="Select row" type="checkbox" checked={selected} readOnly />
+                        )}
+                    />
+                </>
+            );
+        }
+        renderWithRouter(<ControlledRows />);
+        expect(screen.getByRole('checkbox', { name: 'Select row' })).not.toBeChecked();
+        fireEvent.click(screen.getByRole('button', { name: 'Toggle selection' }));
+        expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked();
+    });
+
     test.each([
         { basePrice: undefined, price: undefined, priceAfterItemDiscount: undefined, expected: undefined },
         { basePrice: 10, price: undefined, priceAfterItemDiscount: undefined, expected: undefined },
@@ -152,6 +179,29 @@ describe('ProductItemsList', () => {
     });
 
     describe('Basic Rendering', () => {
+        test('preserves default h2 headings and updates an explicit level with stable item references', () => {
+            const productItems = [mockProductItem];
+            const productsByItemId = { 'item-1': mockProduct };
+            function HeadingRows() {
+                const [headingLevel, setHeadingLevel] = useState<'h2' | 'h4'>('h2');
+                return (
+                    <>
+                        <button onClick={() => setHeadingLevel('h4')}>Nest product headings</button>
+                        <ProductItemsList
+                            productItems={productItems}
+                            productsByItemId={productsByItemId}
+                            headingLevel={headingLevel}
+                        />
+                    </>
+                );
+            }
+            renderWithRouter(<HeadingRows />);
+            expect(screen.getByRole('heading', { level: 2, name: 'Test Product' })).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'Nest product headings' }));
+            expect(screen.getByRole('heading', { level: 4, name: 'Test Product' })).toBeInTheDocument();
+            expect(screen.queryByRole('heading', { level: 2, name: 'Test Product' })).not.toBeInTheDocument();
+        });
+
         test('should render list of product items', () => {
             const productItems = [mockProductItem];
             const productsByItemId = { 'item-1': mockProduct };
@@ -274,6 +324,42 @@ describe('ProductItemsList', () => {
                 ],
             },
         ];
+
+        test('counts undisplayed bonus siblings and updates their shared allowance without changing the displayed list', () => {
+            const first = {
+                ...mockProductItem,
+                itemId: 'bonus-item-1',
+                productId: 'bonus-product-1',
+                bonusProductLineItem: true,
+                bonusDiscountLineItemId: 'bonus-discount-1',
+                quantity: 1,
+            };
+            const sibling = { ...first, itemId: 'bonus-item-2', productId: 'bonus-product-2' };
+            const displayedItems = [first];
+            const productsByItemId = { 'bonus-item-1': mockProduct };
+            function GroupedBonusScope() {
+                const [allItems, setAllItems] = useState([first, sibling]);
+                return (
+                    <>
+                        <button onClick={() => setAllItems([first, { ...sibling, quantity: 2 }])}>
+                            Change other department
+                        </button>
+                        <ProductItemsList
+                            productItems={displayedItems}
+                            allProductItems={allItems}
+                            productsByItemId={productsByItemId}
+                            bonusDiscountLineItems={mockBonusDiscountLineItems}
+                        />
+                    </>
+                );
+            }
+            renderWithRouter(<GroupedBonusScope />);
+            expect(screen.getAllByRole('spinbutton')).toHaveLength(1);
+            expect(screen.getByRole('spinbutton')).toHaveAttribute('max', '2');
+            fireEvent.click(screen.getByRole('button', { name: 'Change other department' }));
+            expect(screen.getByRole('spinbutton')).toHaveAttribute('max', '1');
+            expect(screen.getAllByRole('spinbutton')).toHaveLength(1);
+        });
 
         test('should calculate max quantity for choice-based bonus product', () => {
             const choiceBonusProduct1 = {

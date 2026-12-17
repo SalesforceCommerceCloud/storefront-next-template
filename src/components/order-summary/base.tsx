@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Fragment, type ReactElement } from 'react';
+import { Fragment, type ReactElement, type ReactNode } from 'react';
 
 // Third-party
 import { ShoppingCart } from 'lucide-react';
@@ -85,6 +85,9 @@ interface OrderSummaryProps {
     inventoryValidation?: CartInventoryValidationResult;
     /** Additional merchant checkout gate; also suppresses express-payment entry points. */
     checkoutBlockedReason?: string;
+    checkoutPending?: boolean;
+    checkoutBlocked?: boolean;
+    checkoutBlockReason?: ReactNode;
     surface?: 'cart' | 'checkout';
 }
 
@@ -354,13 +357,20 @@ export default function OrderSummary({
     className,
     inventoryValidation,
     checkoutBlockedReason,
+    checkoutPending = false,
+    checkoutBlocked: externalCheckoutBlocked = false,
+    checkoutBlockReason,
     surface,
 }: OrderSummaryProps): ReactElement {
     const { t, i18n } = useTranslation('cart');
     const { currency: siteCurrency } = useSite();
     const currency = basket.currency ?? siteCurrency;
     const desktopHeadingId = 'order-summary-heading-desktop';
-    const checkoutBlocked = !!checkoutBlockedReason || !!inventoryValidation?.hasInventoryIssues;
+    const checkoutBlocked =
+        checkoutPending ||
+        externalCheckoutBlocked ||
+        !!checkoutBlockedReason ||
+        !!inventoryValidation?.hasInventoryIssues;
     const summaryRegionAccessibilityProps = { 'aria-label': t('summary.orderSummary') };
 
     const hasBasketId = 'basketId' in basket && basket.basketId;
@@ -430,6 +440,11 @@ export default function OrderSummary({
                             {checkoutBlockedReason}
                         </p>
                     )}
+                    {externalCheckoutBlocked && checkoutBlockReason && (
+                        <p role="status" id="cart-checkout-error-desktop">
+                            {checkoutBlockReason}
+                        </p>
+                    )}
                     <Button
                         asChild={!checkoutBlocked}
                         className="w-full text-sm mt-2"
@@ -440,7 +455,9 @@ export default function OrderSummary({
                                 ? 'cart-checkout-blocked'
                                 : inventoryValidation?.hasInventoryIssues
                                   ? 'cart-inventory-error-desktop'
-                                  : undefined
+                                  : externalCheckoutBlocked && checkoutBlockReason
+                                    ? 'cart-checkout-error-desktop'
+                                    : undefined
                         }>
                         {checkoutBlocked ? (
                             <span>{t('checkout.continueToCheckout')}</span>

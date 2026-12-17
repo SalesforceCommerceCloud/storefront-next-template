@@ -338,6 +338,9 @@
         "insufficientStock": "庫存不足"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "您可能也喜歡"
+        },
         "handoffWarning": "您已登入，但我們無法確認購物車是否已轉移。請在結帳前檢查購物車。",
         "title": "購物車",
         "delivery": {

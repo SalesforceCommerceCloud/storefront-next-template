@@ -42,6 +42,12 @@ export interface CartInventoryValidationResult {
     totalItemsWithIssues: number;
 }
 
+/** Optional delivery-specific availability, or undefined to use standard inventory rules. */
+export type DeliveryInventoryOverride = (
+    item: ShopperBasketsV2.schemas['ProductItem'],
+    product: ShopperProducts.schemas['Product']
+) => boolean | undefined;
+
 /**
  * Validates all cart items against available inventory (ATS for site, stockLevel for BOPIS).
  *
@@ -67,7 +73,8 @@ export interface CartInventoryValidationResult {
  */
 export function validateCartInventory(
     basket: ShopperBasketsV2.schemas['Basket'] | undefined,
-    productsByItemId: Record<string, ShopperProducts.schemas['Product']>
+    productsByItemId: Record<string, ShopperProducts.schemas['Product']>,
+    deliveryInventoryOverride?: DeliveryInventoryOverride
 ): CartInventoryValidationResult {
     if (basket && Object.values(productsByItemId).some((product) => typeof product.c_localInventoryId === 'string')) {
         return validateLocalCartInventory(basket, productsByItemId);
@@ -126,14 +133,16 @@ export function validateCartInventory(
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
         // Check if item is in stock for requested quantity
-        const inStock = isInStock({
-            product,
-            isPickup: fulfillment.isPickup,
-            // @sfdc-extension-line SFDC_EXT_BOPIS
-            storeInventoryId: fulfillment.storeInventoryId,
-            quantity: item.quantity,
-            variant: null,
-        });
+        const inStock =
+            (!fulfillment.isPickup ? deliveryInventoryOverride?.(item, product) : undefined) ??
+            isInStock({
+                product,
+                isPickup: fulfillment.isPickup,
+                // @sfdc-extension-line SFDC_EXT_BOPIS
+                storeInventoryId: fulfillment.storeInventoryId,
+                quantity: item.quantity,
+                variant: null,
+            });
 
         if (!inStock) {
             // Get available stock level
@@ -186,7 +195,11 @@ export function validateCartInventory(
  */
 export function useCartInventoryValidation(
     basket: ShopperBasketsV2.schemas['Basket'] | undefined,
-    productsByItemId: Record<string, ShopperProducts.schemas['Product']>
+    productsByItemId: Record<string, ShopperProducts.schemas['Product']>,
+    deliveryInventoryOverride?: DeliveryInventoryOverride
 ): CartInventoryValidationResult {
-    return useMemo(() => validateCartInventory(basket, productsByItemId), [basket, productsByItemId]);
+    return useMemo(
+        () => validateCartInventory(basket, productsByItemId, deliveryInventoryOverride),
+        [basket, productsByItemId, deliveryInventoryOverride]
+    );
 }

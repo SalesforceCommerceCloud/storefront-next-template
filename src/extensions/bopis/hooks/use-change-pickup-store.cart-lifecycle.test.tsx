@@ -79,15 +79,19 @@ function deferred<T>() {
 
 describe('unchanged pickup hook with the production deferred cart tree', () => {
     it.each([
-        { remount: false, beforeConfirm: true, result: 'success', chooser: 'cart', selected: 'B' },
-        { remount: false, result: 'success', chooser: 'cart', selected: 'B' },
-        { remount: true, result: 'success', chooser: 'cart', selected: 'B' },
-        { remount: false, result: 'failure', chooser: 'cart', selected: 'B' },
-        { remount: false, result: 'success', chooser: 'cart', selected: 'A' },
-        { remount: false, result: 'success', chooser: 'header', selected: 'B' },
-    ])('preserves baseline mounted dispatch/feedback/publication and inherited remount deficiency: %j', async ({
-        remount,
+        { resolveAfterConfirm: false, beforeConfirm: true, result: 'success', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: false, result: 'success', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: true, result: 'success', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: true, result: 'failure', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: false, result: 'failure', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: false, fastRevalidation: true, result: 'success', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: false, fastRevalidation: true, result: 'failure', chooser: 'cart', selected: 'B' },
+        { resolveAfterConfirm: false, result: 'success', chooser: 'cart', selected: 'A' },
+        { resolveAfterConfirm: false, result: 'success', chooser: 'header', selected: 'B' },
+    ])('preserves pickup dispatch, feedback and publication when wishlist resolves: %j', async ({
+        resolveAfterConfirm,
         beforeConfirm,
+        fastRevalidation,
         result,
         chooser,
         selected,
@@ -96,7 +100,7 @@ describe('unchanged pickup hook with the production deferred cart tree', () => {
         evidence.unmounts = 0;
         evidence.toast.mockClear();
         const wishlist = deferred<string[]>();
-        if (!remount && !beforeConfirm) wishlist.resolve([]);
+        if (!resolveAfterConfirm && !beforeConfirm) wishlist.resolve([]);
         const pickup = deferred<{ success: boolean; error?: { message: string } }>();
         let persistedStore = 'A';
         const pickupAction = vi.fn(async ({ request }: { request: Request }) => {
@@ -118,6 +122,7 @@ describe('unchanged pickup hook with the production deferred cart tree', () => {
             storesByStoreId: {},
         };
         const revalidation = deferred<void>();
+        if (fastRevalidation) revalidation.resolve();
         const cartData = () => ({
             basketDataPromise: Promise.resolve(basketData),
             wishlistProductIdsPromise: wishlist.promise,
@@ -174,12 +179,13 @@ describe('unchanged pickup hook with the production deferred cart tree', () => {
         fireEvent.click(screen.getByText(chooser === 'cart' ? 'Change Store' : 'Header chooser'));
         if (beforeConfirm) {
             const mountsBefore = evidence.mounts;
+            const unmountsBefore = evidence.unmounts;
             await act(async () => {
                 wishlist.resolve([]);
                 await wishlist.promise;
             });
-            await waitFor(() => expect(evidence.mounts).toBeGreaterThan(mountsBefore));
-            expect(evidence.unmounts).toBeGreaterThan(0);
+            expect(evidence.mounts).toBe(mountsBefore);
+            expect(evidence.unmounts).toBe(unmountsBefore);
             expect(pickupAction).not.toHaveBeenCalled();
         }
         fireEvent.click(screen.getByText(`Confirm ${selected}`));
@@ -193,13 +199,14 @@ describe('unchanged pickup hook with the production deferred cart tree', () => {
         }
         await waitFor(() => expect(pickupAction).toHaveBeenCalledTimes(1));
         const mountsBefore = evidence.mounts;
-        if (remount) {
+        const unmountsBefore = evidence.unmounts;
+        if (resolveAfterConfirm) {
             await act(async () => {
                 wishlist.resolve([]);
                 await wishlist.promise;
             });
-            await waitFor(() => expect(evidence.mounts).toBeGreaterThan(mountsBefore));
-            expect(evidence.unmounts).toBeGreaterThan(0);
+            expect(evidence.mounts).toBe(mountsBefore);
+            expect(evidence.unmounts).toBe(unmountsBefore);
         }
         await act(async () => {
             pickup.resolve(
@@ -209,19 +216,13 @@ describe('unchanged pickup hook with the production deferred cart tree', () => {
         });
         expect(pickupAction).toHaveBeenCalledTimes(1);
         try {
-            if (remount) {
-                // Independently reproduced on d038ffbc7: caller loses its anonymous fetcher observer.
-                await waitFor(() => expect(cartLoader).toHaveBeenCalledTimes(3));
-                expect(evidence.toast).not.toHaveBeenCalled();
-            } else {
-                await waitFor(() =>
-                    expect(evidence.toast).toHaveBeenCalledWith(
-                        result === 'success' ? expect.any(String) : 'Pickup failed',
-                        result === 'success' ? 'success' : 'error'
-                    )
-                );
-                expect(evidence.toast).toHaveBeenCalledTimes(1);
-            }
+            await waitFor(() =>
+                expect(evidence.toast).toHaveBeenCalledWith(
+                    result === 'success' ? expect.any(String) : 'Pickup failed',
+                    result === 'success' ? 'success' : 'error'
+                )
+            );
+            expect(evidence.toast).toHaveBeenCalledTimes(1);
         } finally {
             revalidation.resolve();
             await waitFor(() =>

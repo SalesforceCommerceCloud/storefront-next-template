@@ -144,6 +144,7 @@ export const resourceRoutes = {
     cartItemAdd: '/action/cart-item-add',
     cartReorder: '/action/cart-reorder',
     cartItemRemove: '/action/cart-item-remove',
+    cartItemsRemove: '/action/cart-items-remove',
     cartItemUpdate: '/action/cart-item-update',
     basketPaymentSelection: '/action/basket-payment-selection',
     cartItemSubstitute: '/action/cart-item-substitute',

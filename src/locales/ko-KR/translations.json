@@ -337,6 +337,9 @@
         "insufficientStock": "재고가 부족합니다"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "추천 상품"
+        },
         "handoffWarning": "로그인했지만 장바구니 이전을 확인하지 못했습니다. 결제 전에 장바구니를 확인하세요.",
         "title": "카트",
         "delivery": {

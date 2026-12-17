@@ -419,6 +419,8 @@
             "heading_other": "Delivery - {{deliveryCount}} out of {{count}} items",
             "heading": "Delivery - {{deliveryCount}} out of {{totalCount}} items"
         },
+        "headingCount_one": "{{count}} item",
+        "headingCount_other": "{{count}} items",
         "itemCount_one": "Cart (1 item)",
         "itemCount_other": "Cart ({{count}} items)",
         "empty": {
@@ -561,7 +563,31 @@
             "bonusChoiceRetained": "This gift is unavailable. Remove it to choose another eligible gift, or choose another store.",
             "bonusAutoRetained": "This automatic promotional gift is unavailable. Choose another store or review the qualifying items."
         },
-        "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically."
+        "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically.",
+        "recommendations": {
+            "youMightAlsoLike": "You might also like"
+        },
+        "selection": {
+            "select": "Select items",
+            "cancel": "Cancel",
+            "all": "Select all",
+            "remove": "Remove selected",
+            "confirmTitle": "Remove selected items?",
+            "confirmDescription_one": "Remove {{count}} item from your cart?",
+            "confirmDescription_other": "Remove {{count}} items from your cart?",
+            "confirmCancel": "Keep items",
+            "confirmAction": "Remove items",
+            "count_one": "{{count}} item selected",
+            "count_other": "{{count}} items selected",
+            "removed_one": "{{count}} item removed from your cart",
+            "removed_other": "{{count}} items removed from your cart",
+            "item": "Select {{name}}",
+            "failed": "We could not confirm the removal. Your selection is kept while we refresh your cart.",
+            "refresh": "Refresh cart"
+        },
+        "departments": {
+            "other": "Other items"
+        }
     },
     "checkout": {
         "pageTitle": "Checkout",

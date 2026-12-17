@@ -335,6 +335,9 @@
         "insufficientStock": "Onvoldoende voorraad beschikbaar"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Dit vind je misschien ook leuk"
+        },
         "handoffWarning": "Je bent ingelogd, maar we konden de overdracht van je winkelwagen niet bevestigen. Controleer je winkelwagen voordat je afrekent.",
         "title": "Winkelwagen",
         "delivery": {

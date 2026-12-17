@@ -32,6 +32,7 @@ type Basket = ShopperBasketsV2.schemas['Basket'];
 /** Enum of all registered basket action operations. */
 export enum BasketAction {
     CartItemRemove = 'CartItemRemove',
+    CartItemsRemove = 'CartItemsRemove',
     CartItemUpdate = 'CartItemUpdate',
     CartItemAdd = 'CartItemAdd',
     CartSetAdd = 'CartSetAdd',
@@ -161,10 +162,9 @@ export function createBasketAction<TInput>(
         }
 
         const clients = createApiClients(context);
-        const formData = await request.formData();
-
         let parsedData: TInput;
         try {
+            const formData = await request.formData();
             parsedData = parse(formData);
         } catch (error) {
             logger.warn(`${action}: failed to parse form data`, { error });

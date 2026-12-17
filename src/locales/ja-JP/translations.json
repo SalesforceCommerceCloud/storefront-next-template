@@ -337,6 +337,9 @@
         "insufficientStock": "在庫が不足しています。"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "こちらもどうぞ"
+        },
         "handoffWarning": "ログインしましたが、カートの移行を確認できませんでした。お支払い前にカートをご確認ください。",
         "title": "買い物カゴ",
         "delivery": {

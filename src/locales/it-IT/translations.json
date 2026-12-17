@@ -345,6 +345,9 @@
         "insufficientStock": "Scorte insufficienti"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Potrebbe interessarti anche"
+        },
         "handoffWarning": "Hai effettuato l'accesso, ma non siamo riusciti a confermare il trasferimento del carrello. Controlla il carrello prima di pagare.",
         "title": "Carrello",
         "delivery": {

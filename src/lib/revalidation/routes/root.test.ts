@@ -86,6 +86,7 @@ describe('rootShouldRevalidate', () => {
         const skippedMutations: ReadonlyArray<{ label: string; formMethod: 'POST' | 'PATCH'; formAction: string }> = [
             { label: 'add-to-cart', formMethod: 'POST', formAction: resourceRoutes.cartItemAdd },
             { label: 'a cart-item remove', formMethod: 'POST', formAction: resourceRoutes.cartItemRemove },
+            { label: 'a bulk cart-item remove', formMethod: 'POST', formAction: resourceRoutes.cartItemsRemove },
             { label: 'a cart-item update', formMethod: 'PATCH', formAction: resourceRoutes.cartItemUpdate },
             { label: 'a cart substitution', formMethod: 'POST', formAction: resourceRoutes.cartItemSubstitute },
             { label: 'a cart-bundle add', formMethod: 'POST', formAction: resourceRoutes.cartBundleAdd },

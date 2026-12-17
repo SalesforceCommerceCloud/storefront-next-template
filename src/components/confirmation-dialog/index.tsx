@@ -55,6 +55,7 @@ export interface ConfirmationDialogProps extends React.ComponentProps<typeof Ale
     cancelButtonAriaLabel?: string;
     /** ARIA label for the confirm button (optional) */
     confirmButtonAriaLabel?: string;
+    onCloseAutoFocus?: React.ComponentProps<typeof AlertDialogContent>['onCloseAutoFocus'];
 }
 
 /**
@@ -82,11 +83,12 @@ export function ConfirmationDialog({
     className = 'sm:max-w-sm',
     cancelButtonAriaLabel,
     confirmButtonAriaLabel,
+    onCloseAutoFocus,
     ...props
 }: ConfirmationDialogProps): ReactElement {
     return (
         <AlertDialog {...props}>
-            <AlertDialogContent className={className}>
+            <AlertDialogContent className={className} onCloseAutoFocus={onCloseAutoFocus}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{title}</AlertDialogTitle>
                     <AlertDialogDescription>{description}</AlertDialogDescription>

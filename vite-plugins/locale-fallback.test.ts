@@ -16,6 +16,8 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
 import { localeFallback as localeFallbackPlugins } from './locale-fallback';
@@ -238,9 +240,11 @@ describe('bundled locale labels', () => {
         expect(labels.default.empty).toBe('');
         expect(labels.$localeLabels).toBe('label binding');
     });
-    it('emits one shared nested namespace while preserving both locales existing labels', async () => {
+    it.each([
+        30, 300,
+    ])('shares a missing nested namespace of size %i while preserving existing labels', async (repeats) => {
         const { target, fallback } = fixture();
-        const sharedLabel = 'shared-namespace-label-'.repeat(300);
+        const sharedLabel = 'shared-namespace-label-'.repeat(repeats);
         writeFileSync(fallback, JSON.stringify({ checkout: { title: 'Checkout', missing: { label: sharedLabel } } }));
         const second = join(dirname(dirname(target)), 'de-DE/translations.json');
         mkdirSync(dirname(second));
@@ -260,6 +264,55 @@ describe('bundled locale labels', () => {
         expect(
             chunks.filter((entry) => entry.isEntry).every((entry) => entry.imports.includes(shared?.fileName ?? ''))
         ).toBe(true);
+        const outputDir = join(dirname(dirname(dirname(dirname(target)))), 'built-labels');
+        mkdirSync(outputDir, { recursive: true });
+        for (const chunk of chunks) writeFileSync(join(outputDir, chunk.fileName), chunk.code);
+        for (const [entryName, title] of [
+            ['first', 'Paiement'],
+            ['second', 'Bezahlen'],
+        ] as const) {
+            const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === entryName);
+            if (!entry) throw new Error(`Missing locale entry ${entryName}`);
+            const labels = JSON.parse(
+                execFileSync(
+                    process.execPath,
+                    [
+                        '--input-type=module',
+                        '-e',
+                        'const labels = await import(process.argv[1]); process.stdout.write(JSON.stringify(labels.default.checkout));',
+                        pathToFileURL(join(outputDir, entry.fileName)).href,
+                    ],
+                    { encoding: 'utf8' }
+                )
+            );
+            expect(labels).toEqual({ title, missing: { label: sharedLabel } });
+        }
+    });
+    it('shares only the largest smaller missing namespace per locale', async () => {
+        const { target, fallback } = fixture();
+        const small = 'Small fallback label '.repeat(30);
+        const large = 'Large fallback label '.repeat(40);
+        writeFileSync(
+            fallback,
+            JSON.stringify({ checkout: { title: 'Checkout', small: { small }, large: { large } } })
+        );
+        const second = join(dirname(dirname(target)), 'de-DE/translations.json');
+        mkdirSync(dirname(second));
+        writeFileSync(second, JSON.stringify({ checkout: { title: 'Bezahlen' } }));
+        const result = await build({
+            configFile: false,
+            logLevel: 'silent',
+            plugins: localeFallbackPlugins({ language: 'en-GB' }),
+            build: { write: false, lib: { entry: { first: target, second }, formats: ['es'] }, minify: true },
+        });
+        const output = Array.isArray(result) ? result[0] : result;
+        if (!('output' in output)) throw new Error('Expected an in-memory build');
+        const chunks = output.output.filter((entry) => entry.type === 'chunk');
+        const shared = chunks.filter((entry) => !entry.isEntry);
+        expect(shared).toHaveLength(1);
+        expect(shared[0].code).toContain(large);
+        expect(shared[0].code).not.toContain(small);
+        expect(chunks.filter((entry) => entry.isEntry).every((entry) => entry.code.includes(small))).toBe(true);
     });
     it.each([
         'null',

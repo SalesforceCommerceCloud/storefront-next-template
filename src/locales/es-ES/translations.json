@@ -337,6 +337,9 @@
         "insufficientStock": "No hay suficiente stock disponible"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Es posible que también le interese"
+        },
         "handoffWarning": "Has iniciado sesión, pero no pudimos confirmar la transferencia de tu carrito. Revisa tu carrito antes de pagar.",
         "title": "Carrito",
         "delivery": {

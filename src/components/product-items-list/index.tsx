@@ -13,13 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 
 // Commerce SDK
 import type { ShopperBasketsV2, ShopperProducts, ShopperPromotions } from '@/scapi';
 
 // Components
 import ProductItem from '@/components/product-item';
+import StableDepartmentRows, { type StableRowSection } from '@/components/cart-department-groups/stable-rows';
 import SelectBonusProductsCard from '@/components/cart/select-bonus-products-card';
 import { Card } from '@/components/ui/card';
 
@@ -57,8 +58,20 @@ const SUMMARY_SPACING = 'space-y-5';
  * @property {function} [lineItemExtra] - Optional render prop for extra content at the end of each line’s right column (e.g. gift)
  */
 interface ProductItemsListProps {
+    renderItem?: (
+        item: ShopperBasketsV2.schemas['ProductItem'],
+        product: ShopperProducts.schemas['Product'] | undefined,
+        enriched: EnrichedProductItem
+    ) => ReactElement | undefined;
+    departmentGrouping?: { departmentOrder: readonly string[]; otherLabel: string; headingLevel: 2 | 3 };
+    sections?: readonly StableRowSection<ShopperBasketsV2.schemas['ProductItem']>[];
+    headingLevelForItem?: (
+        item: ShopperBasketsV2.schemas['ProductItem']
+    ) => ComponentProps<typeof ProductItem>['headingLevel'];
     /** Array of product items from the basket */
     productItems: ShopperBasketsV2.schemas['ProductItem'][] | undefined;
+    /** Full native quantity scope when the rendered rows are partitioned into groups. */
+    allProductItems?: ShopperBasketsV2.schemas['ProductItem'][];
     /** Required item ID to product mapping for enhanced product data */
     productsByItemId: Record<string, ShopperProducts.schemas['Product']>;
     /** Optional promotions by ID for displaying promotion information */
@@ -67,6 +80,8 @@ interface ProductItemsListProps {
     bonusDiscountLineItems?: ShopperBasketsV2.schemas['BonusDiscountLineItem'][];
     /** Display variant: 'default' for full product cards, 'summary' for compact list view */
     variant?: 'default' | 'summary';
+    /** Product heading level for the caller's hierarchy; defaults to h2. */
+    headingLevel?: ComponentProps<typeof ProductItem>['headingLevel'];
     /**
      * Optional render prop function to generate primary action buttons for each product
      * @param product - Combined product data (basket item + product details)
@@ -81,6 +96,8 @@ interface ProductItemsListProps {
     secondaryActions?: (product: EnrichedProductItem) => ReactElement | undefined;
     /** Optional per-line fulfillment UI (e.g. BOPIS pickup vs delivery dropdown on cart) */
     deliveryActions?: (product: EnrichedProductItem) => ReactElement | undefined;
+    /** Optional content before the product image in a default cart line. */
+    lineItemLeading?: (product: EnrichedProductItem) => ReactNode;
     /** Optional extra UI at the end of the cart line right column (e.g. gift checkbox) */
     lineItemExtra?: (product: EnrichedProductItem) => ReactElement | undefined;
     /** Optional basket for bonus product selection */
@@ -95,6 +112,7 @@ interface ProductItemsListProps {
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     /** Whether items in this list are pickup items (affects stock level calculation) */
     isPickup?: boolean;
+    isPickupForItem?: (item: ShopperBasketsV2.schemas['ProductItem']) => boolean;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 }
 
@@ -153,19 +171,28 @@ interface ProductItemsListProps {
  */
 export default function ProductItemsList({
     productItems,
+    renderItem,
+    departmentGrouping,
+    sections,
+    headingLevelForItem,
+    allProductItems,
     productsByItemId,
     promotions,
     bonusDiscountLineItems,
     variant = 'default',
+    headingLevel,
     primaryAction,
     secondaryActions,
     deliveryActions,
     lineItemExtra,
+    lineItemLeading,
     basket,
     onSelectBonusProducts,
     separateCards = false,
     // @sfdc-extension-line SFDC_EXT_BOPIS
     isPickup = false,
+    // @sfdc-extension-line SFDC_EXT_BOPIS
+    isPickupForItem,
 }: ProductItemsListProps): ReactElement {
     /**
      * Build bonus promotion map and get attached promotions
@@ -195,7 +222,11 @@ export default function ProductItemsList({
         productItems.forEach((productItem) => {
             if (!productItem.itemId) return;
 
-            const maxQuantity = calculateMaxQuantityForBonusProduct(productItem, productItems, bonusDiscountLineItems);
+            const maxQuantity = calculateMaxQuantityForBonusProduct(
+                productItem,
+                allProductItems ?? productItems,
+                bonusDiscountLineItems
+            );
 
             if (maxQuantity !== undefined) {
                 maxQuantities.set(productItem.itemId, maxQuantity);
@@ -203,14 +234,14 @@ export default function ProductItemsList({
         });
 
         return maxQuantities;
-    }, [bonusDiscountLineItems, productItems]);
+    }, [bonusDiscountLineItems, productItems, allProductItems]);
 
     /**
      * Memoized list of ProductItem components with combined data
      *
      * This memoization prevents unnecessary re-renders when data props haven't changed.
-     * Function props (primaryAction, secondaryActions) are excluded from dependencies
-     * to avoid re-computation when parent components re-render with new function references.
+     * Render callbacks participate in memoization so controlled row content updates
+     * even when basket and product object references stay unchanged.
      * Each product item combines basket data with product details for enhanced display.
      */
     const memoizedItems = useMemo(() => {
@@ -241,19 +272,23 @@ export default function ProductItemsList({
 
             const currentProductItem = (
                 <>
-                    <ProductItem
-                        productItem={enrichedProductItem}
-                        primaryAction={primaryAction}
-                        secondaryActions={secondaryActions}
-                        deliveryActions={deliveryActions}
-                        lineItemExtra={lineItemExtra?.(enrichedProductItem)}
-                        displayVariant={variant}
-                        promotions={promotions}
-                        bonusDiscountLineItems={bonusDiscountLineItems}
-                        maxBonusQuantity={maxQuantity}
-                        // @sfdc-extension-line SFDC_EXT_BOPIS
-                        isPickup={isPickup}
-                    />
+                    {renderItem?.(productItem, productData, enrichedProductItem) ?? (
+                        <ProductItem
+                            productItem={enrichedProductItem}
+                            headingLevel={headingLevelForItem?.(productItem) ?? headingLevel}
+                            primaryAction={primaryAction}
+                            secondaryActions={secondaryActions}
+                            deliveryActions={deliveryActions}
+                            lineItemExtra={lineItemExtra?.(enrichedProductItem)}
+                            lineItemLeading={lineItemLeading?.(enrichedProductItem)}
+                            displayVariant={variant}
+                            promotions={promotions}
+                            bonusDiscountLineItems={bonusDiscountLineItems}
+                            maxBonusQuantity={maxQuantity}
+                            // @sfdc-extension-line SFDC_EXT_BOPIS
+                            isPickup={isPickupForItem?.(productItem) ?? isPickup}
+                        />
+                    )}
 
                     {/* Render bonus product selection card if eligible */}
                     {bonusPromo && (
@@ -280,21 +315,44 @@ export default function ProductItemsList({
                 </li>
             );
         });
-        // Intentionally exclude primaryAction and secondaryActions from dependencies
-        // to prevent re-computation when parent components re-render with new function references
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, [
         productItems,
+        renderItem,
         productsByItemId,
         promotions,
         bonusDiscountLineItems,
         variant,
+        headingLevel,
+        headingLevelForItem,
         attachedPromotions,
         bonusProductMaxQuantities,
+        primaryAction,
+        secondaryActions,
+        deliveryActions,
+        lineItemExtra,
+        lineItemLeading,
+        separateCards,
+        onSelectBonusProducts,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         isPickup,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        isPickupForItem,
     ]);
 
+    if (departmentGrouping) {
+        return (
+            <StableDepartmentRows
+                sections={sections}
+                items={productItems ?? []}
+                rows={memoizedItems}
+                productsByItemId={productsByItemId}
+                departmentOrder={departmentGrouping.departmentOrder}
+                otherLabel={departmentGrouping.otherLabel}
+                headingLevel={departmentGrouping.headingLevel}
+                className={variant === 'summary' ? SUMMARY_SPACING : DEFAULT_SPACING}
+            />
+        );
+    }
     return (
         <ul role="list" className={variant === 'summary' ? SUMMARY_SPACING : DEFAULT_SPACING}>
             {memoizedItems}
