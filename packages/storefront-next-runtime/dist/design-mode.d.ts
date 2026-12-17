@@ -1,4 +1,4 @@
-//#region src/design/modeDetection.d.ts
+//#region src/design/react/core/modeDetection.d.ts
 /**
  * Copyright 2026 Salesforce, Inc.
  *
@@ -19,23 +19,38 @@
  */
 type PageDesignerMode = 'EDIT' | 'PREVIEW';
 /**
- * Get the mode parameter from URL search params
+ * Query parameter Page Designer uses to put the storefront into EDIT or PREVIEW mode.
+ * Shared with business features (e.g. login `mode=password`), so the storefront never writes it.
+ */
+declare const PD_MODE_QUERY_PARAM = "mode";
+/**
+ * Query parameter the storefront writes to carry the Page Designer mode onto later navigations,
+ * fetches, and redirects without overwriting a business `mode` value.
+ */
+declare const PD_MODE_TRANSPORT_PARAM = "pdMode";
+/**
+ * Get the active Page Designer mode.
+ *
+ * Reads an exact `mode=EDIT|PREVIEW` first (set by Page Designer, and the freshest value on frame reload),
+ * then falls back to an exact `pdMode=EDIT|PREVIEW` (carried by the storefront across navigations).
+ * Any other value, including business `mode` values such as `password`, resolves to `null`.
+ *
  * @param url - Optional URL string or Request object for server-side usage. If not provided, uses window.location on client-side
- * @returns The mode parameter value or null if not found
+ * @returns The active Page Designer mode, or null
  */
 declare const getUrlMode: (url?: string | URL | Request) => PageDesignerMode | null;
 /**
  * Check if design mode is active
  * @param url - Optional URL string or Request object for server-side usage
- * @returns True if mode=EDIT is present in URL
+ * @returns True if mode=EDIT (or pdMode=EDIT) is present in URL
  */
 declare const isDesignModeActive: (url?: string | URL | Request) => boolean;
 /**
  * Check if preview mode is active
  * @param url - Optional URL string or Request object for server-side usage
- * @returns True if mode=PREVIEW is present in URL
+ * @returns True if mode=PREVIEW (or pdMode=PREVIEW) is present in URL
  */
 declare const isPreviewModeActive: (url?: string | URL | Request) => boolean;
 //#endregion
-export { PageDesignerMode, getUrlMode, isDesignModeActive, isPreviewModeActive };
+export { PD_MODE_QUERY_PARAM, PD_MODE_TRANSPORT_PARAM, PageDesignerMode, getUrlMode, isDesignModeActive, isPreviewModeActive };
 //# sourceMappingURL=design-mode.d.ts.map

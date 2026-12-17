@@ -649,6 +649,16 @@ describe('root.tsx', () => {
                 expect(getByTestId('header-logo').tagName).toBe('A');
             });
 
+            // The error page renders in place of App, so it mounts Page Designer itself. Otherwise its
+            // plain home and logo links drop the mode inside the Page Designer frame.
+            it('renders the error page inside the Page Designer provider', () => {
+                const error = { status: 404, statusText: 'Not Found', data: {}, internal: false };
+
+                const { getByTestId } = render(<ErrorBoundary error={error} />);
+
+                expect(getByTestId('page-designer-provider')).toContainElement(getByTestId('error-page'));
+            });
+
             it('should render predefined 404 error message for route errors with 404 status', () => {
                 const error = {
                     status: 404,

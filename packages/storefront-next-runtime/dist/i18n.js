@@ -1,4 +1,5 @@
 import "./modeDetection.js";
+import "./pageDesignerUrl.js";
 import "./cloudflare-wire.js";
 import "./env2.js";
 import "./cookie-domain2.js";

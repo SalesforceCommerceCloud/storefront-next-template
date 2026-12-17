@@ -15,7 +15,7 @@
  */
 import { useContext } from 'react';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, cleanup, screen, act } from '@testing-library/react';
+import { render, cleanup, screen, act, waitFor } from '@testing-library/react';
 import { PreviewContext } from './PreviewContext';
 
 const { notifyClientRouteChangedMock } = vi.hoisted(() => ({ notifyClientRouteChangedMock: vi.fn() }));
@@ -46,15 +46,25 @@ vi.mock('../context/DesignContext', () => ({
     )),
 }));
 
-vi.mock('../../modeDetection', () => ({
+vi.mock('./modeDetection', () => ({
     isDesignModeActive: vi.fn(() => false),
     isPreviewModeActive: vi.fn(() => false),
+}));
+
+const { preserveCleanupMock } = vi.hoisted(() => ({ preserveCleanupMock: vi.fn() }));
+vi.mock('./pageDesignerUrl', () => ({
+    PD_TOKEN_QUERY_PARAM: 'pdToken',
+    stripPageDesignerParams: (url: string) => url,
+}));
+vi.mock('./patchApisForPageDesignerParams', () => ({
+    patchApisForPageDesignerParams: vi.fn(() => preserveCleanupMock),
 }));
 
 import { createReactAdapter } from './adapter';
 import { ComponentRegistry } from '../../registry';
 import { PageDesignerProvider, PageDesignerContext, usePageDesignerMode, useRegistry } from './PageDesignerProvider';
-import { isDesignModeActive, isPreviewModeActive } from '../../modeDetection';
+import { patchApisForPageDesignerParams } from './patchApisForPageDesignerParams';
+import { isDesignModeActive, isPreviewModeActive } from './modeDetection';
 
 const asMock = <T,>(fn: T) => fn as unknown as ReturnType<typeof vi.fn>;
 
@@ -592,6 +602,42 @@ describe('PageDesignerProvider', () => {
             });
 
             expect(notifyClientRouteChangedMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('URL preservation', () => {
+        it('does not install preservation for shopper traffic', () => {
+            render(
+                <PageDesignerProvider clientId="c" targetOrigin="https://host">
+                    <Child />
+                </PageDesignerProvider>
+            );
+            expect(patchApisForPageDesignerParams).not.toHaveBeenCalled();
+        });
+
+        it('installs preservation in Page Designer mode and removes it on unmount', async () => {
+            const { unmount } = render(
+                <PageDesignerProvider clientId="c" targetOrigin="https://host" mode="EDIT">
+                    <Child />
+                </PageDesignerProvider>
+            );
+            await waitFor(() =>
+                expect(patchApisForPageDesignerParams).toHaveBeenCalledWith(window, { mode: 'EDIT', pdToken: null })
+            );
+            unmount();
+            expect(preserveCleanupMock).toHaveBeenCalled();
+        });
+
+        it('does not install preservation when unmounted before the module loads', async () => {
+            const { unmount } = render(
+                <PageDesignerProvider clientId="c" targetOrigin="https://host" mode="EDIT">
+                    <Child />
+                </PageDesignerProvider>
+            );
+            unmount();
+            await import('./patchApisForPageDesignerParams');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(patchApisForPageDesignerParams).not.toHaveBeenCalled();
         });
     });
 });

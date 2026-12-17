@@ -705,7 +705,20 @@ function TranslatedErrorPageContent({
     );
 }
 
+/**
+ * Renders in place of `App`, so it mounts Page Designer itself. Inside Page Designer, the error page's
+ * plain links (home button, logo) then keep the mode; without it they load a page the frame can't show.
+ */
 export function ErrorBoundary({ error }: { error: unknown }) {
+    const rootData = useRouteLoaderData<typeof loader>('root');
+    return (
+        <PageDesignerRoot mode={rootData?.pageDesignerMode}>
+            <RootErrorContent error={error} />
+        </PageDesignerRoot>
+    );
+}
+
+function RootErrorContent({ error }: { error: unknown }) {
     // All hooks must be called unconditionally before any early returns.
     const rootData = useRouteLoaderData<typeof loader>('root');
     const authRecovery = useSyncExternalStore(subscribeAuthRecovery, getAuthRecovery, getServerAuthRecovery);

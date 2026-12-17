@@ -1,4 +1,4 @@
-import { n as isDesignModeActive, r as isPreviewModeActive } from "./modeDetection.js";
+import { a as isPreviewModeActive, i as isDesignModeActive } from "./modeDetection.js";
 import { n as defaultSecurityHeaders, r as pageDesignerFrameAncestors, t as defaultCspDirectives } from "./defaults.js";
 import "./cloudflare-wire.js";
 import { t as isRemote } from "./env2.js";

@@ -34,6 +34,36 @@ describe('modeDetection', () => {
         vi.unstubAllGlobals();
     });
 
+    describe('getUrlMode precedence', () => {
+        test.each([
+            { url: 'https://example.com/?mode=EDIT', expected: 'EDIT' },
+            { url: 'https://example.com/?mode=PREVIEW', expected: 'PREVIEW' },
+            { url: 'https://example.com/?pdMode=EDIT', expected: 'EDIT' },
+            { url: 'https://example.com/?pdMode=PREVIEW', expected: 'PREVIEW' },
+            { url: 'https://example.com/?mode=PREVIEW&pdMode=EDIT', expected: 'PREVIEW' },
+            { url: 'https://example.com/?mode=password&pdMode=PREVIEW', expected: 'PREVIEW' },
+            { url: 'https://example.com/?mode=passwordless', expected: null },
+            { url: 'https://example.com/?mode=preview', expected: null },
+            { url: 'https://example.com/?pdMode=edit', expected: null },
+            { url: 'https://example.com/', expected: null },
+        ])('$url → $expected', ({ url, expected }) => {
+            expect(getUrlMode(url)).toBe(expected);
+            expect(getUrlMode(new Request(url))).toBe(expected);
+        });
+
+        test('reads window.location on the client', () => {
+            mockWindow.location.search = '?pdMode=PREVIEW';
+            expect(getUrlMode()).toBe('PREVIEW');
+            expect(isPreviewModeActive()).toBe(true);
+            mockWindow.location.search = '';
+        });
+
+        test('detection helpers fall back to pdMode', () => {
+            expect(isDesignModeActive('https://example.com/?pdMode=EDIT')).toBe(true);
+            expect(isPreviewModeActive('https://example.com/?mode=password&pdMode=PREVIEW')).toBe(true);
+        });
+    });
+
     describe('getUrlMode', () => {
         describe('server-side usage with URL string', () => {
             const testCases = [
@@ -48,9 +78,9 @@ describe('modeDetection', () => {
                     expected: 'PREVIEW',
                 },
                 {
-                    description: 'returns custom mode from URL string',
+                    description: 'returns null for a non-Page Designer mode in URL string',
                     url: 'https://example.com/page?mode=CUSTOM',
-                    expected: 'CUSTOM',
+                    expected: null,
                 },
                 {
                     description: 'returns null when no mode parameter in URL string',
@@ -60,7 +90,7 @@ describe('modeDetection', () => {
                 {
                     description: 'returns null when mode parameter is empty in URL string',
                     url: 'https://example.com/page?mode=',
-                    expected: '',
+                    expected: null,
                 },
                 {
                     description: 'handles URL string with multiple parameters',
@@ -162,7 +192,7 @@ describe('modeDetection', () => {
                 {
                     description: 'returns null when mode parameter is empty in window.location.search',
                     search: '?mode=',
-                    expected: '',
+                    expected: null,
                 },
                 {
                     description: 'handles window.location.search with multiple parameters',

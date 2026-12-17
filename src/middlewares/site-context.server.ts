@@ -38,6 +38,7 @@ import { isAuthRecoveryRequest, resolveAuthRecoveryDestination } from '@/lib/aut
 import { getBasePath } from '@/lib/utils';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { createRecoveryErrorResponse } from '@/lib/auth/recovery-error.server';
+import { modeDetectionContext } from '@/middlewares/mode-detection';
 
 /**
  * Creates and returns the site context middleware configured with the app's site, locale, and currency settings.
@@ -94,6 +95,12 @@ export const siteContextMiddleware: MiddlewareFunction<Response> = async (args, 
         localeDetectionConfig: config.localeDetectionConfig,
         currencyCookieName: config.siteContext?.currencyCookieName,
         cookieOptions,
+        // Preview handoff redirects need the URL shape the storefront actually serves.
+        previewOptions: {
+            urlConfig: config.url,
+            basePath: getBasePath(),
+        },
+        modeDetection: args.context.get(modeDetectionContext),
     };
 
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
@@ -143,11 +150,7 @@ export const siteContextMiddleware: MiddlewareFunction<Response> = async (args, 
         }
     }
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-    // Preview handoff redirects need the URL shape the storefront actually serves.
-    const middleware = createSiteContextMiddleware(siteContextConfig, {
-        urlConfig: config.url,
-        basePath: getBasePath(),
-    });
+    const middleware = createSiteContextMiddleware(siteContextConfig);
     return middleware(args, async () => {
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
         if (recoveryRequest) {

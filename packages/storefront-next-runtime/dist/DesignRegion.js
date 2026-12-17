@@ -2,6 +2,7 @@ import "./collectComponentData.js";
 import "./messaging-api.js";
 import { i as isComponentTypeAllowedInRegion, n as useDesignSelector } from "./DesignContext.js";
 import "./modeDetection.js";
+import "./pageDesignerUrl.js";
 import "./PreviewContext.js";
 import { f as useIsWithinEmbeddedSubtree, p as RegionContext } from "./core.js";
 import { i as useLabels, n as useComponentContext, o as useNodeToTargetStore, r as DesignFrame } from "./ComponentContext.js";

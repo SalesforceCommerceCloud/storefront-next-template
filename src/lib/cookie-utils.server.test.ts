@@ -560,12 +560,19 @@ describe('cookie-utils', () => {
                 });
             });
 
-            it('should allow overriding design mode attributes with provided options', () => {
-                const mockContext = createMockContext(true) as any;
+            // A caller's Lax or Strict cookie would be dropped in the cross-site frame, and a
+            // `Lax; Partitioned` copy can shadow the shopper's own cookie outside Page Designer.
+            it.each([
+                { name: 'EDIT', mode: { isDesignMode: true, isPreviewMode: false } },
+                { name: 'PREVIEW', mode: { isDesignMode: false, isPreviewMode: true } },
+            ])('should keep cookies cross-site and partitioned in $name mode despite provided options', ({ mode }) => {
+                const mockContext = { get: vi.fn(() => mode) } as any;
 
                 const config = getCookieConfig(
                     {
-                        sameSite: 'strict',
+                        httpOnly: false,
+                        sameSite: 'lax',
+                        secure: false,
                         partitioned: false,
                     },
                     mockContext
@@ -573,10 +580,19 @@ describe('cookie-utils', () => {
 
                 expect(config).toEqual({
                     path: '/',
-                    sameSite: 'strict',
+                    httpOnly: false,
+                    sameSite: 'none',
                     secure: true,
-                    partitioned: false,
+                    partitioned: true,
                 });
+            });
+
+            it('should keep provided sameSite outside Page Designer', () => {
+                const mockContext = createMockContext(false) as any;
+
+                const config = getCookieConfig({ sameSite: 'strict' }, mockContext);
+
+                expect(config).toEqual({ path: '/', sameSite: 'strict', secure: true });
             });
 
             it('should handle context.get returning undefined for modeDetection', () => {

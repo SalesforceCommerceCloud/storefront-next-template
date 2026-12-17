@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 import { Suspense, lazy, useEffect, useMemo, useState, createContext, useContext, type JSX } from 'react';
-import { isDesignModeActive, isPreviewModeActive } from '../../modeDetection';
+import { isDesignModeActive, isPreviewModeActive } from './modeDetection';
+import { PD_TOKEN_QUERY_PARAM, stripPageDesignerParams } from './pageDesignerUrl';
 import type { IsomorphicConfiguration } from '../../messaging-api';
 import { usePreviewContext } from './PreviewContext';
 import type { ComponentRegistry } from '../../registry';
@@ -49,7 +50,8 @@ const PreviewRouteReporter = () => {
     useEffect(() => {
         if (!isPreviewMode) return;
 
-        const reportCurrentUrl = () => notifyClientRouteChanged(window.location.href);
+        // Report the shopper-facing URL; the host adds its own mode when it reloads the frame.
+        const reportCurrentUrl = () => notifyClientRouteChanged(stripPageDesignerParams(window.location.href));
         const navigation = (window as Window & { navigation?: EventTarget }).navigation;
 
         // Report the initial URL explicitly; currententrychange only covers later navigations.
@@ -124,6 +126,23 @@ export const PageDesignerProvider = ({
             setStickyMode(mode);
         }
     }, [mode, stickyMode]);
+
+    // Carry mode onto every later request from this iframe, so the server keeps applying Page Designer
+    // cookie and framing policy. The token comes from the URL Page Designer loaded. Loaded on demand so
+    // shoppers never download it.
+    useEffect(() => {
+        if (!stickyMode || typeof window === 'undefined') return;
+        const pdToken = new URLSearchParams(window.location.search).get(PD_TOKEN_QUERY_PARAM);
+        let cancelled = false;
+        let remove: (() => void) | undefined;
+        void import('./patchApisForPageDesignerParams').then(({ patchApisForPageDesignerParams }) => {
+            if (!cancelled) remove = patchApisForPageDesignerParams(window, { mode: stickyMode, pdToken });
+        });
+        return () => {
+            cancelled = true;
+            remove?.();
+        };
+    }, [stickyMode]);
 
     const contextValue = useMemo(
         () => ({

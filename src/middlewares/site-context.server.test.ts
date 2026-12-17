@@ -30,7 +30,8 @@ vi.mock('@/lib/logger.server', () => ({
 }));
 
 import { siteContextMiddleware } from './site-context.server';
-import { createSiteContextMiddleware, type PreviewOptions } from '@salesforce/storefront-next-runtime/site-context';
+import { createSiteContextMiddleware } from '@salesforce/storefront-next-runtime/site-context';
+import { modeDetectionContext } from './mode-detection';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getBasePath } from '@/lib/utils';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -53,7 +54,7 @@ const baseConfig = {
     defaultSiteId: 'RefArch',
 };
 
-async function runWith(configOverrides: Record<string, unknown>, path = '/') {
+async function runWith(configOverrides: Record<string, unknown>, path = '/', context = new RouterContextProvider()) {
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     setRecoveryManifest({ prefix: '', excludeRoutes: ['/resource/**', '/action/**'] });
     vi.mocked(getConfig).mockReturnValue({ ...baseConfig, ...configOverrides } as never);
@@ -62,7 +63,7 @@ async function runWith(configOverrides: Record<string, unknown>, path = '/') {
         {
             request: new Request(`https://example.com${path}`),
             url: new URL(`https://example.com${path}`),
-            context: new RouterContextProvider(),
+            context,
             params: {},
             pattern: '',
         } as Parameters<MiddlewareFunction<Response>>[0],
@@ -113,16 +114,25 @@ describe('siteContextMiddleware preview options', () => {
         vi.mocked(getBasePath).mockReturnValue('');
     });
 
-    it('passes preview options to the site context middleware', async () => {
+    it('passes preview options in the site config', async () => {
         vi.mocked(getBasePath).mockReturnValue('/shop');
 
-        await runWith({ url: { prefix: '/:siteId/:localeId', search: '?lng=:localeId' } });
+        const config = await runWith({ url: { prefix: '/:siteId/:localeId', search: '?lng=:localeId' } });
 
-        const options = vi.mocked(createSiteContextMiddleware).mock.calls[0][1] as PreviewOptions;
-        expect(options).toEqual({
+        expect(config.previewOptions).toEqual({
             urlConfig: { prefix: '/:siteId/:localeId', search: '?lng=:localeId' },
             basePath: '/shop',
         });
+    });
+
+    it('passes the detected Page Designer mode in the site config', async () => {
+        const context = new RouterContextProvider();
+        const mode = { isDesignMode: false, isPreviewMode: true };
+        context.set(modeDetectionContext, mode);
+
+        const config = await runWith({}, '/', context);
+
+        expect(config.modeDetection).toBe(mode);
     });
 });
 

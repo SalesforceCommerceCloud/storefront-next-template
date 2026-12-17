@@ -17,7 +17,7 @@ export default defineConfig([
             'design-data': 'src/design/data/index.ts',
             // Minimal entry point for checking whether we are in design mode
             // Won't bring in the rest of the design layer dependencies.
-            'design-mode': 'src/design/modeDetection.ts',
+            'design-mode': 'src/design/react/core/modeDetection.ts',
             'design-react-core': 'src/design/react/core/index.ts',
             config: 'src/config/index.ts',
             'config-load': 'src/config/load-config.ts',

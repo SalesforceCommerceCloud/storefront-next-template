@@ -1,4 +1,5 @@
-import { n as isDesignModeActive, r as isPreviewModeActive } from "./modeDetection.js";
+import { a as isPreviewModeActive, i as isDesignModeActive, n as PD_MODE_TRANSPORT_PARAM, t as PD_MODE_QUERY_PARAM } from "./modeDetection.js";
+import { r as preservePageDesignerRedirect, t as PD_TOKEN_QUERY_PARAM } from "./pageDesignerUrl.js";
 import { t as isRemote } from "./env2.js";
 import { t as isValidCookieDomain } from "./cookie-domain2.js";
 import { createContext, useContext, useMemo } from "react";
@@ -486,8 +487,6 @@ async function resolveCurrency(request, currencyCookie, site, locale) {
 //#endregion
 //#region src/site-context/middleware.ts
 const PREVIEW_SITE_PARAM = "__siteId";
-const PREVIEW_MODE_PARAM = "mode";
-const PREVIEW_TOKEN_PARAM = "pdToken";
 const siteContext = createContext$1(null);
 /**
 * Resolve site, locale, and currency from a request in one call.
@@ -628,15 +627,18 @@ async function serializeContextCookies(request, response, settings, { site, loca
 *
 * Does not import or read from app config context; the consumer supplies config.
 */
-function createSiteContextMiddleware(config, previewOptions) {
+function createSiteContextMiddleware(config) {
+	const { previewOptions } = config;
 	const siteContextMiddleware = async ({ request, context }, next) => {
-		const settings = createSiteSettings(config, isPreviewModeActive(request) || isDesignModeActive(request) ? {
+		const { modeDetection } = config;
+		const isPageDesignerRequest = modeDetection ? modeDetection.isDesignMode || modeDetection.isPreviewMode : isPreviewModeActive(request) || isDesignModeActive(request);
+		const settings = createSiteSettings(config, isPageDesignerRequest ? {
 			...config.cookieOptions,
 			sameSite: "none",
 			secure: true,
 			partitioned: true
 		} : config.cookieOptions);
-		const selected = resolvePreviewSiteLocale(request, settings, previewOptions);
+		const selected = isPageDesignerRequest ? resolvePreviewSiteLocale(request, settings, previewOptions) : null;
 		const { site, locale, currency } = selected ? {
 			...selected,
 			currency: await resolveCurrency(request, settings.currencyCookie, selected.site, selected.locale)
@@ -650,7 +652,7 @@ function createSiteContextMiddleware(config, previewOptions) {
 			currencyCookie: settings.currencyCookie
 		});
 		requestToLocaleMap.set(request, locale.id);
-		const response = (selected && previewOptions && createPreviewRedirect(request, previewOptions, site, locale)) ?? await next();
+		const response = preservePageDesignerRedirect(request, (selected && previewOptions && createPreviewRedirect(previewOptions, site, locale)) ?? await next());
 		for (const cookie of await serializeContextCookies(request, response, settings, {
 			site,
 			locale,
@@ -661,7 +663,7 @@ function createSiteContextMiddleware(config, previewOptions) {
 	return siteContextMiddleware;
 }
 function resolvePreviewSiteLocale(request, settings, previewOptions) {
-	if (request.method !== "GET" || !previewOptions || !(isPreviewModeActive(request) || isDesignModeActive(request))) return null;
+	if (request.method !== "GET" || !previewOptions) return null;
 	const siteId = new URL(request.url).searchParams.get(PREVIEW_SITE_PARAM);
 	if (!siteId) return null;
 	const site = getSiteFromIdOrAlias(siteId, settings.sites) ?? getSiteFromIdOrAlias(settings.defaultSiteId, settings.sites);
@@ -672,20 +674,19 @@ function resolvePreviewSiteLocale(request, settings, previewOptions) {
 		locale
 	} : null;
 }
-function createPreviewRedirect(request, previewOptions, site, locale) {
+function createPreviewRedirect(previewOptions, site, locale) {
 	if (previewOptions.urlConfig?.search) {
 		const searchConfig = parseSearchConfig(previewOptions.urlConfig.search);
 		if (PREVIEW_SITE_PARAM in searchConfig) throw new Error(`${PREVIEW_SITE_PARAM} is reserved for the initial storefront preview handoff.`);
-		if (PREVIEW_MODE_PARAM in searchConfig || PREVIEW_TOKEN_PARAM in searchConfig) throw new Error(`${PREVIEW_MODE_PARAM} and ${PREVIEW_TOKEN_PARAM} are reserved for storefront preview and cannot be configured in previewOptions.urlConfig.search.`);
+		const reserved = [
+			PD_MODE_QUERY_PARAM,
+			PD_MODE_TRANSPORT_PARAM,
+			PD_TOKEN_QUERY_PARAM
+		];
+		if (reserved.some((key) => key in searchConfig)) throw new Error(`${reserved.join(", ")} are reserved for storefront preview and cannot be configured in previewOptions.urlConfig.search.`);
 	}
-	const requestUrl = new URL(request.url);
-	const allowed = new URLSearchParams();
-	const mode = requestUrl.searchParams.get(PREVIEW_MODE_PARAM);
-	const pdToken = requestUrl.searchParams.get(PREVIEW_TOKEN_PARAM);
-	if (mode) allowed.set(PREVIEW_MODE_PARAM, mode);
-	if (pdToken) allowed.set(PREVIEW_TOKEN_PARAM, pdToken);
 	const target = buildUrl({
-		to: `/${allowed.size ? `?${allowed.toString()}` : ""}`,
+		to: "/",
 		urlConfig: previewOptions.urlConfig,
 		params: {
 			siteId: site.alias ?? site.id,

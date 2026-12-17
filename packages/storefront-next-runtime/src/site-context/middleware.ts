@@ -23,11 +23,15 @@ import { createSiteContextCookie, createCurrencyCookie, requestToLocaleMap } fro
 import { getLocaleFromIdOrAlias, resolveLocale } from './locale-detection';
 import { resolveCurrency } from './currency-detection';
 import { buildUrl, parseSearchConfig } from './build-url';
-import { isDesignModeActive, isPreviewModeActive } from '../design/modeDetection.js';
+import {
+    isDesignModeActive,
+    isPreviewModeActive,
+    PD_MODE_QUERY_PARAM,
+    PD_MODE_TRANSPORT_PARAM,
+} from '../design/react/core/modeDetection.js';
+import { PD_TOKEN_QUERY_PARAM, preservePageDesignerRedirect } from '../design/react/core/pageDesignerUrl.js';
 
 const PREVIEW_SITE_PARAM = '__siteId';
-const PREVIEW_MODE_PARAM = 'mode';
-const PREVIEW_TOKEN_PARAM = 'pdToken';
 
 export const siteContext = createContext<SiteContext | null>(null);
 
@@ -217,10 +221,8 @@ export async function serializeContextCookies(
  *
  * Does not import or read from app config context; the consumer supplies config.
  */
-export function createSiteContextMiddleware(
-    config: SiteConfig,
-    previewOptions?: PreviewOptions
-): MiddlewareFunction<Response> {
+export function createSiteContextMiddleware(config: SiteConfig): MiddlewareFunction<Response> {
+    const { previewOptions } = config;
     const siteContextMiddleware: MiddlewareFunction<Response> = async (
         { request, context }: MiddlewareArgs,
         next: () => Promise<Response>
@@ -228,13 +230,16 @@ export function createSiteContextMiddleware(
         // Preview runs inside the Page Designer iframe, so its site-context cookies
         // need cross-site attributes. Create cookie instances per request so preview
         // policy cannot leak through this middleware's shared configuration.
-        const isPageDesignerRequest = isPreviewModeActive(request) || isDesignModeActive(request);
+        const { modeDetection } = config;
+        const isPageDesignerRequest = modeDetection
+            ? modeDetection.isDesignMode || modeDetection.isPreviewMode
+            : isPreviewModeActive(request) || isDesignModeActive(request);
         const cookieOptions = isPageDesignerRequest
             ? { ...config.cookieOptions, sameSite: 'none' as const, secure: true, partitioned: true }
             : config.cookieOptions;
         const settings = createSiteSettings(config, cookieOptions);
 
-        const selected = resolvePreviewSiteLocale(request, settings, previewOptions);
+        const selected = isPageDesignerRequest ? resolvePreviewSiteLocale(request, settings, previewOptions) : null;
         const { site, locale, currency } = selected
             ? {
                   ...selected,
@@ -256,9 +261,10 @@ export function createSiteContextMiddleware(
         // This is necessary because findLocale only receives Request and cannot access the router context
         requestToLocaleMap.set(request, locale.id);
 
-        const previewRedirect =
-            selected && previewOptions && createPreviewRedirect(request, previewOptions, site, locale);
-        const response = previewRedirect ?? (await next());
+        const previewRedirect = selected && previewOptions && createPreviewRedirect(previewOptions, site, locale);
+        // Redirects (the preview handoff, login, logout, site switch, ...) would otherwise drop Page
+        // Designer mode, and the browser or router follows them without any client code running.
+        const response = preservePageDesignerRedirect(request, previewRedirect ?? (await next()));
 
         // Actions that change currency (or site/locale) set their cookies directly on the response;
         // serializeContextCookies skips those to avoid overriding them.
@@ -277,7 +283,7 @@ function resolvePreviewSiteLocale(
     settings: SiteSettings,
     previewOptions?: PreviewOptions
 ): Pick<ResolvedSiteContext, 'site' | 'locale'> | null {
-    if (request.method !== 'GET' || !previewOptions || !(isPreviewModeActive(request) || isDesignModeActive(request))) {
+    if (request.method !== 'GET' || !previewOptions) {
         return null;
     }
 
@@ -294,35 +300,25 @@ function resolvePreviewSiteLocale(
     return locale ? { site, locale } : null;
 }
 
-function createPreviewRedirect(
-    request: Request,
-    previewOptions: PreviewOptions,
-    site: Site,
-    locale: Locale
-): Response | null {
+function createPreviewRedirect(previewOptions: PreviewOptions, site: Site, locale: Locale): Response | null {
     if (previewOptions.urlConfig?.search) {
         const searchConfig = parseSearchConfig(previewOptions.urlConfig.search);
         if (PREVIEW_SITE_PARAM in searchConfig) {
             throw new Error(`${PREVIEW_SITE_PARAM} is reserved for the initial storefront preview handoff.`);
         }
-        // buildUrl sets configured search after the allowlist, so these keys would
-        // replace the incoming preview activation.
-        if (PREVIEW_MODE_PARAM in searchConfig || PREVIEW_TOKEN_PARAM in searchConfig) {
+        // Configured values would shadow the Page Designer mode and token added to the redirect.
+        const reserved = [PD_MODE_QUERY_PARAM, PD_MODE_TRANSPORT_PARAM, PD_TOKEN_QUERY_PARAM];
+        if (reserved.some((key) => key in searchConfig)) {
             throw new Error(
-                `${PREVIEW_MODE_PARAM} and ${PREVIEW_TOKEN_PARAM} are reserved for storefront preview and cannot be configured in previewOptions.urlConfig.search.`
+                `${reserved.join(', ')} are reserved for storefront preview and cannot be configured in previewOptions.urlConfig.search.`
             );
         }
     }
 
-    const requestUrl = new URL(request.url);
-    // Initial handoff only. Keep mode and pdToken; drop other query params.
-    const allowed = new URLSearchParams();
-    const mode = requestUrl.searchParams.get(PREVIEW_MODE_PARAM);
-    const pdToken = requestUrl.searchParams.get(PREVIEW_TOKEN_PARAM);
-    if (mode) allowed.set(PREVIEW_MODE_PARAM, mode);
-    if (pdToken) allowed.set(PREVIEW_TOKEN_PARAM, pdToken);
+    // Initial handoff only: drop the incoming query. The caller adds Page Designer mode and token
+    // back onto the redirect.
     const target = buildUrl({
-        to: `/${allowed.size ? `?${allowed.toString()}` : ''}`,
+        to: '/',
         urlConfig: previewOptions.urlConfig,
         params: { siteId: site.alias ?? site.id, localeId: locale.alias ?? locale.id },
     });

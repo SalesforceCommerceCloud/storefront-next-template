@@ -1,6 +1,6 @@
 import { i as Url, r as Site$1, t as Locale$1 } from "./types2.js";
 import { PropsWithChildren } from "react";
-import * as react_jsx_runtime2 from "react/jsx-runtime";
+import * as react_jsx_runtime1 from "react/jsx-runtime";
 import * as react_router3 from "react-router";
 import { Cookie, CookieOptions, MiddlewareFunction, RouterContextProvider } from "react-router";
 import { RouteConfigEntry } from "@react-router/dev/routes";
@@ -33,6 +33,16 @@ type SiteConfig = {
   localeDetectionConfig?: DetectionConfig;
   currencyCookieName?: string;
   cookieOptions?: CookieOptions;
+  /** Enables the Page Designer `__siteId` handoff redirect. */
+  previewOptions?: PreviewOptions;
+  /**
+   * This request's Page Designer mode, from your mode detection. When omitted or null, mode is read
+   * from the request URL.
+   */
+  modeDetection?: {
+    isDesignMode: boolean;
+    isPreviewMode: boolean;
+  } | null;
 };
 /**
  * URL configuration for Page Designer storefront handoffs.
@@ -113,7 +123,7 @@ declare function SiteProvider({
   language,
   currency,
   children
-}: PropsWithChildren<SiteContextValue>): react_jsx_runtime2.JSX.Element;
+}: PropsWithChildren<SiteContextValue>): react_jsx_runtime1.JSX.Element;
 /**
  * React hook to get the current site context.
  * Returns `{ site, locale, language, currency }`.
@@ -323,7 +333,7 @@ declare function serializeContextCookies(request: Request, response: Response, s
  *
  * Does not import or read from app config context; the consumer supplies config.
  */
-declare function createSiteContextMiddleware(config: SiteConfig, previewOptions?: PreviewOptions): MiddlewareFunction<Response>;
+declare function createSiteContextMiddleware(config: SiteConfig): MiddlewareFunction<Response>;
 //#endregion
 //#region src/site-context/cookies.d.ts
 /**

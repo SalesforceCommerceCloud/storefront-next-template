@@ -1,5 +1,6 @@
 import { t as collectClientComponentData } from "./collectComponentData.js";
-import { n as isDesignModeActive, r as isPreviewModeActive } from "./modeDetection.js";
+import { a as isPreviewModeActive, i as isDesignModeActive } from "./modeDetection.js";
+import { i as stripPageDesignerParams, t as PD_TOKEN_QUERY_PARAM } from "./pageDesignerUrl.js";
 import { n as usePreviewContext } from "./PreviewContext.js";
 import React, { Suspense, createContext, lazy, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
@@ -14,7 +15,7 @@ const PreviewRouteReporter = () => {
 	const { isPreviewMode, notifyClientRouteChanged } = usePreviewContext();
 	useEffect(() => {
 		if (!isPreviewMode) return;
-		const reportCurrentUrl = () => notifyClientRouteChanged(window.location.href);
+		const reportCurrentUrl = () => notifyClientRouteChanged(stripPageDesignerParams(window.location.href));
 		const navigation = window.navigation;
 		reportCurrentUrl();
 		if (!navigation) return;
@@ -39,6 +40,22 @@ const PageDesignerProvider = ({ children, targetOrigin, clientId, usid, clientLo
 	useEffect(() => {
 		if (mode && mode !== stickyMode) setStickyMode(mode);
 	}, [mode, stickyMode]);
+	useEffect(() => {
+		if (!stickyMode || typeof window === "undefined") return;
+		const pdToken = new URLSearchParams(window.location.search).get(PD_TOKEN_QUERY_PARAM);
+		let cancelled = false;
+		let remove;
+		import("./patchApisForPageDesignerParams.js").then(({ patchApisForPageDesignerParams }) => {
+			if (!cancelled) remove = patchApisForPageDesignerParams(window, {
+				mode: stickyMode,
+				pdToken
+			});
+		});
+		return () => {
+			cancelled = true;
+			remove?.();
+		};
+	}, [stickyMode]);
 	const contextValue = useMemo(() => ({
 		isDesignMode: stickyMode === "EDIT",
 		isPreviewMode: stickyMode === "PREVIEW",

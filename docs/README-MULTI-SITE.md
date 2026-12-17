@@ -54,12 +54,14 @@ The homepage lives at the prefixed path (e.g., `/global/en-GB/`). Bare `/` redir
 
 ### Page Designer/Storefront Preview Integration
 
-Storefront Preview passes `__siteId` when initially opened so the storefront can load the selected site's homepage in its default locale. The template supplies the URL configuration and base path to the site-context middleware; custom integrations should do the same:
+Storefront Preview passes `__siteId` when initially opened so the storefront can load the selected site's homepage in its default locale. The template supplies the URL configuration, base path and detected mode in the site config; custom integrations should do the same:
 
 ```typescript
-createSiteContextMiddleware(siteContextConfig, {
-    urlConfig: config.url,
-    basePath: getBasePath(),
+createSiteContextMiddleware({
+    ...siteContextConfig,
+    previewOptions: { urlConfig: config.url, basePath: getBasePath() },
+    // Optional. When omitted or null, mode is read from the request URL.
+    modeDetection: context.get(modeDetectionContext),
 });
 ```
 

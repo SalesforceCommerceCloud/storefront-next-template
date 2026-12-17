@@ -47,6 +47,13 @@ export type SiteConfig = {
     localeDetectionConfig?: DetectionConfig;
     currencyCookieName?: string;
     cookieOptions?: CookieOptions;
+    /** Enables the Page Designer `__siteId` handoff redirect. */
+    previewOptions?: PreviewOptions;
+    /**
+     * This request's Page Designer mode, from your mode detection. When omitted or null, mode is read
+     * from the request URL.
+     */
+    modeDetection?: { isDesignMode: boolean; isPreviewMode: boolean } | null;
 };
 
 /**

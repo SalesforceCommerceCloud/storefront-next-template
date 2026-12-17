@@ -104,7 +104,7 @@ describe('createSiteContextMiddleware', () => {
 
     async function run(config: SiteConfig, request: Request, options?: PreviewOptions) {
         const { createSiteContextMiddleware, siteContext: ctx } = await getMiddleware();
-        const middleware = createSiteContextMiddleware(config, options);
+        const middleware = createSiteContextMiddleware(options ? { ...config, previewOptions: options } : config);
         const response = (await middleware(
             { request, context, params: {}, pattern: '', url: new URL(request.url) } as Parameters<
                 MiddlewareFunction<Response>
@@ -226,6 +226,52 @@ describe('createSiteContextMiddleware', () => {
         ]);
     });
 
+    describe('modeDetection', () => {
+        const cookieOptions = { sameSite: 'lax' as const, secure: false };
+        const crossSite = { ...cookieOptions, sameSite: 'none', secure: true, partitioned: true };
+        const previewOptions: PreviewOptions = { urlConfig: { prefix: '/:siteId/:localeId' } };
+
+        it.each([
+            [
+                'EDIT overrides a URL without mode',
+                { isDesignMode: true, isPreviewMode: false },
+                '?__siteId=mx',
+                crossSite,
+                '/mx/es-MX/',
+            ],
+            [
+                'PREVIEW overrides a URL without mode',
+                { isDesignMode: false, isPreviewMode: true },
+                '?__siteId=mx',
+                crossSite,
+                '/mx/es-MX/',
+            ],
+            [
+                'shopper overrides a URL with mode',
+                { isDesignMode: false, isPreviewMode: false },
+                '?__siteId=mx&mode=EDIT',
+                cookieOptions,
+                null,
+            ],
+            ['null falls back to the URL', null, '?__siteId=mx&mode=EDIT', crossSite, '/mx/es-MX/?pdMode=EDIT'],
+        ] as const)('%s', async (_label, modeDetection, search, expectedCookie, expectedLocation) => {
+            const cookies = await import('./cookies');
+            const request = new Request(`https://example.com/${search}`);
+
+            const { response } = await run(
+                { ...DEFAULT_CONFIG, cookieOptions, modeDetection },
+                request,
+                previewOptions
+            );
+
+            expect(response.headers.get('Location')).toBe(expectedLocation);
+            expect(vi.mocked(cookies.createSiteContextCookie).mock.calls.slice(-2)).toEqual([
+                ['site_id', expectedCookie],
+                ['lng', expectedCookie],
+            ]);
+        });
+    });
+
     describe('initial Page Designer site handoff', () => {
         const previewOptions: PreviewOptions = {
             urlConfig: { prefix: '/:siteId/:localeId', search: '?lng=:localeId' },
@@ -273,7 +319,7 @@ describe('createSiteContextMiddleware', () => {
                     expect(next).not.toHaveBeenCalled();
                     expect(ctx.site.id).toBe('site-mx');
                     expect(ctx.locale.id).toBe('es-MX');
-                    expect(response.headers.get('Location')).toBe(`/mx/es-MX/?mode=${mode}&lng=es-MX`);
+                    expect(response.headers.get('Location')).toBe(`/mx/es-MX/?lng=es-MX&pdMode=${mode}`);
                 } finally {
                     if (originalImplementation) {
                         siteContextCookie.mockImplementation(originalImplementation);
@@ -290,7 +336,7 @@ describe('createSiteContextMiddleware', () => {
                 expect(ctx.site.id).toBe('site-us');
                 expect(ctx.locale.id).toBe('en-US');
                 expect(response.status).toBe(302);
-                expect(response.headers.get('Location')).toBe('/us/en-US/?mode=EDIT&lng=en-US');
+                expect(response.headers.get('Location')).toBe('/us/en-US/?lng=en-US&pdMode=EDIT');
             });
 
             it('uses normal detection for an unknown __siteId when the configured default site is invalid', async () => {
@@ -324,7 +370,7 @@ describe('createSiteContextMiddleware', () => {
                 expect(ctx.site.id).toBe('site-mx');
                 expect(ctx.locale.id).toBe('en-MX');
                 expect(response.status).toBe(302);
-                expect(response.headers.get('Location')).toBe('/mx/en/?mode=EDIT&lng=en');
+                expect(response.headers.get('Location')).toBe('/mx/en/?lng=en&pdMode=EDIT');
             });
 
             it('uses normal root detection when the selected site has an invalid default locale', async () => {
@@ -359,7 +405,7 @@ describe('createSiteContextMiddleware', () => {
                 expect(ctx.locale.id).toBe('es-MX');
                 expect(ctx.currency).toBe('MXN');
                 expect(response.status).toBe(302);
-                expect(response.headers.get('Location')).toBe('/mx/es-MX/?mode=EDIT&pdToken=testToken&lng=es-MX');
+                expect(response.headers.get('Location')).toBe('/mx/es-MX/?lng=es-MX&pdMode=EDIT&pdToken=testToken');
                 expect(response.headers.getSetCookie()).toHaveLength(3);
             });
 
@@ -377,7 +423,7 @@ describe('createSiteContextMiddleware', () => {
                 expect(ctx.site.id).toBe('site-mx');
                 expect(ctx.locale.id).toBe('es-MX');
                 expect(response.status).toBe(302);
-                expect(response.headers.get('Location')).toBe('/store/mx/es-MX/?mode=EDIT&lng=es-MX');
+                expect(response.headers.get('Location')).toBe('/store/mx/es-MX/?lng=es-MX&pdMode=EDIT');
 
                 const prefixOnly = new Request('https://example.com/shop/?__siteId=mx&mode=EDIT');
                 const { response: mounted } = await run(DEFAULT_CONFIG, prefixOnly, {
@@ -385,7 +431,7 @@ describe('createSiteContextMiddleware', () => {
                     basePath: '/shop',
                 });
 
-                expect(mounted.headers.get('Location')).toBe('/shop/mx/es-MX/?mode=EDIT');
+                expect(mounted.headers.get('Location')).toBe('/shop/mx/es-MX/?pdMode=EDIT');
             });
 
             it('redirects the root using the configured locale query without a path prefix', async () => {
@@ -397,7 +443,7 @@ describe('createSiteContextMiddleware', () => {
 
                 expect(ctx.site.id).toBe('site-mx');
                 expect(ctx.locale.id).toBe('es-MX');
-                expect(response.headers.get('Location')).toBe('/?mode=EDIT&lng=es-MX');
+                expect(response.headers.get('Location')).toBe('/?lng=es-MX&pdMode=EDIT');
             });
 
             it.each([
@@ -410,7 +456,7 @@ describe('createSiteContextMiddleware', () => {
 
                 const { response } = await run(DEFAULT_CONFIG, request, previewOptions);
 
-                expect(response.headers.get('Location')).toBe(`/mx/es-MX/?mode=${first}&pdToken=first&lng=es-MX`);
+                expect(response.headers.get('Location')).toBe(`/mx/es-MX/?lng=es-MX&pdMode=${first}&pdToken=first`);
             });
         });
 
@@ -436,7 +482,7 @@ describe('createSiteContextMiddleware', () => {
 
                     const { response } = await run({ ...DEFAULT_CONFIG, ...queryOnly }, request, queryPreviewOptions);
 
-                    expect(response.headers.get('Location')).toBe('/?mode=EDIT&pdToken=tok&site=mx&lng=es-MX');
+                    expect(response.headers.get('Location')).toBe('/?site=mx&lng=es-MX&pdMode=EDIT&pdToken=tok');
 
                     next.mockClear();
                     const replaySiteCookie = cookies.createSiteContextCookie(defaultSiteDetection.lookupCookie);
@@ -510,7 +556,7 @@ describe('createSiteContextMiddleware', () => {
                 expect(initialContext.site.id).toBe('site-mx');
                 expect(initialContext.locale.id).toBe('es-MX');
                 expect(response.status).toBe(302);
-                expect(response.headers.get('Location')).toBe('/shop/?mode=EDIT&pdToken=token');
+                expect(response.headers.get('Location')).toBe('/shop/?pdMode=EDIT&pdToken=token');
                 expect(response.headers.getSetCookie()).toEqual(
                     expect.arrayContaining(['site_id=site-mx; Path=/', 'lng=es-MX; Path=/'])
                 );
@@ -521,6 +567,7 @@ describe('createSiteContextMiddleware', () => {
             it.each([
                 ['mode', '?mode=VIEW'],
                 ['pdToken', '?pdToken=configured'],
+                ['pdMode', '?pdMode=EDIT'],
                 ['__siteId', '?__siteId=:siteId'],
             ])('rejects URL search config that replaces reserved %s', async (key, search) => {
                 const request = new Request('https://example.com/?__siteId=mx&mode=PREVIEW&pdToken=tok');
@@ -529,7 +576,7 @@ describe('createSiteContextMiddleware', () => {
                     run(DEFAULT_CONFIG, request, {
                         urlConfig: key === '__siteId' ? { prefix: '/:siteId', search } : { search },
                     })
-                ).rejects.toThrow(key === '__siteId' ? '__siteId' : 'mode and pdToken are reserved');
+                ).rejects.toThrow(key === '__siteId' ? '__siteId' : 'mode, pdMode, pdToken are reserved');
             });
         });
     });

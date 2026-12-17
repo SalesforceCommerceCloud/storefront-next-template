@@ -15,7 +15,7 @@
  */
 import { type MiddlewareFunction } from 'react-router';
 import { isRemote } from '../env';
-import { isDesignModeActive, isPreviewModeActive } from '../design/modeDetection.js';
+import { isDesignModeActive, isPreviewModeActive } from '../design/react/core/modeDetection.js';
 import { defaultSecurityHeaders, pageDesignerFrameAncestors } from './defaults.js';
 import { generateNonce, securityContext } from './nonce.js';
 import { parseSecurityConfig } from './schema.js';
