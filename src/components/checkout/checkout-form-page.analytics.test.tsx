@@ -115,6 +115,8 @@ vi.mock('@/components/order-summary/mobile-heading', () => ({ OrderSummaryMobile
 vi.mock('@/targets/ui-target', () => ({ UITarget: ({ children }: { children?: ReactNode }) => children }));
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useOptionalStoreLocatorApi: () => undefined,
+    useSelectedStoreSource: () => undefined,
     useStoreLocator: (
         selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
     ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),

@@ -43,9 +43,8 @@ export interface ShippingMethod {
     price: number;
     shippingPromotions?: ShippingPromotion[];
     deliveryWindow?: ShopperBasketsV2.schemas['DeliveryWindow'];
-    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     c_supportsDeliverySlots?: boolean;
-    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 }
 
 interface UseShippingOptionsParams {

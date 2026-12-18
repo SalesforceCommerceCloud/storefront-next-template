@@ -330,6 +330,7 @@ export default defineConfig<Config>(
             // Feature flags for enabling/disabling functionality
             // See CONFIG-OPTIONS.md#features for detailed documentation
             features: {
+                storeAvailability: { enabled: false },
                 trustedAgent: {
                     enabled: false,
                     clientId: '',
@@ -378,6 +379,7 @@ export default defineConfig<Config>(
                 },
                 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
                 localInventory: { enabled: false, inventoryListsBySite: {}, nativeSearchVerified: false },
+                deliveryProgress: { enabled: false },
                 shopperContext: {
                     enabled: false,
                     storeSelectionEnabled: false,

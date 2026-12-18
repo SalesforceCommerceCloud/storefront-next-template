@@ -85,10 +85,13 @@ interface OrderSummaryProps {
     inventoryValidation?: CartInventoryValidationResult;
     /** Additional merchant checkout gate; also suppresses express-payment entry points. */
     checkoutBlockedReason?: string;
+    inventoryBlockMessage?: string;
     checkoutPending?: boolean;
     checkoutBlocked?: boolean;
     checkoutBlockReason?: ReactNode;
     surface?: 'cart' | 'checkout';
+    beforeHeading?: ReactNode;
+    afterTotals?: ReactNode;
 }
 
 /**
@@ -357,10 +360,13 @@ export default function OrderSummary({
     className,
     inventoryValidation,
     checkoutBlockedReason,
+    inventoryBlockMessage,
     checkoutPending = false,
     checkoutBlocked: externalCheckoutBlocked = false,
     checkoutBlockReason,
     surface,
+    beforeHeading,
+    afterTotals,
 }: OrderSummaryProps): ReactElement {
     const { t, i18n } = useTranslation('cart');
     const { currency: siteCurrency } = useSite();
@@ -422,6 +428,7 @@ export default function OrderSummary({
                 showTotal={showTotal}
                 showPromoCodeForm={showPromoCodeForm}
             />
+            {afterTotals}
             {showCheckoutAction && (
                 <>
                     <hr className="mx-[calc(var(--cart-summary-px)*-1)] border-border" />
@@ -430,6 +437,7 @@ export default function OrderSummary({
                     {inventoryValidation && (
                         <CartInventoryErrorBanner
                             issues={inventoryValidation.itemsExceedingInventory}
+                            message={inventoryBlockMessage}
                             className="mt-2"
                             id="cart-inventory-error-desktop"
                         />
@@ -487,6 +495,7 @@ export default function OrderSummary({
         <Card className={cn('!py-4', className, '')}>
             <CardContent className="px-[var(--cart-summary-px)]">
                 <div className="space-y-4" data-testid="sf-order-summary">
+                    {beforeHeading}
                     {showHeading && (
                         <>
                             <UITarget targetId="sfcc.checkout.myCart.header.before" />

@@ -99,7 +99,7 @@ function createFixture(): string {
         'src/components/checkout/checkout-form-page.tsx',
         'src/lib/checkout/place-order-orchestration.server.ts',
         'src/lib/checkout/actions/submit-payment.server.test.ts',
-        'src/routes/_app.cart.loader.test.ts',
+        'src/routes/_app.cart.loader.test.tsx',
         'src/components/product-view/product-info.tsx',
         'src/components/product-view/product-info.test.tsx',
         'src/components/product-view/product-view.tsx',
@@ -957,7 +957,7 @@ it('removes whole multi-line checkout guards and their test references without S
     );
     expectValidTypeScriptJsx(paymentTests);
     expect(paymentTests).not.toContain('assertStoreCartCheckout');
-    const cartLoaderTest = fs.readFileSync(path.join(root, 'src/routes/_app.cart.loader.test.ts'), 'utf8');
+    const cartLoaderTest = fs.readFileSync(path.join(root, 'src/routes/_app.cart.loader.test.tsx'), 'utf8');
     expectValidTypeScriptJsx(cartLoaderTest);
     expect(cartLoaderTest).not.toContain('loadStoreCartReview');
 });

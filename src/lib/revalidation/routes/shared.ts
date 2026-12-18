@@ -18,6 +18,8 @@ import { isMatchingCompletedChange } from '@/extensions/store-locator/lib/comple
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { resourceRoutes, routes } from '@/route-paths';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { CART_SLOT_QUERY_PARAM } from '@/lib/cart/cart-slot-query';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -77,6 +79,27 @@ const IDENTITY_MUTATIONS: readonly string[] = [
 export function getActionPath(formAction: string | undefined, origin: string): string | undefined {
     return formAction ? new URL(formAction, origin).pathname : undefined;
 }
+
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+/** A slot-editor location change affects presentation only. */
+export function isCartSlotEditorLocation(
+    current: { pathname: string; search: string },
+    next: { pathname: string; search: string }
+): boolean {
+    if (!current.pathname.replace(/\/+$/, '').endsWith(routes.cart) || current.pathname !== next.pathname) return false;
+    const currentSearch = new URLSearchParams(current.search);
+    const nextSearch = new URLSearchParams(next.search);
+    if (currentSearch.get(CART_SLOT_QUERY_PARAM) === nextSearch.get(CART_SLOT_QUERY_PARAM)) return false;
+    currentSearch.delete(CART_SLOT_QUERY_PARAM);
+    nextSearch.delete(CART_SLOT_QUERY_PARAM);
+    return currentSearch.toString() === nextSearch.toString();
+}
+
+/** A slot-editor URL change never suppresses an explicit refresh or commerce mutation. */
+export function isCartSlotEditorNavigation(currentUrl: URL, nextUrl: URL, formMethod?: string): boolean {
+    return !formMethod && currentUrl.origin === nextUrl.origin && isCartSlotEditorLocation(currentUrl, nextUrl);
+}
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 /**
  * Whether a submitted action path changes the request-wide context dimension — currency / shopper context. Exact-match

@@ -141,11 +141,13 @@ export const mockBuildConfig: Config = {
                 enabled: true,
             },
             mrtBasedPageDesignerResolution: false,
+            // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
             appointment: {
                 enabled: true,
                 provider: 'scapi',
                 advanceNoticeMinutes: 120,
             },
+            // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
         },
         guestOrderLookup: {
             enabled: false,

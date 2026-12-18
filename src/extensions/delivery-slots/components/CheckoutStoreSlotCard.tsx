@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { useBasket } from '@/providers/basket';
 import { Button } from '@/components/ui/button';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
+import { useAuthoritativeSlotStore } from '../lib/use-authoritative-slot-store';
 import {
     readPreSelectedSlot,
     getPreConfirmedCache,
@@ -68,6 +69,7 @@ export default function CheckoutStoreSlotCard({
     const { t } = useTranslation('extDeliverySlots');
     const basket = useBasket();
     const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
+    const authoritativeStoreId = useAuthoritativeSlotStore();
     const [confirmedSlot, setConfirmedSlot] = useState<{
         window: string;
         mode?: 'deliver' | 'collect';
@@ -85,6 +87,10 @@ export default function CheckoutStoreSlotCard({
     useEffect(() => {
         const pre = readPreSelectedSlot();
         if (pre) {
+            if (!authoritativeStoreId || !pre.storeId || pre.storeId !== authoritativeStoreId) {
+                setConfirmedSlot(null);
+                return;
+            }
             // Cookie still present (child effect runs before parent — normal path).
             if (pre.holdExpiresAt && new Date(pre.holdExpiresAt) < new Date()) {
                 // Hold expired — clear slot data but keep store (store persists in Zustand + storeChoiceRecord cookie)
@@ -99,19 +105,21 @@ export default function CheckoutStoreSlotCard({
         } else {
             // Cookies already cleared — fall back to module-level cache.
             const cached = getPreConfirmedCache();
-            if (cached) {
+            if (cached && authoritativeStoreId && cached.storeId === authoritativeStoreId) {
                 setConfirmedSlot({ window: cached.window, mode: cached.mode, timezone: cached.timezone });
                 if (cached.storeId) setCookieStoreId(cached.storeId);
                 if (cached.storeName) setCookieStoreName(cached.storeName);
+            } else {
+                setConfirmedSlot(null);
             }
         }
-    }, []);
+    }, [authoritativeStoreId]);
 
     const handleBooked = useCallback(
         async (saId: string) => {
             // DeliverySlotSheet already wrote the cookies — re-read to refresh display state.
             const pre = readPreSelectedSlot();
-            if (pre) {
+            if (pre && authoritativeStoreId && pre.storeId === authoritativeStoreId) {
                 setConfirmedSlot({ window: pre.window, mode: pre.mode, timezone: pre.timezone });
                 if (pre.storeId) setCookieStoreId(pre.storeId);
                 if (pre.storeName) setCookieStoreName(pre.storeName);
@@ -143,9 +151,9 @@ export default function CheckoutStoreSlotCard({
                     });
                 }
             }
-            onContinue?.();
+            if (pre && authoritativeStoreId && pre.storeId === authoritativeStoreId) onContinue?.();
         },
-        [onContinue, basket]
+        [onContinue, basket, authoritativeStoreId]
     );
 
     const postalCode = basket?.shipments?.[0]?.shippingAddress?.postalCode;

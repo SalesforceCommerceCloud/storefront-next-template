@@ -27,6 +27,8 @@ import {
     type ReactElement,
 } from 'react';
 import { useNavigation } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { useAuthoritativeSlotStore } from '@/extensions/delivery-slots/lib/use-authoritative-slot-store';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useCheckoutContext } from '@/hooks/use-checkout';
 import { useBasket, useBasketHydrated, useBasketUpdater } from '@/providers/basket';
@@ -74,6 +76,7 @@ import {
     readPreSelectedSlot,
     clearPreSelectedSlot,
     setPreConfirmedCache,
+    getPreConfirmedCache,
     clearPreConfirmedCache,
 } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
@@ -99,13 +102,13 @@ import { filterDeliveryShippingMethods } from '@/extensions/bopis/lib/basket-uti
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
 import { isPickupShippingMethod } from '@/extensions/bopis/lib/pickup-shipping-method-utils';
 import ContactInfo from './components/contact-info';
-/** @feature-stub Express checkout buttons - remove this import and its JSX below to strip the stub */
-import ExpressPayments from './components/express-payments';
 import Payment from './components/payment';
 import ShippingAddress from './components/shipping-address';
 import ShippingOptions from './components/shipping-options';
 
 // Lazy load heavy components
+/** @feature-stub Express checkout buttons - remove this import and its JSX below to strip the stub */
+const ExpressPayments = lazy(() => import('./components/express-payments'));
 // @sfdc-extension-line SFDC_EXT_BOPIS
 const CheckoutPickupWithData = lazy(() => import('@/extensions/bopis/components/checkout/checkout-pickup-with-data'));
 // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
@@ -320,6 +323,8 @@ export default function CheckoutFormPage({
     );
 
     const cart = useBasket();
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    const authoritativeSlotStore = useAuthoritativeSlotStore();
     const updateBasket = useBasketUpdater();
     const basketHydrated = useBasketHydrated();
     const { step, STEPS, goToStep, pinToStep, editingStep, shipmentDistribution, exitEditMode } = useCheckoutContext();
@@ -1007,23 +1012,113 @@ export default function CheckoutFormPage({
     // the basket is available at the SHIPPING_OPTIONS step so Continue is unblocked without
     // re-selection. Deps include cart?.basketId so the effect retries when the basket resolves
     // (guarded by preSelectFiredRef so it fires at most once).
+    const preSelectShipmentId = cart?.shipments?.[0]?.shipmentId;
     const preSelectFiredRef = useRef(false);
+    const preSelectRequestRef = useRef<{
+        cache: ReturnType<typeof getPreConfirmedCache>;
+        slotId: string;
+        basketId: string;
+        shipmentId: string;
+        status: 'pending' | 'success';
+    } | null>(null);
+    const preSelectScopeRef = useRef({
+        basketId: cart?.basketId,
+        shipmentId: preSelectShipmentId,
+        storeId: authoritativeSlotStore,
+    });
+    preSelectScopeRef.current = {
+        basketId: cart?.basketId,
+        shipmentId: preSelectShipmentId,
+        storeId: authoritativeSlotStore,
+    };
+    useEffect(
+        () => () => {
+            preSelectRequestRef.current = null;
+        },
+        [cart?.basketId, preSelectShipmentId]
+    );
+    useEffect(() => {
+        if ((config as AppConfig).deliverySlots?.mode !== 'store') return;
+        try {
+            const current = readPreSelectedSlot() ?? getPreConfirmedCache();
+            if (!current) return;
+            if (!authoritativeSlotStore || !current.storeId || current.storeId !== authoritativeSlotStore) {
+                preSelectFiredRef.current = false;
+                window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
+            }
+        } catch {
+            preSelectFiredRef.current = false;
+            window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
+        }
+    }, [authoritativeSlotStore, config]);
     useEffect(() => {
         if (preSelectFiredRef.current) return;
+        let preSelected: ReturnType<typeof readPreSelectedSlot>;
+        try {
+            preSelected = readPreSelectedSlot();
+        } catch {
+            return;
+        }
+        const currentRequest = preSelectRequestRef.current;
+        if (
+            currentRequest &&
+            (!preSelected || preSelected.slotId === currentRequest.slotId) &&
+            currentRequest.cache === getPreConfirmedCache() &&
+            currentRequest.basketId === cart?.basketId &&
+            currentRequest.shipmentId === preSelectShipmentId
+        ) {
+            if (
+                currentRequest.status === 'success' &&
+                authoritativeSlotStore &&
+                currentRequest.cache?.storeId === authoritativeSlotStore
+            ) {
+                preSelectFiredRef.current = true;
+                window.dispatchEvent(
+                    new CustomEvent('sfcc:delivery-slot-state', {
+                        detail: { required: false, serviceAppointmentId: currentRequest.slotId },
+                    })
+                );
+            }
+            return;
+        }
         // Wait for the basket to be available — basketId is required by the action.
         if (!cart?.basketId || !cart?.shipments?.[0]?.shipmentId) return;
-        const preSelected = readPreSelectedSlot();
         if (!preSelected) return;
+        if (
+            (config as AppConfig).deliverySlots?.mode === 'store' &&
+            (!authoritativeSlotStore || !preSelected.storeId || preSelected.storeId !== authoritativeSlotStore)
+        )
+            return;
         preSelectFiredRef.current = true;
         // Persist slot data in module-level cache before clearing cookies so components
         // that render after the clear (DeliverySlotMethodExpansion) can still read it.
-        setPreConfirmedCache({
+        const ownedCache = {
             window: preSelected.window,
             storeId: preSelected.storeId,
             storeName: preSelected.storeName,
             mode: preSelected.mode,
             timezone: preSelected.timezone,
-        });
+        };
+        setPreConfirmedCache(ownedCache);
+        const request = {
+            cache: ownedCache,
+            slotId: preSelected.slotId,
+            basketId: cart.basketId,
+            shipmentId: cart.shipments[0].shipmentId,
+            status: 'pending' as 'pending' | 'success',
+        };
+        preSelectRequestRef.current = request;
+        const ownsCurrentBooking = () => {
+            if (preSelectRequestRef.current !== request || getPreConfirmedCache() !== ownedCache) return false;
+            const scope = preSelectScopeRef.current;
+            if (scope.basketId !== request.basketId || scope.shipmentId !== request.shipmentId) return false;
+            try {
+                const liveSlot = readPreSelectedSlot();
+                return !liveSlot || liveSlot.slotId === request.slotId;
+            } catch {
+                return false;
+            }
+        };
         clearPreSelectedSlot();
         // Dispatch optimistically so the slot card transitions to summary immediately
         // rather than waiting for the network round-trip to delivery-slot-confirm.
@@ -1047,7 +1142,17 @@ export default function CheckoutFormPage({
             }),
         })
             .then((r) => {
+                if (!ownsCurrentBooking()) return;
                 if (r.ok) {
+                    request.status = 'success';
+                    if (!preSelectFiredRef.current && preSelectScopeRef.current.storeId === ownedCache.storeId) {
+                        preSelectFiredRef.current = true;
+                        window.dispatchEvent(
+                            new CustomEvent('sfcc:delivery-slot-state', {
+                                detail: { required: false, serviceAppointmentId: request.slotId },
+                            })
+                        );
+                    }
                     // Address mode: auto-select the gateway radio so DeliverySlotMethodExpansion
                     // renders and shows the pre-confirmed slot state without user interaction.
                     const gatewayInput = document.querySelector<HTMLInputElement>(
@@ -1064,11 +1169,12 @@ export default function CheckoutFormPage({
                 }
             })
             .catch(() => {
+                if (!ownsCurrentBooking()) return;
                 clearPreConfirmedCache();
                 window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
             });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cart?.basketId]);
+    }, [cart?.basketId, preSelectShipmentId, authoritativeSlotStore]);
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
     const domShippingMethodId = useSyncExternalStore(

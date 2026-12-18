@@ -134,7 +134,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     // that need the full store list before mode/WorkType is known. Callers that need
     // WorkType-filtered coverage (DeliverySlotSheet, slot availability) always pass a
     // shippingMethodId, so this path only triggers for the store-picker use case.
-    if (!resolveMethodId) {
+    if (!resolveMethodId && !storeId) {
         try {
             const allTerrResult = await schedulerGetServiceTerritories(
                 core,
@@ -142,7 +142,10 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
                 options
             );
             if (!allTerrResult.success) {
-                return data<DeliveryCoverageResult>({ success: true, territories: [], workTypes: [] });
+                return data<DeliveryCoverageResult>(
+                    { success: false, error: 'Could not load delivery territories' },
+                    { status: 503 }
+                );
             }
             const clients = createApiClients(context);
             const storeIds = allTerrResult.territories
@@ -239,7 +242,10 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
             return data<DeliveryCoverageResult>({ success: true, territories, workTypes: [] });
         } catch (error) {
             logger.error('DeliverySlotsCoverage: all-stores fetch failed', { error });
-            return data<DeliveryCoverageResult>({ success: true, territories: [], workTypes: [] });
+            return data<DeliveryCoverageResult>(
+                { success: false, error: 'Could not load delivery territories' },
+                { status: 503 }
+            );
         }
     }
 
@@ -457,9 +463,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
         let workTypes: DeliveryCoverageWorkType[] = [];
         // Prefer the territory matching the requested storeId — avoids using an arbitrary
         // territory when multiple stores cover the same postal code.
-        const targetTerritory = storeId
-            ? (territories.find((t) => t.storeId === storeId) ?? territories[0])
-            : territories[0];
+        const targetTerritory = storeId ? territories.find((t) => t.storeId === storeId) : territories[0];
         const targetTerritoryId = targetTerritory?.id;
         if (targetTerritoryId) {
             try {

@@ -22,6 +22,18 @@ import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-r
 import { loader } from './_app.cart';
 import { createTestContext, ROUTE_PATTERN } from '@/lib/test-utils';
 import type { Route } from './+types/_app.cart';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import { PassThrough } from 'node:stream';
+import { renderToPipeableStream } from 'react-dom/server.node';
+import { MemoryRouter } from 'react-router';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import type { AppConfig } from '@/types/config';
+import CartSlotBridge from '@/components/cart/cart-slot-bridge';
+import CartFulfillmentSummary from '@/components/cart/cart-fulfillment-summary';
+import { applyDefaultShippingMethod } from '@/lib/checkout/loaders.server';
+vi.mock('@/lib/checkout/loaders.server', () => ({ applyDefaultShippingMethod: vi.fn() }));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 vi.mock('@/extensions/store-locator/lib/store-cart-review/load.server', () => ({ loadStoreCartReview: vi.fn() }));
@@ -154,6 +166,149 @@ describe('Cart route loader', () => {
         await expect(body.storeCartReview).rejects.toBe(failure);
     });
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    test('projects the request-held slot into a neutral SSR placeholder until the store is verified', async () => {
+        const args = createLoaderArgs();
+        args.context = createTestContext({
+            appConfig: {
+                deliverySlots: {
+                    enabled: true,
+                    mode: 'store',
+                    provider: 'bff',
+                    horizonDays: 14,
+                    holdDurationMinutes: 30,
+                    countdownThresholdMinutes: 5,
+                    maxBookingsPerCustomer: 2,
+                },
+            },
+        });
+        const cookie = [
+            ['c_preSelectedDeliverySlotId', 'held-owner-slot'],
+            ['c_preSelectedDeliveryWindow', '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z'],
+            ['c_preSelectedDeliveryMode', 'collect'],
+            ['c_preSelectedTimezone', 'Europe/Paris'],
+            ['c_preSelectedSlotExpiry', '2030-06-05T09:00:00Z'],
+        ]
+            .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+            .join('; ');
+        args.request = new Request('http://localhost/cart', { headers: { Cookie: cookie } });
+        const result = loader(args);
+        const data = await result.basketDataPromise;
+        expect(data.initialSlot).toEqual({
+            id: 'held-owner-slot',
+            mode: 'pickup',
+            startTime: '2030-06-05T10:00:00Z',
+            endTime: '2030-06-05T12:00:00Z',
+            timeZone: 'Europe/Paris',
+            holdExpiresAt: '2030-06-05T09:00:00Z',
+        });
+        const html = await new Promise<string>((resolve, reject) => {
+            const destination = new PassThrough();
+            let content = '';
+            destination.setEncoding('utf8');
+            destination.on('data', (chunk: string) => {
+                content += chunk;
+            });
+            destination.once('end', () => resolve(content));
+            destination.once('error', reject);
+            const stream = renderToPipeableStream(
+                <AllProvidersWrapper config={getConfig(args.context) as AppConfig}>
+                    <MemoryRouter>
+                        <CartSlotBridge initialSlot={data.initialSlot} basketId={data.basket.basketId}>
+                            {(fulfillmentContext) => (
+                                <CartFulfillmentSummary
+                                    basket={data.basket}
+                                    hasDeliveryItems
+                                    fulfillmentContext={fulfillmentContext}
+                                />
+                            )}
+                        </CartSlotBridge>
+                    </MemoryRouter>
+                </AllProvidersWrapper>,
+                {
+                    onAllReady() {
+                        stream.pipe(destination);
+                    },
+                    onShellError: reject,
+                    onError: reject,
+                }
+            );
+        });
+        // The held-slot cookie projects display data but cannot establish the
+        // authoritative selected store. SSR reserves space without claiming a
+        // booking; the bridge verifies the store after hydration.
+        expect(html).toContain('cart-slot-card-skeleton');
+        expect(html).not.toContain('data-slot="cart-slot-card"');
+        expect(html).not.toContain('Collection');
+        expect(html).not.toContain('Wednesday');
+        expect(html).not.toContain('Held for');
+        expect(data.basket).toEqual(mockBasket);
+        expect(applyDefaultShippingMethod).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        'merchant-express',
+        'winter-slots-discount',
+    ])('does not rewrite the expanded basket for merchant method %s in store mode', async (methodId) => {
+        const args = createLoaderArgs();
+        args.context = createTestContext({
+            appConfig: {
+                deliverySlots: {
+                    enabled: true,
+                    mode: 'store',
+                    provider: 'bff',
+                    horizonDays: 14,
+                    holdDurationMinutes: 30,
+                    countdownThresholdMinutes: 5,
+                    maxBookingsPerCustomer: 2,
+                },
+            },
+        });
+        const basket = {
+            ...mockBasket,
+            shipments: [
+                {
+                    shipmentId: 'shipment-a',
+                    shippingAddress: { address1: 'Main Street' },
+                    shippingMethod: { id: methodId },
+                },
+            ],
+        };
+        vi.mocked(getBasket).mockResolvedValue({ current: basket } as never);
+        const result = await loader(args).basketDataPromise;
+
+        expect(applyDefaultShippingMethod).not.toHaveBeenCalled();
+        expect(result.basket).toEqual(basket);
+    });
+
+    test.each([
+        { enabled: false, mode: 'store' as const },
+        { enabled: true, mode: 'address' as const },
+    ])('does not project store-slot cookies outside enabled store mode: %j', async ({ enabled, mode }) => {
+        const args = createLoaderArgs();
+        args.context = createTestContext({
+            appConfig: {
+                deliverySlots: {
+                    enabled,
+                    mode,
+                    provider: 'bff',
+                    horizonDays: 14,
+                    holdDurationMinutes: 30,
+                    countdownThresholdMinutes: 5,
+                    maxBookingsPerCustomer: 2,
+                },
+            },
+        });
+        args.request = new Request('http://localhost/cart', {
+            headers: {
+                Cookie: 'c_preSelectedDeliverySlotId=held-owner-slot; c_preSelectedDeliveryWindow=2030-06-05T10%3A00%3A00Z--2030-06-05T12%3A00%3A00Z',
+            },
+        });
+        const data = await loader(args).basketDataPromise;
+        expect(data.initialSlot).toBeNull();
+        expect(applyDefaultShippingMethod).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     test('returns basketDataPromise, wishlistProductIdsPromise, basketSnapshot, and pageUrl', () => {
         const result = loader(createLoaderArgs()) as any;

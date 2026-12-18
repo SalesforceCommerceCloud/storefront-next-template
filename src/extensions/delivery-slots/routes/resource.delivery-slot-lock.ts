@@ -91,18 +91,9 @@ export async function action({ request, context }: ActionFunctionArgs) {
             customerId: session.customerId,
             code,
         });
-        // Map: real slot conflict (SA not in None state) → check if it is already Scheduled
-        // and owned by this shopper (payment retry path) → treat as success in that case.
+        // An already-scheduled appointment is handled by confirmDeliverySlot after the
+        // ownership check above. Other non-retryable conflicts are no longer available.
         if (code === 'SCHEDULER_UNAVAILABLE' && !retryable) {
-            const ownerRecheck = await verifyDeliverySlotOwner(
-                core,
-                serviceAppointmentId,
-                session.customerId ?? '',
-                opts
-            ).catch(() => ({ owned: false }));
-            if (ownerRecheck.owned) {
-                return data({ success: true });
-            }
             return data({ success: false, error: 'Slot no longer available' }, { status: 409 });
         }
         const upstreamStatus = code === 'SCHEDULER_NOT_CONFIGURED' ? 503 : 502;

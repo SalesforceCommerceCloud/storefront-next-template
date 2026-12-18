@@ -183,11 +183,12 @@ const EXCLUDED_COMPONENTS = new Set([
     'appointment-scheduling/components/AppointmentWizard',
     // Plain data array (TabBarItem[]); the visual rendering is covered by the tab-bar/index story.
     'tab-bar/default-items',
+    // Headless cart reservation owner; exercised by the cart-to-checkout integration tests.
+    'delivery-slots/components/cart-slot-owner',
     // Delivery Slots extension components — require basket, store-locator, and route-level
     // slot-state context that is not available in Storybook isolation. Exercised end-to-end
     // through the checkout flow and covered by unit tests (bff-provider, scheduler, routes).
     // SchedulerDateSlotPicker (the pure sub-component) has its own story in scheduler/stories/.
-    'delivery-slots/components/CartDeliverySlot',
     'delivery-slots/components/CheckoutStoreSlotCard',
     'delivery-slots/components/DeliverySlotMethodExpansion',
     'delivery-slots/components/DeliverySlotPicker',

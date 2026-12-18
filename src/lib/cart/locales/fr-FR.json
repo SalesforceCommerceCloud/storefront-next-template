@@ -1,0 +1,59 @@
+{
+    "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically.",
+    "substitutes": {
+        "checkCart": "Check your cart",
+        "refreshCart": "Refresh cart",
+        "applyError": "We could not confirm the replacement. Check your cart before trying again. Your request will not be repeated automatically.",
+        "priceNote": "Current item prices before cart discounts. Final prices and promotions require cart recalculation.",
+        "swapNote": "Choose Swap to replace this item at the same quantity. Prices and promotions will be recalculated."
+    },
+    "fulfillment": {
+        "chooseDelivery": "Choisissez un créneau de livraison",
+        "choosePickup": "Choisissez un créneau de retrait",
+        "chooseSlot": "Choisissez un créneau de livraison ou de retrait",
+        "chooseSlotHint": "Réservez un créneau pour voir les horaires disponibles",
+        "chooseDeliveryHint": "Réservez un créneau pour voir les frais de livraison",
+        "choosePickupHint": "Réservez un créneau pour voir les horaires de retrait",
+        "choose": "Choisir",
+        "delivery": "Livraison",
+        "pickup": "Retrait",
+        "change": "Modifier",
+        "storeChanged": "Choisissez un créneau de livraison ou de retrait pour continuer.",
+        "rebook": "Réserver à nouveau",
+        "expired": "Votre réservation provisoire a expiré",
+        "held": "Créneau conservé encore {{minutes}}:{{seconds}}"
+    },
+    "deliveryProgress": {
+        "compactRemaining": "Plus que {{amount}} pour la livraison gratuite",
+        "compactThreshold": "Gratuite dès {{amount}}",
+        "compactSuccess": "Livraison gratuite",
+        "remaining": "Ajoutez {{amount}} pour la livraison gratuite",
+        "threshold": "Livraison gratuite dès {{amount}}",
+        "success": "Livraison gratuite appliquée",
+        "progress": "Progression vers la livraison gratuite"
+    },
+    "unavailable": {
+        "itemUnavailable": "Indisponible pour le moment",
+        "heading": "Articles indisponibles",
+        "descriptionRemove": "Supprimez ces articles pour poursuivre la commande.",
+        "checkoutBlockedRemove": "Supprimez les articles indisponibles pour poursuivre la commande.",
+        "availabilityUnknown": "Nous ne pouvons pas vérifier la disponibilité de certains articles."
+    },
+    "selection": {
+        "confirmTitle": "Supprimer les articles sélectionnés ?",
+        "confirmCancel": "Conserver les articles",
+        "confirmAction": "Supprimer les articles",
+        "failed": "La suppression n’a pas pu être confirmée. Votre sélection est conservée pendant l’actualisation du panier.",
+        "refresh": "Actualiser le panier",
+        "select": "Sélectionner des articles",
+        "cancel": "Annuler",
+        "all": "Tout sélectionner",
+        "remove": "Supprimer la sélection"
+    },
+    "recommendations": {
+        "youMightAlsoLike": "Vous aimerez peut-être aussi"
+    },
+    "departments": {
+        "other": "Autres articles"
+    }
+}

@@ -30,6 +30,12 @@ export const watchConfigFilesPlugin = () => {
             // Use path.posix.join to ensure forward slashes for glob patterns (required even on Windows)
             const glob = path.posix.join(root, 'extensions', '**', 'target-config.json');
             server.watcher.add(glob);
+            const vertical = process.env.VERTICAL;
+            if (vertical && /^[\w-]+$/.test(vertical)) {
+                server.watcher.add(
+                    path.posix.join(root, 'verticals', vertical, 'extensions', '**', 'target-config.json')
+                );
+            }
 
             const onChange = (file: string) => {
                 if (file.endsWith('target-config.json')) {

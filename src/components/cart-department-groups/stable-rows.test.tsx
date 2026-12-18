@@ -89,6 +89,39 @@ describe('stable department rows', () => {
         expect(within(list).getByRole('heading', { name: 'Produce' }).closest('li')).toHaveRole('listitem');
     });
 
+    it('keeps a focused row mounted when it enters an ungrouped unavailable section', async () => {
+        const user = userEvent.setup();
+        const common = {
+            items,
+            rows,
+            productsByItemId: products,
+            departmentOrder: ['produce', 'dairy'],
+            otherLabel: 'Other',
+            headingLevel: 2 as const,
+        };
+        const section = (available: typeof items, unavailable: typeof items) => [
+            {
+                id: 'unavailable',
+                items: unavailable,
+                description: 'Unavailable',
+                groupByDepartment: false,
+                rowClassName: 'bg-warning-bg',
+            },
+            { id: 'available', items: available },
+        ];
+        const view = render(<StableDepartmentRows {...common} sections={section(items, [])} />);
+        const apple = screen.getByRole('textbox', { name: 'apple' });
+        await user.clear(apple);
+        await user.type(apple, 'edited');
+        view.rerender(<StableDepartmentRows {...common} sections={section([items[1]], [items[0]])} />);
+        expect(screen.getByRole('textbox', { name: 'apple' })).toBe(apple);
+        expect(apple).toHaveFocus();
+        expect(apple).toHaveValue('edited');
+        expect(apple.closest('li')).toHaveClass('bg-warning-bg');
+        expect(apple.closest('li')).toHaveAccessibleDescription('Unavailable');
+        expect(screen.queryByRole('button', { name: 'Produce' })).not.toBeInTheDocument();
+    });
+
     it('expands a collapsed destination when its incoming row holds focus', async () => {
         const user = userEvent.setup();
         const sameDepartment = {

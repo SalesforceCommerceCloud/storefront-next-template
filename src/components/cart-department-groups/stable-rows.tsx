@@ -17,6 +17,7 @@ import { cloneElement, Component, createRef, useId, useMemo, type ReactElement, 
 import { ChevronDownIcon } from 'lucide-react';
 import { groupBasketItemsByDepartment, type CartDepartmentGroup } from '@/lib/cart/group-by-department';
 import type { ShopperProducts } from '@/scapi';
+import { cn } from '@/lib/utils';
 
 type Item = { itemId?: string };
 export type StableRowSection<T extends Item> = {
@@ -27,6 +28,10 @@ export type StableRowSection<T extends Item> = {
     /** Optional text announced as the section context of each row. */
     description?: string;
     headingLevel?: 2 | 3;
+    /** Sections such as unavailable items can present their rows without aisle subheadings. */
+    groupByDepartment?: boolean;
+    rowClassName?: string;
+    lastRowClassName?: string;
 };
 type Props<T extends Item> = {
     items: readonly T[];
@@ -117,12 +122,23 @@ class StableRows<T extends Item> extends Component<ListProps<T>, State, FocusSna
         const itemIndex = new Map(items.map((item, index) => [item, index]));
         const rowId = (index: number) => `${listId}-row-${encodeURIComponent(items[index].itemId ?? String(index))}`;
         const groupId = (id: string) => `${listId}-group-${encodeURIComponent(id)}`;
-        const itemRow = (index: number, departmentId?: string, sectionDescriptionId?: string) =>
+        const itemRow = (
+            index: number,
+            departmentId?: string,
+            sectionDescriptionId?: string,
+            section?: StableRowSection<T>,
+            isLast = false
+        ) =>
             cloneElement(rows[index], {
                 key: `row-${items[index].itemId ?? index}`,
                 id: rowId(index),
                 tabIndex: -1,
                 'data-cart-row': '',
+                className: cn(
+                    (rows[index].props as { className?: string }).className,
+                    section?.rowClassName,
+                    isLast && section?.lastRowClassName
+                ),
                 hidden: departmentId !== undefined && this.state.collapsed.has(departmentId),
                 'data-department-id': departmentId,
                 'aria-describedby':
@@ -167,7 +183,7 @@ class StableRows<T extends Item> extends Component<ListProps<T>, State, FocusSna
                 }))
                 .filter(({ count }) => count > 0);
             const navigation =
-                sectionGroups.length > 1
+                section?.groupByDepartment !== false && sectionGroups.length > 1
                     ? [
                           <li key={`navigation-${section?.id ?? 'default'}`} data-slot="cart-department-navigation">
                               <div className="flex flex-wrap gap-2 pb-2">
@@ -183,43 +199,46 @@ class StableRows<T extends Item> extends Component<ListProps<T>, State, FocusSna
                           </li>,
                       ]
                     : [];
-            const groupedRows = groups.length
-                ? groups.flatMap((group) => {
-                      const groupIndexes = group.items
-                          .map((item) => itemIndex.get(item))
-                          .filter((index): index is number => index !== undefined && indexSet.has(index));
-                      if (!groupIndexes.length) return [];
-                      // Namespace fallback and category identity by section to keep disclosures independent.
-                      const identity = JSON.stringify([
-                          section?.id ?? null,
-                          group.isFallback ? 'fallback' : `catalog:${group.id}`,
-                      ]);
-                      const collapsed = this.state.collapsed.has(identity);
-                      return [
-                          <li key={`group-${identity}`} data-department-heading>
-                              <Heading id={groupId(identity)} className="scroll-mt-40 text-lg font-semibold">
-                                  <button
-                                      type="button"
-                                      aria-expanded={!collapsed}
-                                      aria-controls={groupIndexes.map(rowId).join(' ')}
-                                      className="flex w-full items-center justify-between gap-4 py-4 text-left"
-                                      onClick={() =>
-                                          this.setState(({ collapsed: current }) => {
-                                              const next = new Set(current);
-                                              if (next.has(identity)) next.delete(identity);
-                                              else next.add(identity);
-                                              return { collapsed: next };
-                                          })
-                                      }>
-                                      {group.label}
-                                      <ChevronDownIcon aria-hidden="true" className="size-5" />
-                                  </button>
-                              </Heading>
-                          </li>,
-                          ...groupIndexes.map((index) => itemRow(index, identity, descriptionId)),
-                      ];
-                  })
-                : indexes.map((index) => itemRow(index, undefined, descriptionId));
+            const groupedRows =
+                groups.length && section?.groupByDepartment !== false
+                    ? groups.flatMap((group) => {
+                          const groupIndexes = group.items
+                              .map((item) => itemIndex.get(item))
+                              .filter((index): index is number => index !== undefined && indexSet.has(index));
+                          if (!groupIndexes.length) return [];
+                          // Namespace fallback and category identity by section to keep disclosures independent.
+                          const identity = JSON.stringify([
+                              section?.id ?? null,
+                              group.isFallback ? 'fallback' : `catalog:${group.id}`,
+                          ]);
+                          const collapsed = this.state.collapsed.has(identity);
+                          return [
+                              <li key={`group-${identity}`} data-department-heading>
+                                  <Heading id={groupId(identity)} className="scroll-mt-40 text-lg font-semibold">
+                                      <button
+                                          type="button"
+                                          aria-expanded={!collapsed}
+                                          aria-controls={groupIndexes.map(rowId).join(' ')}
+                                          className="flex w-full items-center justify-between gap-4 py-4 text-left"
+                                          onClick={() =>
+                                              this.setState(({ collapsed: current }) => {
+                                                  const next = new Set(current);
+                                                  if (next.has(identity)) next.delete(identity);
+                                                  else next.add(identity);
+                                                  return { collapsed: next };
+                                              })
+                                          }>
+                                          {group.label}
+                                          <ChevronDownIcon aria-hidden="true" className="size-5" />
+                                      </button>
+                                  </Heading>
+                              </li>,
+                              ...groupIndexes.map((index) => itemRow(index, identity, descriptionId, section)),
+                          ];
+                      })
+                    : indexes.map((index, position) =>
+                          itemRow(index, undefined, descriptionId, section, position === indexes.length - 1)
+                      );
             return [...header, ...navigation, ...groupedRows];
         };
         return (

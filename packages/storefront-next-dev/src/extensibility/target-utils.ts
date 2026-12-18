@@ -336,7 +336,7 @@ export function transformTargets(
  */
 export function buildTargetRegistry(
     rootDir: string,
-    options: { isProduction?: boolean } = {}
+    options: { isProduction?: boolean; vertical?: string } = {}
 ): {
     componentRegistry: TargetComponentRegistry;
     contextProviders: TargetContextProviderConfig[];
@@ -346,7 +346,21 @@ export function buildTargetRegistry(
     const contextProviders: TargetContextProviderConfig[] = [];
     const actionHookRegistry: ActionHookRegistry = {};
     const extensionDirPath = path.join(rootDir, 'extensions');
-    const extensionDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+    const vertical = options.vertical ?? process.env.VERTICAL;
+    // A flattened customer storefront has no vertical source tree. In source
+    // mode, match the mirror: a vertical target config replaces its canonical
+    // counterpart, while unrelated canonical extensions remain available.
+    const verticalExtensionDir =
+        vertical && /^[\w-]+$/.test(vertical) ? path.join(rootDir, 'verticals', vertical, 'extensions') : undefined;
+    const canonicalDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+    const verticalDirs =
+        verticalExtensionDir && fs.existsSync(verticalExtensionDir)
+            ? fs.readdirSync(verticalExtensionDir, { withFileTypes: true })
+            : [];
+    const extensionDirs = new Map(canonicalDirs.filter((dir) => dir.isDirectory()).map((dir) => [dir.name, dir]));
+    for (const dir of verticalDirs) {
+        if (dir.isDirectory() && !extensionDirs.has(dir.name)) extensionDirs.set(dir.name, dir);
+    }
     const registry = readExtensionRegistrySync(extensionDirPath);
 
     const getNamespaceAndComponentName = (dir: fs.Dirent, filePath: string) => {
@@ -367,9 +381,15 @@ export function buildTargetRegistry(
     };
     const TARGET_CONFIG_FILENAME = 'target-config.json';
 
-    for (const dir of extensionDirs) {
+    for (const dir of extensionDirs.values()) {
         if (dir.isDirectory() && isExtensionFolderEnabled(registry, dir.name)) {
-            const configPath = path.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
+            const verticalConfigPath = verticalExtensionDir
+                ? path.join(verticalExtensionDir, dir.name, TARGET_CONFIG_FILENAME)
+                : undefined;
+            const configPath =
+                verticalConfigPath && fs.existsSync(verticalConfigPath)
+                    ? verticalConfigPath
+                    : path.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
             if (fs.existsSync(configPath)) {
                 const extensionConfig = fs.readJsonSync(configPath);
                 // Skip dev-only extensions in production builds

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/** @sfdc-extension-file SFDC_EXT_APPOINTMENT_SCHEDULING */
 import type { RouterContextProvider } from 'react-router';
 import type { Config } from '@/types/config';
 import type { AppointmentSchedulerProvider } from './types';

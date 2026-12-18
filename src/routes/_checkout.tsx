@@ -13,7 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Outlet, type ShouldRevalidateFunctionArgs } from 'react-router';
+import {
+    Outlet,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    type ShouldRevalidateFunctionArgs,
+} from 'react-router';
 import { UITarget } from '@/targets/ui-target';
 
 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS

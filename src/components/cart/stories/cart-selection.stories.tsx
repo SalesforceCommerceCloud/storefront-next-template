@@ -16,6 +16,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
+import cartFulfillmentEnUS from '@/lib/cart/locales/en-US.json';
 import BasketProvider from '@/providers/basket';
 import CartSelection, { type CartSelectionProps } from '../cart-selection';
 import { createSelectionCartFixture } from '../__mocks__/selection-cart';
@@ -68,15 +69,15 @@ type Story = StoryObj<typeof meta>;
 export const SelectAndCancel: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(await canvas.findByRole('button', { name: t('cart:selection.select') }));
+        await userEvent.click(await canvas.findByRole('button', { name: cartFulfillmentEnUS.selection.select }));
         const milk = canvas.getByRole('checkbox', { name: t('cart:selection.item', { name: 'Milk' }) });
         await userEvent.click(milk);
         await expect(milk).toBeChecked();
-        await expect(canvas.getByRole('checkbox', { name: t('cart:selection.all') })).toHaveAttribute(
+        await expect(canvas.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all })).toHaveAttribute(
             'aria-checked',
             'mixed'
         );
-        await userEvent.click(canvas.getByRole('button', { name: t('cart:selection.cancel') }));
+        await userEvent.click(canvas.getByRole('button', { name: cartFulfillmentEnUS.selection.cancel }));
         await expect(canvas.queryByRole('checkbox')).toBeNull();
     },
 };
@@ -84,18 +85,18 @@ export const SelectAndCancel: Story = {
 export const SelectedRemovalReady: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await userEvent.click(await canvas.findByRole('button', { name: t('cart:selection.select') }));
-        await userEvent.click(canvas.getByRole('checkbox', { name: t('cart:selection.all') }));
+        await userEvent.click(await canvas.findByRole('button', { name: cartFulfillmentEnUS.selection.select }));
+        await userEvent.click(canvas.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
         await expect(canvas.getByRole('status')).toHaveTextContent(t('cart:selection.count', { count: 3 }));
         await userEvent.click(canvas.getByRole('checkbox', { name: t('cart:selection.item', { name: 'Milk' }) }));
         await userEvent.click(canvas.getByRole('checkbox', { name: t('cart:selection.item', { name: 'Apples' }) }));
         await expect(canvas.getByRole('status')).toHaveTextContent(t('cart:selection.count', { count: 1 }));
         await expect(canvas.getByRole('checkbox', { name: t('cart:selection.item', { name: 'Bread' }) })).toBeChecked();
-        await expect(canvas.getByRole('checkbox', { name: t('cart:selection.all') })).toHaveAttribute(
+        await expect(canvas.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all })).toHaveAttribute(
             'aria-checked',
             'mixed'
         );
-        await expect(canvas.getByRole('button', { name: t('cart:selection.remove') })).toBeEnabled();
+        await expect(canvas.getByRole('button', { name: cartFulfillmentEnUS.selection.remove })).toBeEnabled();
     },
 };
 
@@ -103,6 +104,6 @@ export const NativeEditPending: Story = {
     args: { pending: true },
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
-        await expect(await canvas.findByRole('button', { name: t('cart:selection.select') })).toBeDisabled();
+        await expect(await canvas.findByRole('button', { name: cartFulfillmentEnUS.selection.select })).toBeDisabled();
     },
 };

@@ -43,6 +43,7 @@ export enum BasketAction {
     BonusProductAdd = 'BonusProductAdd',
     SwatchOrder = 'SwatchOrder',
     CartReorder = 'CartReorder',
+    CartItemSwap = 'CartItemSwap',
 }
 
 /** Shared params available to every basket action handler. */

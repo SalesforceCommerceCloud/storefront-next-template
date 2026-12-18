@@ -134,6 +134,13 @@ describe('BasketProvider hooks', () => {
         return Wrapper;
     };
 
+    it('requests approaching discounts when refreshing the basket', () => {
+        renderHook(() => useBasket({ autoLoad: true }), { wrapper: wrapperWithProps({ snapshot: mockSnapshot }) });
+        expect(useScapiFetcher).toHaveBeenCalledWith('shopperBasketsV2', 'getBasket', {
+            params: { path: { basketId: 'basket-123' }, query: { expand: ['approaching_discounts'] } },
+        });
+    });
+
     describe('useBasket', () => {
         it('returns the basket from context without fetching', () => {
             const { result } = renderHook(() => useBasket({ autoLoad: true }), {

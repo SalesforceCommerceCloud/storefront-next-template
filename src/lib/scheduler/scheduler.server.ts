@@ -1513,8 +1513,8 @@ export async function reserveDeliverySlot(
 
 /**
  * Transitions a delivery slot hold (Status:'None') to confirmed (Status:'Scheduled').
- * Called at order placement. Re-checks that the SA is still in Status:'None' before
- * confirming to prevent two concurrent holds from both becoming Scheduled.
+ * Called at order placement. An already-scheduled appointment is an idempotent
+ * success for a payment retry; callers must verify ownership before calling.
  */
 export async function confirmDeliverySlot(
     core: SchedulerCoreConfig,
@@ -1524,8 +1524,7 @@ export async function confirmDeliverySlot(
     const { fetchImpl = fetch, logger, correlationId } = options;
     const origin = resolveCoreOrigin(core);
     if (!origin) return { success: false, error: { code: 'SCHEDULER_NOT_CONFIGURED', retryable: false } };
-    // Capacity re-check: verify the SA is still on hold (Status:'None') before confirming.
-    // Without this, two shoppers can both hold the last window and both confirm.
+    // Read the current appointment state before confirming the held slot.
     try {
         const checkResp = await withAuthRetry(origin, core.clientId, options, (token) =>
             fetchImpl(
@@ -1536,19 +1535,26 @@ export async function confirmDeliverySlot(
                 }
             )
         );
-        if (checkResp.ok) {
-            const checkJson = (await checkResp.json()) as { records?: Array<{ Status?: string }> };
-            const status = checkJson.records?.[0]?.Status;
-            if (status !== 'None') {
-                logger?.warn('Scheduler: confirmDeliverySlot rejected — SA is not in None status', {
-                    serviceAppointmentId,
-                    status,
-                });
-                return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } };
-            }
+        if (!checkResp.ok) {
+            logger?.warn('Scheduler: confirmDeliverySlot status query failed', {
+                serviceAppointmentId,
+                status: checkResp.status,
+            });
+            return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
         }
-    } catch {
-        /* non-fatal — proceed with the PATCH; Core will reject if truly invalid */
+        const checkJson = (await checkResp.json()) as { records?: Array<{ Status?: string }> };
+        const status = checkJson.records?.[0]?.Status;
+        if (status === 'Scheduled') return { success: true, data: { serviceAppointmentId } };
+        if (status !== 'None') {
+            logger?.warn('Scheduler: confirmDeliverySlot rejected — SA is not in None status', {
+                serviceAppointmentId,
+                status,
+            });
+            return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } };
+        }
+    } catch (error) {
+        logger?.warn('Scheduler: confirmDeliverySlot status query failed', { serviceAppointmentId, error });
+        return { success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } };
     }
     return patchServiceAppointmentStatus(core, serviceAppointmentId, 'Scheduled', 'confirmDeliverySlot', options);
 }

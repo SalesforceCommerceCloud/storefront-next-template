@@ -69,6 +69,8 @@ Both instances support **dynamic language switching** at runtime without page re
 6. Subsequent translation requests use the cached data (no additional requests)
 7. When users switch languages, the client loads the new language's translations dynamically (if not already cached) and updates the UI immediately
 
+Cart has additional default labels in `src/lib/cart/locales/`. They load with the cart, and corresponding keys in `translations.json` or a vertical override take precedence. Add or override these keys in the normal `cart` namespace to customize the text.
+
 ## File Structure
 
 ```

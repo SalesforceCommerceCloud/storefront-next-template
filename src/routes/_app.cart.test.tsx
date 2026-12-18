@@ -20,6 +20,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { Await, createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import { uiConfig } from '@/lib/config.ui';
+import cartFulfillmentEnUS from '@/lib/cart/locales/en-US.json';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 // CartContent is heavy and not what's under test — render its `recommendationsSlot`
@@ -306,7 +307,11 @@ describe('Cart route component', () => {
             // promise resolves.
             const titles = skeletons.map((el) => el.textContent);
             expect(titles).toHaveLength(1);
-            expect(titles[0]).toBe(getTranslation().t('cart:recommendations.youMightAlsoLike'));
+            expect(titles[0]).toBe(
+                getTranslation().t('cart:recommendations.youMightAlsoLike', {
+                    defaultValue: cartFulfillmentEnUS.recommendations.youMightAlsoLike,
+                })
+            );
         });
 
         test('renders the rec skeleton via the CartSkeleton fallback while basketDataPromise is pending', async () => {
@@ -356,7 +361,11 @@ describe('Cart route component', () => {
             expect(skeletons).toHaveLength(1);
             const titles = skeletons.map((el) => el.textContent);
             expect(titles).toHaveLength(1);
-            expect(titles[0]).toBe(getTranslation().t('cart:recommendations.youMightAlsoLike'));
+            expect(titles[0]).toBe(
+                getTranslation().t('cart:recommendations.youMightAlsoLike', {
+                    defaultValue: cartFulfillmentEnUS.recommendations.youMightAlsoLike,
+                })
+            );
         });
 
         test.each([

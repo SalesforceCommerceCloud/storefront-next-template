@@ -20,6 +20,17 @@ import { act, type ReactNode, type ComponentProps } from 'react';
 import i18next from 'i18next';
 import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import CheckoutFormPage from './checkout-form-page';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import {
+    clearPreSelectedSlot,
+    writePreSelectedSlot,
+    setPreConfirmedCache,
+    getPreConfirmedCache,
+    clearPreConfirmedCache,
+} from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
+const slotStoreMock = vi.hoisted(() => ({ id: null as string | null }));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // Type definitions for mock components
 interface MockButtonProps extends ComponentProps<'button'> {
@@ -51,6 +62,12 @@ vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
     useStoreLocator: (
         selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
     ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/delivery-slots/lib/use-authoritative-slot-store', () => ({
+    useAuthoritativeSlotStore: () => slotStoreMock.id,
 }));
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
@@ -479,6 +496,10 @@ describe('CheckoutFormPage', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        slotStoreMock.id = null;
+        clearPreSelectedSlot();
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         mockAnalytics.trackCheckoutStart.mockReset().mockResolvedValue(true);
         mockAnalytics.trackCheckoutStep.mockReset().mockResolvedValue(true);
         mockUseAnalytics.mockImplementation(() => ({
@@ -530,8 +551,282 @@ describe('CheckoutFormPage', () => {
     });
 
     afterEach(() => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        clearPreSelectedSlot();
+        clearPreConfirmedCache();
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         vi.restoreAllMocks();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    describe('pre-booked slot store validation', () => {
+        test.each([
+            'store-B',
+            null,
+        ])('does not confirm a mismatched or unresolved store on direct checkout or reload (%s)', async (id) => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = id;
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+            try {
+                const first = await renderCheckoutPage();
+                expect(fetchSpy).not.toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything());
+                first.unmount();
+                await renderCheckoutPage();
+                expect(fetchSpy).not.toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything());
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('invalidates checkout-ready state if the store changes after preselection', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+            const dispatch = vi.spyOn(window, 'dispatchEvent');
+            try {
+                const view = await renderCheckoutPage();
+                await waitFor(() =>
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(true)
+                );
+                slotStoreMock.id = 'store-B';
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                await waitFor(() =>
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === true
+                        )
+                    ).toBe(true)
+                );
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test.each([
+            { order: 'before', status: 200 },
+            { order: 'after', status: 200 },
+            { order: 'before', status: 500 },
+            { order: 'after', status: 500 },
+        ])('handles status $status settling $order store resolution', async ({ order, status }) => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            let resolve!: (response: Response) => void;
+            const request = new Promise<Response>((done) => {
+                resolve = done;
+            });
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValue(request);
+            const dispatch = vi.spyOn(window, 'dispatchEvent');
+            try {
+                const view = await renderCheckoutPage();
+                await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+                slotStoreMock.id = null;
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                expect(
+                    dispatch.mock.calls.some(
+                        ([event]) =>
+                            event.type === 'sfcc:delivery-slot-state' &&
+                            (event as CustomEvent).detail?.required === true
+                    )
+                ).toBe(true);
+                dispatch.mockClear();
+                if (order === 'before') {
+                    await act(async () => {
+                        resolve(new Response('{}', { status }));
+                        await request;
+                    });
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(false);
+                }
+                slotStoreMock.id = 'store-A';
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                if (order === 'after')
+                    await act(async () => {
+                        resolve(new Response('{}', { status }));
+                        await request;
+                    });
+                if (status === 200) {
+                    await waitFor(() =>
+                        expect(
+                            dispatch.mock.calls.some(
+                                ([event]) =>
+                                    event.type === 'sfcc:delivery-slot-state' &&
+                                    (event as CustomEvent).detail?.required === false &&
+                                    (event as CustomEvent).detail?.serviceAppointmentId === 'held-A'
+                            )
+                        ).toBe(true)
+                    );
+                } else {
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(false);
+                    expect(getPreConfirmedCache()).toBeNull();
+                }
+                expect(fetchSpy).toHaveBeenCalledTimes(1);
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('ignores a late failed confirmation after a newer booking replaces its cache', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            let resolveA!: (response: Response) => void;
+            vi.spyOn(globalThis, 'fetch').mockImplementation(
+                () =>
+                    new Promise<Response>((done) => {
+                        resolveA = done;
+                    })
+            );
+            try {
+                const view = await renderCheckoutPage();
+                const newer = { window: '2030-06-06T10:00:00Z--2030-06-06T12:00:00Z', storeId: 'store-B' };
+                slotStoreMock.id = 'store-B';
+                setPreConfirmedCache(newer);
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                await act(async () => {
+                    resolveA(new Response('{}', { status: 500 }));
+                    await Promise.resolve();
+                });
+                expect(getPreConfirmedCache()).toEqual(newer);
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('confirms when the authoritative store matches', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+            try {
+                await renderCheckoutPage();
+                await waitFor(() =>
+                    expect(fetchSpy).toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything())
+                );
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+    });
+
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     describe('Basic Rendering', () => {
         test('renders without crashing', async () => {

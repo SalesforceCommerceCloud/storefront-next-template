@@ -15,7 +15,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useFetchers, useLocation, useNavigation, useRevalidator } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { isCartSlotEditorLocation } from '@/lib/revalidation/routes/shared';
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 import SelectBar from '@/components/select-bar';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
 import { Button } from '@/components/ui/button';
@@ -102,6 +105,7 @@ function EnabledCartSelection({
     children,
 }: Omit<CartSelectionProps, 'enabled'>) {
     const { t } = useTranslation('cart');
+    const tCartDetails = useCartFulfillmentTranslation();
     const { addToast } = useToast();
     const [active, setActive] = useState(false);
     const [confirmOpen, setConfirmOpen] = useState(false);
@@ -119,7 +123,19 @@ function EnabledCartSelection({
     const fetcher = useAuthFetcher<BasketActionResponse>();
     const authVersion = useAuth()?.authContextVersion;
     const location = useLocation();
-    const owner = JSON.stringify([basket.basketId, authVersion, location.key]);
+    const locationOwner = useRef({ location, key: location.key });
+    if (locationOwner.current.location.key !== location.key) {
+        const slotEditorTransition = Boolean(
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            isCartSlotEditorLocation(locationOwner.current.location, location)
+            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        );
+        locationOwner.current = {
+            location,
+            key: slotEditorTransition ? locationOwner.current.key : location.key,
+        };
+    }
+    const owner = JSON.stringify([basket.basketId, authVersion, locationOwner.current.key]);
     const currentOwner = useRef(owner);
     currentOwner.current = owner;
     const previousOwner = useRef(owner);
@@ -127,6 +143,11 @@ function EnabledCartSelection({
         null
     );
     const navigation = useNavigation();
+    const slotEditorNavigation = Boolean(
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        navigation.location && !navigation.formMethod && isCartSlotEditorLocation(location, navigation.location)
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+    );
     const revalidator = useRevalidator();
     const otherMutationsPending = useFetchers().some(
         (request) => request.state !== 'idle' && request.formMethod && request.formMethod.toUpperCase() !== 'GET'
@@ -173,7 +194,7 @@ function EnabledCartSelection({
     }, [onSettled, owner]);
 
     useEffect(() => {
-        if (navigation.state !== 'idle' || items.length === 0) {
+        if ((navigation.state !== 'idle' && !slotEditorNavigation) || items.length === 0) {
             if (navigation.state !== 'idle') onSettled?.();
             submission.current = null;
             setSubmitting(false);
@@ -181,7 +202,7 @@ function EnabledCartSelection({
             setConfirmOpen(false);
             setSelectedIds([]);
         }
-    }, [navigation.state, items.length, onSettled]);
+    }, [navigation.state, slotEditorNavigation, items.length, onSettled]);
 
     useEffect(() => {
         if (readbackPending && readbackConfirmed && revalidator.state === 'idle' && basket !== failedBasket.current) {
@@ -260,10 +281,10 @@ function EnabledCartSelection({
         <div className="[&_[data-slot=select-bar-actions]]:bottom-[calc(var(--cart-mobile-summary-spacer,0px)+var(--tab-bar-height,0px))] lg:[&_[data-slot=select-bar-actions]]:bottom-0">
             {failed && (
                 <div role="alert" className="mb-3 text-destructive">
-                    <p>{t('selection.failed')}</p>
+                    <p>{tCartDetails('selection.failed')}</p>
                     {readbackPending && (
                         <Button type="button" variant="link" onClick={refreshBasket}>
-                            {t('selection.refresh')}
+                            {tCartDetails('selection.refresh')}
                         </Button>
                     )}
                 </div>
@@ -279,10 +300,10 @@ function EnabledCartSelection({
                 selectedIds={selectedIds}
                 pending={pending}
                 labels={{
-                    select: t('selection.select'),
-                    cancel: t('selection.cancel'),
-                    selectAll: t('selection.all'),
-                    action: t('selection.remove'),
+                    select: tCartDetails('selection.select'),
+                    cancel: tCartDetails('selection.cancel'),
+                    selectAll: tCartDetails('selection.all'),
+                    action: tCartDetails('selection.remove'),
                     selectedCount: (count) => t('selection.count', { count }),
                     selectItem: selectItemLabel,
                 }}
@@ -304,10 +325,10 @@ function EnabledCartSelection({
                         removeButtonRef.current.focus();
                     }
                 }}
-                title={t('selection.confirmTitle')}
+                title={tCartDetails('selection.confirmTitle')}
                 description={t('selection.confirmDescription', { count: validConfirmIds.length })}
-                cancelButtonText={t('selection.confirmCancel')}
-                confirmButtonText={t('selection.confirmAction')}
+                cancelButtonText={tCartDetails('selection.confirmCancel')}
+                confirmButtonText={tCartDetails('selection.confirmAction')}
                 confirmButtonDisabled={pending || validConfirmIds.length === 0}
                 onCancel={() => setConfirmOpen(false)}
                 onConfirm={() => {

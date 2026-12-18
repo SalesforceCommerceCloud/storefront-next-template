@@ -22,6 +22,7 @@ import CartContent from '@/components/cart/cart-content';
 import BasketProvider from '@/providers/basket';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import PickupProvider from '@/extensions/bopis/context/pickup-context';
+import cartFulfillmentEnUS from '@/lib/cart/locales/en-US.json';
 import { hasCartStockShortage } from '@/lib/cart/substitution-policy';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import { mockConfig } from '@/test-utils/config';
@@ -37,18 +38,13 @@ const settings = vi.hoisted(() => ({
     slotMode: 'address' as 'address' | 'store',
     catalogGrouping: false,
     enableSubstitutions: false,
+    availabilityEnabled: false,
     navigationRoot: undefined as Promise<any> | undefined,
     wishlistPromise: undefined as Promise<string[]> | undefined,
+    withBooking: false,
+    openContext: vi.fn(),
     pickupStores: new Map<string, { id: string; name: string }>(),
 }));
-// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-vi.mock('@/extensions/delivery-slots/components/CartDeliverySlot', () => ({
-    default: () => <div data-testid="booked-slot" />,
-}));
-vi.mock('@/extensions/delivery-slots/lib/pre-selected-slot-cookie', () => ({
-    readPreSelectedSlot: () => null,
-}));
-// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 vi.mock('@/lib/config.ui', async (original) => {
     const actual = await original<typeof import('@/lib/config.ui')>();
     return {
@@ -120,6 +116,7 @@ function LoadedCart() {
                     ...mockConfig.pages,
                     cart: { ...mockConfig.pages.cart, enableSubstitutions: settings.enableSubstitutions },
                 },
+                features: { ...mockConfig.features, storeAvailability: { enabled: settings.availabilityEnabled } },
                 // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
                 deliverySlots: {
                     enabled: true,
@@ -142,6 +139,19 @@ function LoadedCart() {
                         productsByItemId={productsByItemId}
                         bonusProductsById={{}}
                         ruleBasedBonusProductsPromise={EMPTY_BONUS_PRODUCTS}
+                        fulfillmentContext={
+                            settings.withBooking
+                                ? {
+                                      bookedSlot: {
+                                          id: 'fixture-slot',
+                                          mode: 'delivery',
+                                          startTime: '2030-01-01T10:00:00Z',
+                                          endTime: '2030-01-01T11:00:00Z',
+                                      },
+                                      openContext: settings.openContext,
+                                  }
+                                : undefined
+                        }
                     />
                 </BasketProvider>
                 {/* @sfdc-extension-line SFDC_EXT_BOPIS */}
@@ -201,7 +211,7 @@ function renderCart(
 }
 
 async function enterSelection() {
-    await userEvent.click(await screen.findByRole('button', { name: t('cart:selection.select') }));
+    await userEvent.click(await screen.findByRole('button', { name: cartFulfillmentEnUS.selection.select }));
 }
 
 describe('full CartContent selection integration with in-memory routes', () => {
@@ -210,8 +220,11 @@ describe('full CartContent selection integration with in-memory routes', () => {
         settings.slotMode = 'address';
         settings.catalogGrouping = false;
         settings.enableSubstitutions = false;
+        settings.availabilityEnabled = false;
         settings.navigationRoot = undefined;
         settings.wishlistPromise = undefined;
+        settings.withBooking = false;
+        settings.openContext.mockReset();
         settings.pickupStores = new Map();
         vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No network is permitted in this fixture'));
         document.documentElement.style.removeProperty('--cart-mobile-summary-spacer');
@@ -487,9 +500,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
             );
             await enterSelection();
             expect(screen.queryByRole('checkbox', { name: label('Bread') })).not.toBeInTheDocument();
-            await userEvent.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
-            await userEvent.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-            await userEvent.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+            await userEvent.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
+            await userEvent.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+            await userEvent.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
             await waitFor(() => expect(view.action).toHaveBeenCalledOnce());
             expect(data.basket.productItems?.map((item) => item.itemId)).toEqual(['line-bread']);
         }
@@ -764,27 +777,85 @@ describe('full CartContent selection integration with in-memory routes', () => {
         }
     );
 
+    test.skipIf(process.env.VERTICAL !== 'grocery')(
+        'blocks Grocery checkout without mislabeling a line whose product enrichment is missing',
+        async () => {
+            settings.availabilityEnabled = true;
+            const data = createSelectionCartFixture();
+            delete data.productsByItemId['line-apples'];
+            renderCart(data);
+            await screen.findByRole('heading', { name: 'Apples' });
+            expect(
+                screen.queryByRole('heading', { name: cartFulfillmentEnUS.unavailable.heading })
+            ).not.toBeInTheDocument();
+            const checkout = screen.getAllByRole('button', { name: t('cart:checkout.continueToCheckout') });
+            expect(checkout.length).toBeGreaterThan(0);
+            checkout.forEach((button) => expect(button).toBeDisabled());
+            expect(screen.queryByRole('link', { name: t('cart:checkout.continueToCheckout') })).not.toBeInTheDocument();
+        }
+    );
+
+    test.skipIf(process.env.VERTICAL !== 'grocery')(
+        'allows an explicitly orderable measured line with zero ATS without a false unavailable warning',
+        async () => {
+            settings.availabilityEnabled = true;
+            const data = createSelectionCartFixture();
+            data.basket.productItems = data.basket.productItems?.filter((item) => item.itemId === 'line-apples');
+            const item = data.basket.productItems?.[0];
+            if (!item) throw new Error('Expected a measured line');
+            item.quantity = 0.5;
+            data.productsByItemId['line-apples'].unit = 'kg';
+            data.productsByItemId['line-apples'].inventory = { id: 'fixture-inventory', orderable: true, ats: 0 };
+            const { container } = renderCart(data);
+            await screen.findByRole('heading', { name: 'Apples' });
+            const mobile = container.querySelector<HTMLElement>('[data-testid="sf-cart-mobile-summary-panel"]');
+            if (!mobile) throw new Error('Expected mobile checkout summary');
+            expect(screen.queryByText(cartFulfillmentEnUS.unavailable.availabilityUnknown)).not.toBeInTheDocument();
+            expect(screen.queryByText(cartFulfillmentEnUS.unavailable.checkoutBlockedRemove)).not.toBeInTheDocument();
+            expect(
+                screen.queryByRole('heading', { name: cartFulfillmentEnUS.unavailable.heading })
+            ).not.toBeInTheDocument();
+            expect(within(mobile).getByRole('link', { name: t('cart:checkout.continueToCheckout') })).toBeEnabled();
+            await waitFor(() => expect(screen.getAllByRole('link', { name: /continue to checkout/i })).toHaveLength(2));
+        }
+    );
+
+    test.skipIf(process.env.VERTICAL !== 'grocery')(
+        'shows neutral availability copy for a measured item with missing orderable and ATS',
+        async () => {
+            const data = createSelectionCartFixture();
+            data.productsByItemId['line-apples'] = {
+                ...data.productsByItemId['line-apples'],
+                inventory: { id: 'fixture-inventory' },
+            };
+            renderCart(data);
+            expect(await screen.findByRole('heading', { name: 'Apples' })).toBeVisible();
+            expect(screen.getAllByText(cartFulfillmentEnUS.unavailable.availabilityUnknown)).toHaveLength(2);
+            expect(
+                screen.queryByRole('heading', { name: cartFulfillmentEnUS.unavailable.heading })
+            ).not.toBeInTheDocument();
+            expect(
+                screen
+                    .getAllByRole('button', { name: t('cart:checkout.continueToCheckout') })
+                    .every((button) => button.hasAttribute('disabled'))
+            ).toBe(true);
+        }
+    );
+
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-    test('retains selection while the store-mode delivery slot replaces and restores the title', async () => {
-        settings.slotMode = 'store';
+    test('retains selection while the booked slot opens the fulfillment editor', async () => {
+        settings.withBooking = true;
         renderCart();
         expect(await screen.findByRole('heading', { name: /delivery/i })).toBeVisible();
         await enterSelection();
         const checkbox = screen.getByRole('checkbox', { name: label('Apples') });
         await userEvent.click(checkbox);
-
-        void act(() => {
-            window.dispatchEvent(new Event('sfcc:delivery-slot-booked'));
-        });
-        expect(await screen.findByTestId('booked-slot')).toBeVisible();
-        expect(screen.queryByRole('heading', { name: /delivery/i })).not.toBeInTheDocument();
-        expect(checkbox).toBeChecked();
-
-        void act(() => {
-            window.dispatchEvent(new Event('sfcc:delivery-slot-cleared'));
-        });
-        expect(screen.queryByTestId('booked-slot')).not.toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: /delivery/i })).toBeVisible();
+        await waitFor(() => expect(document.querySelector('[data-slot="cart-slot-card"]')).toBeInTheDocument());
+        const cards = document.querySelectorAll<HTMLButtonElement>('[data-slot="cart-slot-card"]');
+        const card = cards[0];
+        if (!card) throw new Error('Booked slot card was not rendered');
+        await userEvent.click(card);
+        expect(settings.openContext).toHaveBeenCalledOnce();
         expect(checkbox).toBeChecked();
     });
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
@@ -859,12 +930,12 @@ describe('full CartContent selection integration with in-memory routes', () => {
         expect(screen.getByRole('checkbox', { name: label('Apples') })).toBeChecked();
         const summary = screen.getByRole('button', { name: 'Produce' });
         await user.click(summary);
-        await user.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
+        await user.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
         expect(screen.getByText(t('cart:selection.count', { count: 3 }))).toHaveAttribute('role', 'status');
         await user.click(summary);
         expect(screen.getByRole('checkbox', { name: label('Apples') })).toBeChecked();
         expect(screen.getByRole('checkbox', { name: label('Milk') })).toBeChecked();
-        await user.click(screen.getByRole('button', { name: t('cart:selection.cancel') }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.cancel }));
         expect(screen.queryByRole('checkbox', { name: label('Apples') })).not.toBeInTheDocument();
         await enterSelection();
         expect(screen.getByRole('checkbox', { name: label('Apples') })).not.toBeChecked();
@@ -880,8 +951,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
         const user = userEvent.setup();
         const { data, initialBasket, initialProducts } = renderCart();
         await enterSelection();
+        expect(screen.getByRole('heading', { level: 2, name: /delivery/i })).toBeVisible();
         expect(
-            screen.getByRole('heading', { level: process.env.VERTICAL === 'grocery' ? 3 : 2, name: 'Apples' })
+            await screen.findByRole('heading', { level: process.env.VERTICAL === 'grocery' ? 3 : 2, name: 'Apples' })
         ).toBeInTheDocument();
         expect(screen.queryByRole('heading', { level: 4, name: 'Apples' })).not.toBeInTheDocument();
         const apples = screen.getByRole('checkbox', { name: label('Apples') });
@@ -941,8 +1013,8 @@ describe('full CartContent selection integration with in-memory routes', () => {
         const { action } = renderCart(undefined, undefined, false, gate);
         await enterSelection();
         await user.click(screen.getByRole('checkbox', { name: label('Bread') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
         await waitFor(() => expect(action).toHaveBeenCalledOnce());
         const survivor = screen.getAllByRole('link', { name: 'Milk' })[0];
         survivor.focus();
@@ -961,8 +1033,8 @@ describe('full CartContent selection integration with in-memory routes', () => {
         await enterSelection();
         await user.click(screen.getByRole('checkbox', { name: label('Apples') }));
         await user.click(screen.getByRole('checkbox', { name: label('Bread') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
         await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
         await waitFor(() => expect(router.state.navigation.state).toBe('idle'));
         await waitFor(() => expect(screen.queryByText('Apples', { exact: true })).not.toBeInTheDocument());
@@ -975,7 +1047,7 @@ describe('full CartContent selection integration with in-memory routes', () => {
                 : t('cart:itemCount', { count: 1 })
         );
         await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
-        expect(await screen.findByRole('button', { name: t('cart:selection.select') })).toBeEnabled();
+        expect(await screen.findByRole('button', { name: cartFulfillmentEnUS.selection.select })).toBeEnabled();
         expect(router.state.loaderData.cart.basket).toBe(data.basket);
         expect(data.basket).not.toBe(initialBasket);
         expect(data.productsByItemId).toBe(initialProducts);
@@ -1027,9 +1099,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
                 const user = userEvent.setup();
                 const { action } = renderCart(undefined, undefined, false, gate);
                 await enterSelection();
-                await user.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
-                await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-                await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+                await user.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
+                await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+                await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
                 await waitFor(() => expect(action).toHaveBeenCalledOnce());
                 headerButton.focus();
                 expect(headerButton).toHaveFocus();
@@ -1049,9 +1121,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
         const user = userEvent.setup();
         renderCart();
         await enterSelection();
-        await user.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+        await user.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
         const emptyMessage = process.env.VERTICAL === 'grocery' ? 'Your basket is empty' : t('cart:empty.title');
         const heading = await screen.findByRole('heading', { name: emptyMessage });
         await waitFor(() => expect(heading).toHaveFocus());
@@ -1074,9 +1146,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
         }
         const { action, data } = renderCart(fixture, gate);
         await enterSelection();
-        await user.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-        await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+        await user.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+        await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
         await waitFor(() => expect(action).toHaveBeenCalledOnce());
         const emptyMessage = process.env.VERTICAL === 'grocery' ? 'Your basket is empty' : t('cart:empty.title');
         if (process.env.VERTICAL === 'grocery') {
@@ -1084,7 +1156,7 @@ describe('full CartContent selection integration with in-memory routes', () => {
             await waitFor(() => expect(heading).toHaveFocus());
         } else {
             await waitFor(() =>
-                expect(screen.getByRole('button', { name: t('cart:selection.select') })).toBeDisabled()
+                expect(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.select })).toBeDisabled()
             );
             expect(screen.queryByRole('heading', { name: emptyMessage })).not.toBeInTheDocument();
         }
@@ -1115,9 +1187,9 @@ describe('full CartContent selection integration with in-memory routes', () => {
             });
             const { data } = renderCart(fixture, gate);
             await enterSelection();
-            await user.click(screen.getByRole('checkbox', { name: t('cart:selection.all') }));
-            await user.click(screen.getByRole('button', { name: t('cart:selection.remove') }));
-            await user.click(screen.getByRole('button', { name: t('cart:selection.confirmAction') }));
+            await user.click(screen.getByRole('checkbox', { name: cartFulfillmentEnUS.selection.all }));
+            await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.remove }));
+            await user.click(screen.getByRole('button', { name: cartFulfillmentEnUS.selection.confirmAction }));
             const heading = await screen.findByRole('heading', { name: 'Your basket is empty' });
             await waitFor(() => expect(heading).toHaveFocus());
             const continueLink = screen.getByRole('link', { name: /keep shopping/i });

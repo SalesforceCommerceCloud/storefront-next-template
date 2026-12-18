@@ -21,8 +21,11 @@ const StoreLocatorSheet = lazy(() => import('@/extensions/store-locator/componen
 
 /** Bind the shared chooser to checkout without coupling its lazy import to the storefront header host. */
 export default function CheckoutStoreSelectionHost() {
-    const entry = useConfig().features?.storeEntry;
-    return entry?.enabled ? <CheckoutStoreChooser /> : null;
+    const config = useConfig();
+    let enabled = config.features?.storeEntry?.enabled ?? false;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    enabled ||= config.deliverySlots?.enabled ?? false;
+    return enabled ? <CheckoutStoreChooser /> : null;
 }
 
 function CheckoutStoreChooser() {

@@ -68,6 +68,8 @@ interface ProductItemsListProps {
     headingLevelForItem?: (
         item: ShopperBasketsV2.schemas['ProductItem']
     ) => ComponentProps<typeof ProductItem>['headingLevel'];
+    /** Marks a confirmed unavailable cart line without affecting other list uses. */
+    isUnavailableForItem?: (item: ShopperBasketsV2.schemas['ProductItem']) => boolean;
     /** Array of product items from the basket */
     productItems: ShopperBasketsV2.schemas['ProductItem'][] | undefined;
     /** Full native quantity scope when the rendered rows are partitioned into groups. */
@@ -175,6 +177,7 @@ export default function ProductItemsList({
     departmentGrouping,
     sections,
     headingLevelForItem,
+    isUnavailableForItem,
     allProductItems,
     productsByItemId,
     promotions,
@@ -275,6 +278,7 @@ export default function ProductItemsList({
                     {renderItem?.(productItem, productData, enrichedProductItem) ?? (
                         <ProductItem
                             productItem={enrichedProductItem}
+                            unavailable={isUnavailableForItem?.(productItem)}
                             headingLevel={headingLevelForItem?.(productItem) ?? headingLevel}
                             primaryAction={primaryAction}
                             secondaryActions={secondaryActions}
@@ -324,6 +328,7 @@ export default function ProductItemsList({
         variant,
         headingLevel,
         headingLevelForItem,
+        isUnavailableForItem,
         attachedPromotions,
         bonusProductMaxQuantities,
         primaryAction,

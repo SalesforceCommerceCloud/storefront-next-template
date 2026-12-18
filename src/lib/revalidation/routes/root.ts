@@ -19,6 +19,8 @@ import { AUTH_CONTEXT_CHANGED } from '@/lib/auth/context-binding';
 import { CHECKOUT_ACTION_INTENTS } from '@/components/checkout/utils/checkout-context-types';
 import {
     getActionPath,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    isCartSlotEditorNavigation,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     getStoreSelectionRevalidation,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -95,8 +97,8 @@ const CHECKOUT_STEP_INTENTS: ReadonlySet<string> = new Set(Object.values(CHECKOU
  * after a partial account-save failure; unknown and explicit no-op outcomes do not.
  * Everything else defers to `defaultShouldRevalidate`:
  *
- * - **Navigations and explicit `useRevalidator().revalidate()` calls** carry no `formMethod`, so they always fall
- *   through. This is load-bearing — the checkout login flow and the back/forward `BackNavigationRevalidator` call
+ * - **Commerce navigations and explicit `useRevalidator().revalidate()` calls** retain the default. Only a change
+ *   to the cart slot editor's presentation query skips navigation revalidation. This is load-bearing — the checkout login flow and the back/forward `BackNavigationRevalidator` call
  *   `revalidate()` specifically to refresh `clientAuth`, and the currency switch (`set-site-context`) submits an
  *   action whose result the root loader must pick up.
  * - **Unlisted mutations** fall through too, so a new auth-/currency-/locale-affecting action revalidates by default
@@ -105,8 +107,10 @@ const CHECKOUT_STEP_INTENTS: ReadonlySet<string> = new Set(Object.values(CHECKOU
  */
 export function shouldRevalidate({
     currentUrl,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    nextUrl: slotEditorNextUrl,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    nextUrl,
+    nextUrl: contextReadinessNextUrl,
     formMethod,
     formAction,
     actionResult,
@@ -121,6 +125,9 @@ export function shouldRevalidate({
         (authErrorCode === AUTH_CONTEXT_CHANGED || authErrorCode === 'TAOB_REAUTH_REQUIRED')
     )
         return true;
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    if (isCartSlotEditorNavigation(currentUrl, slotEditorNextUrl, formMethod)) return false;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     if (formMethod && formMethod !== 'GET') {
         const actionPath = getActionPath(formAction, currentUrl.origin);
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
@@ -143,7 +150,7 @@ export function shouldRevalidate({
     }
 
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-    if (shouldRefreshContextReadiness(currentUrl, nextUrl, formMethod)) return true;
+    if (shouldRefreshContextReadiness(currentUrl, contextReadinessNextUrl, formMethod)) return true;
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     return defaultShouldRevalidate;
 }

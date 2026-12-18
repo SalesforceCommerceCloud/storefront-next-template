@@ -413,6 +413,38 @@ describe('target-utils', () => {
             });
         });
 
+        it('uses the selected vertical config as a replacement, while retaining canonical and vertical-only extensions', () => {
+            const src = join(extensionsRoot, 'src');
+            const overlay = join(src, 'verticals', 'grocery', 'extensions');
+            fs.ensureDirSync(join(overlay, 'store-locator'));
+            fs.writeJsonSync(join(overlay, 'store-locator', 'target-config.json'), {
+                components: [
+                    { targetId: 'header.before.cart', path: 'extensions/store-locator/components/vertical.tsx' },
+                ],
+                actionHooks: [{ hookId: 'cart.before', handler: 'extensions/store-locator/hooks/vertical.ts' }],
+            });
+            fs.ensureDirSync(join(overlay, 'grocery-only'));
+            fs.writeJsonSync(join(overlay, 'grocery-only', 'target-config.json'), {
+                contextProviders: [{ path: 'extensions/grocery-only/provider.tsx' }],
+            });
+            fs.ensureDirSync(join(src, 'extensions', 'fallback'));
+            fs.writeJsonSync(join(src, 'extensions', 'fallback', 'target-config.json'), {
+                components: [{ targetId: 'fallback', path: 'extensions/fallback/index.tsx' }],
+            });
+            const result = buildTargetRegistry(src, { vertical: 'grocery' });
+            expect(result.componentRegistry['footer.ourcompany.start']).toBeUndefined();
+            expect(result.componentRegistry['header.before.cart'][0].path).toContain('vertical.tsx');
+            expect(result.componentRegistry.fallback).toHaveLength(1);
+            expect(result.contextProviders[0].path).toContain('grocery-only/provider.tsx');
+            expect(result.actionHookRegistry['cart.before'][0].path).toContain('vertical.ts');
+        });
+
+        it('falls back to canonical config when the vertical is absent, including flat customer projects', () => {
+            const result = buildTargetRegistry(join(extensionsRoot, 'src'), { vertical: 'grocery' });
+            expect(result.componentRegistry['footer.ourcompany.start']).toHaveLength(2);
+            expect(result.contextProviders[0].path).toContain('store-locator.tsx');
+        });
+
         it('should sort components and contextProviders by order', () => {
             // Add a second contextProvider with lower order
             const extensionConfig = fs.readJsonSync(extensionConfigPath);

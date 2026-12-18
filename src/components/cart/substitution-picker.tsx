@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 import { Button } from '@/components/ui/button';
 import CartSwapProgress from '@/components/cart/cart-swap-progress';
 import { DynamicImage } from '@/components/dynamic-image';
@@ -44,6 +45,7 @@ export default function SubstitutionPicker({
     failed?: boolean;
 }) {
     const { t, i18n } = useTranslation('cart');
+    const tCart = useCartFulfillmentTranslation();
     const choices = response?.success ? response.choices : undefined;
     const matches =
         choices &&
@@ -128,13 +130,13 @@ export default function SubstitutionPicker({
                         )}
                     </>
                 ))}
-            <p className="mt-3 text-sm text-muted-foreground">{t('substitutes.priceNote')}</p>
+            <p className="mt-3 text-sm text-muted-foreground">{tCart('substitutes.priceNote')}</p>
             <p role="note" className="mt-4 text-sm text-muted-foreground">
-                {t('substitutes.swapNote')}
+                {tCart('substitutes.swapNote')}
             </p>
             {failed && (
                 <div className="mt-3">
-                    <p role="alert">{t('substitutes.applyError')}</p>
+                    <p role="alert">{tCart('substitutes.applyError')}</p>
                     <Button variant="secondary" onClick={onRetry}>
                         {t('substitutes.retry')}
                     </Button>

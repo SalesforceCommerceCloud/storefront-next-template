@@ -337,9 +337,6 @@
         "insufficientStock": "Stock insuffisant"
     },
     "cart": {
-        "recommendations": {
-            "youMightAlsoLike": "Vous aimerez peut-être aussi"
-        },
         "handoffWarning": "Vous êtes connecté, mais nous n'avons pas pu confirmer le transfert de votre panier. Vérifiez votre panier avant de payer.",
         "title": "Panier",
         "delivery": {
@@ -444,25 +441,13 @@
         },
         "itemCount_many": "Panier ({{count}} articles)",
         "selection": {
-            "select": "Sélectionner des articles",
-            "cancel": "Annuler",
-            "all": "Tout sélectionner",
-            "remove": "Supprimer la sélection",
-            "confirmTitle": "Supprimer les articles sélectionnés ?",
             "confirmDescription_one": "Supprimer {{count}} article du panier ?",
             "confirmDescription_other": "Supprimer {{count}} articles du panier ?",
-            "confirmCancel": "Conserver les articles",
-            "confirmAction": "Supprimer les articles",
             "count_one": "{{count}} article sélectionné",
             "count_other": "{{count}} articles sélectionnés",
             "removed_one": "{{count}} article supprimé du panier",
             "removed_other": "{{count}} articles supprimés du panier",
-            "item": "Sélectionner {{name}}",
-            "failed": "La suppression n’a pas pu être confirmée. Votre sélection est conservée pendant l’actualisation du panier.",
-            "refresh": "Actualiser le panier"
-        },
-        "departments": {
-            "other": "Autres articles"
+            "item": "Sélectionner {{name}}"
         }
     },
     "checkout": {

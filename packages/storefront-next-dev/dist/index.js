@@ -12,7 +12,7 @@ import { resolveIntegrationIds } from "@salesforce/storefront-next-runtime/confi
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
 import { generate } from "@babel/generator";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
 import { mkdir, readFile, readdir, writeFile } from "fs/promises";
 import { existsSync as existsSync$1, mkdirSync as mkdirSync$1, readFileSync as readFileSync$1, unlinkSync, writeFileSync as writeFileSync$1 } from "fs";
 import { glob } from "glob";
@@ -518,7 +518,7 @@ const patchReactRouterPlugin = () => {
 
 //#endregion
 //#region src/extensibility/target-utils.ts
-const traverse$1 = _traverse.default || _traverse;
+const traverse$1 = traverseModule.default || traverseModule;
 const TARGET_COMPONENT_TAG = "UITarget";
 const TARGET_PROVIDERS_TAG = "UITargetProviders";
 const TARGET_ID_ATTRIBUTE = "targetId";
@@ -672,7 +672,12 @@ function buildTargetRegistry(rootDir, options = {}) {
 	const contextProviders = [];
 	const actionHookRegistry = {};
 	const extensionDirPath = path$1.join(rootDir, "extensions");
-	const extensionDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+	const vertical = options.vertical ?? process.env.VERTICAL;
+	const verticalExtensionDir = vertical && /^[\w-]+$/.test(vertical) ? path$1.join(rootDir, "verticals", vertical, "extensions") : void 0;
+	const canonicalDirs = fs.readdirSync(extensionDirPath, { withFileTypes: true });
+	const verticalDirs = verticalExtensionDir && fs.existsSync(verticalExtensionDir) ? fs.readdirSync(verticalExtensionDir, { withFileTypes: true }) : [];
+	const extensionDirs = new Map(canonicalDirs.filter((dir) => dir.isDirectory()).map((dir) => [dir.name, dir]));
+	for (const dir of verticalDirs) if (dir.isDirectory() && !extensionDirs.has(dir.name)) extensionDirs.set(dir.name, dir);
 	const registry = readExtensionRegistrySync(extensionDirPath);
 	const getNamespaceAndComponentName = (dir, filePath) => {
 		const namespace = dir.name.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join("");
@@ -682,8 +687,9 @@ function buildTargetRegistry(rootDir, options = {}) {
 		};
 	};
 	const TARGET_CONFIG_FILENAME = "target-config.json";
-	for (const dir of extensionDirs) if (dir.isDirectory() && isExtensionFolderEnabled(registry, dir.name)) {
-		const configPath = path$1.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
+	for (const dir of extensionDirs.values()) if (dir.isDirectory() && isExtensionFolderEnabled(registry, dir.name)) {
+		const verticalConfigPath = verticalExtensionDir ? path$1.join(verticalExtensionDir, dir.name, TARGET_CONFIG_FILENAME) : void 0;
+		const configPath = verticalConfigPath && fs.existsSync(verticalConfigPath) ? verticalConfigPath : path$1.join(extensionDirPath, dir.name, TARGET_CONFIG_FILENAME);
 		if (fs.existsSync(configPath)) {
 			const extensionConfig = fs.readJsonSync(configPath);
 			if (options.isProduction && extensionConfig.devOnly === true) continue;
@@ -939,6 +945,8 @@ const watchConfigFilesPlugin = () => {
 			const root = Object.values(aliases).find((alias) => alias.find === "@")?.replacement || "src";
 			const glob$1 = path$1.posix.join(root, "extensions", "**", "target-config.json");
 			server.watcher.add(glob$1);
+			const vertical = process.env.VERTICAL;
+			if (vertical && /^[\w-]+$/.test(vertical)) server.watcher.add(path$1.posix.join(root, "verticals", vertical, "extensions", "**", "target-config.json"));
 			const onChange = (file) => {
 				if (file.endsWith("target-config.json")) {
 					logger.debug(`🔁 target-config.json changed: ${file}`);
@@ -2555,7 +2563,7 @@ const integrationsPlugin = () => ({
 
 //#endregion
 //#region src/plugins/componentLoaders.ts
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const generate$1 = generate.default || generate;
 /**
 * Names of exports to strip per environment.

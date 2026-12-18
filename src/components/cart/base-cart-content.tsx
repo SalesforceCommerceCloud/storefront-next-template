@@ -17,8 +17,6 @@ import {
     useState,
     memo,
     useCallback,
-    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-    useEffect,
     useLayoutEffect,
     useMemo,
     useRef,
@@ -31,6 +29,7 @@ import {
 
 // Commerce SDK
 import type { ShopperBasketsV2, ShopperProducts, ShopperPromotions, ShopperSearch } from '@/scapi';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
 
 // Components
 import ProductItemsList from '@/components/product-items-list';
@@ -43,13 +42,16 @@ import CartSwapProgress from '@/components/cart/cart-swap-progress';
 import { hasCartStockShortage } from '@/lib/cart/substitution-policy';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { useStoreCommerceState } from '@/extensions/store-locator/providers/context';
-import { useConfig } from '@salesforce/storefront-next-runtime/config';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
 import CartTitle from '@/components/cart/cart-title';
 import CartSelection from '@/components/cart/cart-selection';
 
 import { Await } from 'react-router';
+import type { CartFulfillmentContext } from '@/components/cart/cart-fulfillment-summary';
+const CartFulfillmentSummary = lazy(() => import('@/components/cart/cart-fulfillment-summary'));
+import { confirmedInventoryIssues, partitionCartItemsByAvailability } from '@/lib/cart/availability-grouping';
+import { getShippingOffer } from '@/lib/cart/shipping-offer';
 import { getCartLayout } from '@/lib/cart/cart-layout';
 import { uiConfig } from '@/lib/config.ui';
 import OrderSummary from '@/components/order-summary';
@@ -62,7 +64,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Typography } from '@/components/typography';
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 import { violatesFulfillmentPolicy } from '@/lib/cart/fulfillment-policy';
+import { TriangleAlert } from 'lucide-react';
 import { useToast } from '@/components/toast';
 import { useBasketUpdater } from '@/providers/basket';
 // @sfdc-extension-line SFDC_EXT_BOPIS
@@ -72,10 +76,6 @@ import CartPickup from '@/extensions/bopis/components/cart-pickup';
 import { getFirstPickupStore, filterPickupProductItems } from '@/extensions/bopis/lib/basket-utils';
 import { usePickup } from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
-// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-import { readPreSelectedSlot } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
-import type { AppConfig } from '@/types/config';
-// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 import { UITarget } from '@/targets/ui-target';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { useCartReview } from '@/extensions/store-locator/providers/cart-review-context';
@@ -111,7 +111,8 @@ export type CartLineRenderer = (
     onRemoved: (focusedRow: HTMLElement | null) => void,
     headingLevel: 2 | 3 | 4,
     extras: ReactNode,
-    delivery: ReactNode
+    delivery: ReactNode,
+    unavailable?: boolean
 ) => ReactElement | undefined;
 
 function CartProductItems({
@@ -122,6 +123,10 @@ function CartProductItems({
     onCartLineRemoved,
     renderCartLineActions,
     headingLevel,
+    headingLevelForItem,
+    isUnavailableForItem,
+    secondaryActions,
+    unavailableActions,
     deliveryActions,
     ...props
 }: Omit<ComponentProps<typeof ProductItemsList>, 'lineItemExtra' | 'renderItem'> & {
@@ -131,10 +136,21 @@ function CartProductItems({
     renderCartLine?: CartLineRenderer;
     onCartLineRemoved: (focusedRow: HTMLElement | null) => void;
     renderCartLineActions: (product: EnrichedProductItem) => ReactNode;
+    isUnavailableForItem: (item: ShopperBasketsV2.schemas['ProductItem']) => boolean;
+    unavailableActions: (product: EnrichedProductItem) => ReactElement | undefined;
 }) {
     const renderLeading = useCallback(
         (product: EnrichedProductItem) => (product.itemId ? renderCheckbox(product.itemId) : null),
         [renderCheckbox]
+    );
+    const lineItemExtra = useCallback(
+        (product: EnrichedProductItem) => (isUnavailableForItem(product) ? undefined : renderGift(product)),
+        [isUnavailableForItem, renderGift]
+    );
+    const resolvedSecondaryActions = useCallback(
+        (product: EnrichedProductItem) =>
+            isUnavailableForItem(product) ? unavailableActions(product) : secondaryActions?.(product),
+        [isUnavailableForItem, unavailableActions, secondaryActions]
     );
     const renderItem = useMemo(
         () =>
@@ -149,12 +165,17 @@ function CartProductItems({
                           product,
                           selectionEnabled && item.itemId ? renderCheckbox(item.itemId) : null,
                           onCartLineRemoved,
-                          headingLevel === 'h4' ? 4 : headingLevel === 'h3' ? 3 : 2,
+                          (headingLevelForItem?.(item) ?? headingLevel) === 'h4'
+                              ? 4
+                              : (headingLevelForItem?.(item) ?? headingLevel) === 'h3'
+                                ? 3
+                                : 2,
                           <>
                               {renderGift(enriched)}
                               {renderCartLineActions(enriched)}
                           </>,
-                          deliveryActions?.(enriched)
+                          deliveryActions?.(enriched),
+                          isUnavailableForItem(item)
                       )
                 : undefined,
         [
@@ -163,6 +184,8 @@ function CartProductItems({
             selectionEnabled,
             onCartLineRemoved,
             headingLevel,
+            headingLevelForItem,
+            isUnavailableForItem,
             deliveryActions,
             renderGift,
             renderCartLineActions,
@@ -172,15 +195,16 @@ function CartProductItems({
         <ProductItemsList
             {...props}
             headingLevel={headingLevel}
+            headingLevelForItem={headingLevelForItem}
+            isUnavailableForItem={isUnavailableForItem}
+            secondaryActions={resolvedSecondaryActions}
             deliveryActions={deliveryActions}
-            lineItemExtra={renderGift}
+            lineItemExtra={lineItemExtra}
             lineItemLeading={selectionEnabled ? renderLeading : undefined}
             renderItem={renderItem}
         />
     );
 }
-// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-const CartDeliverySlot = lazy(() => import('@/extensions/delivery-slots/components/CartDeliverySlot'));
 const LazyBonusProductModal = lazy(() =>
     import('@/components/bonus-product-modal').then((m) => ({ default: m.BonusProductModal }))
 );
@@ -215,6 +239,8 @@ interface CartContentProps {
     unifiedFulfillmentRows?: boolean;
     renderEmptyCart?: (headingRef: (node: HTMLElement | null) => void) => ReactElement;
     recommendationsSlot?: ReactNode;
+    /** The booking owner supplies both trusted context and its working editor. */
+    fulfillmentContext?: CartFulfillmentContext;
     ruleBasedBonusProductsPromise: Promise<Record<string, ShopperSearch.schemas['ProductSearchHit'][]>>;
     onBulkRemovalStarting?: (ids: readonly string[]) => void;
     onBulkRemovalSettled?: () => void;
@@ -252,13 +278,10 @@ function CartContentBody({
     promotions,
     wishlistProductIds = EMPTY_WISHLIST,
     wishlistProductIdsPromise,
-    renderCartLine,
-    checkoutPending = false,
-    checkoutBlocked = false,
-    checkoutBlockReason,
     unifiedFulfillmentRows = false,
     renderEmptyCart,
     recommendationsSlot,
+    fulfillmentContext,
     ruleBasedBonusProductsPromise,
     onBulkRemovalStarting,
     onBulkRemovalSettled,
@@ -266,8 +289,13 @@ function CartContentBody({
     departmentOrder,
     deliveryInventoryOverride,
     selectionHeaderStyle,
+    renderCartLine,
+    checkoutPending = false,
+    checkoutBlocked = false,
+    checkoutBlockReason,
 }: CartContentProps): ReactElement {
     const { t } = useTranslation('cart');
+    const tFulfillment = useCartFulfillmentTranslation();
     const swapping = useCartSwapPending();
     const config = useConfig();
     const selected: { inventoryId?: string; retainedIds?: Set<string>; assessedShortageIds?: Set<string> } = {};
@@ -325,7 +353,20 @@ function CartContentBody({
                 : [];
         }
     );
-    const unavailableIds = new Set(unavailable.map((item) => item.itemId));
+    const inventoryValidation = useCartInventoryValidation(basket, productsByItemId, deliveryInventoryOverride);
+    const confirmedIssues = useMemo(
+        () => confirmedInventoryIssues(basket, productsByItemId, inventoryValidation.itemsExceedingInventory),
+        [basket, productsByItemId, inventoryValidation.itemsExceedingInventory]
+    );
+    const availabilityEnabled = config.features.storeAvailability?.enabled === true;
+    const unavailableIds = useMemo(
+        () =>
+            new Set([
+                ...unavailable.map((item) => item.itemId),
+                ...(availabilityEnabled ? confirmedIssues.map((issue) => issue.itemId) : []),
+            ]),
+        [unavailable, availabilityEnabled, confirmedIssues]
+    );
     // Load only after a shortage appears, then retain the picker owner while its assessment
     // is invalidated by submission/revalidation. Unmounting it can lose an in-flight sheet.
     const shortageMounted = useRef({ basketId: basket?.basketId, needed: false });
@@ -359,6 +400,9 @@ function CartContentBody({
     const fulfillmentBlockedReason = violatesFulfillmentPolicy(basket, config.pages.cart.allowMixedFulfillment)
         ? t('mixedFulfillmentRestricted')
         : undefined;
+    // Resolve eligibility before loading the optional UI so unsupported offers do not flash a placeholder.
+    const shippingOffer =
+        config.features.deliveryProgress?.enabled === true && basket ? getShippingOffer(basket) : undefined;
     const cartHeading = useRef<HTMLElement>(null);
     const removedLineFocus = useRef<HTMLElement | null>(null);
     const onCartLineRemoved = useCallback((focusedRow: HTMLElement | null) => {
@@ -391,6 +435,7 @@ function CartContentBody({
         }
     }, [addToast, basket, t]);
     const cartLayout = getCartLayout(uiConfig.pages.cart);
+    const compactFulfillment = cartLayout.fulfillmentPresentation === 'compact';
     const resolvedDepartmentOrder = departmentOrder ?? cartLayout.departmentOrder;
 
     // Calculate total item count for page heading
@@ -422,33 +467,7 @@ function CartContentBody({
             : undefined;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
-    const cartTitleVisibility = { show: true };
-    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-    const deliverySlotsConfig = (useConfig() as AppConfig).deliverySlots;
-    const deliverySlotsMode = deliverySlotsConfig?.mode ?? 'address';
-    // Track whether a delivery slot is booked — drives CartTitle vs CartDeliverySlot group swap.
-    // Only relevant in store mode; address mode never swaps.
-    const [slotMode, setSlotMode] = useState(false);
-    useEffect(() => {
-        setSlotMode(!!readPreSelectedSlot());
-        const onBooked = () => {
-            setSlotMode(true);
-        };
-        const onCleared = () => {
-            setSlotMode(false);
-        };
-        window.addEventListener('sfcc:delivery-slot-booked', onBooked);
-        window.addEventListener('sfcc:delivery-slot-cleared', onCleared);
-        return () => {
-            window.removeEventListener('sfcc:delivery-slot-booked', onBooked);
-            window.removeEventListener('sfcc:delivery-slot-cleared', onCleared);
-        };
-    }, []);
-    cartTitleVisibility.show = deliverySlotsMode !== 'store' || !slotMode;
-    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
-
     // Validate cart-wide inventory for checkout button state
-    const inventoryValidation = useCartInventoryValidation(basket, productsByItemId, deliveryInventoryOverride);
     let showExpressCheckout = !inventoryValidation.hasInventoryIssues && !fulfillmentBlockedReason;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     showExpressCheckout = showExpressCheckout && !reviewBlockedReason;
@@ -604,7 +623,7 @@ function CartContentBody({
 
     // Render prop function for cart-specific secondary actions
     const cartSecondaryActions = useCallback(
-        (product: EnrichedProductItem, includeRemove = true) => {
+        (product: EnrichedProductItem, includeRemove = true, onlyRemove = false) => {
             // Return undefined if no itemId - this will hide the buttons in the UI
             const itemId = product.itemId;
             if (!itemId) {
@@ -616,8 +635,8 @@ function CartContentBody({
             let showStandardEdit = false;
             // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
             showStandardEdit = !!review && !!productsByItemId[itemId];
-            const shouldShowEditButton = (!isStandardProd || showStandardEdit) && !isBonusProd;
-            const shouldShowWishlist = !isBonusProd;
+            const shouldShowEditButton = !onlyRemove && (!isStandardProd || showStandardEdit) && !isBonusProd;
+            const shouldShowWishlist = !onlyRemove && !isBonusProd;
 
             return (
                 <div className="flex flex-wrap gap-2">
@@ -686,6 +705,11 @@ function CartContentBody({
         ]
     );
 
+    const unavailableCartActions = useCallback(
+        (product: EnrichedProductItem) => cartSecondaryActions(product, true, true),
+        [cartSecondaryActions]
+    );
+
     const renderCartLineActions = useCallback(
         (product: EnrichedProductItem) => cartSecondaryActions(product, false),
         [cartSecondaryActions]
@@ -740,6 +764,16 @@ function CartContentBody({
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const cartDeliveryActions = cartDeliveryActionsState.value;
 
+    const isUnavailableForItem = useCallback(
+        (item: ShopperBasketsV2.schemas['ProductItem']) => Boolean(item.itemId && unavailableIds.has(item.itemId)),
+        [unavailableIds]
+    );
+    const headingLevelForItem = useCallback(
+        (item: ShopperBasketsV2.schemas['ProductItem']) =>
+            compactFulfillment && item.itemId && unavailableIds.has(item.itemId) ? ('h3' as const) : undefined,
+        [compactFulfillment, unavailableIds]
+    );
+
     // Check if cart is empty
     if (!basket || !basket.productItems || basket.productItems.length === 0) {
         const headingRef = (node: HTMLElement | null) => {
@@ -761,6 +795,24 @@ function CartContentBody({
 
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const deliveryItems = deliveryItemsState.value;
+    const unknownInventory = confirmedIssues.length !== inventoryValidation.itemsExceedingInventory.length;
+    const { unavailableItems } = partitionCartItemsByAvailability(
+        basket.productItems,
+        availabilityEnabled && !config.pages.cart.enableSubstitutions ? confirmedIssues : []
+    );
+    const availableDeliveryItems = deliveryItems.filter((item) => !item.itemId || !unavailableIds.has(item.itemId));
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    const availablePickupItems = store
+        ? pickupItems.filter((item) => !item.itemId || !unavailableIds.has(item.itemId))
+        : [];
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    // The offer selector already checks for one resolved delivery shipment and excludes pickup.
+    const showFulfillmentSummary = typeof fulfillmentContext?.openContext === 'function' || Boolean(shippingOffer);
+    const inventoryBlockMessage = unknownInventory
+        ? tFulfillment('unavailable.availabilityUnknown')
+        : availabilityEnabled
+          ? tFulfillment('unavailable.checkoutBlockedRemove')
+          : undefined;
 
     // TEMPORARY: Logic to facilitate bonus product modal - extract bonus product data
     const bonusDiscountItems = basket?.bonusDiscountLineItems || [];
@@ -809,6 +861,9 @@ function CartContentBody({
         return (
             <CartProductItems
                 headingLevel={resolvedDepartmentOrder.length ? 'h4' : sections ? 'h3' : undefined}
+                headingLevelForItem={headingLevelForItem}
+                isUnavailableForItem={isUnavailableForItem}
+                unavailableActions={unavailableCartActions}
                 sections={sections}
                 promotions={promotions}
                 productItems={items}
@@ -827,7 +882,7 @@ function CartContentBody({
                     cartLayout.catalogDepartmentGrouping || resolvedDepartmentOrder.length || sections
                         ? {
                               departmentOrder: resolvedDepartmentOrder,
-                              otherLabel: t('departments.other'),
+                              otherLabel: tFulfillment('departments.other'),
                               headingLevel: 3,
                           }
                         : undefined
@@ -938,6 +993,23 @@ function CartContentBody({
                             )}
                             {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
 
+                            {showFulfillmentSummary && (
+                                <Suspense
+                                    fallback={
+                                        <div
+                                            aria-hidden="true"
+                                            className="mb-4 h-14 animate-pulse rounded-ui bg-muted motion-reduce:animate-none md:hidden"
+                                        />
+                                    }>
+                                    <CartFulfillmentSummary
+                                        basket={basket}
+                                        hasDeliveryItems={Boolean(shippingOffer)}
+                                        fulfillmentContext={fulfillmentContext}
+                                        presentation={compactFulfillment ? 'compact' : 'standard'}
+                                        className="md:hidden"
+                                    />
+                                </Suspense>
+                            )}
                             {/* Mobile Order Summary - visible only on mobile */}
                             <div className="md:hidden mb-3">
                                 <div
@@ -976,6 +1048,7 @@ function CartContentBody({
                                         )}
                                         <CartInventoryErrorBanner
                                             issues={inventoryValidation.itemsExceedingInventory}
+                                            message={inventoryBlockMessage}
                                             className="mb-3"
                                             id="cart-inventory-error-mobile"
                                         />
@@ -1083,16 +1156,55 @@ function CartContentBody({
                                             </Suspense>
                                         )}
 
-                                    {unifiedFulfillmentRows ? (
+                                    {availabilityEnabled || unifiedFulfillmentRows ? (
                                         renderCartItems(basket.productItems ?? [], renderCheckbox, [
+                                            {
+                                                id: 'unavailable',
+                                                items: unavailableItems,
+                                                groupByDepartment: !compactFulfillment,
+                                                rowClassName: compactFulfillment
+                                                    ? '!mt-0 border-x border-warning-border bg-warning-bg px-4'
+                                                    : undefined,
+                                                lastRowClassName: compactFulfillment
+                                                    ? 'rounded-b-ui border-b border-warning-border'
+                                                    : undefined,
+
+                                                headingLevel: 3,
+                                                header: compactFulfillment ? (
+                                                    <div className="flex items-start gap-3 rounded-t-ui border border-warning-border bg-warning-bg px-4 py-4">
+                                                        <TriangleAlert
+                                                            className="mt-0.5 size-5 shrink-0 text-warning"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <div>
+                                                            <h2 className="text-lg font-extrabold">
+                                                                {tFulfillment('unavailable.heading')}
+                                                            </h2>
+                                                            <p className="mt-0.5 text-sm">
+                                                                {tFulfillment('unavailable.descriptionRemove')}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="rounded-ui border border-border bg-muted p-4">
+                                                        <h2 className="text-lg font-semibold">
+                                                            {tFulfillment('unavailable.heading')}
+                                                        </h2>
+                                                        <p className="text-sm text-muted-foreground">
+                                                            {tFulfillment('unavailable.descriptionRemove')}
+                                                        </p>
+                                                    </div>
+                                                ),
+                                                description: tFulfillment('unavailable.heading'),
+                                            },
                                             // @sfdc-extension-block-start SFDC_EXT_BOPIS
                                             {
                                                 id: 'pickup',
-                                                items: store ? pickupItems : [],
+                                                items: availablePickupItems,
                                                 header: store ? (
                                                     <CartPickup
                                                         store={store}
-                                                        pickupCount={lineCount(pickupItems)}
+                                                        pickupCount={lineCount(availablePickupItems)}
                                                         totalCount={totalItems}
                                                         pickupContext={pickupContext}
                                                     />
@@ -1101,31 +1213,13 @@ function CartContentBody({
                                             // @sfdc-extension-block-end SFDC_EXT_BOPIS
                                             {
                                                 id: 'delivery',
-                                                items: deliveryItems,
+                                                items: availableDeliveryItems,
                                                 header: (
-                                                    <>
-                                                        {cartTitleVisibility.show && (
-                                                            <CartTitle
-                                                                basket={basket}
-                                                                deliveryCount={lineCount(deliveryItems)}
-                                                                totalCount={totalItems}
-                                                            />
-                                                        )}
-                                                        {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                                                        {deliverySlotsMode === 'store' && slotMode && (
-                                                            <Suspense
-                                                                fallback={
-                                                                    <CartTitle
-                                                                        basket={basket}
-                                                                        deliveryCount={lineCount(deliveryItems)}
-                                                                        totalCount={totalItems}
-                                                                    />
-                                                                }>
-                                                                <CartDeliverySlot />
-                                                            </Suspense>
-                                                        )}
-                                                        {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
-                                                    </>
+                                                    <CartTitle
+                                                        basket={basket}
+                                                        deliveryCount={lineCount(availableDeliveryItems)}
+                                                        totalCount={totalItems}
+                                                    />
                                                 ),
                                             },
                                         ])
@@ -1133,49 +1227,38 @@ function CartContentBody({
                                         <>
                                             {/* @sfdc-extension-block-start SFDC_EXT_BOPIS */}
                                             {/* Group store info cards with their product items */}
-                                            {pickupItems.length > 0 && store && (
+                                            {availablePickupItems.length > 0 && store && (
                                                 <div
                                                     key={store.id}
                                                     className="md:p-8 p-3 rounded-ui border border-border mb-3">
                                                     <CartPickup
                                                         store={store}
-                                                        pickupCount={lineCount(pickupItems)}
+                                                        pickupCount={lineCount(availablePickupItems)}
                                                         totalCount={totalItems}
                                                         pickupContext={pickupContext}
                                                     />
                                                     <div className="mt-4">
-                                                        {renderCartItems(pickupItems, renderCheckbox, undefined, true)}
+                                                        {renderCartItems(
+                                                            availablePickupItems,
+                                                            renderCheckbox,
+                                                            undefined,
+                                                            true
+                                                        )}
                                                     </div>
                                                 </div>
                                             )}
                                             {/* @sfdc-extension-block-end SFDC_EXT_BOPIS */}
                                             {/* Show delivery items if any exist */}
-                                            {deliveryItems.length > 0 && (
+                                            {availableDeliveryItems.length > 0 && (
                                                 <div
                                                     data-slot="cart-delivery-group"
                                                     className="md:p-8 p-3 rounded-ui border border-muted-foreground/10 mb-3">
-                                                    {cartTitleVisibility.show && (
-                                                        <CartTitle
-                                                            basket={basket}
-                                                            deliveryCount={lineCount(deliveryItems)}
-                                                            totalCount={totalItems}
-                                                        />
-                                                    )}
-                                                    {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                                                    {deliverySlotsMode === 'store' && slotMode && (
-                                                        <Suspense
-                                                            fallback={
-                                                                <CartTitle
-                                                                    basket={basket}
-                                                                    deliveryCount={lineCount(deliveryItems)}
-                                                                    totalCount={totalItems}
-                                                                />
-                                                            }>
-                                                            <CartDeliverySlot />
-                                                        </Suspense>
-                                                    )}
-                                                    {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
-                                                    {renderCartItems(deliveryItems, renderCheckbox)}
+                                                    <CartTitle
+                                                        basket={basket}
+                                                        deliveryCount={lineCount(availableDeliveryItems)}
+                                                        totalCount={totalItems}
+                                                    />
+                                                    {renderCartItems(availableDeliveryItems, renderCheckbox)}
                                                 </div>
                                             )}
                                         </>
@@ -1184,6 +1267,22 @@ function CartContentBody({
                                 </div>
                                 <div data-slot="order-summary" className="hidden md:block md:order-1 lg:order-2">
                                     <UITarget targetId="sfcc.cart.orderSummary.before" />
+                                    {showFulfillmentSummary && !compactFulfillment && (
+                                        <Suspense
+                                            fallback={
+                                                <div
+                                                    aria-hidden="true"
+                                                    className="mb-4 h-14 animate-pulse rounded-ui bg-muted motion-reduce:animate-none"
+                                                />
+                                            }>
+                                            <CartFulfillmentSummary
+                                                basket={basket}
+                                                hasDeliveryItems={Boolean(shippingOffer)}
+                                                fulfillmentContext={fulfillmentContext}
+                                                presentation={compactFulfillment ? 'compact' : 'standard'}
+                                            />
+                                        </Suspense>
+                                    )}
                                     <MemoizedOrderSummary
                                         basket={basket}
                                         surface="cart"
@@ -1194,9 +1293,37 @@ function CartContentBody({
                                         showCheckoutAction={true}
                                         inventoryValidation={inventoryValidation}
                                         checkoutBlockedReason={reviewCheckoutState.reason}
+                                        inventoryBlockMessage={inventoryBlockMessage}
                                         checkoutPending={checkoutPending}
                                         checkoutBlocked={checkoutBlocked}
                                         checkoutBlockReason={checkoutBlockReason}
+                                        className={compactFulfillment ? 'bg-muted border-0' : undefined}
+                                        beforeHeading={
+                                            compactFulfillment && showFulfillmentSummary ? (
+                                                <Suspense fallback={null}>
+                                                    <CartFulfillmentSummary
+                                                        basket={basket}
+                                                        hasDeliveryItems={Boolean(shippingOffer)}
+                                                        fulfillmentContext={fulfillmentContext}
+                                                        presentation="compact"
+                                                        section="slot"
+                                                    />
+                                                </Suspense>
+                                            ) : undefined
+                                        }
+                                        afterTotals={
+                                            compactFulfillment && showFulfillmentSummary ? (
+                                                <Suspense fallback={null}>
+                                                    <CartFulfillmentSummary
+                                                        basket={basket}
+                                                        hasDeliveryItems={Boolean(shippingOffer)}
+                                                        fulfillmentContext={fulfillmentContext}
+                                                        presentation="compact"
+                                                        section="progress"
+                                                    />
+                                                </Suspense>
+                                            ) : undefined
+                                        }
                                     />
                                     <UITarget targetId="sfcc.cart.bnpl.message" />
                                 </div>

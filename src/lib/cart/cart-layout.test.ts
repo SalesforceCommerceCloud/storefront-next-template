@@ -22,6 +22,7 @@ describe('cart layout opt-in', () => {
             bulkSelection: false,
             catalogDepartmentGrouping: false,
             countMode: 'units',
+            fulfillmentPresentation: 'standard',
             departmentOrder: [],
         });
     });
@@ -36,6 +37,7 @@ describe('cart layout opt-in', () => {
             bulkSelection: false,
             catalogDepartmentGrouping: false,
             countMode: 'lines',
+            fulfillmentPresentation: 'standard',
             departmentOrder: ['dairy'],
         });
     });

@@ -16,9 +16,10 @@
 /** @sfdc-extension-file SFDC_EXT_DELIVERY_SLOTS */
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
+import { useAuthoritativeSlotStore } from '../lib/use-authoritative-slot-store';
 import {
     readPreSelectedSlot,
     clearPreSelectedSlot,
@@ -27,6 +28,33 @@ import {
 } from '../lib/pre-selected-slot-cookie';
 import type { DeliveryCoverageResult } from '../routes/resource.delivery-slots-coverage';
 import type { ShopperBasketsV2 } from '@/scapi';
+
+function subscribeBooking(notify: () => void) {
+    window.addEventListener('sfcc:delivery-slot-booked', notify);
+    window.addEventListener('sfcc:delivery-slot-cleared', notify);
+    window.addEventListener('sfcc:delivery-slot-state', notify);
+    return () => {
+        window.removeEventListener('sfcc:delivery-slot-booked', notify);
+        window.removeEventListener('sfcc:delivery-slot-cleared', notify);
+        window.removeEventListener('sfcc:delivery-slot-state', notify);
+    };
+}
+function readBookingStore() {
+    try {
+        const booking = readPreSelectedSlot() ?? getPreConfirmedCache();
+        return booking?.storeId
+            ? JSON.stringify([
+                  booking.storeId,
+                  booking.mode ?? 'deliver',
+                  booking.window,
+                  'slotId' in booking ? booking.slotId : null,
+              ])
+            : null;
+    } catch {
+        return null;
+    }
+}
+const serverBookingStore = () => null;
 
 interface CheckoutSlotAutoSyncProps {
     deliverySlotsEnabled: boolean;
@@ -45,13 +73,13 @@ export default function CheckoutSlotAutoSync({
     shippingAddressFetcherData,
     cart,
     basketShippingMethodId,
-}: CheckoutSlotAutoSyncProps): null {
+}: CheckoutSlotAutoSyncProps) {
     const coverageAutoResolveFetcher = useFetcher<DeliveryCoverageResult>();
+    const authoritativeStoreId = useAuthoritativeSlotStore();
     const setSelectedStoreInfo = useStoreLocator((s) => s.setSelectedStoreInfo);
     const selectedStoreInfoForGuard = useStoreLocator((s) => s.selectedStoreInfo);
     const coverageAutoResolveTriggeredRef = useRef<unknown>(null);
-    const slotCoverageValidationFetcher = useFetcher<DeliveryCoverageResult>();
-    const coverageValidatedForPostalRef = useRef<string | null>(null);
+    const checkoutPostalCode = cart?.shipments?.[0]?.shippingAddress?.postalCode;
 
     // Auto-resolve boutique from shipping address postal code (address mode only)
     useEffect(() => {
@@ -62,8 +90,6 @@ export default function CheckoutSlotAutoSync({
         if (selectedStoreInfoForGuard) return;
         const postalCode = cart?.shipments?.[0]?.shippingAddress?.postalCode;
         if (!postalCode) return;
-        // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-        coverageValidatedForPostalRef.current = null;
         void coverageAutoResolveFetcher.load(
             `/resource/delivery-slots-coverage?postalCode=${encodeURIComponent(postalCode)}`
         );
@@ -81,36 +107,70 @@ export default function CheckoutSlotAutoSync({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [coverageAutoResolveFetcher.data]);
 
-    // Store mode: validate pre-booked cart slot against checkout shipping address
-    useEffect(() => {
-        if (!deliverySlotsEnabled || deliverySlotsMode !== 'store') return;
-        const postalCode = cart?.shipments?.[0]?.shippingAddress?.postalCode;
-        if (!postalCode) return;
-        if (coverageValidatedForPostalRef.current === postalCode) return;
-        const confirmedData = getPreConfirmedCache() ?? readPreSelectedSlot();
-        if (!confirmedData?.storeId) return;
-        coverageValidatedForPostalRef.current = postalCode;
-        const coverageParams = new URLSearchParams({ postalCode, storeId: confirmedData.storeId });
-        if (basketShippingMethodId) coverageParams.set('shippingMethodId', basketShippingMethodId);
-        void slotCoverageValidationFetcher.load(`/resource/delivery-slots-coverage?${coverageParams}`);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cart?.basketId, cart?.shipments?.[0]?.shippingAddress?.postalCode, deliverySlotsEnabled, deliverySlotsMode]);
-
-    useEffect(() => {
-        if (!slotCoverageValidationFetcher.data) return;
-        // Don't clear a valid slot if the coverage fetch failed — only act on a successful response.
-        if (!slotCoverageValidationFetcher.data.success) return;
-        const confirmedData = getPreConfirmedCache() ?? readPreSelectedSlot();
-        if (!confirmedData?.storeId) return;
-        const covered = (slotCoverageValidationFetcher.data.territories ?? []).some(
-            (terr) => terr.storeId === confirmedData.storeId
+    const bookingScope = useSyncExternalStore(subscribeBooking, readBookingStore, serverBookingStore);
+    const [bookingStoreId, bookingMode] = bookingScope
+        ? (JSON.parse(bookingScope) as [string, 'deliver' | 'collect', string, string | null])
+        : [null, null];
+    const canValidate =
+        deliverySlotsEnabled &&
+        deliverySlotsMode === 'store' &&
+        Boolean(
+            cart?.basketId && checkoutPostalCode && authoritativeStoreId && bookingStoreId === authoritativeStoreId
         );
-        if (!covered) {
+    if (!canValidate || !checkoutPostalCode || !bookingStoreId || !bookingScope) return null;
+    const scope = JSON.stringify([
+        cart?.basketId,
+        checkoutPostalCode,
+        bookingStoreId,
+        bookingScope,
+        basketShippingMethodId,
+    ]);
+    return (
+        <SlotCoverageValidation
+            key={scope}
+            postalCode={checkoutPostalCode}
+            storeId={bookingStoreId}
+            mode={bookingMode ?? 'deliver'}
+            bookingScope={bookingScope}
+            shippingMethodId={basketShippingMethodId}
+        />
+    );
+}
+
+/** Each address/store/method context gets its own fetcher and cannot consume another context's response. */
+function SlotCoverageValidation({
+    postalCode,
+    storeId,
+    mode,
+    bookingScope,
+    shippingMethodId,
+}: {
+    postalCode: string;
+    storeId: string;
+    mode: 'deliver' | 'collect';
+    bookingScope: string;
+    shippingMethodId?: string;
+}) {
+    const fetcher = useFetcher<DeliveryCoverageResult>();
+    useEffect(() => {
+        const params = new URLSearchParams({ postalCode, storeId });
+        if (mode === 'collect') params.set('mode', mode);
+        if (shippingMethodId) params.set('shippingMethodId', shippingMethodId);
+        void fetcher.load(`/resource/delivery-slots-coverage?${params}`);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [postalCode, storeId, mode, shippingMethodId]);
+    useEffect(() => {
+        if (!fetcher.data?.success) return;
+        try {
+            if (readBookingStore() !== bookingScope) return;
+        } catch {
+            return;
+        }
+        if (!(fetcher.data.territories ?? []).some((territory) => territory.storeId === storeId)) {
             clearPreSelectedSlot();
             clearPreConfirmedCache();
             window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-state', { detail: { required: true } }));
         }
-    }, [slotCoverageValidationFetcher.data]);
-
+    }, [fetcher.data, storeId, mode, bookingScope]);
     return null;
 }

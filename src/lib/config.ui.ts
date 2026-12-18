@@ -58,6 +58,8 @@ export interface UIConfig {
             departmentOrder?: readonly string[];
             /** Group Grocery cart lines using the visible navigation departments. */
             catalogDepartmentGrouping?: boolean;
+            /** Cart fulfillment presentation; compact uses the vertical's denser card treatment. */
+            fulfillmentPresentation?: 'standard' | 'compact';
             /**
              * When true, the cart line item (default variant) shows the
              * variation-attributes row (e.g. "Color: …", "Size: …").

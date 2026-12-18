@@ -550,7 +550,7 @@ describe('scheduler.server', () => {
             expect((patchCall[0] as string).endsWith('/SA-001')).toBe(true);
         });
 
-        it('returns SCHEDULER_UNAVAILABLE when SA Status is already Scheduled', async () => {
+        it('returns success without another PATCH when SA Status is already Scheduled', async () => {
             vi.stubGlobal(
                 'fetch',
                 vi
@@ -559,7 +559,7 @@ describe('scheduler.server', () => {
                     .mockResolvedValueOnce(mockResponse({ json: { records: [{ Status: 'Scheduled' }] } }))
             );
             const result = await confirmDeliverySlot(core, 'SA-002');
-            expect(result).toEqual({ success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false } });
+            expect(result).toEqual({ success: true, data: { serviceAppointmentId: 'SA-002' } });
             expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
         });
 
@@ -576,7 +576,7 @@ describe('scheduler.server', () => {
             expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
         });
 
-        it('still attempts PATCH when status check fetch fails (non-fatal fallback)', async () => {
+        it('does not PATCH when the status check fails', async () => {
             vi.stubGlobal(
                 'fetch',
                 vi
@@ -586,7 +586,21 @@ describe('scheduler.server', () => {
                     .mockResolvedValueOnce(mockResponse({ status: 204, ok: true, json: {} }))
             );
             const result = await confirmDeliverySlot(core, 'SA-004');
-            expect(result.success).toBe(true);
+            expect(result).toEqual({ success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } });
+            expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not PATCH when the status check returns an upstream error', async () => {
+            vi.stubGlobal(
+                'fetch',
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(tokenOk())
+                    .mockResolvedValueOnce(mockResponse({ ok: false }))
+            );
+            const result = await confirmDeliverySlot(core, 'SA-005');
+            expect(result).toEqual({ success: false, error: { code: 'SCHEDULER_UNAVAILABLE', retryable: true } });
+            expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
         });
     });
 

@@ -16,9 +16,14 @@
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { CHECKOUT_ACTION_INTENTS } from '@/components/checkout/utils/checkout-context-types';
 import { shouldRevalidateForTags, normalizeTags } from '../tags';
-// Used by both SFDC_EXT_STORE_LOCATOR and SFDC_EXT_DELIVERY_SLOTS blocks — no strip marker so it
-// survives any single-extension strip that leaves the other extension's block intact.
-import { getActionPath, getStoreSelectionRevalidation } from './shared';
+import {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    getActionPath as getStoreActionPath,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    getStoreSelectionRevalidation,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    getActionPath as getSlotActionPath,
+} from './shared';
 
 /**
  * Broad subscription: any mutation that touches checkout state emits this tag.
@@ -63,7 +68,7 @@ export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
 
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     if (args.formMethod && args.formMethod !== 'GET') {
-        const path = getActionPath(args.formAction, args.currentUrl.origin);
+        const path = getStoreActionPath(args.formAction, args.currentUrl.origin);
         const storeDecision = path && getStoreSelectionRevalidation(path, actionResult);
         if (typeof storeDecision === 'boolean') return storeDecision;
     }
@@ -73,7 +78,7 @@ export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
     // Suppress slot reservation so the calendar doesn't collapse on each attempt.
     // delivery-slot-confirm uses void fetch() and never enters this pipeline.
     if (args.formMethod === 'POST') {
-        const path = getActionPath(args.formAction, args.currentUrl.origin);
+        const path = getSlotActionPath(args.formAction, args.currentUrl.origin);
         if (path === '/resource/delivery-slots') {
             return false;
         }

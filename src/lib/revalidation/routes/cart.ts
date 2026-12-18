@@ -17,6 +17,8 @@ import type { ShouldRevalidateFunctionArgs } from 'react-router';
 import { resourceRoutes } from '@/route-paths';
 import {
     getActionPath,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    isCartSlotEditorNavigation,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     getStoreSelectionRevalidation,
 } from './shared';
@@ -52,7 +54,7 @@ const WISHLIST_MUTATIONS: readonly string[] = [resourceRoutes.wishlistAdd, resou
  * module does not import `shared.ts`'s ambient predicate. Store effects are checked explicitly because an account-default
  * save can fail after selection commits; React Router otherwise skips revalidation on error statuses.
  *
- * The one denied class is the wishlist toggle from a cart line (`wishlist-add` / `wishlist-remove`). Two reasons, both
+ * Wishlist toggles from a cart line (`wishlist-add` / `wishlist-remove`) are denied for two reasons, both
  * decisive:
  *
  *   1. **Correctness/UX.** The route pins `wishlistProductIdsPromise` via lazy `useState`, and the cart-line wishlist
@@ -68,22 +70,33 @@ const WISHLIST_MUTATIONS: readonly string[] = [resourceRoutes.wishlistAdd, resou
  * wishlist toggle always posts to its dedicated action route, so an unclassifiable submission is never one.
  * @see https://reactrouter.com/start/framework/route-module#shouldrevalidate
  */
-export function shouldRevalidate({
-    currentUrl,
-    formMethod,
-    formAction,
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    actionResult,
-    defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs): boolean {
+export function shouldRevalidate(args: ShouldRevalidateFunctionArgs): boolean {
+    const { currentUrl, formMethod, formAction, defaultShouldRevalidate } = args;
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Opening the slot editor only changes presentation; keep the cart and its fetchers mounted.
+    if (isCartSlotEditorNavigation(currentUrl, args.nextUrl, formMethod)) return false;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     if (formMethod && formMethod !== 'GET') {
         const actionPath = getActionPath(formAction, currentUrl.origin);
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-        const storeDecision = actionPath && getStoreSelectionRevalidation(actionPath, actionResult);
+        const storeDecision = actionPath && getStoreSelectionRevalidation(actionPath, args.actionResult);
         if (typeof storeDecision === 'boolean') return storeDecision;
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         // A failed/lost replacement response may have committed; always reread the cart, never replay it.
         if (actionPath?.endsWith(resourceRoutes.cartItemSubstitute)) return true;
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // A hold changes Scheduler state, not the basket; keep the picker mounted to process its response.
+        // Identity failures retain the normal revalidation path.
+        if (
+            formMethod === 'POST' &&
+            actionPath === '/resource/delivery-slots' &&
+            args.actionStatus !== 401 &&
+            args.actionStatus !== 403 &&
+            (args.actionStatus !== 409 || args.actionResult?.error === 'SLOT_TAKEN')
+        ) {
+            return false;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         if (actionPath && WISHLIST_MUTATIONS.includes(actionPath)) {
             return false;
         }

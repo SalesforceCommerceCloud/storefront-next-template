@@ -542,17 +542,12 @@
             "choices": "Same-category products",
             "updatingBasket": "Updating your basket…",
             "applied": "Item replaced. Your cart has been refreshed.",
-            "applyError": "We could not confirm the replacement. Check your cart before trying again. Your request will not be repeated automatically.",
-            "checkCart": "Check your cart",
-            "refreshCart": "Refresh cart",
-            "priceNote": "Current item prices before cart discounts. Final prices and promotions require cart recalculation.",
             "close": "Done",
             "swapTitle": "Swap {{name}}",
             "swapDescription": "Choose an available item from the same category. Swap replaces it in your basket.",
             "swap": "Swap",
             "swapFor": "Swap for {{name}}",
             "sameCategory": "From the same category",
-            "swapNote": "Choose Swap to replace this item at the same quantity. Prices and promotions will be recalculated.",
             "unavailableTitle_one": "{{count}} item needs your attention",
             "unavailableTitle_other": "{{count}} items need your attention",
             "unavailableDescription": "There is not enough stock for the quantity in your basket. Choose an available swap or remove the item to continue.",
@@ -563,30 +558,14 @@
             "bonusChoiceRetained": "This gift is unavailable. Remove it to choose another eligible gift, or choose another store.",
             "bonusAutoRetained": "This automatic promotional gift is unavailable. Choose another store or review the qualifying items."
         },
-        "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically.",
-        "recommendations": {
-            "youMightAlsoLike": "You might also like"
-        },
         "selection": {
-            "select": "Select items",
-            "cancel": "Cancel",
-            "all": "Select all",
-            "remove": "Remove selected",
-            "confirmTitle": "Remove selected items?",
             "confirmDescription_one": "Remove {{count}} item from your cart?",
             "confirmDescription_other": "Remove {{count}} items from your cart?",
-            "confirmCancel": "Keep items",
-            "confirmAction": "Remove items",
             "count_one": "{{count}} item selected",
             "count_other": "{{count}} items selected",
             "removed_one": "{{count}} item removed from your cart",
             "removed_other": "{{count}} items removed from your cart",
-            "item": "Select {{name}}",
-            "failed": "We could not confirm the removal. Your selection is kept while we refresh your cart.",
-            "refresh": "Refresh cart"
-        },
-        "departments": {
-            "other": "Other items"
+            "item": "Select {{name}}"
         }
     },
     "checkout": {

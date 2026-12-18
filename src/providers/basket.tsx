@@ -430,7 +430,7 @@ const BasketProvider = (
     // and effect; both would write the same payload (idempotent but wasteful).
     const basketIdForFetcher = ctxValue.snapshot?.basketId ?? '';
     const basketFetcher = useScapiFetcher('shopperBasketsV2', 'getBasket', {
-        params: { path: { basketId: basketIdForFetcher } },
+        params: { path: { basketId: basketIdForFetcher }, query: { expand: ['approaching_discounts'] } },
     });
 
     // useScapiFetcher returns a fresh object every render (spread + getters), and basketIdForFetcher

@@ -14,12 +14,18 @@
  * limitations under the License.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { createTestContext } from '@/lib/test-utils';
 import { type PropsWithChildren } from 'react';
 import { preinit } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createRoutesStub, RouterContextProvider, UNSAFE_ErrorResponseImpl, useRouteLoaderData } from 'react-router';
+import {
+    createRoutesStub,
+    Link,
+    RouterContextProvider,
+    UNSAFE_ErrorResponseImpl,
+    useRouteLoaderData,
+} from 'react-router';
 import { AuthContext as ErrorAuthContext } from '@/providers/auth';
 import { TrackingConsentProvider } from '@/providers/tracking-consent';
 import { TrackingConsent } from '@/types/tracking-consent';
@@ -35,6 +41,11 @@ let Layout: typeof RootLayout;
 let loader: typeof RootLoader;
 let meta: Awaited<typeof import('./root')>['meta'];
 let links: Awaited<typeof import('./root')>['links'];
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/delivery-slots/components/cart-slot-owner', () => ({
+    default: () => <div data-testid="persistent-cart-owner" />,
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 const resolvedStore = { id: 'canonical-store', name: 'Canonical Store', inventoryId: 'canonical-inventory' };
 vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
@@ -1037,6 +1048,45 @@ describe('root.tsx', () => {
         // Note: Each test creates its own i18next instance because it must be passed to
         // the loader's getI18next function. A shared beforeEach setup wouldn't work here
         // since each test's route stub needs its own instance reference.
+
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        it('loads the cart owner only after visiting the cart and retains it at checkout', async () => {
+            const i18next = await import('i18next');
+            const instance = i18next.default.createInstance();
+            await instance.init({ lng: 'en-US', fallbackLng: 'en-US', resources: { 'en-US': { translation: {} } } });
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    Component: AppWithLayout,
+                    loader: () => ({
+                        clientAuth: { customerId: 'test-customer', userType: 'registered' },
+                        basketSnapshot: null,
+                        appConfig: mockConfig,
+                        locale: 'en-US',
+                        currency: 'USD',
+                        site: mockSite,
+                        getI18next: () => instance,
+                    }),
+                    children: [
+                        { index: true, Component: () => <Link to="/GroceryNext/en-US/cart">Visit cart</Link> },
+                        {
+                            path: 'GroceryNext/en-US/cart',
+                            Component: () => <Link to="/GroceryNext/en-US/checkout">Visit checkout</Link>,
+                        },
+                        { path: 'GroceryNext/en-US/checkout', Component: () => <p>Checkout page</p> },
+                    ],
+                },
+            ]);
+            const view = render(<Stub initialEntries={['/']} />);
+            expect(view.queryByTestId('persistent-cart-owner')).not.toBeInTheDocument();
+            fireEvent.click(await view.findByRole('link', { name: 'Visit cart' }));
+            const owner = await view.findByTestId('persistent-cart-owner');
+            fireEvent.click(await view.findByRole('link', { name: 'Visit checkout' }));
+            expect(await view.findByText('Checkout page')).toBeInTheDocument();
+            expect(view.getByTestId('persistent-cart-owner')).toBe(owner);
+        });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         it('should render html structure with provider components', async () => {
             // Create i18next instance for this test's loader

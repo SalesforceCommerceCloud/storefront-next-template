@@ -1,0 +1,59 @@
+{
+    "mutationUnconfirmed": "We could not load your cart. Refresh your cart before making further changes. Your request will not be repeated automatically.",
+    "substitutes": {
+        "checkCart": "Check your cart",
+        "refreshCart": "Refresh cart",
+        "applyError": "We could not confirm the replacement. Check your cart before trying again. Your request will not be repeated automatically.",
+        "priceNote": "Current item prices before cart discounts. Final prices and promotions require cart recalculation.",
+        "swapNote": "Choose Swap to replace this item at the same quantity. Prices and promotions will be recalculated."
+    },
+    "fulfillment": {
+        "chooseDelivery": "Choose a delivery slot",
+        "choosePickup": "Choose a pickup slot",
+        "chooseSlot": "Choose a delivery or pickup slot",
+        "chooseSlotHint": "See available times",
+        "chooseDeliveryHint": "Choose a delivery time",
+        "choosePickupHint": "See pickup times",
+        "choose": "Choose",
+        "delivery": "Delivery",
+        "pickup": "Pickup",
+        "change": "Change",
+        "storeChanged": "Choose a slot to continue.",
+        "rebook": "Rebook",
+        "expired": "Your slot hold expired",
+        "held": "Held for {{minutes}}:{{seconds}}"
+    },
+    "deliveryProgress": {
+        "compactRemaining": "{{amount}} to free delivery",
+        "compactThreshold": "Free from {{amount}}",
+        "compactSuccess": "Free delivery",
+        "remaining": "Add {{amount}} for free delivery",
+        "threshold": "Free delivery from {{amount}}",
+        "success": "Free delivery applied",
+        "progress": "Progress toward free delivery"
+    },
+    "unavailable": {
+        "itemUnavailable": "Not available right now",
+        "heading": "Unavailable items",
+        "descriptionRemove": "Remove these items before checkout.",
+        "checkoutBlockedRemove": "Remove unavailable items before checkout.",
+        "availabilityUnknown": "We could not verify availability for some items."
+    },
+    "selection": {
+        "confirmTitle": "Remove selected items?",
+        "confirmCancel": "Keep items",
+        "confirmAction": "Remove items",
+        "failed": "We could not confirm the removal. Your selection is kept while we refresh your cart.",
+        "refresh": "Refresh cart",
+        "select": "Select items",
+        "cancel": "Cancel",
+        "all": "Select all",
+        "remove": "Remove selected"
+    },
+    "recommendations": {
+        "youMightAlsoLike": "You might also like"
+    },
+    "departments": {
+        "other": "Other items"
+    }
+}

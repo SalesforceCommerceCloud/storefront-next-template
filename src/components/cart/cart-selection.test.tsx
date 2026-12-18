@@ -14,10 +14,16 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
+import { mockConfig } from '@/test-utils/config';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 import type { ShopperBasketsV2 } from '@/scapi';
 import CartSelection from './cart-selection';
+
+const render = (element: ReactElement) =>
+    rtlRender(element, { wrapper: ({ children }) => <ConfigProvider config={mockConfig}>{children}</ConfigProvider> });
 
 const state = vi.hoisted(() => ({
     fetcher: {
@@ -54,6 +60,7 @@ vi.mock('react-router', async (importOriginal) => ({
 }));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
+        i18n: { languages: ['en-US'] },
         t: (key: string, values?: { name?: string }) => (values?.name ? `${key}:${values.name}` : key),
     }),
 }));

@@ -38,20 +38,17 @@ export function writePreSelectedSlot(
     document.cookie = `${PRE_SELECTED_SLOT_COOKIE}=${encodeURIComponent(slotId)}; path=/; SameSite=Strict`;
     document.cookie = `${PRE_SELECTED_WINDOW_COOKIE}=${encodeURIComponent(window)}; path=/; SameSite=Strict`;
     document.cookie = `${PRE_SELECTED_METHOD_COOKIE}=${encodeURIComponent(methodId)}; path=/; SameSite=Strict`;
-    if (mode) {
-        document.cookie = `${PRE_SELECTED_MODE_COOKIE}=${encodeURIComponent(mode)}; path=/; SameSite=Strict`;
-    }
-    if (storeId) {
-        document.cookie = `${PRE_SELECTED_STORE_ID_COOKIE}=${encodeURIComponent(storeId)}; path=/; SameSite=Strict`;
-    }
-    if (storeName) {
-        document.cookie = `${PRE_SELECTED_STORE_NAME_COOKIE}=${encodeURIComponent(storeName)}; path=/; SameSite=Strict`;
-    }
-    if (holdExpiresAt) {
-        document.cookie = `${PRE_SELECTED_EXPIRY_COOKIE}=${encodeURIComponent(holdExpiresAt)}; path=/; SameSite=Strict`;
-    }
-    if (timezone) {
-        document.cookie = `${PRE_SELECTED_TIMEZONE_COOKIE}=${encodeURIComponent(timezone)}; path=/; SameSite=Strict`;
+    const optionalCookies: Array<[string, string | undefined]> = [
+        [PRE_SELECTED_MODE_COOKIE, mode],
+        [PRE_SELECTED_STORE_ID_COOKIE, storeId],
+        [PRE_SELECTED_STORE_NAME_COOKIE, storeName],
+        [PRE_SELECTED_EXPIRY_COOKIE, holdExpiresAt],
+        [PRE_SELECTED_TIMEZONE_COOKIE, timezone],
+    ];
+    for (const [name, value] of optionalCookies) {
+        document.cookie = value
+            ? `${name}=${encodeURIComponent(value)}; path=/; SameSite=Strict`
+            : `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
     }
 }
 

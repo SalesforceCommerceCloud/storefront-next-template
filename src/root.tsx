@@ -412,6 +412,10 @@ export const loader = async ({
 type ServerLoaderData = Awaited<ReturnType<typeof loader>>;
 type LoaderData = ServerLoaderData;
 
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+const LazyCartSlotOwner = lazy(() => import('@/extensions/delivery-slots/components/cart-slot-owner'));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
 export function Layout({ children }: PropsWithChildren) {
     useEffect(() => {
         // Remove the value written by older checkout registrations after an upgrade.
@@ -1073,6 +1077,10 @@ export default function App({
     const shopperAgentEnabled = isCimulateEnabled(shopperAgent?.enabled);
     const assisted = clientAuth?.authMode === 'trusted-agent';
     const { pathname } = useLocation();
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const cartOwnerActive = useRef(false);
+    if (pathname.replace(/\/$/, '').endsWith(routes.cart)) cartOwnerActive.current = true;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     const shopperAgentDisabledByRoute = useMemo(() => {
         const patterns = shopperAgent?.disabledPathPatterns;
         if (!patterns || patterns.length === 0) return false;
@@ -1087,6 +1095,13 @@ export default function App({
 
     const innerTree = (
         <UITargetProviders>
+            {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+            {cartOwnerActive.current && (
+                <Suspense fallback={null}>
+                    <LazyCartSlotOwner />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
             {isSharePreviewActive && (
                 <Suspense fallback={null}>
                     <SharePreviewBanner expiry={sharePreviewExpiry} />

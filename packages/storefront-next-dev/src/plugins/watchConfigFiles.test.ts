@@ -89,6 +89,19 @@ describe('watchConfigFilesPlugin', () => {
         expect(watcherOn).toHaveBeenCalledWith('unlink', expect.any(Function));
     });
 
+    it('watches the active vertical target configs', () => {
+        vi.stubEnv('VERTICAL', 'grocery');
+        try {
+            const add = vi.fn();
+            const plugin = watchConfigFilesPlugin();
+            plugin.configResolved(resolvedConfig);
+            plugin.configureServer({ watcher: { add, on: vi.fn() }, restart: vi.fn() } as unknown as ViteDevServer);
+            expect(add).toHaveBeenCalledWith('src/verticals/grocery/extensions/**/target-config.json');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('should call server.restart() when target-config.json changes', () => {
         // Arrange
         const add = vi.fn();

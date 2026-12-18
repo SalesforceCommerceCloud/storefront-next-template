@@ -85,6 +85,17 @@ describe('resource.delivery-slot-lock action', () => {
         expect(result.data.success).toBe(true);
     });
 
+    test('returns conflict for an owned appointment that is no longer available', async () => {
+        mockConfirmDeliverySlot.mockResolvedValue({
+            success: false,
+            error: { code: 'SCHEDULER_UNAVAILABLE', retryable: false },
+        } as never);
+        const request = createJsonRequest({ serviceAppointmentId: 'SA-lock-001' });
+        const result = await action(createActionArgs(request, DEFAULT_CONTEXT, { pattern: ROUTE_PATTERN }));
+        expectStatus(result, 409);
+        expect(result.data.success).toBe(false);
+    });
+
     test('returns 401 when session.customerId is null', async () => {
         vi.mocked(getAuth).mockReturnValue({ customerId: null, userType: 'guest' } as never);
         const request = createJsonRequest({ serviceAppointmentId: 'SA-lock-001' });

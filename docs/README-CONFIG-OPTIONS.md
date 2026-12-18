@@ -1020,6 +1020,20 @@ PUBLIC__app__features__guestCheckout=false
 
 ---
 
+### features.deliveryProgress.enabled
+
+Type: `boolean` | Default: `false` | Grocery default: `true`
+
+When enabled, the cart displays progress only when the expanded basket supplies one unambiguous approaching free-shipping promotion for the selected delivery shipment and shipping method. The progress amount and threshold come from the promotion, not a separate storefront setting. When an applied native free-shipping adjustment makes the selected shipment free, the cart can show that free delivery is applied. It does not infer qualification from merchandise totals alone.
+
+Approaching discounts depend on the merchant's promotion and upsell configuration and can be absent outside the alert range. The basket does not expose the original threshold after the promotion is applied, so the cart shows a completed indicator without displaying an inferred threshold in that state. The cart omits the message when the data, coupon status, shipment, method, or promotion identity is ambiguous. Mixed, pickup-only, multiple-shipment, or unresolved baskets do not show this message. If an approaching-discounts extension is also enabled on the cart order summary, configure one surface to avoid duplicate promotion messages.
+
+Booked-slot display is independent of this setting. Its fulfillment owner must supply a trusted booking and a working context editor; shipment labels alone do not create a reservation or hold expiry.
+
+When store availability is enabled, only lines with explicit inventory evidence of a shortage appear as unavailable. Missing inventory data is not proof of a shortage. Existing cart checkout validation can still block when it cannot verify a quantity; the cart reports this without calling the item unavailable. A fresh cart load can recover when inventory data becomes available, but a merchant configuration that omits the required stock fields may leave checkout blocked until that data is supplied.
+
+---
+
 ### features.shopperContext.enabled
 
 Type: `boolean` | Default: `false`

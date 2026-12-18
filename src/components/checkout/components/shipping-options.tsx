@@ -23,7 +23,11 @@ import type { ShopperBasketsV2 } from '@/scapi';
 import { useTranslation } from 'react-i18next';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { formatCurrency } from '@/lib/currency';
-import { useShippingOptions, type ShippingMethod } from './use-shipping-options';
+import {
+    useShippingOptions,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    type ShippingMethod,
+} from './use-shipping-options';
 import { formatDeliveryWindow } from '@/lib/date-utils';
 import { Link } from '@/components/link';
 import { routes } from '@/route-paths';
@@ -49,8 +53,11 @@ interface ShippingOptionsProps {
      * review the shipping options and their promotional prices before confirming.
      */
     justEnteredAddress?: boolean;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     additionalDisabled?: boolean;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     renderMethodExpansion?: (method: ShippingMethod) => ReactNode | null;
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     slotSummaryLine?: ReactNode;
 }
 
@@ -65,12 +72,19 @@ export default function ShippingOptions({
     isEditing,
     onEdit,
     justEnteredAddress,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     additionalDisabled,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     renderMethodExpansion,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     slotSummaryLine,
 }: ShippingOptionsProps) {
     const { currency } = useSite();
     const { t, i18n } = useTranslation('checkout');
+    const slotDisablesContinue = Boolean(
+        // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+        additionalDisabled
+    );
 
     const {
         availableShippingMethods,
@@ -130,6 +144,7 @@ export default function ShippingOptions({
                                 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
                                 <div key={method.id}>
                                     <label
+                                        key={method.id}
                                         htmlFor={`shipping-${method.id}`}
                                         className="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground">
                                         {/* sr-only method name first so screen readers announce: name, window, price */}
@@ -195,7 +210,7 @@ export default function ShippingOptions({
                         className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background px-6 py-4 lg:static lg:inset-auto lg:z-auto lg:w-full lg:border-0 lg:bg-transparent lg:p-0 lg:pt-2">
                         <Button
                             type="submit"
-                            disabled={isLoading || availableShippingMethods.length === 0 || !!additionalDisabled}
+                            disabled={isLoading || availableShippingMethods.length === 0 || slotDisablesContinue}
                             className="w-full">
                             {isLoading ? t('shippingOptions.saving') : t('shippingOptions.continue')}
                         </Button>

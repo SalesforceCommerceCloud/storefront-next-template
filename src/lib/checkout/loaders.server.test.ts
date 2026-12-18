@@ -266,6 +266,59 @@ describe('Checkout Loaders', () => {
             expect(result.basket).toEqual(expect.objectContaining({ basketId: 'registered-basket' }));
         });
 
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        it('selects a gateway for a complete registered basket whose shipping method has no id', async () => {
+            const { getBasket } = await import('@/middlewares/basket.server');
+            const { isRegisteredCustomer, getCustomerProfileForCheckout } = await import('@/lib/api/customer.server');
+            const { getAuth } = await import('@/middlewares/auth.server');
+            const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
+            const { createApiClients } = await import('@/lib/api-clients.server');
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'registered-basket',
+                customerInfo: { email: 'test@example.com', customerId: 'customer-123' },
+                productItems: [],
+                paymentInstruments: [{ paymentMethodId: 'CREDIT_CARD' }],
+                shipments: [{ shipmentId: 'me', shippingAddress: { address1: '123 Main St' }, shippingMethod: {} }],
+            };
+            const updatedBasket = {
+                ...basket,
+                shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'delivery-gateway' } }],
+            };
+            const updateShippingMethodForShipment = vi.fn().mockResolvedValue({ data: updatedBasket });
+            vi.mocked(createApiClients).mockReturnValueOnce({
+                shopperBasketsV2: { updateShippingMethodForShipment },
+            } as any);
+            vi.mocked(isRegisteredCustomer).mockReturnValue(true);
+            vi.mocked(getAuth).mockReturnValue({ userType: 'registered', customerId: 'customer-123' } as any);
+            vi.mocked(getBasket).mockResolvedValue({ current: basket } as any);
+            vi.mocked(getCustomerProfileForCheckout).mockResolvedValue({
+                customer: { customerId: 'customer-123', email: 'test@example.com' },
+                addresses: [],
+                paymentInstruments: [],
+            } as any);
+            vi.mocked(getShippingMethodsForShipment).mockResolvedValue({
+                applicableShippingMethods: [
+                    { id: 'standard', price: 0 },
+                    { id: 'delivery-gateway', price: 0, c_isDeliverySlotGateway: true },
+                ],
+            } as any);
+
+            const result = await loader(createMockArgs());
+
+            await expect(result.prefilledBasket).resolves.toBe(updatedBasket);
+            await result.shippingMethodsMap;
+            expect(updateShippingMethodForShipment).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'registered-basket', shipmentId: 'me' } },
+                body: { id: 'delivery-gateway' },
+            });
+        });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
         it('degrades the streamed prefill promise to null (and methods to {}) when the prefill chain rejects', async () => {
             // The streamed `prefilledBasket` / `shippingMethodsMap` promises are consumed by `use()`
             // inside `CheckoutErrorBoundary`. An uncaught rejection there would collapse the whole
@@ -783,6 +836,9 @@ describe('Checkout Loaders', () => {
         beforeEach(async () => {
             vi.clearAllMocks();
             const { createApiClients } = await import('@/lib/api-clients.server');
+            const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
+            // Isolate prefill cases from the preceding shipping-method failure tests.
+            vi.mocked(getShippingMethodsForShipment).mockReset().mockResolvedValue({ applicableShippingMethods: [] });
             vi.mocked(createApiClients).mockReturnValue({
                 shopperBasketsV2: mockShopperBasketsClient,
             } as any);
@@ -1107,6 +1163,51 @@ describe('Checkout Loaders', () => {
             expect(result).toEqual(mockBasket);
         });
 
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        it('selects a gateway when returning-customer initialization receives a shipping method without an id', async () => {
+            const { getBasket } = await import('@/middlewares/basket.server');
+            const { getShippingMethodsForShipment } = await import('@/lib/api/shipping-methods.server');
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'test-basket',
+                customerInfo: { email: 'test@example.com', customerId: 'cust-123' },
+                shipments: [{ shipmentId: 'me', shippingAddress: { address1: '123 Main St' }, shippingMethod: {} }],
+                paymentInstruments: [{ paymentMethodId: 'CREDIT_CARD' }],
+            };
+            const updatedBasket = {
+                ...basket,
+                shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'delivery-gateway' } }],
+            };
+            vi.mocked(getBasket).mockResolvedValue({ current: basket } as any);
+            vi.mocked(getShippingMethodsForShipment).mockResolvedValue({
+                applicableShippingMethods: [
+                    { id: 'standard', price: 0 },
+                    { id: 'delivery-gateway', price: 0, c_isDeliverySlotGateway: true },
+                ],
+            } as any);
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: updatedBasket });
+
+            const result = await initializeBasketForReturningCustomer(
+                { get: () => undefined } as any,
+                {
+                    customer: { email: 'test@example.com', customerId: 'cust-123' },
+                    addresses: [],
+                    paymentInstruments: [],
+                } as unknown as CustomerProfile
+            );
+
+            expect(result).toBe(updatedBasket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'test-basket', shipmentId: 'me' } },
+                body: { id: 'delivery-gateway' },
+            });
+        });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         describe('default shipping method auto-select (BOPIS-aware)', () => {
             const baseProfile = {
@@ -1251,6 +1352,13 @@ describe('Checkout Loaders', () => {
             });
         });
         it('keeps the basket method unchanged when the current selection is still applicable', async () => {
+            const config = {
+                ...baseConfig.app,
+                // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: false },
+                // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+            };
+            const context = { get: vi.fn().mockReturnValue(config) };
             const basket = {
                 basketId: 'b1',
                 shipments: [
@@ -1262,7 +1370,7 @@ describe('Checkout Loaders', () => {
                 ],
             } as any;
 
-            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+            const result = await applyDefaultShippingMethod(context as any, basket, [
                 { id: 'standard', name: 'Standard', price: 5.99 },
                 { id: 'express', name: 'Express', price: 12.99 },
             ] as any);
@@ -1270,6 +1378,203 @@ describe('Checkout Loaders', () => {
             expect(result).toBe(basket);
             expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
         });
+
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        it('keeps an applicable slot gateway unchanged when store-mode booking is enabled', async () => {
+            const config = {
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' as const },
+            };
+            const context = { get: vi.fn().mockReturnValue(config) };
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        shippingAddress: { address1: '123 Main St' },
+                        shippingMethod: { id: 'home-delivery-slots-usd' },
+                    },
+                ],
+            } as any;
+
+            const result = await applyDefaultShippingMethod(context as any, basket, [
+                { id: 'standard', name: 'Standard', price: 5.99 },
+                { id: 'home-delivery-slots-usd', name: 'Delivery slot', price: 0, c_isDeliverySlotGateway: true },
+            ] as any);
+
+            expect(result).toBe(basket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            'address',
+            'store',
+        ] as const)('keeps an applicable confirmed slot tier unchanged in %s mode', async (mode) => {
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        shippingAddress: { address1: '123 Main St' },
+                        shippingMethod: { id: 'paid-window-tier' },
+                    },
+                ],
+            } as any;
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'standard', price: 0 },
+                { id: 'delivery-gateway', price: 0, c_isDeliverySlotGateway: true },
+                { id: 'paid-window-tier', price: 15, c_supportsDeliverySlots: true },
+            ] as any);
+
+            expect(result).toBe(basket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
+        });
+
+        it('replaces a previously selected slot tier when delivery slots are disabled', async () => {
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: false },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    { shipmentId: 'me', shippingAddress: { address1: 'Main Street' }, shippingMethod: { id: 'tier' } },
+                ],
+            } as any;
+            const updated = { ...basket, shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'standard' } }] };
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: updated });
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'standard', price: 0 },
+                { id: 'tier', price: 15, c_supportsDeliverySlots: true },
+            ] as any);
+
+            expect(result).toBe(updated);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'b1', shipmentId: 'me' } },
+                body: { id: 'standard' },
+            });
+        });
+
+        it.each([
+            ['merchant-express', { c_isDeliverySlotGateway: true }],
+            ['merchant-window', { c_supportsDeliverySlots: true }],
+        ])('preserves attributed method %s regardless of its ID', async (methodId, attributes) => {
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        shippingAddress: { address1: 'Main Street' },
+                        shippingMethod: { id: methodId },
+                    },
+                ],
+            } as any;
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'merchant-gateway', c_isDeliverySlotGateway: true },
+                { id: methodId, ...attributes },
+            ] as any);
+
+            expect(result).toBe(basket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
+        });
+
+        it('does not treat an ordinary method with slots in its ID as a gateway', async () => {
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        shippingAddress: { address1: 'Main Street' },
+                        shippingMethod: { id: 'winter-slots-discount' },
+                    },
+                ],
+            } as any;
+            const updated = {
+                ...basket,
+                shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'merchant-gateway' } }],
+            };
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: updated });
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'winter-slots-discount', price: 0 },
+                { id: 'merchant-gateway', c_isDeliverySlotGateway: true },
+            ] as any);
+
+            expect(result).toBe(updated);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'b1', shipmentId: 'me' } },
+                body: { id: 'merchant-gateway' },
+            });
+        });
+
+        it('selects the attributed gateway instead of a slot tier or ordinary method in store mode', async () => {
+            mockGetConfig.mockReturnValue({
+                ...baseConfig.app,
+                deliverySlots: { ...baseConfig.app.deliverySlots, enabled: true, mode: 'store' },
+                commerce: { ...baseConfig.app.commerce, perCurrencyShippingMethodIds: false },
+            });
+            const basket = {
+                basketId: 'b1',
+                shipments: [
+                    {
+                        shipmentId: 'me',
+                        shippingAddress: { address1: '123 Main St' },
+                        shippingMethod: { id: 'standard' },
+                    },
+                ],
+            } as any;
+            const updatedBasket = {
+                ...basket,
+                shipments: [{ ...basket.shipments[0], shippingMethod: { id: 'delivery-gateway' } }],
+            };
+            mockShopperBasketsClient.updateShippingMethodForShipment.mockResolvedValue({ data: updatedBasket });
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'paid-window-tier', price: 15, c_supportsDeliverySlots: true },
+                { id: 'standard', price: 0 },
+                { id: 'delivery-gateway', price: 0, c_isDeliverySlotGateway: true },
+            ] as any);
+
+            expect(result).toBe(updatedBasket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).toHaveBeenCalledExactlyOnceWith({
+                params: { path: { basketId: 'b1', shipmentId: 'me' } },
+                body: { id: 'delivery-gateway' },
+            });
+        });
+
+        it('does not auto-select a slot tier when no ordinary delivery method is applicable', async () => {
+            const basket = {
+                basketId: 'b1',
+                shipments: [{ shipmentId: 'me', shippingAddress: { address1: '123 Main St' } }],
+            } as any;
+
+            const result = await applyDefaultShippingMethod({ get: () => undefined } as any, basket, [
+                { id: 'paid-window-tier', price: 15, c_supportsDeliverySlots: true },
+            ] as any);
+
+            expect(result).toBe(basket);
+            expect(mockShopperBasketsClient.updateShippingMethodForShipment).not.toHaveBeenCalled();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         it('replaces a stale pickup selection with the first non-pickup applicable method on address change', async () => {

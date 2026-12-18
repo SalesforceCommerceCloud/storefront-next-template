@@ -16,7 +16,7 @@
 /** @sfdc-extension-file SFDC_EXT_DELIVERY_SLOTS */
 'use client';
 
-import { type ReactElement, useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { type ReactElement, useState, useEffect, useCallback, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 // UITarget may be tree-shaken after build-time transformTarget replacement —
@@ -26,17 +26,16 @@ import { UITarget as _UITarget } from '@/targets/ui-target';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const UITarget: typeof _UITarget = typeof _UITarget !== 'undefined' ? _UITarget : ((() => null) as any);
 import { StoreSlotContext } from '../lib/store-slot-context';
-import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
+import { useStoreLocator, useStoreLocatorApi } from '@/extensions/store-locator/providers/store-locator';
 import DeliverySlotSheet from './DeliverySlotSheet';
 import type { SelectedStoreInfo, PickupContext } from '@/extensions/store-locator/stores/store-locator-store';
-
-// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-const StoreLocatorSheet = lazy(() => import('@/extensions/store-locator/components/header/store-locator-sheet'));
 
 interface StoreSlotPanelProps {
     open: boolean;
     onClose: () => void;
     initialMode?: 'deliver' | 'collect';
+    /** Require an explicit canonical store choice before showing available slots. */
+    requireStoreSelection?: boolean;
     postalCode?: string;
     basketId?: string;
     pickupContext?: PickupContext;
@@ -84,6 +83,7 @@ export default function StoreSlotPanel({
     open,
     onClose,
     initialMode,
+    requireStoreSelection = false,
     postalCode,
     basketId,
     variant = 'sheet',
@@ -96,14 +96,19 @@ export default function StoreSlotPanel({
 }: StoreSlotPanelProps): ReactElement {
     const { t } = useTranslation('extDeliverySlots');
     const [step, setStep] = useState<'stores' | 'slots'>('stores');
+    const [slotTarget, setSlotTarget] = useState<HTMLDivElement | null>(null);
+    const [reservationEpoch, setReservationEpoch] = useState(0);
     const [localStore, setLocalStore] = useState<SelectedStoreInfo | null>(null);
+    const [choosingStore, setChoosingStore] = useState(requireStoreSelection);
+    const chooserOwner = useId();
+    const storeApi = useStoreLocatorApi();
 
     // Store-locator integration: "Choose boutique" button opens the existing store-locator
     // drawer (BoutiqueDirectory). After selection, useStoreSlotContext fires to advance step.
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     const openLocator = useStoreLocator((s) => s.open);
-    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-    const isLocatorOpen = useStoreLocator((s) => s.isOpen);
+    const openChooser = useStoreLocator((s) => s.openChooser);
+    const confirmedSelection = useStoreLocator((s) => s.confirmedSelection);
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     const closeLocator = useStoreLocator((s) => s.close);
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
@@ -112,27 +117,70 @@ export default function StoreSlotPanel({
     const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     const setSelectedStoreInfo = useStoreLocator((s) => s.setSelectedStoreInfo);
+    const ownedLocatorSession = useRef<number | null>(null);
+    const openOwnedChooser = useCallback(
+        (options: Parameters<typeof openChooser>[0]) => {
+            openChooser(options);
+            ownedLocatorSession.current = storeApi.getState().session;
+        },
+        [openChooser, storeApi]
+    );
+    const openOwnedLocator = useCallback(() => {
+        openLocator();
+        ownedLocatorSession.current = storeApi.getState().session;
+    }, [openLocator, storeApi]);
 
     // Stable close callback — avoids unbound-method lint warning on the prop.
     const handleClose = useCallback(() => {
+        setReservationEpoch((value) => value + 1);
         onClose();
     }, [onClose]);
 
     // Reset state when panel closes
     useEffect(() => {
         if (!open) {
+            if (ownedLocatorSession.current !== null) {
+                closeLocator(ownedLocatorSession.current);
+                ownedLocatorSession.current = null;
+            }
             setStep('stores');
             setLocalStore(null);
+            setChoosingStore(requireStoreSelection);
         }
-    }, [open]);
+    }, [open, requireStoreSelection, closeLocator]);
 
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    useEffect(() => {
+        if (open && requireStoreSelection) {
+            setChoosingStore(true);
+            openOwnedChooser({ owner: chooserOwner, selectedStoreInfo: null });
+        }
+    }, [open, requireStoreSelection, openOwnedChooser, chooserOwner]);
+
+    useEffect(() => {
+        if (!choosingStore || confirmedSelection?.owner !== chooserOwner) return;
+        const selected = storeApi.getState().claimConfirmedSelection(chooserOwner);
+        if (!selected) return;
+        setLocalStore(selected);
+        setChoosingStore(false);
+        setStep('slots');
+    }, [choosingStore, confirmedSelection, chooserOwner, storeApi]);
+
     // Auto-open the store locator when the panel opens, but only when no store is already
     // selected in Zustand. If selectedStoreInfo is set (from a prior session or BOPIS),
     // Effect 2 below will advance directly to the calendar — opening the locator here too
     // would cause a double-panel animation race.
     useEffect(() => {
-        if (open && step === 'stores' && !localStore && !selectedStoreInfo && !suppressAutoOpenLocator) openLocator();
+        if (
+            open &&
+            step === 'stores' &&
+            !localStore &&
+            !selectedStoreInfo &&
+            !choosingStore &&
+            !requireStoreSelection &&
+            !suppressAutoOpenLocator
+        )
+            openOwnedLocator();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, step, selectedStoreInfo]);
 
@@ -140,7 +188,8 @@ export default function StoreSlotPanel({
     // reopens with a store already in Zustand (preferred store / prior booking).
     // `open` in deps so the effect re-fires on each open even when selectedStoreInfo is unchanged.
     useEffect(() => {
-        if (!open || step !== 'stores' || !selectedStoreInfo || localStore) return;
+        if (!open || step !== 'stores' || !selectedStoreInfo || localStore || choosingStore || requireStoreSelection)
+            return;
         setLocalStore(selectedStoreInfo);
         setStep('slots');
         closeLocator(locatorSession);
@@ -204,21 +253,11 @@ export default function StoreSlotPanel({
                                     type="button"
                                     className="w-full rounded-md border border-border p-4 text-sm text-left hover:bg-muted/50"
                                     onClick={() => {
-                                        openLocator();
+                                        if (choosingStore) openOwnedChooser({ owner: chooserOwner, selectedStoreInfo });
+                                        else openOwnedLocator();
                                     }}>
                                     {t('deliverySlots.chooseStore', 'Choose a store')}
                                 </button>
-                                {isLocatorOpen && (
-                                    <Suspense fallback={null}>
-                                        <StoreLocatorSheet
-                                            key={locatorSession}
-                                            open
-                                            onOpenChange={(o: boolean) => {
-                                                if (!o) closeLocator(locatorSession);
-                                            }}
-                                        />
-                                    </Suspense>
-                                )}
                             </>
                         )}
                         {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
@@ -238,51 +277,54 @@ export default function StoreSlotPanel({
                     // Force single-column so the calendar fits within the sheet width.
                     // Note: overflow-x removed to allow position:sticky on the slot panel footer.
                     <div className="min-w-0 flex flex-col flex-1 min-h-0 [&_.grid:not(.grid-cols-7)]:!grid-cols-1">
-                        {/* Slot calendar — always rendered; DeliverySlotSheet disables the
-                            Deliver tab internally when postal code is missing or not in boutique
-                            coverage. Collect mode never requires a home shipping address
-                            (shopper travels to the boutique — same as BOPIS). */}
-                        {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
-                        {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
-                        <DeliverySlotSheet
-                            postalCode={postalCode}
-                            basketId={basketId}
-                            initialMode={initialMode ?? 'collect'}
-                            storeOverride={localStore}
-                            onBooked={handleBooked}
-                            shippingMethodId={shippingMethodId}
-                            initialSlot={initialSlot}
-                            onChangeStore={() => {
-                                // Clear Zustand so Effect 2 (selectedStoreInfo watcher)
-                                // doesn't skip the store picker on the next open.
-                                setSelectedStoreInfo(null);
-                                setStep('stores');
-                                setLocalStore(null);
-                                // Always open the locator on explicit user action — suppressAutoOpenLocator only gates the mount effect.
-                                openLocator();
-                            }}
-                        />
-                        {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+                        <div ref={setSlotTarget} />
                     </div>
                 )}
             </div>
         </>
     );
 
-    // Inline variant: render content directly without Sheet (e.g. checkout ToggleCardEdit).
+    // Keep the reservation fetcher alive while the drawer or store chooser is closed.
+    const reservationOwner = (
+        <DeliverySlotSheet
+            postalCode={postalCode}
+            basketId={basketId}
+            initialMode={initialMode ?? 'collect'}
+            storeOverride={open && step === 'slots' ? localStore : null}
+            portalTarget={open && step === 'slots' ? slotTarget : null}
+            reservationEpoch={reservationEpoch}
+            editorOpen={open}
+            onBooked={handleBooked}
+            shippingMethodId={shippingMethodId}
+            initialSlot={initialSlot}
+            onChangeStore={() => {
+                setReservationEpoch((value) => value + 1);
+                setChoosingStore(true);
+                setStep('stores');
+                setLocalStore(null);
+                openOwnedChooser({ owner: chooserOwner, selectedStoreInfo: localStore });
+            }}
+        />
+    );
     if (variant === 'inline') {
-        return <div>{panelContent}</div>;
+        return (
+            <>
+                {reservationOwner}
+                <div>{panelContent}</div>
+            </>
+        );
     }
 
     return (
-        <Sheet
-            open={open}
-            onOpenChange={(isOpen: boolean) => {
-                if (!isOpen) {
-                    handleClose();
-                }
-            }}>
-            <SheetContent className="w-full md:w-1/3 md:max-w-1/3 p-0">{panelContent}</SheetContent>
-        </Sheet>
+        <>
+            {reservationOwner}
+            <Sheet
+                open={open}
+                onOpenChange={(isOpen: boolean) => {
+                    if (!isOpen) handleClose();
+                }}>
+                <SheetContent className="w-full md:w-1/3 md:max-w-1/3 p-0">{panelContent}</SheetContent>
+            </Sheet>
+        </>
     );
 }

@@ -54,12 +54,20 @@ import { fetchProductRecommendations } from '@/lib/product/recommendations.serve
 import { filterCartRecommendations } from '@/lib/cart/filter-cart-recommendations';
 import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 import { uiConfig } from '@/lib/config.ui';
-import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import {
+    getConfig,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    useConfig,
+} from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-import { applyDefaultShippingMethod } from '@/lib/checkout/loaders.server';
-// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
 import type { AppConfig } from '@/types/config';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import CartSlotBridge from '@/components/cart/cart-slot-bridge';
+import type { CartBookedSlot } from '@/components/cart/slot-card';
+import { readCartSlotFromCookieHeader } from '@/lib/cart/cart-slot-context';
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+import type { CartFulfillmentContext } from '@/components/cart/cart-fulfillment-summary';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 
 // Components
@@ -72,6 +80,7 @@ import DeferredProductRecommendations from '@/components/product-recommendations
 import { ProductRecommendationSkeleton } from '@/components/product/skeletons';
 import { buildCanonicalUrl } from '@/utils/canonical-url';
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { fetchStoresForBasket } from '@/extensions/bopis/lib/api/stores.server';
 import PickupProvider from '@/extensions/bopis/context/pickup-context';
@@ -123,6 +132,8 @@ type CartPageData = {
         productsByItemId: Record<string, ShopperProducts.schemas['Product']>;
         bonusProductsById: Record<string, ShopperProducts.schemas['Product']>;
         promotions: Record<string, ShopperPromotions.schemas['Promotion']>;
+        // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+        initialSlot?: CartBookedSlot | null;
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         storesByStoreId: Record<string, ShopperStores.schemas['Store']>;
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
@@ -152,19 +163,14 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
 
     const basketDataPromise = (async () => {
         const basketResource = await getBasket(context, { ensureBasket: true });
-        let basket = basketResource.current ?? ({} as ShopperBasketsV2.schemas['Basket']);
+        const basket = basketResource.current ?? ({} as ShopperBasketsV2.schemas['Basket']);
 
         // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
-        // Store mode: ensure basket carries the slot gateway shipping method so coverage
-        // resolution works in the cart slot picker (same logic as checkout handleBasketPrefill).
+        let initialSlot: CartBookedSlot | null = null;
         {
             const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
             const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
-            const currentMethod = basket.shipments?.[0]?.shippingMethod?.id;
-            const isSlotGateway = (currentMethod ?? '').includes('-slots-');
-            if (isStoreMode && basket.shipments?.[0]?.shippingAddress && !isSlotGateway && basket.basketId) {
-                basket = await applyDefaultShippingMethod(context, basket);
-            }
+            initialSlot = isStoreMode ? readCartSlotFromCookieHeader(request.headers.get('Cookie')) : null;
         }
         // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
@@ -193,6 +199,8 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
             productsByItemId,
             bonusProductsById,
             promotions,
+            // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+            initialSlot,
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             storesByStoreId:
                 storesByStoreIdRaw instanceof Map ? Object.fromEntries(storesByStoreIdRaw) : (storesByStoreIdRaw ?? {}),
@@ -285,6 +293,7 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
  */
 export default function Cart(): ReactElement {
     const { t } = useTranslation('cart');
+    const tFulfillment = useCartFulfillmentTranslation();
     const { t: tProduct } = useTranslation('product');
     const pageData = useLoaderData<typeof loader>();
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -312,7 +321,7 @@ export default function Cart(): ReactElement {
     // shape under the basket-loading skeleton (gate A) and under the rec Suspense fallbacks.
     // Recommendations gated per-vertical (see loader). When off, both the reserved-space skeleton
     // and the live slot are undefined so CartContent / CartSkeleton render no recommendation region.
-    const mayAlsoLikeTitle = t('recommendations.youMightAlsoLike');
+    const mayAlsoLikeTitle = tFulfillment('recommendations.youMightAlsoLike');
     const recentlyViewedTitle = tProduct('recommendations.recentlyViewed');
     const recommendationsSkeleton = uiConfig.pages.cart.showRecommendations ? (
         <div className="mt-16 space-y-16">
@@ -416,9 +425,14 @@ function CartBody({
         wasPopulated.current = !isEmpty;
     }, [basket, isEmpty, updateBasket]);
 
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotConfig = (useConfig() as AppConfig).deliverySlots;
+    const slotsEnabled = deliverySlotConfig?.enabled === true && deliverySlotConfig.mode === 'store';
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
     if (isEmpty) return <CartEmpty headingRef={emptyHeading} />;
 
-    const content = (
+    const renderContent = (fulfillmentContext?: CartFulfillmentContext): ReactElement => (
         <CartContent
             navigationRoot={navigationRoot}
             basket={basketData.basket}
@@ -428,6 +442,7 @@ function CartBody({
             wishlistProductIdsPromise={wishlistProductIdsPromise}
             recommendationsSlot={recommendationsSlot}
             ruleBasedBonusProductsPromise={ruleBasedBonusProductsPromise}
+            fulfillmentContext={fulfillmentContext}
         />
     );
 
@@ -453,6 +468,19 @@ function CartBody({
     ));
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    if (slotsEnabled)
+        wrappers.push(() => (
+            <CartSlotBridge
+                initialSlot={basketData.initialSlot}
+                basketId={basketData.basket.basketId}
+                postalCode={basketData.basket.shipments?.[0]?.shippingAddress?.postalCode}
+                shippingMethodId={basketData.basket.shipments?.[0]?.shippingMethod?.id}>
+                {renderContent}
+            </CartSlotBridge>
+        ));
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
     return (
         <Suspense
             fallback={
@@ -461,7 +489,7 @@ function CartBody({
                     recommendationsSlot={recommendationsSlot}
                 />
             }>
-            {wrappers.reduceRight((children, wrap) => wrap(children), content)}
+            {wrappers.reduceRight((children, wrap) => wrap(children), renderContent())}
         </Suspense>
     );
 }

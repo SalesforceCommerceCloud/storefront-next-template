@@ -21,6 +21,7 @@ export interface CartLayoutConfig {
     countMode?: 'units' | 'lines';
     departmentOrder?: readonly string[];
     catalogDepartmentGrouping?: boolean;
+    fulfillmentPresentation?: 'standard' | 'compact';
 }
 
 const NO_DEPARTMENTS: readonly string[] = [];
@@ -30,6 +31,7 @@ export function getCartLayout(config: CartLayoutConfig) {
         bulkSelection: config.bulkSelection === true,
         catalogDepartmentGrouping: config.catalogDepartmentGrouping === true,
         countMode: config.countMode ?? 'units',
+        fulfillmentPresentation: config.fulfillmentPresentation ?? 'standard',
         departmentOrder: config.departmentOrder ?? NO_DEPARTMENTS,
     };
 }

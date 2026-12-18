@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { isRouteErrorResponse, useRouteError } from 'react-router';
-import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 import { Button } from '@/components/ui/button';
 import { Link } from '@/components/link';
 import { routes } from '@/route-paths';
@@ -25,16 +25,16 @@ import { routes } from '@/route-paths';
  */
 export default function CartMutationError() {
     const error = useRouteError();
-    const { t } = useTranslation('cart');
+    const tCart = useCartFulfillmentTranslation();
     // oxlint-disable-next-line typescript/only-throw-error -- Preserve React Router's status-bearing ErrorResponse control flow for the parent boundary.
     if (isRouteErrorResponse(error)) throw error;
     return (
         <section className="mx-auto max-w-2xl space-y-4 px-4 py-12" role="alert">
-            <h1 className="text-2xl font-semibold">{t('substitutes.checkCart')}</h1>
-            <p>{t('mutationUnconfirmed')}</p>
+            <h1 className="text-2xl font-semibold">{tCart('substitutes.checkCart')}</h1>
+            <p>{tCart('mutationUnconfirmed')}</p>
             <Button asChild>
                 <Link to={routes.cart} reloadDocument>
-                    {t('substitutes.refreshCart')}
+                    {tCart('substitutes.refreshCart')}
                 </Link>
             </Button>
         </section>

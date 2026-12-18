@@ -1,0 +1,161 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`delivery-progress stories > AboveThreshold renders and matches snapshot 1`] = `
+<div
+  class="space-y-2"
+  data-slot="cart-delivery-progress"
+  data-state="success"
+>
+  <div
+    class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+  >
+    <span
+      class="inline-flex items-center gap-1 font-semibold"
+      role="status"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-check size-4 shrink-0"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M20 6 9 17l-5-5"
+        />
+      </svg>
+      You have free delivery
+    </span>
+    <span
+      class="text-muted-foreground"
+    >
+      Free delivery from £50.00
+    </span>
+  </div>
+  <progress
+    aria-label="Progress towards free delivery"
+    aria-valuetext="You have free delivery"
+    class="h-2 w-full overflow-hidden rounded-ui bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+    max="100"
+    value="100"
+  />
+</div>
+`;
+
+exports[`delivery-progress stories > AtThreshold renders and matches snapshot 1`] = `
+<div
+  class="space-y-2"
+  data-slot="cart-delivery-progress"
+  data-state="success"
+>
+  <div
+    class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+  >
+    <span
+      class="inline-flex items-center gap-1 font-semibold"
+      role="status"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-check size-4 shrink-0"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M20 6 9 17l-5-5"
+        />
+      </svg>
+      You have free delivery
+    </span>
+    <span
+      class="text-muted-foreground"
+    >
+      Free delivery from £50.00
+    </span>
+  </div>
+  <progress
+    aria-label="Progress towards free delivery"
+    aria-valuetext="You have free delivery"
+    class="h-2 w-full overflow-hidden rounded-ui bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+    max="100"
+    value="100"
+  />
+</div>
+`;
+
+exports[`delivery-progress stories > BelowThreshold renders and matches snapshot 1`] = `
+<div
+  class="space-y-2"
+  data-slot="cart-delivery-progress"
+  data-state="remaining"
+>
+  <div
+    class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+  >
+    <span
+      class="inline-flex items-center gap-1 font-semibold"
+      role="status"
+    >
+      Add £30.00 for free delivery
+    </span>
+    <span
+      class="text-muted-foreground"
+    >
+      Free delivery from £50.00
+    </span>
+  </div>
+  <progress
+    aria-label="Progress towards free delivery"
+    aria-valuetext="Add £30.00 for free delivery"
+    class="h-2 w-full overflow-hidden rounded-ui bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+    max="100"
+    value="40"
+  />
+</div>
+`;
+
+exports[`delivery-progress stories > CompactBelowThreshold renders and matches snapshot 1`] = `
+<div
+  class="flex flex-col gap-1.5"
+  data-slot="cart-delivery-progress"
+  data-state="remaining"
+>
+  <div
+    class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+  >
+    <span
+      class="inline-flex items-center gap-1 font-extrabold"
+      role="status"
+    >
+      £30.00 to free delivery
+    </span>
+    <span
+      class="text-muted-foreground"
+    >
+      Free from £50.00
+    </span>
+  </div>
+  <progress
+    aria-label="Progress towards free delivery"
+    aria-valuetext="£30.00 to free delivery"
+    class="h-1.5 w-full overflow-hidden rounded-ui bg-muted [--ui-radius:9999px] [&::-moz-progress-bar]:bg-foreground [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-ui [&::-webkit-progress-value]:bg-foreground"
+    max="100"
+    value="40"
+  />
+</div>
+`;
+
+exports[`delivery-progress stories > Disabled renders and matches snapshot 1`] = `null`;

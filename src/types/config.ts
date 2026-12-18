@@ -324,6 +324,9 @@ export type AppConfig = {
      */
     serverExtension?: DeepWritable<typeof GeneratedServerExtensionConfig>;
     features: {
+        storeAvailability?: {
+            enabled: boolean;
+        };
         trustedAgent?: {
             enabled: boolean;
             /** Dedicated public SLAS client with sfcc.ta_ext_on_behalf_of scope. */
@@ -372,6 +375,8 @@ export type AppConfig = {
         guestCheckout: boolean;
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         storeEntry?: StoreEntryConfig;
+        /** Opt in to native free-delivery promotion messaging in the cart. */
+        deliveryProgress?: { enabled: boolean };
         localInventory?: {
             enabled: boolean;
             /** Trusted lists verified to exist with default-in-stock disabled. Server only. */
