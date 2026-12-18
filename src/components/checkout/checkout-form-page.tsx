@@ -100,7 +100,7 @@ import { isOrderTotalEstimated } from '@/components/order-summary/mobile-heading
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { filterDeliveryShippingMethods } from '@/extensions/bopis/lib/basket-utils';
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-import { isPickupShippingMethod } from '@/extensions/bopis/lib/pickup-shipping-method-utils';
+import { isPickupShippingMethod } from '@/lib/shipping/pickup-method';
 import ContactInfo from './components/contact-info';
 import Payment from './components/payment';
 import ShippingAddress from './components/shipping-address';
