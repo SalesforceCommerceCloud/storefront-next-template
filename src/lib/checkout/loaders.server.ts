@@ -816,7 +816,7 @@ async function handleBasketPrefill(
 /** Checkout route loader: fetches basket, profile (registered), shipping methods; returns promises for streaming. */
 export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData> {
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    await assertStoreCartCheckout(args.context, undefined, args.request.signal);
+    await assertStoreCartCheckout(args.context, undefined, args.request.signal, 'checkout');
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const contextRevision = args.context.get(shoppingContext)?.contextRevision;
     const result = await loadCheckout(args);

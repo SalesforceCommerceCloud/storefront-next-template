@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInstance } from 'i18next';
 import { mockI18nContext } from '@salesforce/storefront-next-runtime/i18n';
 import frenchMessages from '@/extensions/store-locator/locales/fr-FR/translations.json';
@@ -22,8 +22,10 @@ import ukMessages from '@/extensions/store-locator/locales/en-GB/translations.js
 import { RouterContextProvider } from 'react-router';
 import { getCheckoutDisplayError } from '@/components/checkout/utils/checkout-display-error';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createCommerceApiClients } from '@/scapi';
 import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import { createTestContext } from '@/lib/test-utils';
 import { assessCurrentStoreCart } from '@/extensions/store-locator/lib/store-cart-review/service.server';
 import { completedChangeFixture } from '@/extensions/store-locator/tests/fixtures/completed-store-change';
 import {
@@ -37,6 +39,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
 vi.mock('@/extensions/store-locator/lib/store-cart-review/service.server', () => ({ assessCurrentStoreCart: vi.fn() }));
 const config = {
     pages: { cart: { allowMixedFulfillment: false } },
+    url: { prefix: '/:siteId/:localeId' },
     features: {
         storeEntry: { enabled: true },
         localInventory: { enabled: true },
@@ -57,22 +60,56 @@ beforeEach(() => {
     vi.mocked(getConfig).mockReturnValue(structuredClone(config) as unknown as ReturnType<typeof getConfig>);
     vi.mocked(assessCurrentStoreCart).mockResolvedValue(fixtureAssessment());
 });
+afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+});
 function fixtureAssessment() {
     const assessment = completedChangeFixture().storeChange.cartAssessment;
     if (!assessment) throw new Error('Missing fixture assessment');
     return assessment;
 }
 const context = () => new RouterContextProvider();
-const unresolved = () => {
+const unresolved = (status: 'unavailable' | 'insufficient-quantity' = 'unavailable') => {
     const assessment = fixtureAssessment();
     assessment.inventoryReady = false;
     assessment.status = 'needs-attention';
-    assessment.lines[0].status = 'unavailable';
+    assessment.lines[0].status = status;
     assessment.lines[0].inventoryMatches = false;
     vi.mocked(assessCurrentStoreCart).mockResolvedValue(assessment);
 };
 
 describe('current-store server checkout preflight', () => {
+    it.each([
+        'unavailable',
+        'insufficient-quantity',
+    ] as const)('redirects checkout page loads when a line is %s', async (status) => {
+        unresolved(status);
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        const ctx = createTestContext() as RouterContextProvider;
+        const site = ctx.get(siteContext);
+        if (!site) throw new Error('Expected site context');
+        ctx.set(siteContext, { ...site, site: { ...site.site, alias: 'grocery' } });
+
+        const response = (await assertStoreCartCheckout(ctx, undefined, undefined, 'checkout').catch(
+            (error: unknown) => error
+        )) as Response;
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get('Location')).toBe('/shop/grocery/en-GB/cart');
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    });
+    it('leaves checkout verification failures on the existing error path', async () => {
+        vi.mocked(assessCurrentStoreCart).mockRejectedValueOnce(new StoreCartError('STORE_CART_UNVERIFIED', 503));
+        const response = (await assertStoreCartCheckout(context(), undefined, undefined, 'checkout').catch(
+            (error: unknown) => error
+        )) as Response;
+
+        expect(response.status).toBe(503);
+        expect(response.headers.has('Location')).toBe(false);
+        expect(await response.json()).toMatchObject({ code: 'STORE_CART_UNVERIFIED' });
+    });
     it.each([
         'payment',
         'placeOrder',

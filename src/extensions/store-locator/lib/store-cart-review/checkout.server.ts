@@ -15,7 +15,7 @@
  */
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 /** @sfdc-extension-file SFDC_EXT_STORE_LOCATOR */
-import type { RouterContextProvider } from 'react-router';
+import { redirect, type RouterContextProvider } from 'react-router';
 import { AuthTokenInvalidError, type Middleware } from '@/scapi';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { createActionError } from '@/lib/action-error-helpers.server';
@@ -25,9 +25,13 @@ import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-c
 import { assessCurrentStoreCart } from '@/extensions/store-locator/lib/store-cart-review/service.server';
 import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { buildUrlFromContext } from '@/lib/url.server';
+import { routes } from '@/route-paths';
 
 type Context = Readonly<RouterContextProvider>;
-const failure = (context: Context, code: string, status: number, step: 'payment' | 'placeOrder' = 'placeOrder') => {
+type CheckoutCheckStep = 'checkout' | 'payment' | 'placeOrder';
+
+const failure = (context: Context, code: string, status: number, step: CheckoutCheckStep) => {
     const { t } = getTranslation(context);
     const message = t(
         code === 'STORE_CART_REVIEW_REQUIRED'
@@ -37,7 +41,13 @@ const failure = (context: Context, code: string, status: number, step: 'payment'
               : 'extStoreLocator:storeLocator.cartReview.unverified'
     );
     return Response.json(
-        { success: false, code, error: createActionError({ code, message }), step, detail: message },
+        {
+            success: false,
+            code,
+            error: createActionError({ code, message }),
+            step: step === 'checkout' ? 'placeOrder' : step,
+            detail: message,
+        },
         {
             status,
             headers: { 'Cache-Control': 'private, no-store' },
@@ -55,7 +65,7 @@ export async function assertStoreCartCheckout(
     context: Context,
     basketId?: string,
     signal?: AbortSignal,
-    step: 'payment' | 'placeOrder' = 'placeOrder'
+    step: CheckoutCheckStep = 'placeOrder'
 ) {
     if (!enabled(context)) return;
     try {
@@ -63,6 +73,16 @@ export async function assertStoreCartCheckout(
         if (basketId !== undefined && assessment.basketId !== basketId)
             // oxlint-disable-next-line typescript/only-throw-error -- React Router consumes HTTP responses from this shared route helper.
             throw failure(context, 'STORE_CART_STALE', 409, step);
+        if (
+            step === 'checkout' &&
+            assessment.status === 'needs-attention' &&
+            assessment.lines.some((line) => line.status === 'unavailable' || line.status === 'insufficient-quantity')
+        ) {
+            // oxlint-disable-next-line typescript/only-throw-error -- React Router handles loader redirects as responses.
+            throw redirect(buildUrlFromContext(routes.cart, context), {
+                headers: { 'Cache-Control': 'private, no-store' },
+            });
+        }
         if (
             !assessment.inventoryReady ||
             assessment.status !== 'ready' ||
