@@ -342,6 +342,13 @@ export type AppConfig = {
                 enabled: boolean;
             };
         };
+        /** Resolved merchant page metadata. Defaults: enabled, 1500 ms network timeout. */
+        pageMetaTags?: {
+            enabled?: boolean;
+            timeoutMs?: number;
+            /** Verified Page Designer page ID to backing content ID mappings. */
+            pageDesignerContentIds?: Record<string, string>;
+        };
         passkey: {
             enabled?: boolean;
             callbackUri?: string;

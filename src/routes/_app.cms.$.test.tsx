@@ -23,7 +23,7 @@ import { Region } from '@/components/region';
 import { createLoaderArgs } from '@/lib/test-utils/loader-action-args';
 import { fetchContent } from '@/lib/api/content.server';
 import { fetchPageFromLoader, attachComponentData } from '@/lib/page-designer/page-loader.server';
-import { getUrlMapping } from '@/lib/api/shopper-seo.server';
+import { getPageMetaTags, getUrlMapping } from '@/lib/api/shopper-seo.server';
 import StandaloneContentPage, { loader } from './_app.cms.$';
 
 vi.mock('@/lib/api/content.server', () => ({ fetchContent: vi.fn() }));
@@ -32,7 +32,10 @@ vi.mock('@/lib/page-designer/page-loader.server', () => ({
     fetchPageFromLoader: vi.fn(),
     attachComponentData: vi.fn((_args, page) => ({ ...page, componentData: {} })),
 }));
-vi.mock('@/lib/api/shopper-seo.server', () => ({ getUrlMapping: vi.fn() }));
+vi.mock('@/lib/api/shopper-seo.server', () => ({
+    getPageMetaTags: vi.fn().mockResolvedValue({ status: 'success', result: { locale: 'en-US', data: [] } }),
+    getUrlMapping: vi.fn(),
+}));
 vi.mock('@/lib/origin', () => ({ getAppOrigin: vi.fn(() => 'https://shop.example') }));
 
 const appConfig = {
@@ -103,6 +106,10 @@ describe('standalone content route loader', () => {
         const result = await loader(args('/global/en/cms/content/company/about') as never);
 
         expect(result).toMatchObject({ type: 'content', content });
+        expect(getPageMetaTags).toHaveBeenCalledWith(expect.any(RouterContextProvider), {
+            scope: 'content_detail',
+            contentId: 'about',
+        });
         expect(fetchContent).toHaveBeenCalledWith(expect.any(RouterContextProvider), 'about');
         expect(fetchPageFromLoader).not.toHaveBeenCalled();
         expect(getUrlMapping).not.toHaveBeenCalled();
@@ -121,6 +128,36 @@ describe('standalone content route loader', () => {
         expect(getUrlMapping).not.toHaveBeenCalled();
     });
 
+    it('starts component data while independent Page Designer metadata is still pending', async () => {
+        const page = { id: 'spring', regions: [] };
+        vi.mocked(fetchPageFromLoader).mockResolvedValue(page as never);
+        const routeArgs = args('/global/en/cms/page/spring');
+        routeArgs.context.set(appConfigContext, {
+            ...appConfig,
+            features: { pageMetaTags: { pageDesignerContentIds: { spring: 'spring-content' } } },
+        } as never);
+        let finishMetadata!: (value: Awaited<ReturnType<typeof getPageMetaTags>>) => void;
+        vi.mocked(getPageMetaTags).mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishMetadata = resolve;
+                })
+        );
+        const result = loader(routeArgs as never);
+        try {
+            await vi.waitFor(() =>
+                expect(getPageMetaTags).toHaveBeenCalledWith(routeArgs.context, {
+                    scope: 'content_detail',
+                    contentId: 'spring-content',
+                })
+            );
+            expect(attachComponentData).toHaveBeenCalledWith(routeArgs, page);
+        } finally {
+            finishMetadata({ status: 'unavailable' });
+            await result;
+        }
+    });
+
     it('resolves a content asset meta description to plain text', async () => {
         vi.mocked(fetchContent).mockResolvedValue({
             id: 'about',
@@ -130,7 +167,8 @@ describe('standalone content route loader', () => {
 
         const result = await loader(args('/global/en/cms/content/company/about') as never);
 
-        expect(result).toMatchObject({ type: 'content', seoDescription: 'Our story & values' });
+        if (result instanceof Response) throw new Error('Unexpected response');
+        expect(result.pageSeo?.meta).toContainEqual({ name: 'description', content: 'Our story & values' });
     });
 
     it('prefers the page description and resolves a Page Designer description to plain text', async () => {
@@ -143,7 +181,8 @@ describe('standalone content route loader', () => {
 
         const result = await loader(args('/global/en/cms/page/campaigns/spring') as never);
 
-        expect(result).toMatchObject({ type: 'page', seoDescription: 'Spring sale' });
+        if (result instanceof Response) throw new Error('Unexpected response');
+        expect(result.pageSeo?.meta).toContainEqual({ name: 'description', content: 'Spring sale' });
     });
 
     it('stops before SCAPI and fallback when runtime config assigns the prefix to legacy', async () => {
@@ -222,11 +261,7 @@ describe('standalone Page Designer rendering', () => {
             componentData: {},
         };
 
-        render(
-            <StandaloneContentPage
-                loaderData={{ type: 'page', page: page as never, pageUrl: 'https://shop.example/cms/page/landing' }}
-            />
-        );
+        render(<StandaloneContentPage loaderData={{ type: 'page', page: page as never }} />);
 
         const regionProps = vi.mocked(Region).mock.calls.map(([props]) => props);
         expect(regionProps).toEqual([

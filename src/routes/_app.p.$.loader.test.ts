@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { getPageMetaTags } from '@/lib/api/shopper-seo.server';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import type { ShopperProducts } from '@/scapi';
@@ -45,6 +46,15 @@ const mockGetInitialDeliveryDestination = vi.hoisted(() =>
     vi.fn<() => Promise<{ postalCode: string; countryCode?: string } | null>>(() => Promise.resolve(null))
 );
 // @sfdc-extension-block-end SFDC_EXT_SHIPPING_DELIVERY
+
+vi.mock('@/lib/api/shopper-seo.server', () => ({
+    getPageMetaTags: vi.fn(() =>
+        Promise.resolve({
+            status: 'success',
+            result: { scope: 'home', locale: 'en-GB', data: [{ id: 'title', type: 'title', value: 'Shopper SEO' }] },
+        })
+    ),
+}));
 
 vi.mock('@/lib/api/products.server', () => ({
     fetchProductById: mockFetchProductById,
@@ -119,6 +129,72 @@ import { selectedStoreContext } from '@/extensions/store-locator/middlewares/sel
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
 describe('Product Route Loaders', () => {
+    test('returns the deferred PDP page after the metadata deadline with an unrelated mapping', async () => {
+        vi.useFakeTimers();
+        try {
+            mockFetchProductById.mockResolvedValue(mockProduct);
+            const page = new Promise<never>(() => {});
+            mockFetchPageWithComponentData.mockReturnValueOnce(page);
+            const context = {
+                ...mockContext,
+                get: vi.fn((key) =>
+                    key === appConfigContext
+                        ? {
+                              ...mockAppConfig,
+                              features: {
+                                  pageMetaTags: {
+                                      enabled: true,
+                                      timeoutMs: 1500,
+                                      pageDesignerContentIds: { other: 'other' },
+                                  },
+                              },
+                          }
+                        : mockContext.get(key)
+                ),
+            } as unknown as Readonly<RouterContextProvider>;
+            const request = new Request('https://example.com/p/test-product-123');
+            const result = loader({
+                request,
+                context,
+                params: { siteId: 'test-site', localeId: 'en-US', '*': 'test-product-123' },
+                url: new URL(request.url),
+                pattern: '/p/*',
+            });
+            await vi.advanceTimersByTimeAsync(1500);
+            expect((await result).page).toBe(page);
+            expect(getPageMetaTags).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    test('keeps an early noncritical PD failure on the original deferred promise', async () => {
+        mockFetchProductById.mockResolvedValue(mockProduct);
+        const error = new Error('PD transport failure');
+        const page = Promise.reject(error);
+        mockFetchPageWithComponentData.mockReturnValueOnce(page);
+        const context = {
+            ...mockContext,
+            get: vi.fn((key) =>
+                key === appConfigContext
+                    ? {
+                          ...mockAppConfig,
+                          features: { pageMetaTags: { enabled: true, pageDesignerContentIds: { other: 'other' } } },
+                      }
+                    : mockContext.get(key)
+            ),
+        } as unknown as Readonly<RouterContextProvider>;
+        const request = new Request('https://example.com/p/test-product-123');
+        const data = await loader({
+            request,
+            context,
+            params: { siteId: 'test-site', localeId: 'en-US', '*': 'test-product-123' },
+            url: new URL(request.url),
+            pattern: '/p/*',
+        });
+        expect(data.product).toEqual(mockProduct);
+        expect(data.page).toBe(page);
+        await expect(data.page).rejects.toBe(error);
+    });
     const mockProduct: ShopperProducts.schemas['Product'] = {
         id: 'test-product-123',
         name: 'Test Product',
@@ -364,6 +440,8 @@ describe('Product Route Loaders', () => {
             });
 
             expect(result.product).toEqual(productWithCategory);
+            expect(getPageMetaTags).not.toHaveBeenCalled();
+            expect(result.pageSeo?.primarySource).toBe('defaults');
             // The breadcrumb source is carried on the product — no separate category fetch.
             expect(mockFetchProductById).toHaveBeenCalledTimes(1);
             expect(mockAttemptRouteSeoFallback).not.toHaveBeenCalled();

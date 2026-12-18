@@ -45,6 +45,11 @@ import {
 import { correlationContext } from '@/lib/correlation';
 import { getLogger } from '@/lib/logger.server';
 import { maintenanceContext } from '@/lib/maintenance';
+import {
+    getPageMetaTagsRemainingMs,
+    getPageMetaTagsSignal,
+    isPageMetaTagsRequest,
+} from '@/lib/seo/page-meta-tags-policy';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getScapiBaseUrl, isAbsoluteURL } from '@/lib/utils';
 import { maskSensitivePath } from '@/lib/utils.server';
@@ -365,10 +370,10 @@ export function createDedupedFetch(
 }
 
 /**
- * Wrap a base `fetch` with a hard timeout. When `timeoutMs` is `null`, returns `baseFetch` unchanged so the
- * wrapper has zero overhead and zero behavior change for environments that don't opt in. When `timeoutMs` is a
- * positive number, every call gets a fresh `AbortController` whose signal is forwarded to `baseFetch`; if the
- * timer fires before the fetch settles, the controller aborts with a
+ * Wrap a base `fetch` with a hard timeout. Without a global or request-specific budget, returns `baseFetch`
+ * unchanged. Each timed call gets a fresh `AbortController` whose signal is forwarded to `baseFetch`.
+ * Request-specific budgets cover headers and body; global-only budgets retain header-time behavior.
+ * If the timer fires before completion, the controller aborts with a
  * `DOMException('fetch timed out after Nms', 'TimeoutError')`.
  *
  * # Why "hard"
@@ -383,7 +388,8 @@ export function createDedupedFetch(
  *
  * Wrap the transport with this helper, then pass the result into `createDedupedFetch`. That ordering means
  * **one timer per real network call**, not per caller — N concurrent callers colliding on the same dedupe key
- * share one timeout, and on expiry all N reject together. Reversing the order (dedupe inside, timeout outside)
+ * share one timeout, and on expiry all N reject together. A supplied shared metadata signal instead owns one
+ * deadline across its participating transports. Reversing the order (dedupe inside, timeout outside)
  * would arm a fresh timer for every caller of a deduped fetch, which is wasteful and produces N log lines per
  * underlying timeout event.
  *
@@ -395,8 +401,8 @@ export function createDedupedFetch(
  *
  * On timeout, emits exactly one `warn`-level log via the request-scoped logger:
  *
- *     [ApiClients] fetch timeout {METHOD} {maskedUrl}
- *         timeoutMs: 15000
+ *     [ApiClients] fetch timeout
+ *         method: GET, url: /masked/path, timeoutMs: 15000
  *
  * The URL is masked via `maskUrl()` so query values are not leaked. The existing `loggingMiddleware.onResponse`
  * inside `createApiClients` doesn't fire on timeout (no `Response` object), so this log line is the only
@@ -420,17 +426,24 @@ export function createDedupedFetch(
  * @param context - Used for the request-scoped logger. Not used as a cache or registry key.
  * @param baseFetch - The underlying `fetch` to invoke and time out.
  * @param timeoutMs - Hard timeout in milliseconds. Pass `null` (or any non-positive / non-Integer value) to
- * disable (returns `baseFetch` unchanged).
+ * disable the global deadline. Without a request-specific budget, returns `baseFetch` unchanged.
+ * @param requestTimeoutMs - Optional request-specific deadline; the smaller valid budget wins. Responses with
+ * a request-specific budget are buffered through a clone before returning so the deadline includes the body.
+ * @param requestSignal - Optional shared cancellation owner for selected requests, composed below deduplication.
+ * When supplied with a request-specific budget, it owns that deadline; a shorter global cap still applies.
  */
 export function createTimeoutFetch(
     context: ContextLike,
     baseFetch: typeof fetch,
-    timeoutMs: number | null
+    timeoutMs: number | null,
+    requestTimeoutMs?: (url: string) => number | null,
+    requestSignal?: (url: string) => AbortSignal | undefined
 ): typeof fetch {
-    if (timeoutMs == null) {
+    if (timeoutMs == null && !requestTimeoutMs && !requestSignal) {
         return baseFetch;
     }
-    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    const validTimeoutMs = timeoutMs !== null && Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : null;
+    if (timeoutMs !== null && validTimeoutMs === null) {
         if (!MRT_TIMEOUT_WARNED.has(context)) {
             MRT_TIMEOUT_WARNED.add(context);
             getLogger(context).warn(
@@ -438,22 +451,91 @@ export function createTimeoutFetch(
                 { timeoutMs }
             );
         }
-        return baseFetch;
+        if (!requestTimeoutMs && !requestSignal) return baseFetch;
     }
     return async (input, init) => {
         const controller = new AbortController();
         const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toString().toUpperCase();
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const requestedBudget = requestTimeoutMs?.(url);
+        if (requestedBudget === 0) throw new DOMException('Request deadline expired', 'TimeoutError');
+        const perRequestBudget =
+            requestedBudget != null && Number.isSafeInteger(requestedBudget) && requestedBudget > 0
+                ? requestedBudget
+                : null;
+        const sharedSignal = requestSignal?.(url);
+        sharedSignal?.throwIfAborted();
+        const budgets = [validTimeoutMs, perRequestBudget].filter((value): value is number => value !== null);
+        if (budgets.length === 0 && !sharedSignal) return baseFetch(input, init);
+        // An active shared metadata signal owns its deadline; keep a separate timer only for a shorter global cap.
+        const budget =
+            sharedSignal && perRequestBudget !== null && (validTimeoutMs === null || perRequestBudget <= validTimeoutMs)
+                ? null
+                : budgets.length
+                  ? Math.min(...budgets)
+                  : null;
         // `init.signal` takes precedence over a Request-borne signal, mirroring the Fetch spec.
         const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : null);
-        const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal;
-        const timer = setTimeout(() => {
-            controller.abort(new DOMException(`fetch timed out after ${timeoutMs}ms`, 'TimeoutError'));
-            getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout ${method} ${maskUrl(url)}`, { timeoutMs });
-        }, timeoutMs);
+        const signals = [callerSignal, sharedSignal, controller.signal].filter(
+            (value): value is AbortSignal => !!value
+        );
+        const signal = signals.length === 1 ? controller.signal : AbortSignal.any(signals);
+        const timer =
+            budget === null
+                ? undefined
+                : setTimeout(() => {
+                      controller.abort(new DOMException(`fetch timed out after ${budget}ms`, 'TimeoutError'));
+                      getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout`, {
+                          method,
+                          url: maskUrl(url),
+                          timeoutMs: budget,
+                      });
+                  }, budget);
+        let response: Response | undefined;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let cancelled = false;
+        const cancelBody = (reason: unknown) => {
+            if (cancelled || !response) return;
+            cancelled = true;
+            // Initiate both tee cancellations synchronously; awaiting them could block fallback indefinitely.
+            void reader?.cancel(reason).catch(() => undefined);
+            void response.body?.cancel(reason).catch(() => undefined);
+        };
+        const onAbort = () => {
+            cancelBody(signal.reason);
+            if (sharedSignal?.aborted && signal.reason === sharedSignal.reason)
+                getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout`, {
+                    method,
+                    url: maskUrl(url),
+                    timeoutMs: perRequestBudget,
+                });
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
         try {
-            return await baseFetch(input, { ...init, signal });
+            signal.throwIfAborted();
+            const pending = baseFetch(input, { ...init, signal });
+            // A transport that ignores abort may deliver headers later. Its unused body still needs closing.
+            void pending.then(
+                (late) => {
+                    if (signal.aborted) void late.body?.cancel(signal.reason).catch(() => undefined);
+                },
+                () => undefined
+            );
+            response = await abortable(pending, signal);
+            // Drain only optional metadata through a clone; leave the original response readable for the SDK.
+            reader = perRequestBudget !== null ? response.clone().body?.getReader() : undefined;
+            if (reader) {
+                while (!(await abortable(reader.read(), signal)).done) {
+                    // The unread original branch retains the bytes for SDK parsing.
+                }
+            }
+            return response;
+        } catch (error) {
+            cancelBody(error);
+            throw error;
         } finally {
+            signal.removeEventListener('abort', onAbort);
+            reader?.releaseLock();
             clearTimeout(timer);
         }
     };
@@ -742,7 +824,16 @@ export function createApiClients(
         };
         return createDedupedFetch(
             context,
-            createTimeoutFetch(context, createHealthObserverFetch(context, originBoundFetch), getMrtRequestTimeoutMs()),
+            createTimeoutFetch(
+                context,
+                createHealthObserverFetch(context, originBoundFetch),
+                getMrtRequestTimeoutMs(),
+                (url) =>
+                    isPageMetaTagsRequest(url)
+                        ? getPageMetaTagsRemainingMs(context, config.features?.pageMetaTags?.timeoutMs)
+                        : null,
+                (url) => (isPageMetaTagsRequest(url) ? getPageMetaTagsSignal(context) : undefined)
+            ),
             requestOptions
         );
     };
@@ -890,6 +981,7 @@ export function createApiClients(
     const requestMap = new Map<string, [Request, (...args: unknown[]) => void, (reason?: unknown) => void]>();
     const maintenanceMiddleware: Middleware = {
         onRequest({ request, id }) {
+            if (isPageMetaTagsRequest(request.url)) return request;
             // oxlint-disable-next-line @typescript-eslint/no-empty-function
             let requestResolver: (...args: unknown[]) => void = () => {};
             // oxlint-disable-next-line @typescript-eslint/no-empty-function
@@ -909,6 +1001,7 @@ export function createApiClients(
             return request;
         },
         onResponse({ response, id }) {
+            if (!requestMap.has(id)) return response;
             const maintenanceHeader = response.headers.get('sfdc_maintenance');
             const maintenance = context.get(maintenanceContext);
             const [originalRequest, requestResolver, requestRejecter] = requestMap.get(id) ?? [];

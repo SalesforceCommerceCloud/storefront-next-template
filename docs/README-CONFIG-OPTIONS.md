@@ -2189,3 +2189,13 @@ PUBLIC__app__global__productListing__enableQuickView=false
 
 - [Configuration Guide](./README-CONFIG.md) - Detailed guide on using the configuration system
 - [Environment Variables in MRT](https://developer.salesforce.com/docs/commerce/pwa-kit-managed-runtime/guide/environment-variables.html) - Managed Runtime environment configuration
+
+### Page Meta Tags
+
+| Setting | Default | Behavior |
+|---|---|---|
+| `features.pageMetaTags.enabled` | `true` | Fetch resolved merchant metadata on supported pages. |
+| `features.pageMetaTags.timeoutMs` | `1500` | Positive integer network timeout, capped by the existing request deadline. Invalid values use 1500. |
+| `features.pageMetaTags.pageDesignerContentIds` | `{}` | Verified Page Designer page ID to backing content ID mappings. Unmapped pages retain defaults/page-type metadata. |
+
+See [Merchant Page Meta Tags](./README-SEO.md#merchant-page-meta-tags) for coverage and prerequisites.

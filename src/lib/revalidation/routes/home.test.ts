@@ -35,6 +35,24 @@ function buildArgs(overrides: Partial<ShouldRevalidateFunctionArgs> = {}): Shoul
 }
 
 describe('home shouldRevalidate', () => {
+    test.each([
+        ['?mode=PREVIEW&pageId=A&pdToken=one', '?mode=PREVIEW&pageId=B&pdToken=one', true],
+        ['?mode=PREVIEW&pageId=A&pdToken=one', '?mode=PREVIEW&pageId=A&pdToken=two', true],
+        ['?mode=EDIT&pageId=A', '?mode=PREVIEW&pageId=A', true],
+        ['?mode=PREVIEW&pageId=A', '?pageId=A', true],
+        ['', '?mode=PREVIEW&pageId=A', true],
+        ['?mode=PREVIEW&pageId=A', '?mode=PREVIEW&pageId=A&utm_source=new', false],
+        ['?pageId=A', '?pageId=B', false],
+    ])('handles preview inputs %s → %s without broadening tracking revalidation', (current, next, expected) => {
+        expect(
+            shouldRevalidate(
+                buildArgs({
+                    currentUrl: new URL(`http://localhost/${current}`),
+                    nextUrl: new URL(`http://localhost/${next}`),
+                })
+            )
+        ).toBe(expected);
+    });
     test('opts out on a plain same-URL re-render', () => {
         expect(shouldRevalidate(buildArgs())).toBe(false);
     });
@@ -47,7 +65,7 @@ describe('home shouldRevalidate', () => {
         expect(shouldRevalidate(buildArgs({ defaultShouldRevalidate: false }))).toBe(false);
     });
 
-    test('opts out on navigation to a different path', () => {
+    test('refreshes metadata on navigation to a different path', () => {
         expect(
             shouldRevalidate(
                 buildArgs({
@@ -55,7 +73,7 @@ describe('home shouldRevalidate', () => {
                     nextUrl: new URL('http://localhost/'),
                 })
             )
-        ).toBe(false);
+        ).toBe(true);
     });
 
     test('opts out when only search params change (URL-driven filtering)', () => {
@@ -78,6 +96,20 @@ describe('home shouldRevalidate', () => {
                 })
             )
         ).toBe(false);
+    });
+
+    test.each([
+        '/RefArchGlobal/fr-FR/',
+        '/SecondSite/en-US/',
+    ])('refreshes metadata when switching home to %s', (pathname) => {
+        expect(
+            shouldRevalidate(
+                buildArgs({
+                    currentUrl: new URL('https://store.example/RefArchGlobal/en-US/'),
+                    nextUrl: new URL(pathname, 'https://store.example'),
+                })
+            )
+        ).toBe(true);
     });
 
     // The motivating case: a non-navigating mutation (e.g. add-to-cart from the quick view modal) posts to a
@@ -291,6 +323,16 @@ describe('home shouldRevalidate — integration with React Router', () => {
             { initialEntries: ['/RefArchGlobal/en-US/'] }
         );
     }
+
+    test('changing locale on the reused home route re-runs its loader', async () => {
+        const homeLoader = vi.fn(() => ({ ok: true }));
+        const router = buildRouter(homeLoader);
+        await router.navigate('/RefArchGlobal/en-US/');
+        const before = homeLoader.mock.calls.length;
+        await router.navigate('/RefArchGlobal/fr-FR/');
+        expect(homeLoader.mock.calls.length).toBe(before + 1);
+        router.dispose();
+    });
 
     test('logout submitted while on home re-runs the home loader', async () => {
         const homeLoader = vi.fn(() => ({ ok: true }));

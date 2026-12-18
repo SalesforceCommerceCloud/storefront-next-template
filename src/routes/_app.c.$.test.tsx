@@ -17,6 +17,7 @@
 import 'reflect-metadata';
 import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { getPageMetaTags } from '@/lib/api/shopper-seo.server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { ApiError, type ShopperExperience, type ShopperProducts, type ShopperSearch } from '@/scapi';
@@ -40,6 +41,15 @@ import type { Route } from './+types/_app.c.$';
 
 const mockAttemptRouteSeoFallback = vi.hoisted(() => vi.fn());
 const mockNavigation = vi.hoisted(() => vi.fn(() => ({ state: 'idle', location: undefined })));
+
+vi.mock('@/lib/api/shopper-seo.server', () => ({
+    getPageMetaTags: vi.fn(() =>
+        Promise.resolve({
+            status: 'success',
+            result: { scope: 'home', locale: 'en-GB', data: [{ id: 'title', type: 'title', value: 'Shopper SEO' }] },
+        })
+    ),
+}));
 
 vi.mock('@/lib/seo/route-fallback.server', () => ({
     attemptRouteSeoFallback: mockAttemptRouteSeoFallback,
@@ -411,6 +421,12 @@ describe('CategoryPage', () => {
             const result = await loader(args);
 
             expect(fetchCategory).toHaveBeenCalledWith(mockContext, 'electronics', 1);
+            expect(getPageMetaTags).toHaveBeenCalledWith(expect.anything(), {
+                scope: 'product_listing',
+                categoryId: 'electronics',
+            });
+            expect(result.pageSeo?.primarySource).toBe('generic');
+            expect(result.pageSeo?.meta).toContainEqual({ title: 'Shopper SEO' });
             expect(fetchSearchProducts).toHaveBeenCalledWith(mockContext, {
                 limit: 2,
                 offset: 0,

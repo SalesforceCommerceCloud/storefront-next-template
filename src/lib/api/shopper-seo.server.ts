@@ -13,10 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { PageMetaTagsTarget } from '@/lib/seo/page-meta-tags';
+import { acquirePageMetaTagsDeadline, getPageMetaTagsRemainingMs } from '@/lib/seo/page-meta-tags-policy';
 import type { RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { ApiError, BUILT_IN_CLIENT_DEFAULTS, defaultQuerySerializer, type ShopperSeo } from '@/scapi';
+import {
+    ApiError,
+    abortable,
+    AuthTokenInvalidError,
+    BUILT_IN_CLIENT_DEFAULTS,
+    defaultQuerySerializer,
+    type ShopperSeo,
+} from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getScapiBaseUrl } from '@/lib/utils';
 import { performanceTimerContext, PERFORMANCE_MARKS } from '@/middlewares/performance-metrics';
@@ -72,5 +81,71 @@ export async function getUrlMapping(
         throw error;
     } finally {
         performanceTimer?.mark(performanceMark, 'end');
+    }
+}
+
+export type PageMetaTagsResult =
+    | { status: 'success'; result: ShopperSeo.schemas['PageMetaTagsResult'] }
+    | { status: 'disabled' | 'unavailable' };
+
+/** Optional metadata uses the shared shopper-token client, proxy routing and transport timeout. */
+export async function getPageMetaTags(
+    context: Readonly<RouterContextProvider>,
+    target: PageMetaTagsTarget
+): Promise<PageMetaTagsResult> {
+    const activeSite = context.get(siteContext);
+    const siteId = activeSite?.site?.id;
+    const locale = activeSite?.locale?.id;
+    if (!siteId || !locale) {
+        throw new Error('Site and locale context not initialized. Ensure site context middleware is configured.');
+    }
+    const { scope, ...ids } = target;
+    const requiredKey = {
+        home: null,
+        product_detail: 'productId',
+        product_listing: 'categoryId',
+        content_detail: 'contentId',
+        content_listing: 'folderId',
+    }[scope];
+    if (
+        requiredKey === undefined ||
+        (requiredKey &&
+            !(
+                typeof (ids as Record<string, unknown>)[requiredKey] === 'string' &&
+                String((ids as Record<string, unknown>)[requiredKey]).trim()
+            ))
+    ) {
+        throw new Error('Page meta tags require a valid scope and context ID.');
+    }
+    const policy = getConfig(context).features?.pageMetaTags;
+    if (policy?.enabled === false) return { status: 'disabled' };
+    const deadline = acquirePageMetaTagsDeadline(context, policy?.timeoutMs);
+    const remaining = getPageMetaTagsRemainingMs(context, policy?.timeoutMs);
+    if (remaining === 0) {
+        deadline.release();
+        return { status: 'unavailable' };
+    }
+    const timer = context.get(performanceTimerContext);
+    const mark = PERFORMANCE_MARKS.apiCall.create({ className: 'ShopperSeo', methodName: 'getPageMetaTags' });
+    timer?.mark(mark, 'start');
+    try {
+        // The same signal bounds SDK middleware waits and cancels only metadata transports.
+        // Authentication/refresh remains owned by the shared auth context.
+        const { data } = await abortable(
+            createApiClients(context).shopperSeo.getPageMetaTags({
+                params: { path: { scope }, query: { siteId, locale, ...ids } },
+            }),
+            deadline.signal
+        );
+        if (getPageMetaTagsRemainingMs(context) === 0 || !data || !Array.isArray(data.data))
+            return { status: 'unavailable' };
+        return { status: 'success', result: data };
+    } catch (error) {
+        if (error instanceof AuthTokenInvalidError) throw error;
+        // Metadata failure must not replace the commerce page or trigger maintenance.
+        return { status: 'unavailable' };
+    } finally {
+        deadline.release();
+        timer?.mark(mark, 'end');
     }
 }

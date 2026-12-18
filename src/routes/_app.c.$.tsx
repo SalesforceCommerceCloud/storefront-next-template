@@ -62,6 +62,8 @@ import CategoryBannerSkeleton from '@/components/category-banner/skeleton';
 import { JsonLd } from '@/components/json-ld';
 import { SeoMeta } from '@/components/seo-meta';
 import { resolveSeoDescription } from '@/utils/seo-description.server';
+import { loadPageSeo } from '@/lib/seo/page-meta-tags.server';
+import { buildPageSeoMeta, suppressGeneratedSchema, type PageSeoData } from '@/lib/seo/page-meta-tags';
 import { useTranslation } from 'react-i18next';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { UITarget } from '@/targets/ui-target';
@@ -120,6 +122,7 @@ type CategoryPageData = {
     pageUrl: string;
     /** Plain-text meta description, resolved in the loader so the HTML parser stays server-side. */
     seoDescription?: string;
+    pageSeo?: PageSeoData;
     refine: string[];
     currency: string;
     inventoryStore?: string;
@@ -286,6 +289,26 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
             categoryId,
         });
     void pagePromise.catch(() => undefined);
+    const { t } = getTranslation(context);
+    const seoDescription = resolveSeoDescription([
+        categoryData.pageDescription,
+        categoryData.description,
+        t('common:seoDescriptionFallback', {
+            name: categoryData.name || categoryData.id,
+            siteName: t('common:defaultSiteName'),
+        }),
+    ]);
+
+    const pageSeoPromise = loadPageSeo(context, {
+        target: { scope: 'product_listing', categoryId },
+        page: pagePromise,
+        defaults: {
+            title: categoryData.name || categoryData.id,
+            description: seoDescription,
+            openGraph: { type: 'website', url: buildSeoPageUrl(context, requestUrl) },
+        },
+    });
+    void pageSeoPromise.catch(() => undefined);
 
     let searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     try {
@@ -378,17 +401,10 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
     // Merchant copy can contain authored HTML, so resolve the meta description to plain text here,
     // falling back to generated copy when the category has none.
-    const { t } = getTranslation(context);
-    const seoDescription = resolveSeoDescription([
-        categoryData.pageDescription,
-        categoryData.description,
-        t('common:seoDescriptionFallback', {
-            name: categoryData.name || categoryData.id,
-            siteName: t('common:defaultSiteName'),
-        }),
-    ]);
 
+    const pageSeo = await pageSeoPromise;
     return {
+        pageSeo,
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         contextRevision: context.get(shoppingContext)?.contextRevision,
         category: categoryData,
@@ -405,7 +421,9 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
         currency,
         locale,
         initialFiltersOpen,
-        categorySchema: categorySchemaPromise,
+        categorySchema: categorySchemaPromise.then((schema) =>
+            suppressGeneratedSchema(schema, pageSeo.merchantSchemaTypes)
+        ),
         seoPagination,
         initialCount: getFirstPageCount(initialFetchLimit, searchResultCritical.total, offset),
         offset,
@@ -466,6 +484,7 @@ function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
         categoryId,
         pageUrl,
         seoDescription,
+        pageSeo,
         refine,
         locale,
         currency,
@@ -761,14 +780,16 @@ function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
 
     return (
         <>
-            <SeoMeta
-                title={category.name || category.id}
-                description={seoDescription}
-                openGraph={{
-                    type: 'website',
-                    url: pageUrl,
-                }}
-            />
+            {!pageSeo && (
+                <SeoMeta
+                    title={category.name || category.id}
+                    description={seoDescription}
+                    openGraph={{
+                        type: 'website',
+                        url: pageUrl,
+                    }}
+                />
+            )}
             {/* SEO pagination hints: let crawlers walk the full result set via `?page=N` even though
                 shoppers use the JS "load more" flow. React 19 hoists these <link>s into <head>. */}
             {seoPagination?.prevUrl && <link rel="prev" href={seoPagination.prevUrl} />}
@@ -909,6 +930,9 @@ function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
         </>
     );
 }
+
+export const meta: Route.MetaFunction = ({ matches, loaderData, error }) =>
+    buildPageSeoMeta(matches, loaderData?.pageSeo, error);
 
 let ScopedPage = CategoryPage;
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR

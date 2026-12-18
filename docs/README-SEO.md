@@ -452,3 +452,19 @@ Category pages (PLPs) use a JavaScript "load more" flow for shoppers, but the fu
 ## SLAS Scope for the SEO Fallback
 
 The URL-mapping fallback on unmatched routes calls Shopper SEO, so the shopper SLAS client needs the `sfcc.shopper-seo` scope. Without it those calls fail with a scope error. The `code:deploy` lifecycle hook warns when the scope is missing (see the `storefront-next-dev` README, "SLAS scope check on deploy").
+
+## Merchant Page Meta Tags
+
+Home, category and existing CMS content pages fetch resolved tags through Shopper SEO. PDP keeps the product API's `pageMetaTags` expansion and existing JSON-LD merge. Tags are available in the initial HTML head. Priority is route defaults, then Page Designer, then page-type tags. Merchant titles render verbatim. Canonical URLs and hreflang retain the existing storefront policy.
+
+For headless requests, `${OriginalRequestURL}` can resolve to the Commerce API URL. Configure locale-specific storefront values for URL tags such as `og:url`, and verify them against the public page; resolved merchant values are rendered verbatim.
+
+`features.pageMetaTags` defaults to `{ enabled: true, timeoutMs: 1500 }`. Disabling it makes no generic metadata requests. Empty results, unavailable metadata and whitespace-only merchant values preserve route defaults. Nonblank values retain their authored whitespace. The shared timeout starts at metadata enrichment and includes waiting for the selected Page Designer page, the mapped lookup and response-body consumption. Late page resolutions do not start new metadata requests; the route retains its original page promise for rendering. One request-scoped signal initiates cancellation of outstanding metadata transports and bodies before deadline fallback. Authentication, refresh and other commerce requests keep their own cancellation ownership; no cancellation completion is awaited. Ordinary deferred page failures stay with the rendered regions rather than rejecting a valid PDP through optional metadata. Requests use the active site and locale and require the backend's Shopper SEO permission (`sfcc.shopper-seo` for shopper-token authentication).
+
+Page Designer requires verified `features.pageMetaTags.pageDesignerContentIds` entries mapping the selected page ID to its backing content ID. Unmapped pages retain page-type/default metadata; the integration does not assume these identifiers are equal. Preview uses the selected page's mapping.
+
+For MRT runtime configuration, override the complete `PUBLIC__app__features__pageMetaTags` JSON object with `enabled`, `timeoutMs` and the verified map. The optional mapping property is absent from defaults, so a direct leaf override for that property is ignored.
+
+Generic JSON-LD documents render separately in the head with the CSP nonce. Merchant document types suppress conflicting generated fallback schemas. On PDP, accepted product-API JSON-LD objects override the matching Page Designer Product entity. Other graph entities, contexts and references are retained; distinct explicit identities stay separate. Legacy product-API arrays remain ignored. Product schema renders through the head only. Malformed tags/documents are ignored. Content-folder listing UI and merchant canonical overrides are not included.
+
+Existing merchant projects must adopt the loader and rendering changes; upgrading the runtime SDK alone does not modify template-owned routes.

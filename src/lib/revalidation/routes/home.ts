@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
+import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import {
@@ -36,9 +37,9 @@ import {
  * Other exceptions are the shared {@link isAmbientMutation} dimensions: a currency switch genuinely changes the
  * loader's output (per-currency SCAPI prices), shopper-context updates change every SCAPI response, and an auth
  * identity transition changes customer-group-scoped SCAPI output (pricing / promotions) — so they must be allowed
- * through. Navigations and explicit `useRevalidator().revalidate()` calls carry no `formMethod` and are suppressed
- * too — a fresh navigation to the route is a new match that runs the loader regardless of this gate, and the basket
- * badge stays current via its provider rather than this loader.
+ * through. A site/locale pathname change must also refresh catalog data and page metadata when React Router reuses
+ * the home route match. Preview-input changes also refresh the selected page. Other same-path search changes and explicit revalidation remain suppressed; the basket badge
+ * stays current via its provider rather than this loader.
  *
  * Wishlist note: the wishlist store's session binding is NOT threaded through this loader. The `_app` shell binds it
  * from client auth (`useAuth()` → `useWishlistSession`), so cross-shopper eviction happens on the shell re-render that
@@ -47,6 +48,7 @@ import {
  */
 export function shouldRevalidate({
     currentUrl,
+    nextUrl,
     formMethod,
     formAction,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -67,5 +69,11 @@ export function shouldRevalidate({
         }
     }
 
-    return false;
+    const preview = [currentUrl, nextUrl].some((url) => isDesignModeActive(url) || isPreviewModeActive(url));
+    if (
+        preview &&
+        ['pageId', 'mode', 'pdToken'].some((key) => currentUrl.searchParams.get(key) !== nextUrl.searchParams.get(key))
+    )
+        return true;
+    return currentUrl.pathname !== nextUrl.pathname;
 }

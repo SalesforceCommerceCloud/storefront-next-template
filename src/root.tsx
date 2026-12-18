@@ -142,6 +142,7 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { EngagementConsentObserver } from '@/analytics/engagement-consent-observer';
 import { PageViewTracker } from '@/analytics/page-view-tracker';
 import { buildSeoMetaDescriptors } from '@/utils/seo';
+import { PageJsonLdHead } from '@/components/seo-meta/page-json-ld-head';
 
 // Assets
 import favicon from '/favicon.ico';
@@ -492,6 +493,7 @@ export function Layout({ children }: PropsWithChildren) {
                 />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <Meta />
+                <PageJsonLdHead nonce={nonce} />
                 <Links />
             </head>
             <body className="antialiased flex flex-col min-h-screen">

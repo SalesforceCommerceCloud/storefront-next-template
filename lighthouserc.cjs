@@ -110,9 +110,12 @@ const vertical = process.env.VERTICAL ?? 'fashion';
 // ClientRouteChanged, adding ~650 B to the shared client chunk. CI, all seven runs, home: fashion 434442,
 // foundations 433759, cosmetic 439471, furniture 438885, footwear 440403, luxury 444813 B. Each failing tier is
 // raised to ~1.5 KB above its highest measurement; grocery, cart, document and score limits are unchanged.
+// Resolved merchant metadata renders in the initial head. Luxury CI measured Home at 447190 B
+// and PDP at 516644 B (seven identical runs each). Keep about 1.5 KB of measured headroom.
+// Controlled base/feature builds add 198 gzip B on Home and save 79 B on PDP, with unchanged static request counts.
 const homeScriptSizeLimit =
     vertical === 'luxury'
-        ? 446300
+        ? 448700
         : vertical === 'footwear'
           ? 445000
           : vertical === 'grocery'
@@ -172,7 +175,7 @@ const productScriptSizeLimit =
     vertical === 'footwear'
         ? 535000
         : vertical === 'luxury'
-          ? 516600
+          ? 518200
           : vertical === 'furniture'
             ? 527300
             : vertical === 'cosmetic'

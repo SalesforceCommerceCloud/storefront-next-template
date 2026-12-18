@@ -32,7 +32,7 @@ interface PageMetaTag {
 export function deepMerge(base: JsonLdObject, override: JsonLdObject): JsonLdObject {
     for (const key of Object.keys(override)) {
         const overrideVal = override[key];
-        const baseVal = base[key];
+        const baseVal = Object.hasOwn(base, key) ? base[key] : undefined;
 
         if (
             overrideVal !== null &&
@@ -44,7 +44,12 @@ export function deepMerge(base: JsonLdObject, override: JsonLdObject): JsonLdObj
         ) {
             deepMerge(baseVal as JsonLdObject, overrideVal as JsonLdObject);
         } else {
-            base[key] = overrideVal;
+            Object.defineProperty(base, key, {
+                value: overrideVal,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            });
         }
     }
 

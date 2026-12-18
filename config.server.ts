@@ -339,6 +339,10 @@ export default defineConfig<Config>(
                         enabled: true,
                     },
                 },
+                pageMetaTags: {
+                    enabled: true,
+                    timeoutMs: 1500,
+                },
                 passkey: {
                     enabled: false,
                     mode: 'email',

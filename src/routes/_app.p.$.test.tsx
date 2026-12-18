@@ -35,13 +35,10 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
     useSite: () => ({ site: { id: tracking.siteId }, locale: { id: tracking.localeId } }),
 }));
 
-// ProductPage reads `nonce` from the root loader. Tests render the page outside
-// a real data router, so stub `useRouteLoaderData` with a deterministic value.
 vi.mock('react-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router')>();
     return {
         ...actual,
-        useRouteLoaderData: (id: string) => (id === 'root' ? { nonce: undefined } : undefined),
         useLocation: () => tracking.location,
         useNavigation: () => ({ state: tracking.navigationState }),
     };
@@ -242,7 +239,8 @@ vi.mock('@/lib/page-designer/page-loader.server', () => ({
     fetchPageWithComponentData: vi.fn(),
 }));
 
-vi.mock('@/utils/product-schema', () => ({
+vi.mock('@/utils/product-schema', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/utils/product-schema')>()),
     generateProductSchema: vi.fn(),
 }));
 
@@ -402,7 +400,7 @@ describe('Product Detail Route', () => {
             page: mockPage,
             pageKey: mockProduct.id,
             pageUrl: '/p/test-product-123',
-            productSchema: Promise.resolve(null),
+
             ...mockExtensionLoaderData,
         });
 
@@ -657,23 +655,27 @@ describe('Product Detail Route', () => {
             expect(result).toBe(true);
         });
 
-        test('renders the loader-resolved meta description', async () => {
-            vi.mocked(isProductSet).mockReturnValue(false);
-            vi.mocked(isProductBundle).mockReturnValue(false);
-            const { default: ProductPage } = await import('./_app.p.$');
-            renderProductPage(ProductPage, {
+        test('exposes the resolved description through route metadata without a component fallback', async () => {
+            const { default: ProductPage, meta } = await import('./_app.p.$');
+            const loaderData: ProductPageData = {
                 product: mockProduct,
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                seoDescription: 'Plain loader copy',
-                productSchema: Promise.resolve(null),
+                pageSeo: {
+                    meta: [{ name: 'description', content: 'Plain loader copy' }],
+                    jsonLd: [],
+                    merchantSchemaTypes: [],
+                    primarySource: 'defaults',
+                },
                 ...mockExtensionLoaderData,
+            };
+            expect(meta({ matches: [], loaderData } as unknown as Parameters<typeof meta>[0])).toContainEqual({
+                name: 'description',
+                content: 'Plain loader copy',
             });
-            expect(document.head.querySelector('meta[name="description"]')).toHaveAttribute(
-                'content',
-                'Plain loader copy'
-            );
+            renderProductPage(ProductPage, loaderData);
+            expect(document.head.querySelector('meta[name="description"]')).toBeNull();
         });
 
         test('should handle product without shortDescription', async () => {
@@ -691,7 +693,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -717,7 +719,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -738,7 +740,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -756,7 +758,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -784,7 +786,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -798,7 +800,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -806,7 +808,6 @@ describe('Product Detail Route', () => {
             expect(mockLoaderData).toHaveProperty('product');
             expect(mockLoaderData).toHaveProperty('page');
             expect(mockLoaderData).toHaveProperty('pageKey');
-            expect(mockLoaderData).toHaveProperty('productSchema');
         });
 
         test('renders ProductContent directly with resolved product (no Suspense around product)', async () => {
@@ -819,7 +820,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -839,7 +840,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -852,7 +853,7 @@ describe('Product Detail Route', () => {
         });
         // @sfdc-extension-block-end SFDC_EXT_SHIPPING_DELIVERY
 
-        test('renders product JSON-LD after main page content', async () => {
+        test('leaves Product schema to the head renderer without adding a body script', async () => {
             vi.mocked(isProductSet).mockReturnValue(false);
             vi.mocked(isProductBundle).mockReturnValue(false);
 
@@ -862,11 +863,17 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: '/product/test-product-123',
-                productSchema: Promise.resolve({
-                    '@context': 'https://schema.org',
-                    '@type': 'Product',
-                    name: 'Test Product',
-                }),
+                pageSeo: {
+                    meta: [],
+                    jsonLd: [],
+                    merchantSchemaTypes: [],
+                    primarySource: 'legacy',
+                    productSchema: {
+                        '@context': 'https://schema.org',
+                        '@type': 'Product',
+                        name: 'Test Product',
+                    },
+                },
                 ...mockExtensionLoaderData,
             };
 
@@ -874,14 +881,10 @@ describe('Product Detail Route', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('product-view')).toBeInTheDocument();
-                expect(screen.getByTestId('product-schema')).toBeInTheDocument();
+                expect(screen.queryByTestId('product-schema')).not.toBeInTheDocument();
             });
 
-            const pageContent = screen.getByTestId('product-view');
-            const productSchema = screen.getByTestId('product-schema');
-            expect(Boolean(pageContent.compareDocumentPosition(productSchema) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
-                true
-            );
+            expect(document.body.querySelector('script#product-schema')).toBeNull();
         });
 
         test('renders breadcrumbs from the product primary_category expansion', async () => {
@@ -897,7 +900,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 

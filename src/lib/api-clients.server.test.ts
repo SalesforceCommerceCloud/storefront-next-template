@@ -34,6 +34,12 @@ import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
 import type { SessionData } from '@/lib/api/types';
 import type { Logger } from '@/lib/logger';
 import { loggerContext } from '@/lib/logger.server';
+import {
+    acquirePageMetaTagsDeadline,
+    startPageMetaTagsDeadline,
+    getPageMetaTagsRemainingMs,
+    getPageMetaTagsSignal,
+} from '@/lib/seo/page-meta-tags-policy';
 import { createMaintenance, maintenanceContext } from './maintenance';
 import { scapiMiddlewareContext, ScapiMiddlewareRegistry } from './scapi-middleware';
 import {
@@ -218,6 +224,54 @@ afterEach(() => {
 });
 
 describe('createApiClients', () => {
+    it('wires metadata cancellation without aborting concurrent authentication or product transports', async () => {
+        vi.useFakeTimers();
+        const deadline = acquirePageMetaTagsDeadline(mockContextProvider, 50);
+        const signals = new Map<string, AbortSignal | null | undefined>();
+        const finish = new Map<string, (response: Response) => void>();
+        const cancel = vi.fn();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                signals.set(url, init?.signal);
+                if (url.includes('/page-meta-tags/'))
+                    return Promise.resolve(new Response(new ReadableStream({ cancel })));
+                return new Promise<Response>((resolve) => {
+                    finish.set(url, resolve);
+                });
+            })
+        );
+        const root = 'https://kv7kzm78.api.commercecloud.salesforce.com';
+        const metadataUrl = `${root}/site/shopper-seo/v1/organizations/test/page-meta-tags/home`;
+        const authUrl = `${root}/shopper/auth/v1/organizations/test/oauth2/token`;
+        const productUrl = `${root}/product/shopper-products/v1/organizations/test/products/sku`;
+        try {
+            createApiClients(mockContextProvider);
+            const metadata = sdkFetch()(metadataUrl);
+            const rejection = expect(metadata).rejects.toMatchObject({ name: 'TimeoutError' });
+            const auth = sdkFetch()(authUrl, { method: 'POST' });
+            const product = sdkFetch()(productUrl);
+            await vi.advanceTimersByTimeAsync(50);
+            await rejection;
+            expect(cancel).toHaveBeenCalledTimes(1);
+            expect(signals.get(metadataUrl)?.aborted).toBe(true);
+            expect(signals.get(authUrl)?.aborted ?? false).toBe(false);
+            expect(signals.get(productUrl)?.aborted ?? false).toBe(false);
+            const finishAuth = finish.get(authUrl);
+            const finishProduct = finish.get(productUrl);
+            if (!finishAuth || !finishProduct) throw new Error('Unrelated transports did not start');
+            finishAuth(Response.json({ access_token: 'fixture-only' }));
+            finishProduct(Response.json({ id: 'sku' }));
+            expect(await (await auth).json()).toEqual({ access_token: 'fixture-only' });
+            expect(await (await product).json()).toEqual({ id: 'sku' });
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            deadline.release();
+            vi.useRealTimers();
+        }
+    });
+
     let mockContextProvider: RouterContextProvider;
     let mockGetConfig: ReturnType<typeof vi.fn>;
     let mockCreateCommerceApiClients: ReturnType<typeof vi.fn>;
@@ -564,6 +618,28 @@ describe('createApiClients', () => {
                 '[ApiClients] fetch GET /shopper/shopper-context/v1/organizations/org/shopper-context/*',
                 expect.objectContaining({ status: 403 })
             );
+        });
+        it('excludes optional metadata from maintenance while preserving primary maintenance detection', async () => {
+            vi.stubGlobal('window', undefined);
+            const maintenance = createMaintenance();
+            mockContextProvider.set(maintenanceContext, maintenance);
+            createApiClients(mockContextProvider);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[4][0];
+            const metadata = new Request(
+                'https://kv7kzm78.api.commercecloud.salesforce.com/site/shopper-seo/v1/organizations/f_ecom_test_001/page-meta-tags/home'
+            );
+            middleware.onRequest({ request: metadata, id: 'metadata' });
+            expect(maintenance.size).toBe(0);
+            middleware.onResponse({ response: new Response('{}', { status: 404 }), id: 'metadata' });
+            expect(maintenance.size).toBe(0);
+            const primary = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/products');
+            middleware.onRequest({ request: primary, id: 'primary' });
+            const detection = expect(maintenance.promise).rejects.toMatchObject({ status: 503 });
+            middleware.onResponse({
+                response: new Response('{}', { status: 503, headers: { sfdc_maintenance: 'site' } }),
+                id: 'primary',
+            });
+            await detection;
         });
 
         it('correlates logging and maintenance when later middleware replaces the request', async () => {
@@ -2025,6 +2101,93 @@ describe('createDedupedFetch', () => {
 // ===========================================================================
 
 describe('createTimeoutFetch', () => {
+    it('keeps shared metadata readable when one deduped caller aborts, then releases its only timer', async () => {
+        vi.useFakeTimers();
+        const ctx = makeContext();
+        const deadline = acquirePageMetaTagsDeadline(ctx, 1500);
+        const controlled = makeControllableFetch();
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(
+                ctx,
+                controlled.baseFetch,
+                5000,
+                () => getPageMetaTagsRemainingMs(ctx),
+                () => getPageMetaTagsSignal(ctx)
+            )
+        );
+        const caller = new AbortController();
+        const first = wrapped('https://api.example/page-meta-tags/home', { signal: caller.signal });
+        const rejected = expect(first).rejects.toThrow('caller left');
+        const second = wrapped('https://api.example/page-meta-tags/home');
+        caller.abort(new Error('caller left'));
+        await rejected;
+        expect(deadline.signal.aborted).toBe(false);
+        expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(1);
+        controlled.resolve(new Response('{"data":[]}'));
+        const response = await second;
+        expect(response.bodyUsed).toBe(false);
+        expect(await response.json()).toEqual({ data: [] });
+        deadline.release();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.useRealTimers();
+    });
+    it('cancels a late response from a transport that ignored shared abort', async () => {
+        vi.useFakeTimers();
+        const ctx = makeContext();
+        const deadline = acquirePageMetaTagsDeadline(ctx, 50);
+        let finish!: (response: Response) => void;
+        const baseFetch = vi.fn(
+            () =>
+                new Promise<Response>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const wrapped = createTimeoutFetch(
+            ctx,
+            baseFetch,
+            null,
+            () => getPageMetaTagsRemainingMs(ctx),
+            () => getPageMetaTagsSignal(ctx)
+        );
+        const pending = wrapped('https://api.example/page-meta-tags/home');
+        const rejected = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+        await vi.advanceTimersByTimeAsync(50);
+        await rejected;
+        const cancel = vi.fn();
+        finish(new Response(new ReadableStream({ cancel })));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cancel).toHaveBeenCalledTimes(1);
+        deadline.release();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.useRealTimers();
+    });
+
+    it('uses the remaining request deadline after page lookup and never restarts an expired budget', async () => {
+        vi.useFakeTimers();
+        try {
+            const ctx = makeContext();
+            startPageMetaTagsDeadline(ctx, 1500);
+            await vi.advanceTimersByTimeAsync(1000);
+            const controlled = makeControllableFetch();
+            const wrapped = createTimeoutFetch(ctx, controlled.baseFetch, null, () => getPageMetaTagsRemainingMs(ctx));
+            const pending = wrapped('https://api.example.test/page-meta-tags/content_detail');
+            const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+            await vi.advanceTimersByTimeAsync(499);
+            expect(controlled.getSignal()?.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            await rejection;
+            startPageMetaTagsDeadline(ctx, 1500);
+            await expect(wrapped('https://api.example.test/page-meta-tags/home')).rejects.toMatchObject({
+                name: 'TimeoutError',
+            });
+            expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     function makeControllableFetch() {
         let resolveCurrent: ((response: Response) => void) | undefined;
         let rejectCurrent: ((reason: unknown) => void) | undefined;
@@ -2067,6 +2230,152 @@ describe('createTimeoutFetch', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it.each([
+        { global: null, custom: 1500, deadline: 1500 },
+        { global: 1000, custom: 1500, deadline: 1000 },
+        { global: 5000, custom: 1500, deadline: 1500 },
+    ])('aborts the real fetch at the smaller metadata deadline: $deadline', async ({ global, custom, deadline }) => {
+        const ctx = makeContext();
+        const controlled = makeControllableFetch();
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(ctx, controlled.baseFetch, global, () => custom)
+        );
+        const first = wrapped('https://api.example.test/page-meta-tags/home');
+        const second = wrapped('https://api.example.test/page-meta-tags/home');
+        const firstRejection = expect(first).rejects.toMatchObject({ name: 'TimeoutError' });
+        const secondRejection = expect(second).rejects.toMatchObject({ name: 'TimeoutError' });
+        await vi.advanceTimersByTimeAsync(deadline - 1);
+        expect(controlled.getSignal()?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await Promise.all([firstRejection, secondRejection]);
+        expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+        expect(controlled.getSignal()?.aborted).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves unrelated requests without a new deadline when MRT has none', async () => {
+        const ctx = makeContext();
+        const controlled = makeControllableFetch();
+        const wrapped = createTimeoutFetch(ctx, controlled.baseFetch, null, () => null);
+        const pending = wrapped('https://api.example.test/products');
+        expect(vi.getTimerCount()).toBe(0);
+        controlled.resolve();
+        await expect(pending).resolves.toBeInstanceOf(Response);
+        expect(controlled.getSignal()).toBeUndefined();
+    });
+
+    it.each([
+        null,
+        25,
+    ])('keeps the metadata deadline through a stalled body with global budget %s', async (globalBudget) => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        let stream!: ReadableStreamDefaultController<Uint8Array>;
+        const response = new Response(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    stream = controller;
+                    controller.enqueue(new TextEncoder().encode('{"data":'));
+                },
+                cancel,
+            })
+        );
+        let signal: AbortSignal | null | undefined;
+        const baseFetch: typeof fetch = vi.fn((_input, init) => {
+            signal = init?.signal;
+            return Promise.resolve(response);
+        });
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(ctx, baseFetch, globalBudget, () => 50)
+        );
+        const deadline = globalBudget ?? 50;
+        const calls = [
+            wrapped('https://api.example.test/page-meta-tags/home'),
+            wrapped('https://api.example.test/page-meta-tags/home'),
+        ];
+        const results = Promise.allSettled(calls.map(async (call) => (await call).json()));
+        try {
+            await vi.advanceTimersByTimeAsync(deadline - 1);
+            expect(signal?.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(signal?.aborted).toBe(true);
+            expect(await results).toEqual([
+                { status: 'rejected', reason: expect.objectContaining({ name: 'TimeoutError' }) },
+                { status: 'rejected', reason: expect.objectContaining({ name: 'TimeoutError' }) },
+            ]);
+            expect(baseFetch).toHaveBeenCalledTimes(1);
+            expect(cancel).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            if (!cancel.mock.calls.length) stream.error(new Error('test cleanup'));
+            await results;
+        }
+    });
+
+    it('returns the original readable metadata response after its body completes within budget', async () => {
+        const ctx = makeContext();
+        let stream!: ReadableStreamDefaultController<Uint8Array>;
+        const response = new Response(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    stream = controller;
+                },
+            }),
+            {
+                status: 201,
+                statusText: 'Created',
+                headers: { 'x-test': 'preserved' },
+            }
+        );
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), 1000, () => 50);
+        let settled = false;
+        const pending = wrapped('https://api.example.test/page-meta-tags/home').then((value) => {
+            settled = true;
+            return value;
+        });
+        try {
+            await vi.advanceTimersByTimeAsync(25);
+            expect(settled).toBe(false);
+        } finally {
+            stream.enqueue(new TextEncoder().encode('{"data":[]}'));
+            stream.close();
+        }
+        expect(await pending).toBe(response);
+        expect(response.bodyUsed).toBe(false);
+        expect(await response.json()).toEqual({ data: [] });
+        expect(vi.getTimerCount()).toBe(0);
+        expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('cancels a stalled metadata body on caller abort without logging a timeout', async () => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        const response = new Response(new ReadableStream({ cancel }));
+        const controller = new AbortController();
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), null, () => 50);
+        const pending = wrapped('https://api.example.test/page-meta-tags/home', { signal: controller.signal });
+        const rejection = expect(pending).rejects.toThrow('caller left');
+        await vi.advanceTimersByTimeAsync(1);
+        controller.abort(new Error('caller left'));
+        await rejection;
+        expect(cancel).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('preserves header-time streaming for responses without a metadata budget', async () => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        const response = new Response(new ReadableStream({ cancel }));
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), 1000, () => null);
+        expect(await wrapped('https://api.example.test/products')).toBe(response);
+        expect(vi.getTimerCount()).toBe(0);
+        await response.body?.cancel();
+        expect(cancel).toHaveBeenCalledTimes(1);
     });
 
     it('returns baseFetch unchanged when timeoutMs is null (no wrapping overhead)', () => {
@@ -2309,8 +2618,12 @@ describe('createTimeoutFetch', () => {
         const [message, metadata] = ctx.logger.warn.mock.calls[0];
         // Pathname + sorted query keys; values for sensitive keys are masked, but `locale` and `siteId` are
         // kept verbatim for diagnostics. Mirrors the dedupe wrapper's `maskUrl()` behavior.
-        expect(message).toBe('[ApiClients] fetch timeout POST /baskets/abc?locale=en-US&siteId=site&token=*');
-        expect(metadata).toEqual({ timeoutMs: 1000 });
+        expect(message).toBe('[ApiClients] fetch timeout');
+        expect(metadata).toEqual({
+            method: 'POST',
+            url: '/baskets/abc?locale=en-US&siteId=site&token=*',
+            timeoutMs: 1000,
+        });
         // Sanity — sensitive values must not leak.
         expect(message).not.toContain('secret');
         expect(message).not.toContain('api.example.com');
