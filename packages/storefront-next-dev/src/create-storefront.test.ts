@@ -1534,6 +1534,21 @@ describe('create-storefront', () => {
             expect(prompts).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'template' }));
         });
 
+        it('should clone the Grocery vertical repo without prompting when --vertical grocery is provided', async () => {
+            mockRemoteClone();
+
+            await createStorefront({ name: 'my-storefront', vertical: 'grocery', defaults: true });
+
+            expect(execFileSync).toHaveBeenCalledWith('git', [
+                'clone',
+                '--depth',
+                '1',
+                'https://github.com/SalesforceCommerceCloud/storefront-next-grocery',
+                'my-storefront',
+            ]);
+            expect(prompts).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'template' }));
+        });
+
         it('should abort with a helpful message when an unknown vertical is provided', async () => {
             vi.mocked(execSync).mockImplementation(() => '');
 

@@ -19,7 +19,6 @@
         "**/cartridges/**/cartridge/rest-apis/**/*.js",
         "e2e/**",
         "tsconfig.minimal.json",
-        "tsconfig.grocery.json",
         ".storybook/**/*",
         "build/**/*",
         "coverage/**/*",

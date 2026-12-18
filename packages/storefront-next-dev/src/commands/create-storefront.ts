@@ -46,7 +46,7 @@ export default class CreateStorefront extends Command {
             char: 'V',
             description:
                 'Vertical template to generate from. Selects the matching published template repository. Ignored if --template is provided.',
-            options: ['fashion', 'cosmetic', 'foundations', 'footwear', 'furniture', 'luxury'],
+            options: ['fashion', 'cosmetic', 'foundations', 'footwear', 'furniture', 'luxury', 'grocery'],
         }),
         'commerce-backend': Flags.string({
             description: 'Commerce backend (single choice). Defaults to B2C; B2B requires a compatible --template.',

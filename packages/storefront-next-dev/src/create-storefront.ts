@@ -50,6 +50,7 @@ const STOREFRONT_FOUNDATIONS_URL = 'https://github.com/SalesforceCommerceCloud/s
 const STOREFRONT_FOOTWEAR_URL = 'https://github.com/SalesforceCommerceCloud/storefront-next-footwear';
 const STOREFRONT_FURNITURE_URL = 'https://github.com/SalesforceCommerceCloud/storefront-next-furniture';
 const STOREFRONT_LUXURY_URL = 'https://github.com/SalesforceCommerceCloud/storefront-next-luxury';
+const STOREFRONT_GROCERY_URL = 'https://github.com/SalesforceCommerceCloud/storefront-next-grocery';
 
 /**
  * Available storefront verticals, keyed by the value accepted by the `--vertical` flag.
@@ -75,6 +76,10 @@ const VERTICALS: Record<string, { label: string; url: string }> = {
     luxury: {
         label: 'Salesforce B2C Commerce Luxury Storefront (Luxury)',
         url: STOREFRONT_LUXURY_URL,
+    },
+    grocery: {
+        label: 'Salesforce B2C Commerce Grocery Storefront (Grocery)',
+        url: STOREFRONT_GROCERY_URL,
     },
 };
 

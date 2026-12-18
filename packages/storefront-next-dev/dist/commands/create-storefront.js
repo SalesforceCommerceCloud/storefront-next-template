@@ -49,6 +49,10 @@ const VERTICALS = {
 	luxury: {
 		label: "Salesforce B2C Commerce Luxury Storefront (Luxury)",
 		url: "https://github.com/SalesforceCommerceCloud/storefront-next-luxury"
+	},
+	grocery: {
+		label: "Salesforce B2C Commerce Grocery Storefront (Grocery)",
+		url: "https://github.com/SalesforceCommerceCloud/storefront-next-grocery"
 	}
 };
 const DEFAULT_VERTICAL = "fashion";
@@ -332,7 +336,8 @@ var CreateStorefront = class CreateStorefront extends Command {
 				"foundations",
 				"footwear",
 				"furniture",
-				"luxury"
+				"luxury",
+				"grocery"
 			]
 		}),
 		"commerce-backend": Flags.string({
