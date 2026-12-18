@@ -124,6 +124,17 @@ If the merge fails, the request fails and returns no tokens. Repeat the call to 
 
 A repricing failure after the transfer returns `503 BASKET_QUALIFICATION_UNAVAILABLE`.
 
+### How do I keep the guest basket after a sign-in outside this API?
+
+If the app signs in with SLAS directly (for example social login), call the `transferBasket` mutation with the registered access token. SLAS must have issued that token for the guest's `usid`. The mutation merges the guest basket into the customer's basket, reprices it, and returns it; the result is `null` when neither shopper had a basket. A guest token gets `REGISTERED_SESSION_REQUIRED`. Pass `merge: false` to get a `CONFLICT` error when both shoppers have a basket, or add `overrideExisting: true` to delete the customer's basket and keep the guest's. `overrideExisting: true` with `merge: true` is rejected with `BAD_USER_INPUT`. A token SLAS did not issue for a registered shopper gets `FORBIDDEN`. A repricing failure returns `BASKET_QUALIFICATION_UNAVAILABLE` with the transferred `basketId` in `extensions`; read it with `basket(basketId:)`. A bearer session tracks no basket, so a bearer client keeps the `basketId` from the result, or from `extensions` after a repricing failure, and passes it to later calls. `addToCart` without a `basketId` creates a new basket. The server logs a guest denial and every `overrideExisting: true` transfer as a `Basket audit` warning (role as actor, no identifiers beyond the transferred `basketId`).
+
+```bash
+curl -s -X POST https://shop.example.com/api/graphql \
+  -H 'content-type: application/json' \
+  -H "authorization: Bearer $REGISTERED_TOKEN" \
+  -d '{"query":"mutation { transferBasket { basketId orderTotal } }"}'
+```
+
 ## How do I register a customer?
 
 Registration is a GraphQL mutation that returns no tokens. Call it with a guest access token, and then sign in through `/login`.

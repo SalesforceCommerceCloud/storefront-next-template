@@ -135,6 +135,12 @@ export type Mutation = {
   addToCart: Basket;
   /** Sets the quantity of the session basket's line holding the product; quantity 0 removes the line. */
   updateCartItem: Basket;
+  /**
+   * Moves the guest basket to the signed-in customer (SCAPI transferBasket) and reprices it. Call it with the
+   * registered token SLAS issued for the guest's usid. Null when neither shopper had a basket. Requires a
+   * registered session.
+   */
+  transferBasket?: Maybe<Basket>;
   /** Applies a coupon code to the session's basket. */
   applyCoupon: Basket;
   /** Removes a coupon line, by its `couponItemId`, from the session's basket. */
@@ -190,6 +196,11 @@ export type MutationAddToCartArgs = {
 
 export type MutationUpdateCartItemArgs = {
   input: UpdateCartItemInput;
+};
+
+
+export type MutationTransferBasketArgs = {
+  input?: InputMaybe<TransferBasketInput>;
 };
 
 
@@ -520,6 +531,13 @@ export type Category = {
   image?: Maybe<Scalars['String']['output']>;
   thumbnail?: Maybe<Scalars['String']['output']>;
   categories: Array<Category>;
+};
+
+export type TransferBasketInput = {
+  /** Default true (recommended): merge the guest basket into the customer's basket. */
+  merge?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Only with merge false: replace the customer's basket instead of failing with CONFLICT. Default false. */
+  overrideExisting?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 export type AddToCartInput = {
@@ -968,6 +986,7 @@ export type ResolversTypes = {
   ProductSearchRefinementValue: ResolverTypeWrapper<ProductSearchRefinementValue>;
   SortingOption: ResolverTypeWrapper<SortingOption>;
   Category: ResolverTypeWrapper<ScapiCategory>;
+  TransferBasketInput: TransferBasketInput;
   AddToCartInput: AddToCartInput;
   UpdateCartItemInput: UpdateCartItemInput;
   Basket: ResolverTypeWrapper<ScapiBasket>;
@@ -1042,6 +1061,7 @@ export type ResolversParentTypes = {
   ProductSearchRefinementValue: ProductSearchRefinementValue;
   SortingOption: SortingOption;
   Category: ScapiCategory;
+  TransferBasketInput: TransferBasketInput;
   AddToCartInput: AddToCartInput;
   UpdateCartItemInput: UpdateCartItemInput;
   Basket: ScapiBasket;
@@ -1121,6 +1141,7 @@ export type QueryResolvers<ContextType = GraphqlContext, ParentType extends Reso
 export type MutationResolvers<ContextType = GraphqlContext, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
   addToCart?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationAddToCartArgs, 'input'>>;
   updateCartItem?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationUpdateCartItemArgs, 'input'>>;
+  transferBasket?: Resolver<Maybe<ResolversTypes['Basket']>, ParentType, ContextType, Partial<MutationTransferBasketArgs>>;
   applyCoupon?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationApplyCouponArgs, 'input'>>;
   removeCoupon?: Resolver<ResolversTypes['Basket'], ParentType, ContextType, RequireFields<MutationRemoveCouponArgs, 'input'>>;
   registerCustomer?: Resolver<ResolversTypes['RegisterCustomerPayload'], ParentType, ContextType, RequireFields<MutationRegisterCustomerArgs, 'input'>>;

@@ -22,6 +22,8 @@ import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
+import { loggerContext } from '@/lib/logger.server';
+import type { Logger } from '@/lib/logger';
 import { requireBasket } from './cart.server';
 
 const BASKET = {
@@ -48,6 +50,12 @@ function stub(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
             removeItemFromBasket: vi.fn((_: unknown) =>
                 Promise.resolve({ data: { ...BASKET, basketId: 'removed' } as Record<string, unknown> })
             ),
+            transferBasket: vi.fn((_: unknown) =>
+                Promise.resolve({ data: { ...BASKET, basketId: 'transferred' } as Record<string, unknown> | undefined })
+            ),
+            updateBasket: vi.fn((_: unknown) =>
+                Promise.resolve({ data: { ...BASKET, basketId: 'repriced' } as Record<string, unknown> | undefined })
+            ),
         },
     };
     const createClients = () => asApiClients(clients);
@@ -55,9 +63,16 @@ function stub(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
     return { clients, session, yoga: serveEngine({ createClients, createSession: () => session }) };
 }
 
-/** Runs a query; `currency` is the request's site-context currency. */
-async function run(yoga: TestGraphql, query: string, headers: Record<string, string> = {}, currency?: string) {
+/** Runs a query; `currency` is the request's site-context currency, `logger` the request's logger. */
+async function run(
+    yoga: TestGraphql,
+    query: string,
+    headers: Record<string, string> = {},
+    currency?: string,
+    logger?: Logger
+) {
     const routerContext = createRouterContext();
+    if (logger) routerContext.set(loggerContext, logger);
     if (currency) routerContext.set(siteContext, { ...routerContext.get(siteContext), currency } as never);
     const response = await yoga.fetch(
         'http://localhost/en-US/api/graphql',
@@ -496,6 +511,257 @@ describe('Mutation.updateCartItem', () => {
         const { body } = await run(yoga, update(3), SAME_ORIGIN);
         expect(JSON.stringify(body)).not.toContain('upstream secret');
         expect(body.errors).toHaveLength(1);
+    });
+});
+
+describe('Mutation.transferBasket', () => {
+    const CUSTOMER = { customerId: 'cust-1', login: 'jane@example.com' };
+    const registered = { customer: CUSTOMER, basketId: null };
+    const transfer = (input = '') => `mutation { transferBasket${input ? `(input: { ${input} })` : ''} { basketId } }`;
+
+    test('merges the guest basket into the customer basket, reprices it and publishes the result', async () => {
+        const { clients, session, yoga } = stub(registered);
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors).toBeUndefined();
+        expect(body.data?.transferBasket.basketId).toBe('repriced');
+        expect(clients.shopperBasketsV2.transferBasket).toHaveBeenCalledWith({
+            params: { query: { merge: true, populateCustomerDetails: true } },
+        });
+        expect(clients.shopperBasketsV2.updateBasket).toHaveBeenCalledWith({
+            params: { path: { basketId: 'transferred' } },
+            body: { currency: 'USD' },
+        });
+        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred', 'repriced']);
+    });
+
+    test('passes merge and overrideExisting through', async () => {
+        const { clients, yoga } = stub(registered);
+        await run(yoga, transfer('merge: false, overrideExisting: true'), SAME_ORIGIN);
+        expect(clients.shopperBasketsV2.transferBasket).toHaveBeenCalledWith({
+            params: { query: { merge: false, overrideExisting: true, populateCustomerDetails: true } },
+        });
+    });
+
+    test('rejects overrideExisting with merge, which SCAPI defines only for merge false', async () => {
+        const { clients, session, yoga } = stub(registered);
+        for (const input of ['overrideExisting: true', 'merge: true, overrideExisting: true']) {
+            const { body } = await run(yoga, transfer(input), SAME_ORIGIN);
+            expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+        }
+        expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    test('reprices in the site currency when the basket has none', async () => {
+        const { clients, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockResolvedValueOnce({ data: { basketId: 'transferred' } });
+        await run(yoga, transfer(), SAME_ORIGIN, 'EUR');
+        expect(clients.shopperBasketsV2.updateBasket).toHaveBeenCalledWith({
+            params: { path: { basketId: 'transferred' } },
+            body: { currency: 'EUR' },
+        });
+    });
+
+    test('is null when neither shopper had a basket', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockResolvedValueOnce({ data: undefined });
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors).toBeUndefined();
+        expect(body.data?.transferBasket).toBeNull();
+        expect(clients.shopperBasketsV2.updateBasket).not.toHaveBeenCalled();
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    test('rejects a guest session without calling SCAPI', async () => {
+        const { clients, session, yoga } = stub({ basketId: null });
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions?.code).toBe('REGISTERED_SESSION_REQUIRED');
+        expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    describe('audit', () => {
+        const spyLogger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() });
+
+        test('records the denial of a guest session', async () => {
+            const { yoga } = stub({ basketId: null });
+            const logger = spyLogger();
+            await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(logger.warn).toHaveBeenCalledWith('Basket audit', {
+                category: 'basket-audit',
+                actor: 'guest',
+                action: 'transfer-basket',
+                target: 'basket',
+                timestamp: expect.any(String),
+                outcome: 'denied',
+                reason: 'guest-session',
+            });
+        });
+
+        test('records a transfer that replaces the customer basket', async () => {
+            const { yoga } = stub(registered);
+            const logger = spyLogger();
+            await run(
+                yoga,
+                transfer('merge: false, overrideExisting: true'),
+                SAME_ORIGIN,
+                undefined,
+                logger as unknown as Logger
+            );
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(logger.warn).toHaveBeenCalledWith('Basket audit', {
+                category: 'basket-audit',
+                actor: 'shopper',
+                action: 'transfer-basket',
+                target: 'basket',
+                basketId: 'transferred',
+                timestamp: expect.any(String),
+                outcome: 'success',
+                reason: 'override-existing',
+            });
+        });
+
+        test('records nothing for a transfer that replaces no basket', async () => {
+            const { clients, yoga } = stub(registered);
+            const logger = spyLogger();
+            await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
+            clients.shopperBasketsV2.transferBasket.mockResolvedValueOnce({ data: undefined });
+            await run(
+                yoga,
+                transfer('merge: false, overrideExisting: true'),
+                SAME_ORIGIN,
+                undefined,
+                logger as unknown as Logger
+            );
+            expect(logger.warn).not.toHaveBeenCalled();
+        });
+
+        test('records no denial for a failure of the customer lookup', async () => {
+            const { clients, session, yoga } = stub(registered);
+            const logger = spyLogger();
+            session.customer.mockRejectedValueOnce(new Error('lookup failed'));
+            const { body } = await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
+            expect(body.errors).toHaveLength(1);
+            expect(body.errors?.[0]?.extensions?.code).not.toBe('REGISTERED_SESSION_REQUIRED');
+            expect(logger.warn).not.toHaveBeenCalled();
+            expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
+        });
+
+        test('records no denial for a transfer SCAPI refuses', async () => {
+            const { clients, yoga } = stub(registered);
+            const logger = spyLogger();
+            clients.shopperBasketsV2.transferBasket.mockRejectedValueOnce(apiError(403));
+            await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
+            expect(logger.warn).not.toHaveBeenCalled();
+        });
+    });
+
+    test('works for a bearer session, which tracks no basket', async () => {
+        const { clients, session, yoga } = stub({ mode: 'bearer', customer: CUSTOMER });
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors).toBeUndefined();
+        expect(body.data?.transferBasket.basketId).toBe('repriced');
+        expect(clients.shopperBasketsV2.transferBasket).toHaveBeenCalledTimes(1);
+        expect(session.setBasket).toHaveBeenCalledTimes(2);
+    });
+
+    test('reports a refused transfer (409) as CONFLICT without publishing a basket', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockRejectedValueOnce(apiError(409, 'basket detail'));
+        const { body } = await run(yoga, transfer('merge: false'), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions?.code).toBe('CONFLICT');
+        expect(JSON.stringify(body)).not.toContain('basket detail');
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    test('reports a 403 from the transfer as FORBIDDEN, because it means no registered token, not a missing basket', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockRejectedValueOnce(apiError(403));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    test('masks an unexpected failure', async () => {
+        const { clients, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockRejectedValueOnce(new Error('upstream secret'));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(JSON.stringify(body)).not.toContain('upstream secret');
+        expect(body.errors).toHaveLength(1);
+    });
+
+    test('rejects a transfer response without a basket id', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.transferBasket.mockResolvedValueOnce({ data: {} });
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors).toHaveLength(1);
+        expect(clients.shopperBasketsV2.updateBasket).not.toHaveBeenCalled();
+        expect(session.setBasket).not.toHaveBeenCalled();
+    });
+
+    test('keeps the transferred basket and names it when repricing fails', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.updateBasket.mockRejectedValueOnce(apiError(503, 'upstream secret'));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions?.code).toBe('BASKET_QUALIFICATION_UNAVAILABLE');
+        expect(body.errors?.[0]?.extensions).toMatchObject({ basketId: 'transferred' });
+        expect(JSON.stringify(body)).not.toContain('upstream secret');
+        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred']);
+    });
+
+    test.each([
+        403, 404,
+    ])('reports a %i from repricing as BASKET_QUALIFICATION_UNAVAILABLE, not as a missing basket', async (status) => {
+        const { clients, yoga } = stub(registered);
+        clients.shopperBasketsV2.updateBasket.mockRejectedValueOnce(apiError(status));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions).toMatchObject({
+            code: 'BASKET_QUALIFICATION_UNAVAILABLE',
+            basketId: 'transferred',
+        });
+    });
+
+    test('does not report a non-SCAPI failure during repricing as a repricing failure', async () => {
+        const { clients, session, yoga } = stub(registered);
+        clients.shopperBasketsV2.updateBasket.mockRejectedValueOnce(new Error('upstream secret'));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors).toHaveLength(1);
+        expect(body.errors?.[0]?.extensions?.code).not.toBe('BASKET_QUALIFICATION_UNAVAILABLE');
+        expect(JSON.stringify(body)).not.toContain('upstream secret');
+        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred']);
+    });
+
+    test('does not report an abort during repricing as a repricing failure', async () => {
+        const { clients, yoga } = stub(registered);
+        clients.shopperBasketsV2.updateBasket.mockRejectedValueOnce(new DOMException('aborted', 'AbortError'));
+        const { body } = await run(yoga, transfer(), SAME_ORIGIN);
+        expect(body.errors?.[0]?.extensions?.code).not.toBe('BASKET_QUALIFICATION_UNAVAILABLE');
+    });
+
+    test('stops before repricing when the request is aborted after the transfer', async () => {
+        const { clients, session, yoga } = stub(registered);
+        const controller = new AbortController();
+        clients.shopperBasketsV2.transferBasket.mockImplementationOnce(() => {
+            controller.abort();
+            return Promise.resolve({ data: { basketId: 'transferred' } });
+        });
+        await Promise.resolve(
+            yoga.fetch(
+                'http://localhost/en-US/api/graphql',
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', ...SAME_ORIGIN },
+                    body: JSON.stringify({ query: transfer() }),
+                    signal: controller.signal,
+                },
+                { routerContext: createRouterContext() }
+            )
+        ).catch(() => null);
+        // The aborted request settles before the resolver, which still publishes the committed transfer.
+        await vi.waitFor(() => expect(session.basketId()).toBe('transferred'));
+        expect(clients.shopperBasketsV2.transferBasket).toHaveBeenCalledTimes(1);
+        expect(clients.shopperBasketsV2.updateBasket).not.toHaveBeenCalled();
     });
 });
 

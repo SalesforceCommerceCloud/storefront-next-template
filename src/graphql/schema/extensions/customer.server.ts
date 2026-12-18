@@ -27,22 +27,12 @@ import { ApiError, type ShopperCustomers } from '@/scapi';
 import { isPasswordValid } from '@/lib/utils';
 import { badInput } from '@/graphql/scapi/errors.server';
 import type { CustomerAddressInput, Resolvers } from '@/graphql/generated/resolver-types';
-import type { GraphqlContext, GraphqlSession, SessionTokens } from '@/graphql/context/types';
+import { requireRegistered } from '@/graphql/context/registered.server';
+import type { GraphqlContext, SessionTokens } from '@/graphql/context/types';
 import type { SchemaExtension } from '@/graphql/schema/types';
 
 type CustomerBody = ShopperCustomers.schemas['Customer'];
 type AddressBody = ShopperCustomers.schemas['CustomerAddress'];
-
-/** The registered customer of the session; rejects a guest session. */
-async function requireRegistered(session: GraphqlSession) {
-    const registered = await session.customer();
-    if (!registered) {
-        throw new GraphQLError('This operation requires a registered customer session', {
-            extensions: { code: 'REGISTERED_SESSION_REQUIRED' },
-        });
-    }
-    return registered;
-}
 
 function isValidBirthday(value: string): boolean {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

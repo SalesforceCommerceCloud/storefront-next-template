@@ -213,6 +213,7 @@ Conventions: `!` is non-null, `[X!]!` is a non-null list. A `null` object field 
 | | `shippingMethods(basketId)` | Shipping methods applicable to the basket |
 | `Mutation` | `addToCart`, `updateCartItem` | Add a product, or set a line's quantity (0 removes it) |
 | | `applyCoupon`, `removeCoupon` | Apply a coupon code, or remove a coupon line |
+| | `transferBasket` | Move the guest basket to the signed-in customer, then reprice it |
 | | `registerCustomer` | Register a customer. Does not sign in. Must be the only root field |
 | | `updateCustomerProfile`, `updateCustomerPassword` | Update the profile; change the password (new tokens for bearer clients; must be the only root field) |
 | | `createCustomerAddress`, `updateCustomerAddress`, `removeCustomerAddress` | Manage the address book |

@@ -31,6 +31,7 @@ import {
 } from '@/middlewares/basket.server';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { recalculateBasket, resolveBasketCurrency, transferGuestBasket } from '@/lib/api/basket-transfer.server';
 
 /**
  * Get the appropriate currency for basket calculations
@@ -40,12 +41,7 @@ export function getBasketCurrency(
     context: Readonly<RouterContextProvider>,
     basket: ShopperBasketsV2.schemas['Basket'] | undefined
 ): string {
-    // 1. Use basket's current currency if available
-    if (basket?.currency) {
-        return basket.currency;
-    }
-    const active = context.get(siteContext) as SiteContext;
-    return active.currency || active.site.defaultCurrency;
+    return resolveBasketCurrency(basket, context.get(siteContext) as SiteContext);
 }
 
 /**
@@ -149,23 +145,7 @@ export async function calculateBasket(
     basketId: string,
     currency?: string
 ): Promise<ShopperBasketsV2.schemas['Basket']> {
-    // If no currency is provided, let Commerce Cloud use the basket's existing currency
-    // This is safer than hardcoding USD as it respects the basket's current currency setting
-    const body: { currency?: string } = {};
-    if (currency) {
-        body.currency = currency;
-    }
-
-    // Use updateBasket with currency to trigger calculation
-    // This follows the PWA Kit pattern - updating currency forces recalculation
-    const clients = createApiClients(context);
-    const { data: basket } = await clients.shopperBasketsV2.updateBasket({
-        params: {
-            path: { basketId },
-        },
-        body,
-    });
-    return basket;
+    return recalculateBasket(createApiClients(context).shopperBasketsV2, basketId, currency);
 }
 
 /**
@@ -192,14 +172,7 @@ export async function mergeBasket(
     const clients = createApiClients(context);
     let basket: ShopperBasketsV2.schemas['Basket'] | undefined;
     try {
-        ({ data: basket } = await clients.shopperBasketsV2.transferBasket({
-            params: {
-                query: {
-                    merge: true,
-                    populateCustomerDetails: true,
-                },
-            },
-        }));
+        basket = await transferGuestBasket(clients.shopperBasketsV2, { merge: true });
     } catch (error) {
         if (!(error instanceof AuthTokenInvalidError) || !context.get(registeredLoginCompletedContext)) throw error;
         // Authentication changes clear the hydrated resource but keep an opaque lookup hint for the guest basket.

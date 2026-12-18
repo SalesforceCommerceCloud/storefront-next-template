@@ -278,6 +278,7 @@ Defined in `src/graphql/generated/schema.graphql`. `basketId` arguments are for 
 |----------------|---------|
 | `addToCart`, `updateCartItem` | Add a product, or set a line's quantity (0 removes it) |
 | `applyCoupon`, `removeCoupon` | Coupon lines on the basket |
+| `transferBasket` | Move the guest basket to the signed-in customer, then reprice it |
 | `registerCustomer` | Register a customer, without signing in. Must be the only root field |
 | `updateCustomerProfile` | Update the signed-in customer |
 | `updateCustomerPassword` | Change the password and sign in again. Must be the only root field |

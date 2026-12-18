@@ -17,18 +17,43 @@
  * Cart extension: basket read and cart mutations on the session's basket. For a cookie session the basket is derived from
  * the session, never from the client; a bearer session tracks no basket, so the client passes `basketId` (the one
  * `addToCart` returned). `addToCart` creates a basket when there is none.
+ * `transferBasket` moves the guest basket to the registered customer after a sign-in that did not merge it.
  *
  * Every mutation validates its input before the first SCAPI call and checks the request signal before each call.
  * Mutations of one operation run one after another (GraphQL executes root mutation fields serially). A basket SCAPI
  * refuses with 403 reads as missing: null for the query, `NOT_FOUND` for mutations.
  */
-import type { ShopperBasketsV2 } from '@/scapi';
+import { GraphQLError } from 'graphql';
+import { ApiError, type ShopperBasketsV2 } from '@/scapi';
 import { asMissingBasket, badInput, orNullIfBasketGone } from '@/graphql/scapi/errors.server';
 import type { Resolvers } from '@/graphql/generated/resolver-types';
+import { recalculateBasket, resolveBasketCurrency, transferGuestBasket } from '@/lib/api/basket-transfer.server';
+import { requireRegistered } from '@/graphql/context/registered.server';
 import type { GraphqlContext } from '@/graphql/context/types';
+import type { Logger } from '@/lib/logger';
 import type { SchemaExtension } from '@/graphql/schema/types';
 
 type Basket = ShopperBasketsV2.schemas['Basket'];
+
+/**
+ * Records a `transferBasket` decision in the repo's audit format. The actor is a role, never an identifier; the
+ * request's correlation ID and client IP come from the logger's bindings. `warn` keeps the entry visible at the default
+ * production log level.
+ */
+function auditTransfer(
+    logger: Logger,
+    entry:
+        | { outcome: 'denied'; actor: 'guest'; reason: 'guest-session' }
+        | { outcome: 'success'; actor: 'shopper'; reason: 'override-existing'; basketId: string }
+): void {
+    logger.warn('Basket audit', {
+        category: 'basket-audit',
+        action: 'transfer-basket',
+        target: 'basket',
+        timestamp: new Date().toISOString(),
+        ...entry,
+    });
+}
 
 /** The basket of a SCAPI response; a response without an id is an upstream bug, not a client error. */
 export function requireBasket(basket: Basket | undefined, operation: string): Basket & { basketId: string } {
@@ -127,6 +152,58 @@ const resolvers: Resolvers<GraphqlContext> = {
                 return updated;
             });
         },
+        transferBasket: async (_root, { input }, context) => {
+            const { scapi, session, signal, siteContext, logger } = context;
+            const merge = input?.merge ?? true;
+            const overrideExisting = input?.overrideExisting ?? false;
+            if (merge && overrideExisting) badInput('overrideExisting applies only with merge false');
+            await requireRegistered(session).catch((error: unknown) => {
+                if (error instanceof GraphQLError && error.extensions.code === 'REGISTERED_SESSION_REQUIRED') {
+                    auditTransfer(logger, { outcome: 'denied', actor: 'guest', reason: 'guest-session' });
+                }
+                throw error;
+            });
+            signal.throwIfAborted();
+            // Not wrapped in asMissingBasket: SCAPI answers 403 here when the token is not a registered shopper's,
+            // which is an authorization failure, not a missing basket.
+            const data = await transferGuestBasket(scapi.shopperBasketsV2, { merge, overrideExisting });
+            // SCAPI answers 204 when neither shopper had a basket.
+            if (!data) return null;
+            const transferred = requireBasket(data, 'transferBasket');
+            // SCAPI does not report whether it deleted a customer basket, so the request for it is what gets recorded.
+            if (overrideExisting) {
+                auditTransfer(logger, {
+                    outcome: 'success',
+                    actor: 'shopper',
+                    reason: 'override-existing',
+                    basketId: transferred.basketId,
+                });
+            }
+            // The transfer is already committed upstream. Publishing it now keeps a failed repricing from orphaning it.
+            session.setBasket(transferred);
+            signal.throwIfAborted();
+            let repriced: Basket | undefined;
+            try {
+                repriced = await recalculateBasket(
+                    scapi.shopperBasketsV2,
+                    transferred.basketId,
+                    resolveBasketCurrency(transferred, siteContext)
+                );
+            } catch (error) {
+                // Only a SCAPI failure is a repricing failure. An abort or a bug passes through unchanged.
+                if (!(error instanceof ApiError)) throw error;
+                logger.warn('transferBasket: repricing failed after the transfer', {
+                    basketId: transferred.basketId,
+                    error,
+                });
+                throw new GraphQLError('The basket was transferred but could not be repriced. Read it again.', {
+                    extensions: { code: 'BASKET_QUALIFICATION_UNAVAILABLE', basketId: transferred.basketId },
+                });
+            }
+            const updated = requireBasket(repriced, 'updateBasket');
+            session.setBasket(updated);
+            return updated;
+        },
     },
     Basket: { items: (basket) => basket.productItems ?? [] },
 };
@@ -149,6 +226,18 @@ export const cartExtension: SchemaExtension = {
             addToCart(input: AddToCartInput!): Basket!
             "Sets the quantity of the session basket's line holding the product; quantity 0 removes the line."
             updateCartItem(input: UpdateCartItemInput!): Basket!
+            """
+            Moves the guest basket to the signed-in customer (SCAPI transferBasket) and reprices it. Call it with the
+            registered token SLAS issued for the guest's usid. Null when neither shopper had a basket. Requires a
+            registered session.
+            """
+            transferBasket(input: TransferBasketInput): Basket
+        }
+        input TransferBasketInput {
+            "Default true (recommended): merge the guest basket into the customer's basket."
+            merge: Boolean = true
+            "Only with merge false: replace the customer's basket instead of failing with CONFLICT. Default false."
+            overrideExisting: Boolean = false
         }
         input AddToCartInput {
             productId: String!

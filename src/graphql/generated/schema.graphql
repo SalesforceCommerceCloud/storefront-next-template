@@ -77,6 +77,13 @@ type Mutation {
   """
   updateCartItem(input: UpdateCartItemInput!): Basket!
 
+  """
+  Moves the guest basket to the signed-in customer (SCAPI transferBasket) and reprices it. Call it with the
+  registered token SLAS issued for the guest's usid. Null when neither shopper had a basket. Requires a
+  registered session.
+  """
+  transferBasket(input: TransferBasketInput): Basket
+
   """Applies a coupon code to the session's basket."""
   applyCoupon(input: ApplyCouponInput!): Basket!
 
@@ -375,6 +382,18 @@ type Category {
   image: String
   thumbnail: String
   categories: [Category!]!
+}
+
+input TransferBasketInput {
+  """
+  Default true (recommended): merge the guest basket into the customer's basket.
+  """
+  merge: Boolean = true
+
+  """
+  Only with merge false: replace the customer's basket instead of failing with CONFLICT. Default false.
+  """
+  overrideExisting: Boolean = false
 }
 
 input AddToCartInput {
