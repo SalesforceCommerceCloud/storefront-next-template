@@ -21,7 +21,8 @@
         "storeChanged": "Choose a slot to continue.",
         "rebook": "Rebook",
         "expired": "Your slot hold expired",
-        "held": "Held for {{minutes}}:{{seconds}}"
+        "heldHours": "Held for {{hours}} hr {{minutes}} min",
+        "heldMinutes": "Held for {{minutes}} min"
     },
     "deliveryProgress": {
         "compactRemaining": "{{amount}} to free delivery",

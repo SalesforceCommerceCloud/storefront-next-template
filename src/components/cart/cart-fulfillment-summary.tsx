@@ -150,8 +150,15 @@ export default function CartFulfillmentSummary({
                                 change: t('fulfillment.change'),
                                 rebook: t('fulfillment.rebook'),
                                 expired: t('fulfillment.expired'),
-                                held: (minutes, seconds) =>
-                                    t('fulfillment.held', { minutes, seconds: String(seconds).padStart(2, '0') }),
+                                held: (minutes, seconds) => {
+                                    const totalMinutes = minutes + (seconds > 0 ? 1 : 0);
+                                    return totalMinutes >= 60
+                                        ? t('fulfillment.heldHours', {
+                                              hours: Math.floor(totalMinutes / 60),
+                                              minutes: totalMinutes % 60,
+                                          })
+                                        : t('fulfillment.heldMinutes', { minutes: totalMinutes });
+                                },
                             }}
                         />
                     </div>

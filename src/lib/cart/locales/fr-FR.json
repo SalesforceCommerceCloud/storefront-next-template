@@ -21,7 +21,8 @@
         "storeChanged": "Choisissez un créneau de livraison ou de retrait pour continuer.",
         "rebook": "Réserver à nouveau",
         "expired": "Votre réservation provisoire a expiré",
-        "held": "Créneau conservé encore {{minutes}}:{{seconds}}"
+        "heldHours": "Créneau conservé encore {{hours}} h {{minutes}} min",
+        "heldMinutes": "Créneau conservé encore {{minutes}} min"
     },
     "deliveryProgress": {
         "compactRemaining": "Plus que {{amount}} pour la livraison gratuite",

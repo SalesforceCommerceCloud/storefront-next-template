@@ -431,7 +431,7 @@ describe('CartFulfillmentSummary', () => {
         'en-GB',
         'en-US',
         'fr-FR',
-    ] as const)('wires complete %s labels and padded hold seconds', async (locale) => {
+    ] as const)('wires complete %s labels and rounds the hold up to minutes', async (locale) => {
         mocks.locale = locale;
         const now = Date.parse('2030-06-05T09:00:00Z');
         vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -443,9 +443,7 @@ describe('CartFulfillmentSummary', () => {
             },
         });
         const labels = fulfillmentLabels[locale];
-        expect(
-            screen.getByText(labels.fulfillment.held.replace('{{minutes}}', '1').replace('{{seconds}}', '05'))
-        ).toBeVisible();
+        expect(screen.getByText(locale === 'fr-FR' ? 'Créneau conservé encore 2 min' : 'Held for 2 min')).toBeVisible();
         const amount = formatCurrency(60, locale, 'GBP');
         const remaining = labels.deliveryProgress.remaining.replace('{{amount}}', amount);
         expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', remaining);
@@ -453,5 +451,23 @@ describe('CartFulfillmentSummary', () => {
             expect(Object.keys(labels[section]).sort()).toEqual(Object.keys(cartFulfillmentENGB[section]).sort());
             expect(Object.values(labels[section]).every((value) => value.trim().length > 0)).toBe(true);
         }
+    });
+    it.each([
+        ['en-GB', 5_040_000, 'Held for 1 hr 24 min'],
+        ['en-GB', 7_200_000, 'Held for 2 hr 0 min'],
+        ['en-US', 3_600_000, 'Held for 1 hr 0 min'],
+        ['fr-FR', 5_040_000, 'Créneau conservé encore 1 h 24 min'],
+        ['en-GB', 1_000, 'Held for 1 min'],
+    ] as const)('formats %s hold of %i ms as %s', async (locale, duration, expected) => {
+        mocks.locale = locale;
+        const now = Date.parse('2030-06-05T09:00:00Z');
+        vi.spyOn(Date, 'now').mockReturnValue(now);
+        await renderSummary({
+            fulfillmentContext: {
+                bookedSlot: { ...bookedSlot, holdExpiresAt: new Date(now + duration).toISOString() },
+                openContext: vi.fn(),
+            },
+        });
+        expect(screen.getByText(expected)).toBeVisible();
     });
 });
