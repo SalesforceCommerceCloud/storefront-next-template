@@ -24,6 +24,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { UpstreamScope } from '@/graphql/context/types';
+import { FAULT_CODES } from '@/graphql/fault-codes.server';
 import type { GraphqlOperationEvent, GraphqlOperationMiddleware, PerOperation } from './types';
 
 const resolve = (value: PerOperation, event: GraphqlOperationEvent) =>
@@ -73,13 +74,13 @@ export function createUpstreamCallLimit(
 /** The error an operation ends with when its deadline passed. */
 export function deadlineExceededError(): GraphQLError {
     return new GraphQLError('The request deadline was exceeded.', {
-        extensions: { code: 'DEADLINE_EXCEEDED', http: { status: 504 } },
+        extensions: { code: FAULT_CODES.DEADLINE_EXCEEDED, http: { status: 504 } },
     });
 }
 
 /** Whether `reason` is the error of a passed deadline. */
 export const isDeadlineExceeded = (reason: unknown): reason is GraphQLError =>
-    reason instanceof GraphQLError && reason.extensions.code === 'DEADLINE_EXCEEDED';
+    reason instanceof GraphQLError && reason.extensions.code === FAULT_CODES.DEADLINE_EXCEEDED;
 
 /**
  * Ends an operation that has not finished `ms` milliseconds after it started executing: the request's signal aborts, so

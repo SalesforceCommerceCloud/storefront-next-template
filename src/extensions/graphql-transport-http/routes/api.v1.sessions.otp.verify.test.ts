@@ -109,7 +109,7 @@ describe('POST /api/v1/sessions/otp/verify', () => {
         const response = await invokeRoute(action, { email: 'a@b.c', code: '1234' }, 'POST', bearerHeaders());
 
         expect(response.status).toBe(401);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: OTP verify failed', { status: 401 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: OTP verify failed', { status: 401 });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|a@b\.c|1234/);
     });
 
@@ -131,7 +131,7 @@ describe('POST /api/v1/sessions/otp/verify', () => {
 
         expect(logger.warn).toHaveBeenNthCalledWith(
             1,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 category: 'auth-audit',
                 action: 'otp-verify',
@@ -142,7 +142,7 @@ describe('POST /api/v1/sessions/otp/verify', () => {
         );
         expect(logger.warn).toHaveBeenNthCalledWith(
             2,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({ action: 'otp-verify', actor: 'anonymous', outcome: 'failure', status: 401 })
         );
         expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/12345678|87654321|a@b\.c/);

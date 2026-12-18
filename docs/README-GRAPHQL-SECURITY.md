@@ -18,7 +18,7 @@ A request passes through these stages from top to bottom. A request that's rejec
 | Validation rules | Depth, alias and field limits; the `__schema` / `__type` budget; mutation rules; at most `DEFAULT_MAX_VALIDATION_ERRORS` errors reported, then validation stops (variable errors: `DEFAULT_MAX_COERCION_ERRORS`) | [Rules vs middleware](./README-GRAPHQL-CUSTOMIZATION.md#rules-vs-middleware) |
 | Mutation guard | A mutation needs a same-origin browser request, an allowed origin, or a bearer token, and a body of an allowed content type. The guard runs after the document parses and validates | [Allow another origin](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
 | Content-type guard | Any other operation in a body whose content type isn't in `DEFAULT_ALLOWED_CONTENT_TYPES` (JSON by default) is refused with `CONTENT_TYPE_UNSUPPORTED` (415). The guard runs after the mutation guard, once the document parses and validates | [Request methods and content types](#request-methods-and-content-types) |
-| Operation middleware | Upstream call cap; optional deadline; logging | [Cap upstream calls](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-cap-upstream-calls-per-request) |
+| Operation middleware | Upstream call cap; optional deadline; logging; tracing | [Cap upstream calls](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-cap-upstream-calls-per-request) |
 | Field middleware and resolvers | Authorization per field or per operation; your own checks | [Authorization and locking](./README-GRAPHQL-CUSTOMIZATION.md#authorization-and-locking) |
 | Response | Errors masked; `Cache-Control: no-store`; response headers allowlisted | [Restrict headers](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-restrict-headers) |
 
@@ -55,7 +55,7 @@ A page on any origin can make a visitor's browser send a form-encoded `POST` wit
 
 `DEFAULT_ALLOWED_CONTENT_TYPES` in `src/graphql/config.server.ts` sets the body types that the endpoint accepts for both queries and mutations. You can narrow or restore only the types that Yoga parses (`application/json`, `application/graphql+json`, `application/graphql`, form-encoded). Any other type gets Yoga's empty 415 before the guard runs. Entries are bare media types such as `application/json`. Wildcards, parameters, and an empty list throw an error at startup.
 
-`createOperationLogging` writes operation names to the log. It cuts each name at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` (64 characters, set in `config.server.ts`) and ends a cut name with `...`. It replaces anything other than letters, digits, and `_` with `?`.
+`createOperationLogging` writes operation names to the log. It cuts each name at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` (64 characters, set in `config.server.ts`) and ends a cut name with `...`. It replaces anything other than letters, digits, and `_` with `?`. The guard rejection warning logs only the rejection `code` and `status`, never the origin or content type, which the caller controls.
 
 ## How the numbers fit together
 

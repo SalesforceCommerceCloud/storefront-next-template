@@ -17,7 +17,7 @@ import type { ActionFunctionArgs } from 'react-router';
 import { ApiError, AuthTokenInvalidError, type AuthResponse } from '@/scapi';
 import { createActionError, httpStatusForErrorCode } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
-import { getLogger } from '@/lib/logger.server';
+import { getGraphqlLogger } from '@/graphql/logger.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { mergeBasket } from '@/lib/api/basket.server';
@@ -128,7 +128,7 @@ export async function auditAuthOutcome<T>(
     const entry = { category: 'auth-audit', action, target };
     try {
         const result = await step();
-        getLogger(context).warn('Auth audit', {
+        getGraphqlLogger(context).warn('Auth audit', {
             ...entry,
             actor: successActor,
             timestamp: new Date().toISOString(),
@@ -136,7 +136,7 @@ export async function auditAuthOutcome<T>(
         });
         return result;
     } catch (error) {
-        getLogger(context).warn('Auth audit', {
+        getGraphqlLogger(context).warn('Auth audit', {
             ...entry,
             actor: 'anonymous',
             timestamp: new Date().toISOString(),
@@ -171,7 +171,7 @@ export async function adoptGuestSession(
     const token = body.guestAccessToken;
     if (token === undefined || token === null || token === '') return false;
     const invalid = () => {
-        auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
+        auditDenied(getGraphqlLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
         return sessionError(ErrorCode.INVALID_INPUT, 'guestAccessToken must be the access token of a guest session');
     };
     if (typeof token !== 'string') return invalid();
@@ -193,7 +193,7 @@ export async function adoptGuestSession(
     } catch (error) {
         // The SCAPI client reports a 401 as AuthTokenInvalidError.
         if (error instanceof AuthTokenInvalidError || (error instanceof ApiError && error.status === 403)) {
-            auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'guest-token-rejected');
+            auditDenied(getGraphqlLogger(context), 'headless-session-request', routes.sessions, 'guest-token-rejected');
             return sessionError(ErrorCode.NOT_AUTHENTICATED, 'guestAccessToken was rejected');
         }
         throw error;
@@ -211,13 +211,13 @@ export async function adoptGuestSession(
 export function adoptRequestBearer(context: ActionFunctionArgs['context'], request: Request): Response | undefined {
     const token = getBearerAccessToken(request);
     if (!token) {
-        auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'no-credentials');
+        auditDenied(getGraphqlLogger(context), 'headless-session-request', routes.sessions, 'no-credentials');
         return sessionError(ErrorCode.NOT_AUTHENTICATED, 'Authorization: Bearer <access token> is required');
     }
     const result = authDataFromAccessToken(token);
     if ('error' in result) {
         if (result.error !== 'token_expired') {
-            auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
+            auditDenied(getGraphqlLogger(context), 'headless-session-request', routes.sessions, 'invalid-token');
         }
         return sessionError(
             ErrorCode.NOT_AUTHENTICATED,
@@ -277,7 +277,7 @@ export function sessionAction({
         } catch (error) {
             const mapped = mapError?.(error, context);
             if (mapped) return mapped;
-            getLogger(context)[logLevel](`Headless sessions: ${name} failed`, describeError(error));
+            getGraphqlLogger(context)[logLevel](`Headless sessions: ${name} failed`, describeError(error));
             return sessionErrorResponse(error);
         }
     };

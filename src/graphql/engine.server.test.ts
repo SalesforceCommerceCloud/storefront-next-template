@@ -282,11 +282,17 @@ describe('defaults of createGraphqlEngine over HTTP', () => {
         expect((await send(gql, '{ manyCalls(n: 26) }', routerContext)).errors?.[0]?.extensions?.code).toBe(
             'TOO_MANY_UPSTREAM_CALLS'
         );
-        expect(logger.info).toHaveBeenCalledTimes(2);
-        expect(logger.info).toHaveBeenLastCalledWith(expect.stringMatching(/^\[GraphQL\] query \(anonymous\) \d+ms$/), {
-            errors: 1,
-            upstreamCalls: 25,
-        });
+        expect(logger.info).toHaveBeenCalledTimes(1);
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.stringMatching(/^\[GraphQL\] query \(anonymous\)$/),
+            expect.objectContaining({ errors: 0, upstreamCalls: 25 })
+        );
+        // The operation the limit refused is a fault, so its line is a warning.
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringMatching(/^\[GraphQL\] query \(anonymous\)$/),
+            expect.objectContaining({ errors: 1, errorCodes: ['TOO_MANY_UPSTREAM_CALLS'], upstreamCalls: 25 })
+        );
     });
 
     test('rules: [] removes the default rules, and spreading the default keeps them', async () => {
@@ -305,7 +311,7 @@ describe('defaults of createGraphqlEngine over HTTP', () => {
         expect((await send(gql, '{ manyCalls(n: 26) }', routerContext)).errors?.[0]?.extensions?.code).toBe(
             'TOO_MANY_UPSTREAM_CALLS'
         );
-        expect(logger.info).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
         expect(field).toHaveBeenCalled();
     });
 
@@ -329,7 +335,8 @@ describe('defaults of createGraphqlEngine over HTTP', () => {
         expect((await send(extended, '{ manyCalls(n: 26) }', kept.routerContext)).errors?.[0]?.extensions?.code).toBe(
             'TOO_MANY_UPSTREAM_CALLS'
         );
-        expect(kept.logger.info).toHaveBeenCalledTimes(1);
+        expect(plain.logger.warn).not.toHaveBeenCalled();
+        expect(kept.logger.warn).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -494,9 +501,19 @@ describe('storefront instance', () => {
         test.each(['development', 'production'])('logs each operation when NODE_ENV is %s', async (nodeEnv) => {
             const logger = await logOf(nodeEnv);
 
-            expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[GraphQL\] query Ping \d+ms$/), {
+            expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[GraphQL\] query Ping$/), {
+                type: 'query',
+                name: 'Ping',
                 errors: 0,
                 upstreamCalls: 0,
+                transport: 'http',
+                duration: {
+                    parse: expect.any(Number),
+                    validate: expect.any(Number),
+                    context: expect.any(Number),
+                    execute: expect.any(Number),
+                    total: expect.any(Number),
+                },
             });
         });
     });

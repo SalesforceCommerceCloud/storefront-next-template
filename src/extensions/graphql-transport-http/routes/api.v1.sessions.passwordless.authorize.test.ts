@@ -56,7 +56,7 @@ describe('POST /api/v1/sessions/passwordless/authorize', () => {
 
         expect(logger.warn).toHaveBeenNthCalledWith(
             1,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'passwordless-authorize',
                 actor: 'anonymous',
@@ -65,7 +65,7 @@ describe('POST /api/v1/sessions/passwordless/authorize', () => {
         );
         expect(logger.warn).toHaveBeenNthCalledWith(
             2,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'passwordless-authorize',
                 outcome: 'failure',
@@ -125,7 +125,9 @@ describe('POST /api/v1/sessions/passwordless/authorize', () => {
         const response = await invokeRoute(action, { userid: 'a@b.c' });
 
         expect(response.status).toBe(404);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: passwordless authorize failed', { status: 404 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: passwordless authorize failed', {
+            status: 404,
+        });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|a@b\.c/);
     });
 });

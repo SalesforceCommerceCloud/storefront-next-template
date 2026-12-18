@@ -101,7 +101,7 @@ describe('POST /api/v1/sessions/otp/request', () => {
         const response = await invokeRoute(action, { email: 'a@b.c' }, 'POST', bearerHeaders());
 
         expect(response.status).toBe(401);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: OTP request failed', { status: 401 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: OTP request failed', { status: 401 });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|a@b\.c/);
     });
 
@@ -111,13 +111,13 @@ describe('POST /api/v1/sessions/otp/request', () => {
         await invokeRoute(action, { email: 'a@b.c' }, 'POST', bearerHeaders());
 
         const entry = { category: 'auth-audit', action: 'otp-request', target: 'email-ownership-code' };
-        expect(logger.warn).toHaveBeenNthCalledWith(1, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(1, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'registered-shopper',
             timestamp: expect.any(String),
             outcome: 'success',
         });
-        expect(logger.warn).toHaveBeenNthCalledWith(2, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(2, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'anonymous',
             timestamp: expect.any(String),

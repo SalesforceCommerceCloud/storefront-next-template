@@ -61,7 +61,7 @@ describe('POST /api/v1/sessions/passwordless/token', () => {
 
         expect(logger.warn).toHaveBeenNthCalledWith(
             1,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'passwordless-token',
                 actor: 'registered-shopper',
@@ -70,7 +70,7 @@ describe('POST /api/v1/sessions/passwordless/token', () => {
         );
         expect(logger.warn).toHaveBeenNthCalledWith(
             2,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'passwordless-token',
                 outcome: 'failure',
@@ -133,7 +133,7 @@ describe('POST /api/v1/sessions/passwordless/token', () => {
 
         expect(response.status).toBe(401);
         expect(sessionJsonWithBasket).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: passwordless token exchange failed', {
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: passwordless token exchange failed', {
             status: 401,
         });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|a@b\.c|123456/);
@@ -155,7 +155,7 @@ describe('POST /api/v1/sessions/passwordless/token', () => {
         const response = await invokeRoute(action, { ...exchange, mergeGuestBasket: true });
 
         expect(response.status).toBe(500);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: passwordless token exchange failed', {
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: passwordless token exchange failed', {
             name: 'TypeError',
         });
         expect(JSON.stringify(await response.json())).not.toContain('access');

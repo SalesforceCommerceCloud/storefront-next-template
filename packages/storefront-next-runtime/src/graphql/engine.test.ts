@@ -589,12 +589,12 @@ describe('operation.abort', () => {
         expect(seen).toHaveBeenCalledWith(true);
     });
 
-    test('wraps an Error reason in a GraphQLError that keeps it as the original error', async () => {
+    test('wraps an Error reason in a GraphQLError that keeps it as the cause', async () => {
         const reason = new Error('stop it');
 
         const { result } = await runAbort(reason);
 
-        expect(result).toMatchObject({ errors: [{ message: 'stop it', originalError: reason }] });
+        expect(result).toMatchObject({ errors: [{ message: 'stop it', cause: reason }] });
         expect(result).not.toHaveProperty('data');
     });
 
@@ -608,7 +608,8 @@ describe('operation.abort', () => {
         const { result } = await runAbort('plain reason');
 
         const [error] = (result as { errors: GraphQLError[] }).errors;
-        expect(error?.originalError?.cause).toBe('plain reason');
+        expect(error?.cause).toBeInstanceOf(Error);
+        expect(error?.cause).toHaveProperty('cause', 'plain reason');
     });
 
     test('sibling resolvers still run and the result has no data', async () => {

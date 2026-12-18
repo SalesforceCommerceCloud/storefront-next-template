@@ -130,7 +130,7 @@ describe('POST /api/v1/sessions/login', () => {
 
         expect(logger.warn).toHaveBeenNthCalledWith(
             1,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'login',
                 actor: 'registered-shopper',
@@ -139,7 +139,7 @@ describe('POST /api/v1/sessions/login', () => {
         );
         expect(logger.warn).toHaveBeenNthCalledWith(
             2,
-            'Auth audit',
+            '[GraphQL] Auth audit',
             expect.objectContaining({
                 action: 'login',
                 actor: 'anonymous',
@@ -190,7 +190,9 @@ describe('POST /api/v1/sessions/login', () => {
             const response = await invokeRoute(action, credentials);
 
             expect(response.status).toBe(500);
-            expect(logger.error).toHaveBeenCalledWith('Headless sessions: login failed', { name: 'TypeError' });
+            expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: login failed', {
+                name: 'TypeError',
+            });
         });
 
         it('does not treat an adoption failure as a SLAS failure', async () => {

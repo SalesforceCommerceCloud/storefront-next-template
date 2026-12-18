@@ -37,6 +37,7 @@ export const paths = ['src/graphql', 'vite-plugins/graphql-operations*.ts', 'scr
 export const packageJson = {
     scripts: ['graphql:generate', 'graphql:check'],
     dependencies: [
+        '@graphql-hive/logger',
         '@graphql-tools/schema',
         '@graphql-tools/utils',
         '@graphql-yoga/plugin-persisted-operations',

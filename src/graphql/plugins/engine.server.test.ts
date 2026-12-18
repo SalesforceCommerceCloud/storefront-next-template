@@ -66,7 +66,7 @@ describe('createEnginePlugin', () => {
     });
 
     describe('onExecute', () => {
-        const hidden = (message: string) => new GraphQLError('failed', { originalError: new Error(message) });
+        const hidden = (message: string) => new GraphQLError('failed', { cause: new Error(message) });
         const executeWith = (execute: () => Promise<unknown>) => {
             const executeFns: ((args: unknown) => Promise<unknown>)[] = [];
             void createEnginePlugin({ rules: [], execute } as never, {

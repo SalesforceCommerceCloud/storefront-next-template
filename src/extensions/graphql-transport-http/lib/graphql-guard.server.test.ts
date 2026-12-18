@@ -102,7 +102,7 @@ const JSON_POST = { method: 'POST', headers: { 'Content-Type': 'application/json
 /** The one audit record a denied GraphQL request leaves, without anything taken from the request. */
 const expectGraphqlAudit = (reason: string) => {
     expect(logger.warn).toHaveBeenCalledOnce();
-    expect(logger.warn).toHaveBeenCalledWith('Auth audit', {
+    expect(logger.warn).toHaveBeenCalledWith('[GraphQL] Auth audit', {
         category: 'auth-audit',
         actor: 'anonymous',
         action: 'graphql-request',
@@ -513,7 +513,7 @@ describe('graphqlGuardMiddleware', () => {
                 expect(response.status).toBe(status);
                 expect(logger.warn).toHaveBeenCalledOnce();
                 expect(logger.warn).toHaveBeenCalledWith(
-                    'Auth audit',
+                    '[GraphQL] Auth audit',
                     expect.objectContaining({
                         category: 'auth-audit',
                         actor: 'anonymous',
@@ -1171,7 +1171,7 @@ describe('graphiql route', () => {
         test('leaves one audit record per denied request, with nothing taken from the request', async () => {
             await run(`${GRAPHIQL}/x`, COOKIE_POST, { graphql: disabled });
 
-            expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Auth audit', {
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] Auth audit', {
                 category: 'auth-audit',
                 actor: 'anonymous',
                 action: 'graphiql-request',
@@ -1248,7 +1248,7 @@ describe('graphiql route', () => {
                 contentType: 'application/json',
             });
             expect(logger.warn).toHaveBeenCalledWith(
-                'Auth audit',
+                '[GraphQL] Auth audit',
                 expect.objectContaining({
                     action: 'graphql-request',
                     target: '/api/graphiql',
@@ -1282,7 +1282,7 @@ describe('graphiql route', () => {
             expect(await errorOf(response)).toMatchObject({ status: 401, body: { error: 'invalid_token' } });
             expect(next).not.toHaveBeenCalled();
             expect(logger.warn).toHaveBeenCalledWith(
-                'Auth audit',
+                '[GraphQL] Auth audit',
                 expect.objectContaining({ target: '/api/graphiql', reason: 'invalid-token' })
             );
         });

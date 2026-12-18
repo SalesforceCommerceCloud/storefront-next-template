@@ -48,13 +48,13 @@ describe('POST /api/v1/sessions', () => {
         await invokeRoute(action, {});
 
         const entry = { category: 'auth-audit', action: 'guest-session', target: 'guest-session' };
-        expect(logger.warn).toHaveBeenNthCalledWith(1, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(1, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'guest',
             timestamp: expect.any(String),
             outcome: 'success',
         });
-        expect(logger.warn).toHaveBeenNthCalledWith(2, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(2, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'anonymous',
             timestamp: expect.any(String),
@@ -88,7 +88,7 @@ describe('POST /api/v1/sessions', () => {
 
         expect(response.status).toBe(401);
         await expect(response.json()).resolves.toMatchObject({ error: { code: 'NOT_AUTHENTICATED' } });
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: guest login failed', { status: 401 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: guest login failed', { status: 401 });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|refresh_token/);
     });
 
@@ -101,6 +101,6 @@ describe('POST /api/v1/sessions', () => {
         const response = await invokeRoute(action, {});
 
         expect(response.status).toBe(500);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: guest login failed', { name });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: guest login failed', { name });
     });
 });

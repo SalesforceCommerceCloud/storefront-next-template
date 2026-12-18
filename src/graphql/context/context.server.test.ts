@@ -191,12 +191,14 @@ describe('bearer requests through the context factory', () => {
 });
 
 describe('logger', () => {
-    test('gives resolvers the request logger from the router context', () => {
+    test('gives resolvers the request logger from the router context, with the GraphQL prefix', () => {
         const { gql } = createTestGraphql();
         const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
         const routerContext = createRouterContext();
         routerContext.set(loggerContext, logger);
 
-        expect(gql.createContext(routerContext, new Request(ENDPOINT), 'http').logger).toBe(logger);
+        gql.createContext(routerContext, new Request(ENDPOINT), 'http').logger.warn('slow', { durationMs: 2000 });
+
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] slow', { durationMs: 2000 });
     });
 });

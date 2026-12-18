@@ -18,7 +18,7 @@
  * the exemption of bearer requests from the Origin check.
  */
 import { GraphQLError, parse } from 'graphql';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     bearerRouterContext,
     codeOf,
@@ -35,6 +35,10 @@ vi.mock('graphql-yoga', async (importOriginal) =>
 vi.mock('@/graphql/schema/schema.server', async (importOriginal) =>
     (await import('@/graphql/__fixtures__/schema-extensions')).withInjectedExtensions(await importOriginal())
 );
+
+const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+
+beforeEach(() => vi.clearAllMocks());
 
 const CREDENTIALS = { cookie: 'sid=secret' };
 const mutation = 'mutation { betaTouch }';
@@ -206,7 +210,7 @@ describe('createMutationGuard allowedOrigins', () => {
             headers: { 'content-type': 'application/json', ...headers },
         });
         void createMutationGuard(allowedOrigins).onExecute?.({
-            args: { document: parse(mutation), contextValue: { request, authentication } },
+            args: { document: parse(mutation), contextValue: { request, authentication, logger } },
             setResultAndStopExecution,
         } as never);
         return setResultAndStopExecution;
@@ -237,6 +241,16 @@ describe('createMutationGuard allowedOrigins', () => {
         const stop = runGuard(['https://shop.example.com'], headers);
 
         expect(codeOfResult(stop)).toBe('MUTATION_ORIGIN_FORBIDDEN');
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('request rejected', {
+            category: 'graphql-audit',
+            action: 'submit-operation',
+            target: 'graphql-endpoint',
+            outcome: 'denied',
+            timestamp: expect.any(String),
+            actor: 'session',
+            code: 'MUTATION_ORIGIN_FORBIDDEN',
+            status: 403,
+        });
     });
 
     test('still requires a JSON body from a listed origin', () => {
@@ -246,6 +260,22 @@ describe('createMutationGuard allowedOrigins', () => {
         });
 
         expect(codeOfResult(stop)).toBe('MUTATION_CONTENT_TYPE_UNSUPPORTED');
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('request rejected', {
+            category: 'graphql-audit',
+            action: 'submit-operation',
+            target: 'graphql-endpoint',
+            outcome: 'denied',
+            timestamp: expect.any(String),
+            actor: 'session',
+            code: 'MUTATION_CONTENT_TYPE_UNSUPPORTED',
+            status: 415,
+        });
+    });
+
+    test('writes no warning for a mutation it lets through', () => {
+        runGuard(undefined, { origin: 'http://localhost' });
+
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     test('lets a bearer request through without a listed origin', () => {
@@ -268,7 +298,7 @@ describe('createMutationGuard allowedContentTypes', () => {
             body: '{}',
         });
         void createMutationGuard([], allowedContentTypes).onExecute?.({
-            args: { document: parse(mutation), contextValue: { request, authentication: { type: 'session' } } },
+            args: { document: parse(mutation), contextValue: { request, authentication: { type: 'session' }, logger } },
             setResultAndStopExecution,
         } as never);
         return setResultAndStopExecution;

@@ -54,6 +54,9 @@ import {
 import { createContentTypeGuard } from './plugins/content-type-guard.server';
 import { createCors } from './plugins/cors.server';
 import { createEnginePlugin } from './plugins/engine.server';
+import { createYogaLogging } from './plugins/yoga-logging.server';
+import { createPhaseTimingPlugin, timeContext } from './plugins/phase-timing.server';
+import { createPersistedRejectionLogging } from './plugins/persisted-rejection.server';
 import { createMutationGuard } from './plugins/mutation-guard.server';
 import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from './types';
 
@@ -61,7 +64,8 @@ import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from '
  * The Yoga settings every instance over the engine shares: the header allowlists, no multipart, landing page or
  * batching, error masking, the resolver context, CORS (exact origins from `DEFAULT_CORS_ALLOWED_ORIGINS`, never
  * credentials), the request body limit, the parser's token limit, the caps on validation and variable errors, and the
- * engine, mutation-guard and content-type-guard plugins. The caller adds any further plugins and its own `createYoga`
+ * engine, mutation-guard and content-type-guard plugins, and Yoga's log lines on the application's logger (see
+ * `createYogaLogging`). The caller adds any further plugins and its own `createYoga`
  * options. `introspection` allows `__schema` and `__type`; `endpoint` is the route path the instance serves;
  * `hideSuggestions` (default true) omits "Did you mean" hints from validation and variable errors; `capErrors`
  * (default true) applies `DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS`, and false leaves
@@ -77,6 +81,7 @@ export function createSharedYogaOptions(
     }: { introspection: boolean; endpoint: string; hideSuggestions?: boolean; capErrors?: boolean }
 ) {
     const corsSetup = createCors({ allowedOrigins: DEFAULT_CORS_ALLOWED_ORIGINS });
+    const yogaLogging = createYogaLogging();
     return {
         schema: engine.schema,
         // The URL may carry a base path and a site/locale prefix before the endpoint path.
@@ -93,10 +98,15 @@ export function createSharedYogaOptions(
         landingPage: false,
         batching: false,
         maskedErrors: true,
+        // Yoga's own lines (a masked error, an internal warning) go to the application's logger, see `createYogaLogging`.
+        logging: yogaLogging.logging,
         // Validation runs after parsing, so the body is bounded here and the document's tokens by the engine plugin.
         maxRequestBodySize: DEFAULT_MAX_REQUEST_BODY_BYTES,
-        context: ({ request, routerContext }) => createContext(routerContext, request, 'http'),
+        context: ({ request, routerContext }) =>
+            timeContext(request, () => createContext(routerContext, request, 'http')),
         plugins: [
+            yogaLogging.plugin,
+            createPhaseTimingPlugin(),
             createEnginePlugin(engine, {
                 introspection,
                 maxLexicalTokens: DEFAULT_MAX_PARSE_TOKENS,
@@ -131,6 +141,7 @@ export function createGraphqlServer(gql: GraphqlEngine, { endpoint, persistedOpe
                               Object.hasOwn(persistedOperations, id) ? (persistedOperations[id] ?? null) : null,
                           allowArbitraryOperations: false,
                       }),
+                      createPersistedRejectionLogging(),
                   ]
                 : []),
         ],

@@ -49,8 +49,8 @@ File map of `src/graphql`:
 | `context/` | One file per member of the resolver context, and `context.server.ts` puts them together per request (`authentication` is the request's `scapiAuthenticationContext`): `site-context.server.ts`, `session.server.ts` (`GraphqlSession` for cookie and bearer callers), `loaders.server.ts` (per-request product loader), `upstream.server.ts` (`createUpstream`: the view of one operation over its clients' `stats`; it backs `context.upstream`: `calls(scope)` since the operation began, `limit(max, scope)` through a guard that refuses the call over the limit). `types.ts` has `GraphqlContext` and `GraphqlServices` |
 | `scapi/` | How GraphQL maps onto SCAPI: `errors.server.ts` (SCAPI-to-GraphQL error mapping and helpers for resolvers), `expansions.server.ts` (derives the SCAPI `expand` values from the selected fields and their `@expand` directives), `custom-attributes.server.ts` (selection of `c_` properties) |
 | `rules/` | Validation rules, which judge the query text before anything runs: `limits.server.ts`, `mutations.server.ts`. `DEFAULT_GRAPHQL_RULES` is built from them |
-| `middleware/` | Operation and field middleware, which wrap what runs: `limits.server.ts` (`createUpstreamCallLimit`, `createOperationDeadline`), `logging.server.ts` (`createOperationLogging`). `types.ts` has the middleware types |
-| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, parser token cap, abort, deadlines), `mutation-guard.server.ts`, `cors.server.ts`, and `origins.server.ts` (shared by the guard and CORS) |
+| `middleware/` | Operation and field middleware, which wrap what runs: `limits.server.ts` (`createUpstreamCallLimit`, `createOperationDeadline`), `logging.server.ts` (`createOperationLogging`), `tracing.server.ts` (`createOperationTracing`). `types.ts` has the middleware types |
+| `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, parser token cap, abort, deadlines), `mutation-guard.server.ts`, `content-type-guard.server.ts`, `cors.server.ts`, `yoga-logging.server.ts` (Yoga's own log lines), `phase-timing.server.ts` (parse, validate and context durations) and `persisted-rejection.server.ts`. The guards and CORS share `origins.server.ts`, `content-type.server.ts` and `rejection.server.ts` |
 | `generated/` | Output of the generator: `schema.graphql`, `in-process/`, `http/`, `persisted-operations.json`, `resolver-types.ts`. Do not edit |
 | `__fixtures__/` | Test helpers; excluded from operation discovery |
 | `*.test.ts` | One per module, next to it; copy their patterns |
@@ -429,7 +429,7 @@ The client key and operation names depend on what you generated. Check `src/scap
 | Option | Default |
 |--------|---------|
 | `rules` | `DEFAULT_GRAPHQL_RULES`: `createLimitsRule({ operation: { maxDepth: 20, maxAliasCount: 100, maxFieldCount: 1000 }, introspection: { maxDepth: 16, maxFieldCount: 250, maxRootCount: 1 } })` and `createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] })` |
-| `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createUpstreamCallLimit(25)` and `createOperationLogging()` |
+| `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createOperationTracing()`, `createUpstreamCallLimit(25)` and `createOperationLogging()` |
 
 Introspection and GraphiQL aren't options of this instance, because it doesn't serve either. They live on the separate `/api/graphiql` route ([How do I enable GraphiQL or introspection?](#how-do-i-enable-graphiql-or-introspection)).
 
@@ -460,7 +460,7 @@ Yoga's own settings aren't options. `graphql.server.ts` is yours, so change them
 - `createSharedYogaOptions`, to apply to `/api/graphql` and the `/api/graphiql` explorer.
 - The `createYoga` call in `createGraphqlServer`, to apply to `/api/graphql` only.
 
-Examples are `extraParamNames`, `requestId`, `logging`, and `parserAndValidationCache`. See [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). `createSharedYogaOptions` fixes `schema`, `context`, `graphqlEndpoint` (`*` plus the route path), `landingPage: false`, `batching: false`, `maskedErrors: true`, and `multipart: false`. The schema has no upload type, and `DEFAULT_ALLOWED_CONTENT_TYPES` sets the accepted body types. Leave `fetchAPI` and `healthCheckEndpoint` alone. `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request implementation). The health check is unreachable behind the route.
+Examples are `extraParamNames`, `requestId`, and `parserAndValidationCache`. See [Yoga's server options](https://the-guild.dev/graphql/yoga-server/docs/features/graphql-server-options). `createSharedYogaOptions` fixes `schema`, `context`, `graphqlEndpoint` (`*` plus the route path), `landingPage: false`, `batching: false`, `maskedErrors: true`, `multipart: false`, and `logging` (Yoga's own lines go to the application's logger, see [How do I log operations?](#how-do-i-log-operations)). The schema has no upload type, and `DEFAULT_ALLOWED_CONTENT_TYPES` sets the accepted body types. Leave `fetchAPI` and `healthCheckEndpoint` alone. `fetchAPI` is the Request/Response implementation of the endpoint itself (the upstream `fetch` of the SCAPI clients is a separate, per-request implementation). The health check is unreachable behind the route.
 
 Limits split by when they act. [README-GRAPHQL-SECURITY.md](./README-GRAPHQL-SECURITY.md) maps the whole pipeline.
 
@@ -513,7 +513,8 @@ The rules and middleware factories:
 | `createMutationRules` | `({ exclusive?, allowIncremental? })` | `exclusive`: `Mutation.<field>` coordinates that must be the only root field of their operation; root fields are collected through inline fragments and fragment spreads, and an alias does not hide the field. `allowIncremental` (default `false`) allows `@defer` and `@stream` in mutations; when it is off, a directive in a fragment the mutation spreads is rejected too. Queries aren't affected. Violations carry `BAD_USER_INPUT` |
 | `createUpstreamCallLimit` | `(max, { scope? })` | Caps the upstream calls of one request at `max` (a non-negative integer, or a function of the operation event that returns one); `{ scope: 'operation' }` counts only the operation's own calls. The call over it fails with `TOO_MANY_UPSTREAM_CALLS`. See [Cap upstream calls](#how-do-i-cap-upstream-calls-per-request) |
 | `createOperationDeadline` | `(ms)` | Aborts the operation after `ms` milliseconds (a positive integer, or a function of the operation event that returns one), measured from when execution starts. The request ends with `DEADLINE_EXCEEDED` (HTTP 504), even when a resolver ignores the signal. Not registered by default |
-| `createOperationLogging` | `({ level?, maxNameLength? })` | One line per operation, such as `[GraphQL] query ProductPage 84ms`, with `errors` and `upstreamCalls`. The name is cut at `maxNameLength` characters (default 64; `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` in `config.server.ts` sets it for the storefront) and limited to letters, digits and `_`. Variables and documents aren't logged. `level` is a logger method (`'error'`, `'warn'`, `'info'`, `'debug'`); default `'info'` |
+| `createOperationLogging` | `({ level?, maxNameLength?, slowMs?, faultCodes? })` | One line per operation, such as `[GraphQL] query ProductPage`, with `type` and `name` (no `name` for an anonymous operation) as fields, `errors`, `errorCodes`, `upstreamCalls`, `transport`, `duration`: milliseconds with two decimals, with `execute` (the operation itself), `total` (the sum of all) and, over HTTP, `parse`, `validate` and `context`, which run before the operation (timed by the plugin in `plugins/phase-timing.server.ts`; in-process operations have only `execute` and `total`). The name is cut at `maxNameLength` characters (default 64; `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` in `config.server.ts` sets it for the storefront) and limited to letters, digits and `_`. Variables and documents aren't logged. `level` is the logger method for a healthy operation (`'error'`, `'warn'`, `'info'`, `'debug'`); default `'info'`. An operation whose `duration.total` is `slowMs` or more (default 1500, `DEFAULT_SLOW_OPERATION_MS` in `config.server.ts`) or that ends with a fault (a code in `FAULT_CODES` in `fault-codes.server.ts` or in `faultCodes`, an unmapped exception, or an error without a code that arose while a field ran, such as a value that doesn't fit its scalar) logs at `warn`, or at `level` if that is more severe. Client errors such as `BAD_USER_INPUT` keep `level` |
+| `createOperationTracing` | `({ maxNameLength?, faultCodes? })` | One span `sfnext.graphql.operation` per operation while tracing is on (see [Performance metrics](./README-PERFORMANCE-METRICS.md)); a no-op otherwise. Attributes: `graphql.operation.type`, `graphql.operation.name` (cut and sanitized like the log line), `sfnext.graphql.transport`, `sfnext.graphql.outcome` (`ok`, `error` for errors the client caused, `fault`), `sfnext.graphql.errors`, `sfnext.graphql.error_codes`, `sfnext.graphql.upstream_calls` and `sfnext.graphql.duration.<phase>_ms` (`execute` and `total`, over HTTP also `parse`, `validate` and `context`). The phases are attributes of this one span, not spans of their own. A fault (the same test as the log's `warn`) marks the span failed with a fixed message. Variables, documents and error messages never reach a span. Listed first in `DEFAULT_OPERATION_MIDDLEWARE` so the other middleware runs inside it. Managed Runtime may keep only the attributes on its allow-list |
 
 To remove a limit, pass the list without its entry.
 
@@ -697,7 +698,7 @@ const report: GraphqlOperationMiddleware = (event, next) => {
     void event.operation.done.then(() => {
         for (const error of event.operation.errors) {
             const name = event.operation.name ?? '(anonymous)';
-            event.context.logger.error(`[GraphQL] ${name}: ${error.message}`, { path: error.path });
+            event.context.logger.error(`${name}: ${error.message}`, { path: error.path });
         }
     });
     return next();
@@ -728,7 +729,7 @@ A thrown `GraphQLError` in operation middleware is the response: `{ errors: [err
 
 Any other error that's thrown or rejected in operation middleware isn't a result. The engine rethrows it unchanged. In-process, `execute()` rejects with that error. Over HTTP, the client gets status 500 with the masked `Unexpected error.` (`INTERNAL_SERVER_ERROR`). To give the client a response, throw a `GraphQLError`.
 
-Validation runs first. An operation that a rule rejects doesn't reach operation or field middleware, so `createOperationLogging` writes no line for it.
+Validation runs first. An operation that a rule rejects doesn't reach operation or field middleware, so `createOperationLogging` writes no line for it. The origin and content-type guards and the persisted-operation rejections write a `[GraphQL] request rejected` audit warning instead: `category`, `action`, `target`, `outcome: 'denied'`, `timestamp`, `actor` (a role: `session` or `bearer`, or `client` when the request is refused before authentication) and the rejection `code` (plus `status` for the guards). The correlation ID and client IP come from the request logger; nothing the client sent is logged.
 
 ### What happens when I throw or abort?
 
@@ -829,9 +830,11 @@ The thrown `GraphQLError` becomes the result, with its `extensions.code` kept. U
 
 ### How do I log operations?
 
-`createOperationLogging()` is in `DEFAULT_OPERATION_MIDDLEWARE`, in every environment. To stop logging, pass `middleware.operation` without it. To keep the log line out of production logs, list `createOperationLogging({ level: 'debug' })` instead.
+`createOperationLogging()` is in `DEFAULT_OPERATION_MIDDLEWARE`, in every environment. To stop logging, pass `middleware.operation` without it. Healthy operations log at `info`, which the logger's production default (`warn`) hides; slow and server-failing ones log at `warn` and show. To keep healthy lines out even when `info` is enabled, list `createOperationLogging({ level: 'debug' })` instead.
 
-It logs through the `context.logger` method of its `level` (default `info`) with `errors` and `upstreamCalls`, the upstream calls counted for the operation. The message contains the operation type, name, and duration. Variables and the document aren't logged. For other fields or sinks, write your own operation middleware as in `logOperation` earlier in this guide.
+It logs through the `context.logger` method of its `level` (default `info`) with `errors` and `upstreamCalls`, the upstream calls counted for the operation. The message contains the operation type and name; the durations are in the `duration` metadata. Variables and the document aren't logged. The log and the span derive their facts from one `summarizeOperation` (`middleware/operation-summary.server.ts`), and `context.logger` is the GraphQL logger (`logger.server.ts`, `getGraphqlLogger` outside a resolver): it puts `[GraphQL]` in front of every message, so log the bare message and the layout changes in one place. Add the codes of your own faults to `FAULT_CODES` in `fault-codes.server.ts`, or pass `faultCodes` to `createOperationLogging` and `createOperationTracing`; an unlisted code counts as the client's.
+
+Yoga's own lines, such as a masked resolver error, go to the request's logger with its bindings and the `requestId`, as `[GraphQL] ...` lines at `warn` or `error`; Yoga's per-request `info` line is left out. For other fields or sinks, write your own operation middleware as in `logOperation` earlier in this guide.
 
 ## How do I lock the BFF to my operations?
 

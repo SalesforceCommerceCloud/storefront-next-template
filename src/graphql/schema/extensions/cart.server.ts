@@ -25,6 +25,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { ApiError, type ShopperBasketsV2 } from '@/scapi';
+import { FAULT_CODES } from '@/graphql/fault-codes.server';
 import { asMissingBasket, badInput, orNullIfBasketGone } from '@/graphql/scapi/errors.server';
 import type { Resolvers } from '@/graphql/generated/resolver-types';
 import { recalculateBasket, resolveBasketCurrency, transferGuestBasket } from '@/lib/api/basket-transfer.server';
@@ -197,7 +198,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                     error,
                 });
                 throw new GraphQLError('The basket was transferred but could not be repriced. Read it again.', {
-                    extensions: { code: 'BASKET_QUALIFICATION_UNAVAILABLE', basketId: transferred.basketId },
+                    extensions: { code: FAULT_CODES.BASKET_QUALIFICATION_UNAVAILABLE, basketId: transferred.basketId },
                 });
             }
             const updated = requireBasket(repriced, 'updateBasket');

@@ -23,6 +23,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { ApiClientStats } from '@/lib/api-clients.stats.server';
+import { FAULT_CODES } from '@/graphql/fault-codes.server';
 import type { GraphqlServices, UpstreamScope } from './types';
 
 const isApiClientStats = (value: unknown): value is ApiClientStats =>
@@ -37,7 +38,7 @@ const isApiClientStats = (value: unknown): value is ApiClientStats =>
 /** The error of a call refused by the limit: it fails before it leaves the process with `TOO_MANY_UPSTREAM_CALLS`. */
 const tooManyUpstreamCalls = () =>
     new GraphQLError('Too many upstream calls in one request.', {
-        extensions: { code: 'TOO_MANY_UPSTREAM_CALLS' },
+        extensions: { code: FAULT_CODES.TOO_MANY_UPSTREAM_CALLS },
     });
 
 /**

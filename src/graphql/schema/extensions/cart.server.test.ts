@@ -588,7 +588,7 @@ describe('Mutation.transferBasket', () => {
             const logger = spyLogger();
             await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
             expect(logger.warn).toHaveBeenCalledTimes(1);
-            expect(logger.warn).toHaveBeenCalledWith('Basket audit', {
+            expect(logger.warn).toHaveBeenCalledWith('[GraphQL] Basket audit', {
                 category: 'basket-audit',
                 actor: 'guest',
                 action: 'transfer-basket',
@@ -610,7 +610,7 @@ describe('Mutation.transferBasket', () => {
                 logger as unknown as Logger
             );
             expect(logger.warn).toHaveBeenCalledTimes(1);
-            expect(logger.warn).toHaveBeenCalledWith('Basket audit', {
+            expect(logger.warn).toHaveBeenCalledWith('[GraphQL] Basket audit', {
                 category: 'basket-audit',
                 actor: 'shopper',
                 action: 'transfer-basket',
@@ -644,7 +644,8 @@ describe('Mutation.transferBasket', () => {
             const { body } = await run(yoga, transfer(), SAME_ORIGIN, undefined, logger as unknown as Logger);
             expect(body.errors).toHaveLength(1);
             expect(body.errors?.[0]?.extensions?.code).not.toBe('REGISTERED_SESSION_REQUIRED');
-            expect(logger.warn).not.toHaveBeenCalled();
+            // The operation's own summary line is a warning too; only the audit entry must be absent.
+            expect(logger.warn).not.toHaveBeenCalledWith('[GraphQL] Basket audit', expect.anything());
             expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
         });
 

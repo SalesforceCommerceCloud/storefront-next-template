@@ -23,6 +23,7 @@
  * - User context handling
  * - Error handling
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, act } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, MemoryRouter } from 'react-router';
@@ -704,6 +705,90 @@ describe('PageViewTracker', () => {
             });
 
             await waitForTracking(2);
+        });
+    });
+
+    // One `view_page` per distinct URL (path + query + hash) the shopper lands on. Adapters
+    // (GA4/GTM, TikTok, Data 360) rely on this to emit exactly one page view per navigation.
+    describe('SPA navigation contract', () => {
+        const trackedPaths = () =>
+            vi.mocked(createEvent).mock.calls.map(([, data]) => (data as { path?: string }).path);
+
+        it('emits once on initial load under StrictMode', async () => {
+            const router = createMemoryRouter([{ path: '*', element: <PageViewTracker /> }], {
+                initialEntries: ['/'],
+            });
+            render(
+                <StrictMode>
+                    <RouterProvider router={router} />
+                </StrictMode>
+            );
+
+            await waitForTracking(1);
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('emits once per push, query, hash, back, and forward navigation', async () => {
+            const { router } = renderPageViewTracker('/');
+            await waitForTracking(1);
+
+            const steps: Array<string | number> = ['/a', '/a?color=red', '/a?color=red#reviews', -1, -1, 1];
+            for (const [index, to] of steps.entries()) {
+                await act(async () => {
+                    await (typeof to === 'number' ? router.navigate(to) : router.navigate(to));
+                });
+                await waitForTracking(index + 2);
+            }
+
+            expect(trackedPaths()).toEqual([
+                '/',
+                '/a',
+                '/a?color=red',
+                '/a?color=red#reviews',
+                '/a?color=red',
+                '/a',
+                '/a?color=red',
+            ]);
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(7);
+        });
+
+        it('does not emit again when navigating to the current URL', async () => {
+            const { router } = renderPageViewTracker('/a?color=red');
+            await waitForTracking(1);
+
+            await act(async () => {
+                await router.navigate('/a?color=red');
+            });
+            await waitForAsyncTracking();
+
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('skips blocklisted routes and emits on return once the reset duration has passed', async () => {
+            const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+            mockUseConfig.mockReturnValue({
+                ...defaultConfig,
+                engagement: {
+                    analytics: { ...defaultConfig.engagement.analytics, pageViewsBlocklist: ['/product'] },
+                },
+            });
+            const { router } = renderPageViewTracker('/');
+            await waitForTracking(1);
+
+            await act(async () => {
+                await router.navigate('/product/123');
+            });
+            await waitForAsyncTracking();
+            expect(trackedPaths()).toEqual(['/']);
+
+            now.mockReturnValue(10_000 + defaultConfig.engagement.analytics.pageViewsResetDuration);
+            await act(async () => {
+                await router.navigate(-1);
+            });
+            await waitForTracking(2);
+
+            expect(trackedPaths()).toEqual(['/', '/']);
+            now.mockRestore();
         });
     });
 

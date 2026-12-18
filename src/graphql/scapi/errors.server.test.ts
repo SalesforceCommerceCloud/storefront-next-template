@@ -65,7 +65,7 @@ describe('mapScapiError', () => {
         expect(mapped).toBeInstanceOf(GraphQLError);
         const error = mapped as GraphQLError;
         expect(error.message).toBe('Conflict.');
-        expect(error.originalError).toBeUndefined();
+        expect(error.cause).toBeUndefined();
         expect(error.extensions).toEqual({ code: 'CONFLICT', scapi: { status: 409 } });
     });
 

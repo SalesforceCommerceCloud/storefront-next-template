@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 /** The Yoga plugin that only lets a request through when its body, if it has one, has an allowed content type. */
-import { GraphQLError } from 'graphql';
 import type { Plugin } from 'graphql-yoga';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { DEFAULT_ALLOWED_CONTENT_TYPES } from '../config.server';
 import { isAllowedContentType, parseAllowedContentTypes } from './content-type.server';
+import { rejectOperation } from './rejection.server';
 
 /**
  * Refuses an operation whose body has a content type outside `allowedContentTypes` with 415
@@ -38,21 +38,25 @@ import { isAllowedContentType, parseAllowedContentTypes } from './content-type.s
  * by GET with 405. A GET query stays supported: it is a simple cross-site request too, so a custom query with side
  * effects is reachable that way. See "Request methods and content types" in docs/README-GRAPHQL-SECURITY.md.
  *
+ * A rejection writes an audit `warn` line (see `rejectOperation`).
+ *
  * @param allowedContentTypes - the media types a body may have; `DEFAULT_ALLOWED_CONTENT_TYPES` by default
  */
 export function createContentTypeGuard(allowedContentTypes: readonly string[] = DEFAULT_ALLOWED_CONTENT_TYPES): Plugin {
     const allowed = parseAllowedContentTypes('createContentTypeGuard', allowedContentTypes);
     return {
         onExecute({ args, setResultAndStopExecution }) {
-            const { request } = args.contextValue as unknown as GraphqlContext;
+            const context = args.contextValue as unknown as GraphqlContext;
+            const { request } = context;
             if (request.method === 'GET' || isAllowedContentType(request.headers.get('content-type'), allowed)) return;
-            setResultAndStopExecution({
-                errors: [
-                    new GraphQLError('The content type of the request body is not supported.', {
-                        extensions: { code: 'CONTENT_TYPE_UNSUPPORTED', http: { status: 415 } },
-                    }),
-                ],
-            });
+            setResultAndStopExecution(
+                rejectOperation(
+                    context,
+                    'CONTENT_TYPE_UNSUPPORTED',
+                    'The content type of the request body is not supported.',
+                    415
+                )
+            );
         },
     };
 }

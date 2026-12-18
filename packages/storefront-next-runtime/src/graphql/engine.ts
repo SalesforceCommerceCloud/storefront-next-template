@@ -91,7 +91,7 @@ function toResult(error: unknown, aborted: boolean, signal: AbortSignal): { erro
     if (cause instanceof GraphQLError) return { errors: [cause] };
     if (!aborted) throw error;
     const original = cause instanceof Error ? cause : new Error(String(cause), { cause });
-    return { errors: [new GraphQLError(original.message, { originalError: original })] };
+    return { errors: [new GraphQLError(original.message, { cause: original })] };
 }
 
 /**

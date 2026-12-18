@@ -19,7 +19,7 @@ import { isExcludedRoute } from '@salesforce/storefront-next-runtime/site-contex
 import { BEARER_CONTEXT_HEADERS, type ScapiAuthentication } from '@/lib/api-clients.server';
 import { sessionError } from '@/extensions/graphql-transport-http/lib/headless-session.server';
 import { ErrorCode } from '@/lib/error-codes';
-import { getLogger } from '@/lib/logger.server';
+import { getGraphqlLogger } from '@/graphql/logger.server';
 import { maintenanceResponseContext } from '@/lib/maintenance';
 import { getBasePath } from '@/lib/utils';
 import { authRequestPolicyContext, publishRequestAuth } from '@/middlewares/auth.utils';
@@ -75,9 +75,9 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
         route === 'sessions' ? sessionUnavailableResponse : graphqlUnavailableResponse
     );
 
-    const logger = getLogger(context);
+    const logger = getGraphqlLogger(context);
     if (!configReadable) {
-        logger.warn('GraphQL guard: app config is unavailable, cookie sessions are treated as not allowed');
+        logger.warn('guard: app config is unavailable, cookie sessions are treated as not allowed');
     }
 
     // The explorer is off unless the config says otherwise; its own route answers 404 too, this covers a route that
@@ -135,7 +135,7 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
         // A GraphQL client cannot follow a redirect that replays a POST: it gets a GraphQL-shaped 401 and retries.
         // The recovered session cookies travel on this response.
         recovered: () => {
-            logger.info('GraphQL guard: token invalidation recovery succeeded, asking the GraphQL client to retry');
+            logger.info('guard: token invalidation recovery succeeded, asking the GraphQL client to retry');
             return graphqlRetryResponse();
         },
     });
@@ -350,12 +350,12 @@ function authenticateBearer(
     context: Readonly<RouterContextProvider>,
     request: Request,
     bearerAccessToken: string,
-    logger: ReturnType<typeof getLogger>,
+    logger: ReturnType<typeof getGraphqlLogger>,
     endpoint: string
 ): Response | null {
     const result = authDataFromAccessToken(bearerAccessToken);
     if ('error' in result) {
-        if (result.error === 'token_expired') logger.debug('GraphQL guard: bearer token expired');
+        if (result.error === 'token_expired') logger.debug('guard: bearer token expired');
         else auditDenied(logger, 'graphql-request', endpoint, 'invalid-token');
         return authErrorResponse(result.error);
     }
@@ -367,7 +367,7 @@ function authenticateBearer(
         contextHeaders: bearerContextHeaders(request),
     });
 
-    logger.debug('GraphQL guard: bearer token accepted', { userType: authData.userType });
+    logger.debug('guard: bearer token accepted', { userType: authData.userType });
     return null;
 }
 

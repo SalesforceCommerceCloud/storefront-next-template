@@ -20,7 +20,7 @@
  */
 import type { RouterContextProvider } from 'react-router';
 import type { OperationContext } from '@salesforce/storefront-next-runtime/graphql';
-import { getLogger } from '@/lib/logger.server';
+import { getGraphqlLogger } from '@/graphql/logger.server';
 import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { createLoaders } from './loaders.server';
 import { requestSiteContext } from './site-context.server';
@@ -74,7 +74,7 @@ export function createContextFactory({
                 session: createSession(routerContext, signal),
                 loaders: createLoaders(scapi),
                 siteContext: requestSiteContext(routerContext),
-                logger: getLogger(routerContext),
+                logger: getGraphqlLogger(routerContext),
             };
         });
 }

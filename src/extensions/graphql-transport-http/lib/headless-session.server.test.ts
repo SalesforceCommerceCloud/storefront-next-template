@@ -37,7 +37,7 @@ import {
 
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn() }));
 const denied = (reason: string) => [
-    'Auth audit',
+    '[GraphQL] Auth audit',
     {
         category: 'auth-audit',
         actor: 'anonymous',
@@ -225,7 +225,7 @@ describe('sessionAction', () => {
         const response = await sessionAction({ name: 'login', handle, mapError: () => undefined })(post('{}'));
 
         expect(response.status).toBe(401);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: login failed', { status: 401 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: login failed', { status: 401 });
         expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/SECRET|refresh_token/);
     });
 
@@ -234,7 +234,7 @@ describe('sessionAction', () => {
 
         await sessionAction({ name: 'logout', handle, logLevel: 'warn' })(post('{}'));
 
-        expect(logger.warn).toHaveBeenCalledWith('Headless sessions: logout failed', { status: 429 });
+        expect(logger.warn).toHaveBeenCalledWith('[GraphQL] Headless sessions: logout failed', { status: 429 });
         expect(logger.error).not.toHaveBeenCalled();
     });
 
@@ -247,7 +247,7 @@ describe('sessionAction', () => {
         const response = await sessionAction({ name: 'x', handle })(post('{}'));
 
         expect(response.status).toBe(500);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: x failed', { name });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: x failed', { name });
     });
 });
 
@@ -425,7 +425,7 @@ describe('adoptRequestBearer', () => {
 
 describe('auditAuthOutcome', () => {
     const entry = (action: string, fields: Record<string, unknown>) => [
-        'Auth audit',
+        '[GraphQL] Auth audit',
         {
             category: 'auth-audit',
             action,
@@ -448,7 +448,7 @@ describe('auditAuthOutcome', () => {
     it('audits a passwordless authorize as an anonymous request for a login code', async () => {
         await auditAuthOutcome(new RouterContextProvider(), 'passwordless-authorize', () => Promise.resolve(undefined));
 
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Auth audit', {
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] Auth audit', {
             category: 'auth-audit',
             action: 'passwordless-authorize',
             target: 'passwordless-login-code',

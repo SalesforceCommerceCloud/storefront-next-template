@@ -54,6 +54,7 @@
         "a11y": "pnpm --filter ./e2e a11y"
     },
     "dependencies": {
+        "@graphql-hive/logger": "1.2.0",
         "@graphql-tools/schema": "11.0.9",
         "@graphql-tools/utils": "13.2.2",
         "@graphql-yoga/plugin-persisted-operations": "4.1.1",

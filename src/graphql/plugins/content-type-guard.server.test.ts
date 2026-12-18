@@ -15,8 +15,12 @@
  */
 /** The content-type guard: a request to the endpoint that carries a body must carry one of the allowed types. */
 import type { GraphQLError } from 'graphql';
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createContentTypeGuard } from './content-type-guard.server';
+
+const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+
+beforeEach(() => vi.clearAllMocks());
 
 const run = (method: string, contentType?: string, allowed?: readonly string[]) => {
     const setResultAndStopExecution = vi.fn();
@@ -26,7 +30,7 @@ const run = (method: string, contentType?: string, allowed?: readonly string[]) 
         ...(method !== 'GET' && contentType !== undefined && { body: '{}' }),
     });
     void createContentTypeGuard(allowed).onExecute?.({
-        args: { contextValue: { request } },
+        args: { contextValue: { request, logger, authentication: { type: 'session' } } },
         setResultAndStopExecution,
     } as never);
     return setResultAndStopExecution;
@@ -63,6 +67,22 @@ describe('createContentTypeGuard with the default list', () => {
         expect(errors).toHaveLength(1);
         expect(errors[0].message).toBe('The content type of the request body is not supported.');
         expect(errors[0].extensions).toEqual({ code: 'CONTENT_TYPE_UNSUPPORTED', http: { status: 415 } });
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('request rejected', {
+            category: 'graphql-audit',
+            action: 'submit-operation',
+            target: 'graphql-endpoint',
+            outcome: 'denied',
+            timestamp: expect.any(String),
+            actor: 'session',
+            code: 'CONTENT_TYPE_UNSUPPORTED',
+            status: 415,
+        });
+    });
+
+    test('writes no warning for a request it lets through', () => {
+        run('POST', 'application/json');
+
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     test('refuses a QUERY request, which Yoga reads the body of like a POST, with a form-encoded body', () => {

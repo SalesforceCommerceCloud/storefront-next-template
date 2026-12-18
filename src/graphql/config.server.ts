@@ -19,7 +19,8 @@
  * - Validation rules and operation middleware: `DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`.
  * - Request size: `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`.
  * - Errors reported per request: `DEFAULT_MAX_VALIDATION_ERRORS`, `DEFAULT_MAX_COERCION_ERRORS`.
- * - Operation name length in the log: `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH`.
+ * - Operation name length in the log: `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH`; slow-operation threshold:
+ *   `DEFAULT_SLOW_OPERATION_MS`.
  * - Allowed request and response headers: `DEFAULT_ALLOWED_REQUEST_HEADERS`, `DEFAULT_ALLOWED_RESPONSE_HEADERS`.
  * - Origins: `DEFAULT_MUTATION_ALLOWED_ORIGINS`, `DEFAULT_CORS_ALLOWED_ORIGINS`.
  * - Request body content types: `DEFAULT_ALLOWED_CONTENT_TYPES`.
@@ -32,6 +33,7 @@ import type { ValidationRule } from 'graphql';
 import { BEARER_CONTEXT_HEADERS } from '@/lib/api-clients.server';
 import { createUpstreamCallLimit } from './middleware/limits.server';
 import { createOperationLogging } from './middleware/logging.server';
+import { createOperationTracing } from './middleware/tracing.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
 import { createLimitsRule } from './rules/limits.server';
 import { createMutationRules } from './rules/mutations.server';
@@ -107,13 +109,25 @@ export const DEFAULT_MAX_COERCION_ERRORS = 1;
 export const DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH = 64;
 
 /**
- * The operation middleware `createGraphqlEngine` applies unless `middleware.operation` is given: at most 25 upstream
+ * The duration, in milliseconds, from which `createOperationLogging` writes an operation's line as a warning, so a slow
+ * operation shows at the production default log level.
+ */
+export const DEFAULT_SLOW_OPERATION_MS = 1500;
+
+/**
+ * The operation middleware `createGraphqlEngine` applies unless `middleware.operation` is given: a trace span per
+ * operation while tracing is on (`createOperationTracing`), at most 25 upstream
  * calls per request (every call of the request's clients counts, from where the operation began) and one log line per
- * operation, with its name cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` characters.
+ * operation, with its name cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` characters and a warning for an
+ * operation that is slow (`DEFAULT_SLOW_OPERATION_MS`) or ends with a fault.
  */
 export const DEFAULT_OPERATION_MIDDLEWARE: readonly GraphqlOperationMiddleware[] = [
+    createOperationTracing({ maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH }),
     createUpstreamCallLimit(25),
-    createOperationLogging({ maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH }),
+    createOperationLogging({
+        maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH,
+        slowMs: DEFAULT_SLOW_OPERATION_MS,
+    }),
 ];
 
 /** Request headers the endpoint reads itself; everything else is removed before authentication and resolvers. */

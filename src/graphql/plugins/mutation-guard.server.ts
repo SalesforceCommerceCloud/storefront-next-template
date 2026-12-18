@@ -14,16 +14,13 @@
  * limitations under the License.
  */
 /** The Yoga plugin that only lets mutations through from an allowed origin and with an allowed body content type. */
-import { getOperationAST, GraphQLError } from 'graphql';
+import { getOperationAST } from 'graphql';
 import type { Plugin } from 'graphql-yoga';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { DEFAULT_ALLOWED_CONTENT_TYPES } from '../config.server';
 import { isAllowedContentType, parseAllowedContentTypes } from './content-type.server';
 import { assertExactOrigins, requestOrigin } from './origins.server';
-
-function rejection(code: string, message: string, status: number) {
-    return { errors: [new GraphQLError(message, { extensions: { code, http: { status } } })] };
-}
+import { rejectOperation } from './rejection.server';
 
 /**
  * Rejects a mutation unless its origin equals the request URL's origin or is one of `allowedOrigins`, and its body has
@@ -40,6 +37,8 @@ function rejection(code: string, message: string, status: number) {
  * to guard. The content-type requirement still applies.
  *
  * `allowedContentTypes` are exact media types (see `createContentTypeGuard`); `DEFAULT_ALLOWED_CONTENT_TYPES` by default.
+ *
+ * A rejection writes an audit `warn` line (see `rejectOperation`).
  */
 export function createMutationGuard(
     allowedOrigins: readonly string[] = [],
@@ -50,19 +49,26 @@ export function createMutationGuard(
     return {
         onExecute({ args, setResultAndStopExecution }) {
             if (getOperationAST(args.document, args.operationName)?.operation !== 'mutation') return;
-            const { request, authentication } = args.contextValue as unknown as GraphqlContext;
+            const context = args.contextValue as unknown as GraphqlContext;
+            const { request, authentication } = context;
             const origin = requestOrigin(request);
             const permitted =
                 origin !== null && (origin === new URL(request.url).origin || allowedOrigins.includes(origin));
             if (authentication.type !== 'bearer' && !permitted) {
                 setResultAndStopExecution(
-                    rejection('MUTATION_ORIGIN_FORBIDDEN', 'Mutations require a request from an allowed origin.', 403)
+                    rejectOperation(
+                        context,
+                        'MUTATION_ORIGIN_FORBIDDEN',
+                        'Mutations require a request from an allowed origin.',
+                        403
+                    )
                 );
                 return;
             }
             if (!isAllowedContentType(request.headers.get('content-type'), allowedTypes)) {
                 setResultAndStopExecution(
-                    rejection(
+                    rejectOperation(
+                        context,
                         'MUTATION_CONTENT_TYPE_UNSUPPORTED',
                         'The content type of the request body is not supported for mutations.',
                         415

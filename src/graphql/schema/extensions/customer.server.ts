@@ -25,6 +25,7 @@
 import { GraphQLError } from 'graphql';
 import { ApiError, type ShopperCustomers } from '@/scapi';
 import { isPasswordValid } from '@/lib/utils';
+import { FAULT_CODES } from '@/graphql/fault-codes.server';
 import { badInput } from '@/graphql/scapi/errors.server';
 import type { CustomerAddressInput, Resolvers } from '@/graphql/generated/resolver-types';
 import { requireRegistered } from '@/graphql/context/registered.server';
@@ -164,7 +165,7 @@ const resolvers: Resolvers<GraphqlContext> = {
             } catch {
                 // The password is already changed upstream; the client must sign in with the new password.
                 throw new GraphQLError('The password was changed, but signing in again failed', {
-                    extensions: { code: 'PASSWORD_UPDATED_LOGIN_FAILED' },
+                    extensions: { code: FAULT_CODES.PASSWORD_UPDATED_LOGIN_FAILED },
                 });
             }
             // Bearer clients receive the new SLAS tokens in `session` so they stay signed in after the change.

@@ -52,13 +52,13 @@ describe('POST /api/v1/sessions/logout', () => {
         await invokeRoute(action, tokens);
 
         const entry = { category: 'auth-audit', action: 'logout', target: 'authenticated-session' };
-        expect(logger.warn).toHaveBeenNthCalledWith(1, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(1, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'anonymous',
             timestamp: expect.any(String),
             outcome: 'success',
         });
-        expect(logger.warn).toHaveBeenNthCalledWith(2, 'Auth audit', {
+        expect(logger.warn).toHaveBeenNthCalledWith(2, '[GraphQL] Auth audit', {
             ...entry,
             actor: 'anonymous',
             timestamp: expect.any(String),
@@ -96,7 +96,7 @@ describe('POST /api/v1/sessions/logout', () => {
         const response = await invokeRoute(action, tokens);
 
         expect(response.status).toBe(401);
-        expect(logger.warn).toHaveBeenCalledWith('Headless sessions: logout failed', { status: 401 });
+        expect(logger.warn).toHaveBeenCalledWith('[GraphQL] Headless sessions: logout failed', { status: 401 });
         expect(logger.error).not.toHaveBeenCalled();
         expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/SECRET|refresh_token/);
     });

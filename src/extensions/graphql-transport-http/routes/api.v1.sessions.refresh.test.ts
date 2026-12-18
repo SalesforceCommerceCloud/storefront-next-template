@@ -49,7 +49,7 @@ describe('POST /api/v1/sessions/refresh', () => {
     it('audits a successful refresh without the tokens', async () => {
         await invokeRoute(action, { refreshToken: 'refresh-1' });
 
-        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Auth audit', {
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] Auth audit', {
             category: 'auth-audit',
             action: 'refresh',
             target: 'authenticated-session',
@@ -98,7 +98,7 @@ describe('POST /api/v1/sessions/refresh', () => {
             await expect(response.json()).resolves.toEqual({
                 error: { code: 'NOT_AUTHENTICATED', message: 'The refresh token is invalid or expired' },
             });
-            expect(logger.warn).toHaveBeenCalledExactlyOnceWith('Auth audit', {
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] Auth audit', {
                 category: 'auth-audit',
                 action: 'refresh',
                 target: 'authenticated-session',
@@ -127,7 +127,7 @@ describe('POST /api/v1/sessions/refresh', () => {
         const response = await invokeRoute(action, { refreshToken: 'refresh-1' });
 
         expect(response.status).toBeGreaterThanOrEqual(500);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: refresh failed', { status: 503 });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: refresh failed', { status: 503 });
     });
 
     it('answers 500 for a network failure and logs it by name only', async () => {
@@ -136,6 +136,6 @@ describe('POST /api/v1/sessions/refresh', () => {
         const response = await invokeRoute(action, { refreshToken: 'refresh-1' });
 
         expect(response.status).toBe(500);
-        expect(logger.error).toHaveBeenCalledWith('Headless sessions: refresh failed', { name: 'TypeError' });
+        expect(logger.error).toHaveBeenCalledWith('[GraphQL] Headless sessions: refresh failed', { name: 'TypeError' });
     });
 });
