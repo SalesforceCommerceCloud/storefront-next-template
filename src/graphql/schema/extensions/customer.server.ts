@@ -56,7 +56,7 @@ function addressId(value: string): string {
 }
 
 /** Trims the address fields, rejects blank required ones and drops optional fields that are null or blank. */
-function addressBody(input: CustomerAddressInput): Omit<AddressBody, 'addressId'> {
+function addressBody(input: CustomerAddressInput) {
     const firstName = input.firstName?.trim();
     const lastName = input.lastName?.trim();
     const countryCode = input.countryCode?.trim();

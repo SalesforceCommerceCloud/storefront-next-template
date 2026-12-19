@@ -13373,6 +13373,8 @@ interface components$11 {
        * @example Supervisor
        */
       title?: string;
+    } & {
+      [key: string]: unknown;
     };
     /** @description Document representing a payment card. */
     PaymentCard: {
@@ -13671,11 +13673,6 @@ interface components$11 {
        */
       preferredLocale?: string;
       /**
-       * @description The stored ID of the customer's preferred store for the requested site. Only that site's value is read; there is no Default fallback. Omitted from responses when no preference is set for the site. On PATCH, omission leaves the preference unchanged; null or an empty string clears only that site's value. Store existence and site association are not validated. IDs are stored and returned unchanged, even if the store was deleted or updated after the customer selected it as their preferred store.
-       * @example store-001
-       */
-      preferredStoreId?: string | null;
-      /**
        * Format: date-time
        * @description The time when the customer previously logged in.
        * @example 9999-12-31T00:00:00.0Z
@@ -13707,6 +13704,8 @@ interface components$11 {
        * @example Mr.
        */
       title?: string;
+    } & {
+      [key: string]: unknown;
     };
     /** @description Document representing the registration information for a customer. */
     CustomerRegistration: {

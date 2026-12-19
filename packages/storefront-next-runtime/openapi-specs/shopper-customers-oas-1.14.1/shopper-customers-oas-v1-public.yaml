@@ -6,7 +6,7 @@ info:
   x-api-type: Shopper
   x-api-family: Customer
   title: Shopper Customers
-  version: 1.14.0
+  version: 1.14.1
   description: |
     [Download API specification](https://developer.salesforce.com/static/commercecloud/commerce-api/shopper-customers/shopper-customers-oas-v1-public.yaml)
 
@@ -61,22 +61,6 @@ info:
       -H "Authorization: Bearer {access_token}"
     ```
 
-
-    ### Manage a Customer's Preferred Store
-
-    Use `PATCH /customers/{customerId}` with the string attribute `preferredStoreId` to set the customer's preferred store for the site specified by `siteId`. A nonempty ID must not exceed 256 characters. Store existence and site association are not validated; IDs are stored and returned unchanged. Omit `preferredStoreId` to leave the preference unchanged.
-
-    ```json
-    {
-      "preferredStoreId": "store-001"
-    }
-    ```
-
-    To clear the preference, send `{"preferredStoreId": null}` or `{"preferredStoreId": ""}`. Updates and clears affect only the requested site and preserve other sites' preferences.
-
-    `GET /customers/{customerId}` returns only the stored preferred store ID for the requested site. There is no Default fallback. When no preference is set for that site, `preferredStoreId` is omitted from the response.
-
-    The returned ID can be invalid if the store was deleted or updated after the customer selected it as their preferred store. Applications must handle a saved ID that no longer identifies an available store.
 
     ### Register a New Customer
 
@@ -417,8 +401,6 @@ paths:
             examples:
               UpdateCustomerBody:
                 $ref: '#/components/examples/UpdateCustomerBody'
-              ClearPreferredStoreBody:
-                $ref: '#/components/examples/ClearPreferredStoreBody'
         required: true
       responses:
         '200':
@@ -2069,7 +2051,13 @@ components:
         - countryCode
         - lastName
       type: object
-      additionalProperties: false
+      additionalProperties:
+        title: Additional Property Support
+        description: |-
+          This type supports additional properties passed along with the defined properties of this API.
+          To indicate that the properties were defined and expected to be handled as additional properties, they are expected to be prefixed with a `c_`.
+          The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
+        example: c_trackingId
     PaymentCard:
       additionalProperties: false
       description: Document representing a payment card.
@@ -2382,12 +2370,6 @@ components:
           description: The customer's preferred locale.
           example: us-en
           type: string
-        preferredStoreId:
-          description: The stored ID of the customer's preferred store for the requested site. Only that site's value is read; there is no Default fallback. Omitted from responses when no preference is set for the site. On PATCH, omission leaves the preference unchanged; null or an empty string clears only that site's value. Store existence and site association are not validated. IDs are stored and returned unchanged, even if the store was deleted or updated after the customer selected it as their preferred store.
-          example: store-001
-          maxLength: 256
-          nullable: true
-          type: string
         previousLoginTime:
           description: The time when the customer previously logged in.
           example: '9999-12-31T00:00:00.0Z'
@@ -2419,7 +2401,13 @@ components:
           maxLength: 256
           type: string
       type: object
-      additionalProperties: false
+      additionalProperties:
+        title: Additional Property Support
+        description: |-
+          This type supports additional properties passed along with the defined properties of this API.
+          To indicate that the properties were defined and expected to be handled as additional properties, they are expected to be prefixed with a `c_`.
+          The type will reject any property that does not fit this pattern, only allowing additional properties beginning with the known prefix.
+        example: c_trackingId
     CustomerRegistration:
       description: Document representing the registration information for a customer.
       properties:
@@ -6905,7 +6893,6 @@ components:
         phoneBusiness: '234560003'
         phoneHome: '123450003'
         phoneMobile: '345670003'
-        preferredStoreId: store-001
     getCustomerSuccessWithSalesforcePayments:
       value:
         addresses:
@@ -6946,7 +6933,6 @@ components:
         phoneBusiness: '234560003'
         phoneHome: '123450003'
         phoneMobile: '345670003'
-        preferredStoreId: store-001
     getCustomer404:
       value:
         title: Not Found
@@ -6960,10 +6946,6 @@ components:
         lastName: Wild
         email: jwild@yourstore.com
         fax: +49 03641 78393 346
-        preferredStoreId: store-001
-    ClearPreferredStoreBody:
-      value:
-        preferredStoreId: null
     updateCustomerResponse:
       value:
         authType: registered
@@ -6982,7 +6964,6 @@ components:
         lastName: Wild
         lastVisitTime: '2020-02-14T20:51:59.313Z'
         login: f0a43dc2-692a-43bf-b008-e10918ea935d
-        preferredStoreId: store-001
         previousLoginTime: '2020-02-14T20:51:59.313Z'
         previousVisitTime: '2020-02-14T20:51:59.313Z'
     CustomerAddressBody:
