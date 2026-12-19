@@ -16,10 +16,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { authContext } from '@/middlewares/auth.utils';
+import {
+    runWithCloudflareContext,
+    type CloudflarePlatformContext,
+} from '@salesforce/storefront-next-runtime/cloudflare';
+import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/runtime';
+import { resolvePlatformFetch } from '@/scapi';
+import {
+    AUTH_TOKEN_INVALID_ERROR,
+    authContext,
+    authStorageContext,
+    authTokenInvalidApiContext,
+    scapiAuthenticationContext,
+    supersededCredentialsContext,
+} from '@/middlewares/auth.utils';
+import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
 import type { SessionData } from '@/lib/api/types';
 import type { Logger } from '@/lib/logger';
 import { loggerContext } from '@/lib/logger.server';
+import {
+    acquirePageMetaTagsDeadline,
+    startPageMetaTagsDeadline,
+    getPageMetaTagsRemainingMs,
+    getPageMetaTagsSignal,
+} from '@/lib/seo/page-meta-tags-policy';
 import { createMaintenance, maintenanceContext } from './maintenance';
 import { scapiMiddlewareContext, ScapiMiddlewareRegistry } from './scapi-middleware';
 import {
@@ -27,43 +47,88 @@ import {
     createDedupedFetch,
     createHealthObserverFetch,
     createTimeoutFetch,
+    type ScapiAuthentication,
 } from './api-clients.server';
 
 const scapiMocks = vi.hoisted(() => {
     const mockUse = vi.fn();
     const mockBuiltInUse = vi.fn();
     const mockCustomUse = vi.fn();
-    const mockCreateClient = vi.fn(() => ({
+    const mockCreateSCAPIClient = vi.fn((..._args: unknown[]) => ({
         use: mockCustomUse,
         getLoyaltyPoints: vi.fn(),
     }));
-    const mockCreateOpenApiFetchClient = vi.fn(() => ({}));
+    const mockCreateSLASClient = vi.fn(() => ({ use: mockCustomUse }));
+    const mockCreateOpenApiFetchClient = vi.fn((..._args: unknown[]) => ({}));
+    const mockCustomClients: Array<{
+        key: string;
+        basePath: string;
+        ops: Record<string, { m: string; b: string; s: string }>;
+        locale: boolean;
+        orgPrefix: boolean;
+        apiType?: 'scapi' | 'slas';
+    }> = [
+        {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+            apiType: 'scapi',
+        },
+    ];
     const mockClients = {
         use: mockUse,
+        createSCAPIClient: mockCreateSCAPIClient,
+        createSLASClient: mockCreateSLASClient,
         shopperBasketsV2: {},
         shopperProducts: { use: mockBuiltInUse },
     };
+
+    // Canonical single-`loyalty` registry every existing test expects, plus a
+    // live-swappable holder so individual tests can override the registry
+    // (e.g. to exercise the duplicate-key guard) without leaking into others.
+    // Element type mirrors CustomClientConfigEntry so overrides with other
+    // ops/keys typecheck (inference alone would pin `ops` to `getLoyaltyPoints`).
+    type CustomClientEntry = {
+        key: string;
+        basePath: string;
+        ops: Record<string, { m: string; b: string; s: string }>;
+        locale: boolean;
+        orgPrefix: boolean;
+        apiType?: 'scapi' | 'slas';
+    };
+    const defaultCustomClients: CustomClientEntry[] = [
+        {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+        },
+    ];
+    const customClientsHolder = { current: [...defaultCustomClients] };
 
     return {
         mockUse,
         mockBuiltInUse,
         mockCustomUse,
-        mockCreateClient,
+        mockCreateSCAPIClient,
+        mockCreateSLASClient,
         mockCreateOpenApiFetchClient,
+        mockCustomClients,
         mockClients,
+        defaultCustomClients,
+        customClientsHolder,
     };
 });
 
+// Getter-backed so `createApiClients` re-reads the live holder on every call —
+// each test can swap `customClientsHolder.current` and the next invocation sees it.
 vi.mock('@/scapi/custom-clients', () => ({
-    customClients: [
-        {
-            key: 'loyalty',
-            basePath: '/custom/loyalty/v1',
-            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
-            locale: false,
-            orgPrefix: true,
-        },
-    ],
+    get customClients() {
+        return scapiMocks.customClientsHolder.current;
+    },
 }));
 
 // Mock dependencies
@@ -76,6 +141,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
     return {
         ...actual,
         getConfig: vi.fn(() => ({
+            auth: { clientContextTokenEnabled: false },
             commerce: {
                 api: {
                     shortCode: 'kv7kzm78',
@@ -99,19 +165,12 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
     };
 });
 
-vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
-    getTranslation: vi.fn(() => ({
-        i18next: {
-            language: 'en-US',
-        },
-    })),
-}));
-
 const createMockContextProvider = (): RouterContextProvider => {
     const store = new Map<unknown, unknown>();
     return {
         get(key: unknown) {
-            return store.get(key);
+            // Like the router's provider, a context nobody set answers with its default value.
+            return store.has(key) ? store.get(key) : (key as { defaultValue?: unknown }).defaultValue;
         },
         set(key: unknown, value: unknown) {
             store.set(key, value);
@@ -120,37 +179,117 @@ const createMockContextProvider = (): RouterContextProvider => {
     } as unknown as RouterContextProvider;
 };
 
-// Mock the createCommerceApiClients function
-vi.mock('@salesforce/storefront-next-runtime/scapi', () => ({
-    BUILT_IN_CLIENT_DEFAULTS: {
-        shopperProducts: { basePath: '/product/shopper-products/v1', supportsLocale: true },
-    },
-    createCommerceApiClients: vi.fn(() => scapiMocks.mockClients),
-    createClient: scapiMocks.mockCreateClient,
-    createOpenApiFetchClient: scapiMocks.mockCreateOpenApiFetchClient,
-    defaultQuerySerializer: vi.fn(),
-    SLAS_AUTH_ENDPOINTS: [
-        '/oauth2/token',
-        '/oauth2/authorize',
-        '/oauth2/logout',
-        '/oauth2/login',
-        '/oauth2/passwordless',
-        '/oauth2/password',
-        '/oauth2/session-bridge',
-        '/oauth2/trusted-agent',
-        '/oauth2/trusted-system',
-        '/oauth2/revoke',
-        '/oauth2/introspect',
-    ],
-}));
+// Mock the createCommerceApiClients function. `wrapPlatformFetch` is spread through from
+// the real module (via `importOriginal`) rather than mocked — `api-clients.server.ts` calls it
+// directly while constructing `dedupedFetch`, so a plain object mock without it would make that
+// call `undefined(...)` and throw for every test. Using the real implementation also lets the
+// Cloudflare-routing tests below register a real Cloudflare context and observe real resolution behavior.
+vi.mock('@salesforce/storefront-next-runtime/scapi', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@salesforce/storefront-next-runtime/scapi')>();
+    return {
+        ...actual,
+        BUILT_IN_CLIENT_DEFAULTS: {
+            shopperProducts: { basePath: '/product/shopper-products/v1', supportsLocale: true },
+        },
+        createCommerceApiClients: vi.fn(() => scapiMocks.mockClients),
+        createOpenApiFetchClient: scapiMocks.mockCreateOpenApiFetchClient,
+        defaultQuerySerializer: vi.fn(),
+        SLAS_AUTH_ENDPOINTS: [
+            '/oauth2/token',
+            '/oauth2/authorize',
+            '/oauth2/logout',
+            '/oauth2/login',
+            '/oauth2/passwordless',
+            '/oauth2/password',
+            '/oauth2/session-bridge',
+            '/oauth2/trusted-agent',
+            '/oauth2/trusted-system',
+            '/oauth2/revoke',
+            '/oauth2/introspect',
+        ],
+    };
+});
+
+/** Runs `createApiClients` inside a registered Cloudflare context (synchronous body). */
+const withCloudflare = <T>(fn: () => T): Promise<T> => {
+    registerRuntime(Runtime.CLOUDFLARE);
+    return runWithCloudflareContext(
+        {} as unknown as CloudflarePlatformContext,
+        () => new Promise<T>((resolve) => resolve(fn()))
+    );
+};
+
+afterEach(() => {
+    registerRuntime(undefined);
+});
 
 describe('createApiClients', () => {
+    it('wires metadata cancellation without aborting concurrent authentication or product transports', async () => {
+        vi.useFakeTimers();
+        const deadline = acquirePageMetaTagsDeadline(mockContextProvider, 50);
+        const signals = new Map<string, AbortSignal | null | undefined>();
+        const finish = new Map<string, (response: Response) => void>();
+        const cancel = vi.fn();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+                const url = String(input);
+                signals.set(url, init?.signal);
+                if (url.includes('/page-meta-tags/'))
+                    return Promise.resolve(new Response(new ReadableStream({ cancel })));
+                return new Promise<Response>((resolve) => {
+                    finish.set(url, resolve);
+                });
+            })
+        );
+        const root = 'https://kv7kzm78.api.commercecloud.salesforce.com';
+        const metadataUrl = `${root}/site/shopper-seo/v1/organizations/test/page-meta-tags/home`;
+        const authUrl = `${root}/shopper/auth/v1/organizations/test/oauth2/token`;
+        const productUrl = `${root}/product/shopper-products/v1/organizations/test/products/sku`;
+        try {
+            createApiClients(mockContextProvider);
+            const metadata = sdkFetch()(metadataUrl);
+            const rejection = expect(metadata).rejects.toMatchObject({ name: 'TimeoutError' });
+            const auth = sdkFetch()(authUrl, { method: 'POST' });
+            const product = sdkFetch()(productUrl);
+            await vi.advanceTimersByTimeAsync(50);
+            await rejection;
+            expect(cancel).toHaveBeenCalledTimes(1);
+            expect(signals.get(metadataUrl)?.aborted).toBe(true);
+            expect(signals.get(authUrl)?.aborted ?? false).toBe(false);
+            expect(signals.get(productUrl)?.aborted ?? false).toBe(false);
+            const finishAuth = finish.get(authUrl);
+            const finishProduct = finish.get(productUrl);
+            if (!finishAuth || !finishProduct) throw new Error('Unrelated transports did not start');
+            finishAuth(Response.json({ access_token: 'fixture-only' }));
+            finishProduct(Response.json({ id: 'sku' }));
+            expect(await (await auth).json()).toEqual({ access_token: 'fixture-only' });
+            expect(await (await product).json()).toEqual({ id: 'sku' });
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            deadline.release();
+            vi.useRealTimers();
+        }
+    });
+
     let mockContextProvider: RouterContextProvider;
     let mockGetConfig: ReturnType<typeof vi.fn>;
     let mockCreateCommerceApiClients: ReturnType<typeof vi.fn>;
 
+    /** The `fetch` that the clients of the latest `createCommerceApiClients` call send through. */
+    const sdkFetch = (): typeof fetch =>
+        (mockCreateCommerceApiClients.mock.calls[0][0] as { fetch: typeof fetch }).fetch;
+
     beforeEach(async () => {
         vi.clearAllMocks();
+        scapiMocks.customClientsHolder.current.splice(0, scapiMocks.customClientsHolder.current.length, {
+            key: 'loyalty',
+            basePath: '/custom/loyalty/v1',
+            ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+            locale: true,
+            orgPrefix: true,
+            apiType: 'scapi',
+        });
         mockContextProvider = createMockContextProvider();
         mockContextProvider.set(siteContext, {
             site: {
@@ -179,6 +318,7 @@ describe('createApiClients', () => {
 
         // Reset mock implementations
         mockGetConfig.mockReturnValue({
+            auth: { clientContextTokenEnabled: false },
             commerce: {
                 api: {
                     shortCode: 'kv7kzm78',
@@ -203,8 +343,13 @@ describe('createApiClients', () => {
         scapiMocks.mockUse.mockClear();
         scapiMocks.mockBuiltInUse.mockClear();
         scapiMocks.mockCustomUse.mockClear();
-        scapiMocks.mockCreateClient.mockClear();
+        scapiMocks.mockCreateSCAPIClient.mockClear();
+        scapiMocks.mockCreateSLASClient.mockClear();
         scapiMocks.mockCreateOpenApiFetchClient.mockClear();
+
+        // Reset the custom-clients registry to the canonical single-`loyalty`
+        // entry so a per-test override cannot bleed into the next test.
+        scapiMocks.customClientsHolder.current = [...scapiMocks.defaultCustomClients];
     });
 
     afterEach(() => {
@@ -214,6 +359,25 @@ describe('createApiClients', () => {
     });
 
     describe('client creation', () => {
+        it.each([
+            undefined,
+            'test-private-secret',
+        ])('passes the SLAS secret through without a private-client flag (%s)', (clientSecret) => {
+            vi.stubGlobal('window', undefined);
+            vi.stubEnv('COMMERCE_API_SLAS_SECRET', clientSecret);
+            vi.stubEnv('SCAPI_PROXY_HOST', undefined);
+
+            createApiClients(mockContextProvider);
+
+            expect(mockCreateCommerceApiClients).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    baseUrl: 'https://kv7kzm78.api.commercecloud.salesforce.com',
+                    redirectUri: 'https://example.com/callback',
+                    clientSecret,
+                })
+            );
+        });
+
         it('should create commerce API clients', () => {
             const clients = createApiClients(mockContextProvider);
             expect(clients).toBeDefined();
@@ -247,16 +411,19 @@ describe('createApiClients', () => {
             );
         });
 
-        it('should use siteId from site context when available', () => {
+        it('should use site and locale from site context', () => {
             mockContextProvider.set(siteContext, {
                 site: {
                     id: 'site-context-id',
                     defaultCurrency: 'USD',
                     defaultLocale: 'en-US',
-                    supportedCurrencies: ['USD'],
-                    supportedLocales: [{ id: 'en-US', preferredCurrency: 'USD' }],
+                    supportedCurrencies: ['USD', 'MXN'],
+                    supportedLocales: [
+                        { id: 'en-US', preferredCurrency: 'USD' },
+                        { id: 'es-MX', preferredCurrency: 'MXN' },
+                    ],
                 },
-                locale: { id: 'en-US', preferredCurrency: 'USD' },
+                locale: { id: 'es-MX', preferredCurrency: 'MXN' },
             } as never);
 
             createApiClients(mockContextProvider);
@@ -264,6 +431,7 @@ describe('createApiClients', () => {
             expect(mockCreateCommerceApiClients).toHaveBeenCalledWith(
                 expect.objectContaining({
                     siteId: 'site-context-id',
+                    locale: 'es-MX',
                 })
             );
         });
@@ -275,7 +443,32 @@ describe('createApiClients', () => {
             expect(() => createApiClients(mockContextProvider)).toThrow('Site context not initialized');
         });
 
+        it('should throw when site context has no resolved locale', () => {
+            mockContextProvider.set(siteContext, {
+                site: {
+                    id: 'site-context-id',
+                    defaultCurrency: 'USD',
+                    defaultLocale: 'en-US',
+                    supportedCurrencies: ['USD'],
+                    supportedLocales: [{ id: 'en-US', preferredCurrency: 'USD' }],
+                },
+            } as never);
+
+            expect(() => createApiClients(mockContextProvider)).toThrow('Site context not initialized');
+        });
+
         it('should create custom clients from the generated registry', () => {
+            mockContextProvider.set(siteContext, {
+                site: {
+                    id: 'site-context-id',
+                    defaultCurrency: 'MXN',
+                    defaultLocale: 'es-MX',
+                    supportedCurrencies: ['MXN'],
+                    supportedLocales: [{ id: 'es-MX', preferredCurrency: 'MXN' }],
+                },
+                locale: { id: 'es-MX', preferredCurrency: 'MXN' },
+            } as never);
+
             const clients = createApiClients(mockContextProvider);
 
             expect(clients).toHaveProperty('loyalty');
@@ -285,17 +478,106 @@ describe('createApiClients', () => {
                         'https://kv7kzm78.api.commercecloud.salesforce.com/custom/loyalty/v1/organizations/test-org-id',
                 })
             );
-            expect(scapiMocks.mockCreateClient).toHaveBeenCalledWith(
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledWith(
                 expect.any(Object),
                 { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
                 expect.objectContaining({
                     organizationId: 'test-org-id',
-                    siteId: expect.any(String),
+                    siteId: 'site-context-id',
+                    locale: 'es-MX',
                 }),
-                expect.objectContaining({
-                    onAuthTokenInvalid: expect.any(Function),
-                })
+                { serviceAccount: undefined }
             );
+        });
+
+        it('uses the SLAS factory for an SLAS schema regardless of its registry key', () => {
+            scapiMocks.customClientsHolder.current.splice(0, scapiMocks.customClientsHolder.current.length, {
+                key: 'customLogin',
+                basePath: '/shopper/auth/v1',
+                ops: { getAccessToken: { m: 'POST', b: '/organizations/{organizationId}', s: '/oauth2/token' } },
+                locale: false,
+                orgPrefix: false,
+                apiType: 'slas',
+            });
+
+            createApiClients(mockContextProvider);
+
+            expect(scapiMocks.mockCreateSLASClient).toHaveBeenCalledTimes(1);
+            expect(scapiMocks.mockCreateSCAPIClient).not.toHaveBeenCalled();
+        });
+
+        it('passes only serviceAccount as client options on Cloudflare', async () => {
+            await withCloudflare(() => createApiClients(mockContextProvider));
+
+            const opts = scapiMocks.mockCreateSCAPIClient.mock.calls[0][3] as Record<string, unknown>;
+            expect(Object.keys(opts)).toEqual(['serviceAccount']);
+        });
+
+        it('exposes a non-loyalty custom client under its entry key on Cloudflare', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'reviews',
+                    basePath: '/custom/reviews/v1',
+                    ops: { getReviews: { m: 'GET', b: '/products/{productId}', s: '/reviews' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            const clients = await withCloudflare(() => createApiClients(mockContextProvider));
+
+            expect(clients).toHaveProperty('reviews');
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledOnce();
+        });
+
+        it('throws when the customClients registry contains a duplicate key', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/loyalty/v1',
+                    ops: { a: { m: 'GET', b: '/x', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/other/v1',
+                    ops: { b: { m: 'GET', b: '/y', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            expect(() => createApiClients(mockContextProvider)).toThrow(/Duplicate custom client key 'loyalty'/);
+            await expect(withCloudflare(() => createApiClients(mockContextProvider))).rejects.toThrow(
+                /Duplicate custom client key 'loyalty'/
+            );
+        });
+
+        it('does not throw for a registry with distinct keys', async () => {
+            scapiMocks.customClientsHolder.current = [
+                {
+                    key: 'loyalty',
+                    basePath: '/custom/loyalty/v1',
+                    ops: { getLoyaltyPoints: { m: 'GET', b: '/customers/{customerId}', s: '/loyalty' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+                {
+                    key: 'reviews',
+                    basePath: '/custom/reviews/v1',
+                    ops: { getReviews: { m: 'GET', b: '/products/{productId}', s: '/reviews' } },
+                    locale: false,
+                    orgPrefix: true,
+                },
+            ];
+
+            const clients = await withCloudflare(() => createApiClients(mockContextProvider));
+
+            // One client per registry entry, each exposed under its own key.
+            expect(scapiMocks.mockCreateSCAPIClient).toHaveBeenCalledTimes(2);
+            expect(clients).toHaveProperty('loyalty');
+            expect(clients).toHaveProperty('reviews');
         });
 
         it('registers synthetic-response middleware before client bookkeeping and classification', () => {
@@ -315,6 +597,49 @@ describe('createApiClients', () => {
             expect(scapiMocks.mockBuiltInUse.mock.calls.at(-1)?.[0]).toEqual(
                 expect.objectContaining({ onRequest: expect.any(Function) })
             );
+        });
+
+        it('masks shopper context USIDs in SCAPI response logs', () => {
+            vi.stubGlobal('window', undefined);
+            const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+            mockContextProvider.set(loggerContext, logger as unknown as Logger);
+            createApiClients(mockContextProvider);
+            const loggingMiddleware = scapiMocks.mockBuiltInUse.mock.calls[0][0];
+            const request = new Request(
+                'https://kv7kzm78.api.commercecloud.salesforce.com/shopper/shopper-context/v1/organizations/org/shopper-context/private-usid'
+            );
+            loggingMiddleware.onRequest({ request, id: 'context-request' });
+            loggingMiddleware.onResponse({
+                request,
+                response: new Response('{}', { status: 403 }),
+                id: 'context-request',
+            });
+            expect(logger.error).toHaveBeenCalledWith(
+                '[ApiClients] fetch GET /shopper/shopper-context/v1/organizations/org/shopper-context/*',
+                expect.objectContaining({ status: 403 })
+            );
+        });
+        it('excludes optional metadata from maintenance while preserving primary maintenance detection', async () => {
+            vi.stubGlobal('window', undefined);
+            const maintenance = createMaintenance();
+            mockContextProvider.set(maintenanceContext, maintenance);
+            createApiClients(mockContextProvider);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[4][0];
+            const metadata = new Request(
+                'https://kv7kzm78.api.commercecloud.salesforce.com/site/shopper-seo/v1/organizations/f_ecom_test_001/page-meta-tags/home'
+            );
+            middleware.onRequest({ request: metadata, id: 'metadata' });
+            expect(maintenance.size).toBe(0);
+            middleware.onResponse({ response: new Response('{}', { status: 404 }), id: 'metadata' });
+            expect(maintenance.size).toBe(0);
+            const primary = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/products');
+            middleware.onRequest({ request: primary, id: 'primary' });
+            const detection = expect(maintenance.promise).rejects.toMatchObject({ status: 503 });
+            middleware.onResponse({
+                response: new Response('{}', { status: 503, headers: { sfdc_maintenance: 'site' } }),
+                id: 'primary',
+            });
+            await detection;
         });
 
         it('correlates logging and maintenance when later middleware replaces the request', async () => {
@@ -417,6 +742,7 @@ describe('createApiClients', () => {
 
         it('should use shortCode from config', () => {
             mockGetConfig.mockReturnValue({
+                auth: { clientContextTokenEnabled: false },
                 commerce: {
                     api: {
                         shortCode: 'custom123',
@@ -440,6 +766,175 @@ describe('createApiClients', () => {
         });
     });
 
+    describe('onAuthTokenInvalid', () => {
+        const invalidResponse = (url: string) => ({ url }) as Response;
+
+        it('flags the request and records the first rejecting API without its IDs', () => {
+            const storage = new Map();
+            mockContextProvider.set(authStorageContext, storage as never);
+            createApiClients(mockContextProvider);
+            const { onAuthTokenInvalid } = mockCreateCommerceApiClients.mock.calls[0][0] as {
+                onAuthTokenInvalid: (response: Response) => void;
+            };
+
+            onAuthTokenInvalid(
+                invalidResponse(
+                    'https://x.api.commercecloud.salesforce.com/checkout/shopper-baskets/v2/organizations/f_ecom_x/baskets/b-123'
+                )
+            );
+            onAuthTokenInvalid(
+                invalidResponse(
+                    'https://x.api.commercecloud.salesforce.com/customer/shopper-customers/v1/organizations/f_ecom_x/customers/c-1'
+                )
+            );
+
+            expect(storage.get('error')).toBe('AUTH_TOKEN_INVALID');
+            expect(mockContextProvider.get(authTokenInvalidApiContext)).toBe('checkout/shopper-baskets/v2');
+        });
+
+        it('ignores a 401 for an access token that recovery already replaced, but not for another token', async () => {
+            const storage = new Map();
+            mockContextProvider.set(authStorageContext, storage as never);
+            mockContextProvider.set(supersededCredentialsContext, [await fingerprintCredential('Bearer old-token')]);
+            createApiClients(mockContextProvider);
+            const { onAuthTokenInvalid } = mockCreateCommerceApiClients.mock.calls[0][0] as {
+                onAuthTokenInvalid: (response: Response) => void;
+            };
+            const authMiddleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onResponse: (args: { request: Request; response: Response }) => Promise<Response>;
+            };
+            const rejectedWith = async (token: string) => {
+                const response = new Response(null, { status: 401 });
+                await authMiddleware.onResponse({
+                    request: new Request('https://x.api.commercecloud.salesforce.com/search', {
+                        headers: { Authorization: `Bearer ${token}` },
+                    }),
+                    response,
+                });
+                return response;
+            };
+
+            // A loader still in flight with the replaced token: expected, must not fail the recovery.
+            onAuthTokenInvalid(await rejectedWith('old-token'));
+            expect(storage.has('error')).toBe(false);
+
+            // The token in use now is rejected: a real failure.
+            onAuthTokenInvalid(await rejectedWith('new-token'));
+            expect(storage.get('error')).toBe('AUTH_TOKEN_INVALID');
+        });
+    });
+
+    it('does not fail a recovery whose refresh is still running when a late 401 for the old token arrives', async () => {
+        const storage = new Map();
+        mockContextProvider.set(authStorageContext, storage as never);
+        mockContextProvider.set(supersededCredentialsContext, []);
+        createApiClients(mockContextProvider);
+        const { onAuthTokenInvalid } = mockCreateCommerceApiClients.mock.calls[0][0] as {
+            onAuthTokenInvalid: (response: Response) => void;
+        };
+        const authMiddleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+            onResponse: (args: { request: Request; response: Response }) => Promise<Response>;
+        };
+        const rejectedWith = async (token: string) => {
+            const response = new Response(null, { status: 401 });
+            await authMiddleware.onResponse({
+                request: new Request('https://x.api.commercecloud.salesforce.com/search', {
+                    headers: { Authorization: `Bearer ${token}` },
+                }),
+                response,
+            });
+            return response;
+        };
+
+        // 1. The first loader to see the rejected token flags the request, which starts recovery.
+        const lateResponse = await rejectedWith('old-token');
+        onAuthTokenInvalid(await rejectedWith('old-token'));
+        expect(storage.get('error')).toBe('AUTH_TOKEN_INVALID');
+
+        // 2. Recovery marks the token as superseded and clears the error before it refreshes.
+        mockContextProvider.set(supersededCredentialsContext, [await fingerprintCredential('Bearer old-token')]);
+        storage.delete('error');
+
+        // 3. A second loader, still in flight with the old token, gets its 401 while the refresh runs.
+        onAuthTokenInvalid(lateResponse);
+
+        // The recovery's refresh can still succeed: nothing re-flagged the request.
+        expect(storage.has('error')).toBe(false);
+    });
+
+    describe('request origin', () => {
+        it('rejects a request to another origin before it reaches the network', async () => {
+            vi.stubGlobal('window', undefined);
+            const networkFetch = vi.fn(() => Promise.resolve(new Response('{}')));
+            vi.stubGlobal('fetch', networkFetch);
+            const clients = createApiClients(mockContextProvider);
+
+            await expect(sdkFetch()('https://elsewhere.example/path')).rejects.toThrow(
+                'SCAPI request origin does not match the configured origin'
+            );
+            expect(networkFetch).not.toHaveBeenCalled();
+            expect(clients.stats.calls()).toBe(0);
+        });
+    });
+
+    describe('request signal', () => {
+        const scapiUrl = 'https://kv7kzm78.api.commercecloud.salesforce.com/path';
+
+        /** The `fetch` the SDK clients were created with, plus the signal the network call received. */
+        async function callSdkFetch(requestOptions?: { signal?: AbortSignal }, init: RequestInit = {}) {
+            vi.stubGlobal('window', undefined);
+            const networkFetch = vi.fn(() => Promise.resolve(new Response('{}')));
+            vi.stubGlobal('fetch', networkFetch);
+            createApiClients(mockContextProvider, requestOptions);
+            await sdkFetch()(scapiUrl, { method: 'POST', ...init });
+            return (networkFetch.mock.calls[0] as unknown as [string, RequestInit])[1].signal;
+        }
+
+        it('aborts the network call when the parent signal aborts', async () => {
+            const parent = new AbortController();
+
+            const signal = await callSdkFetch({ signal: parent.signal });
+
+            expect(signal?.aborted).toBe(false);
+            parent.abort(new Error('gone'));
+            expect(signal?.aborted).toBe(true);
+        });
+
+        it('sends the call without a signal when there is no parent signal', async () => {
+            expect(await callSdkFetch()).toBeUndefined();
+        });
+
+        it('aborts the network call on the fetch timeout while a parent signal is also set', async () => {
+            vi.stubEnv('MRT_REQUEST_TIMEOUT', '1000');
+            vi.useFakeTimers();
+            try {
+                vi.stubGlobal('window', undefined);
+                let networkSignal: AbortSignal | undefined;
+                vi.stubGlobal(
+                    'fetch',
+                    vi.fn((_input: unknown, init?: RequestInit) => {
+                        networkSignal = init?.signal ?? undefined;
+                        return new Promise<Response>((_resolve, reject) => {
+                            networkSignal?.addEventListener('abort', () => reject(networkSignal?.reason));
+                        });
+                    })
+                );
+                const parent = new AbortController();
+                createApiClients(mockContextProvider, { signal: parent.signal });
+
+                const pending = sdkFetch()(scapiUrl, { method: 'POST' }).catch((error: unknown) => error);
+                await vi.advanceTimersByTimeAsync(1100);
+
+                expect(networkSignal?.aborted).toBe(true);
+                expect(parent.signal.aborted).toBe(false);
+                await expect(pending).resolves.toMatchObject({ name: 'TimeoutError' });
+            } finally {
+                vi.useRealTimers();
+                vi.unstubAllEnvs();
+            }
+        });
+    });
+
     describe('authentication middleware', () => {
         let authMiddleware: { onRequest: (args: { request: Request }) => Promise<Request> };
 
@@ -455,7 +950,7 @@ describe('createApiClients', () => {
         });
 
         describe('onRequest handler', () => {
-            it('should add Authorization header with Bearer token', async () => {
+            it('leaves Authorization to the runtime generated-client dispatcher', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
                 const mockSession: SessionData = {
                     accessToken: 'test-access-token-123',
@@ -469,7 +964,7 @@ describe('createApiClients', () => {
 
                 const result = await authMiddleware.onRequest({ request: mockRequest });
 
-                expect(result.headers.get('Authorization')).toBe('Bearer test-access-token-123');
+                expect(result.headers.get('Authorization')).toBeNull();
             });
 
             it('should add dwsid header when present in session', async () => {
@@ -490,7 +985,7 @@ describe('createApiClients', () => {
                 expect(result.headers.get('sfdc_dwsid')).toBe('test-dwsid-value');
             });
 
-            it('should retrieve auth session from context', async () => {
+            it('reads auth state from context without attaching credentials itself', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
                 const mockSession: SessionData = {
                     accessToken: 'another-token',
@@ -504,27 +999,99 @@ describe('createApiClients', () => {
 
                 const result = await authMiddleware.onRequest({ request: mockRequest });
 
-                expect(result.headers.get('Authorization')).toBe('Bearer another-token');
+                expect(result.headers.get('Authorization')).toBeNull();
             });
 
-            it('should throw error when no session found', async () => {
+            it('allows requests without a session for the runtime dispatcher to classify', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
 
                 mockContextProvider.set(authContext, {
                     ref: Promise.resolve(undefined),
                 });
 
-                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toThrow('No session found');
+                await expect(authMiddleware.onRequest({ request: mockRequest })).resolves.toBeInstanceOf(Request);
             });
 
-            it('should throw error when session is null', async () => {
+            it('allows requests with a null session for the runtime dispatcher to classify', async () => {
                 const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
 
                 mockContextProvider.set(authContext, {
                     ref: Promise.resolve(null as unknown as SessionData),
                 });
 
-                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toThrow('No session found');
+                await expect(authMiddleware.onRequest({ request: mockRequest })).resolves.toBeInstanceOf(Request);
+            });
+
+            it('flags auth recovery and throws AuthTokenInvalidError instead of sending `Bearer undefined` when the session has no access token', async () => {
+                const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toMatchObject({
+                    name: 'AuthTokenInvalidError',
+                });
+
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
+            });
+
+            it('on Cloudflare, flags auth recovery and throws AuthTokenInvalidError when the session has no access token', async () => {
+                const mockRequest = new Request('https://kv7kzm78.api.commercecloud.salesforce.com/test');
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                registerRuntime(Runtime.CLOUDFLARE);
+
+                await runWithCloudflareContext({} as unknown as CloudflarePlatformContext, async () => {
+                    await expect(authMiddleware.onRequest({ request: mockRequest })).rejects.toMatchObject({
+                        name: 'AuthTokenInvalidError',
+                    });
+                });
+
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
+            });
+
+            it('on Cloudflare, the AuthTokenInvalidError propagates through the real client chain without a network fetch', async () => {
+                const actual = await vi.importActual<typeof import('@salesforce/storefront-next-runtime/scapi')>(
+                    '@salesforce/storefront-next-runtime/scapi'
+                );
+                const stubFetch = vi.fn(() => new Response('{}', { status: 200 }));
+                const fetchScapi = vi.fn(() => new Response('{}', { status: 200 }));
+                const authStorage = new Map();
+                mockContextProvider.set(authStorageContext, authStorage);
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve({ customerId: 'c', userType: 'guest' } as unknown as SessionData),
+                });
+
+                registerRuntime(Runtime.CLOUDFLARE);
+
+                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
+                    const openApiClient = actual.createOpenApiFetchClient<Record<string, never>>({
+                        baseUrl: 'https://kv7kzm78.api.commercecloud.salesforce.com',
+                        fetch: stubFetch as unknown as typeof fetch,
+                    });
+                    openApiClient.use(authMiddleware as never);
+                    const client = actual.createClient(
+                        openApiClient as never,
+                        { getTest: { m: 'GET', b: '/api', s: '/test' } },
+                        undefined,
+                        { onAuthTokenInvalid: vi.fn() }
+                    ) as unknown as { getTest: () => Promise<unknown> };
+
+                    const error = await client.getTest().catch((e: unknown) => e);
+
+                    expect(error).toBeInstanceOf(Error);
+                    expect((error as Error).name).toBe('AuthTokenInvalidError');
+                });
+
+                expect(stubFetch).not.toHaveBeenCalled();
+                expect(fetchScapi).not.toHaveBeenCalled();
+                expect(authStorage.get('error')).toBe(AUTH_TOKEN_INVALID_ERROR);
             });
 
             it('should preserve existing request headers', async () => {
@@ -549,7 +1116,7 @@ describe('createApiClients', () => {
 
                 expect(result.headers.get('Content-Type')).toBe('application/json');
                 expect(result.headers.get('X-Custom-Header')).toBe('custom-value');
-                expect(result.headers.get('Authorization')).toBe('Bearer test-token');
+                expect(result.headers.get('Authorization')).toBeNull();
                 expect(result.headers.get('sfdc_dwsid')).toBe('session-id-123');
             });
 
@@ -636,6 +1203,47 @@ describe('createApiClients', () => {
                 expect(result.headers.get('sfdc_dwsid')).toBe('test-dwsid');
             });
 
+            it('should preserve a pre-set Authorization header (service-account use case)', async () => {
+                const mockRequest = new Request(
+                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/sfnext-notify/v1/organizations/test/notify',
+                    {
+                        headers: { Authorization: 'Bearer service-account-token' },
+                    }
+                );
+                const mockSession: SessionData = {
+                    accessToken: 'shopper-token',
+                    customerId: 'test-customer',
+                    userType: 'registered',
+                };
+
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve(mockSession),
+                });
+
+                const result = await authMiddleware.onRequest({ request: mockRequest });
+
+                // The service-account token must survive; the shopper token must not overwrite it.
+                expect(result.headers.get('Authorization')).toBe('Bearer service-account-token');
+            });
+
+            it('should not require a session when Authorization is already set', async () => {
+                const mockRequest = new Request(
+                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/sfnext-notify/v1/organizations/test/notify',
+                    {
+                        headers: { Authorization: 'Bearer service-account-token' },
+                    }
+                );
+
+                // No session at all.
+                mockContextProvider.set(authContext, {
+                    ref: Promise.resolve(undefined),
+                });
+
+                // Should not throw "No session found".
+                const result = await authMiddleware.onRequest({ request: mockRequest });
+                expect(result.headers.get('Authorization')).toBe('Bearer service-account-token');
+            });
+
             it('should not inject sfdc_dwsid for SLAS auth endpoints when session has no dwsid', async () => {
                 const mockRequest = new Request(
                     'https://kv7kzm78.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/test/oauth2/token'
@@ -654,6 +1262,280 @@ describe('createApiClients', () => {
 
                 expect(result.headers.get('Authorization')).toBeNull();
                 expect(result.headers.get('sfdc_dwsid')).toBeNull();
+            });
+        });
+    });
+
+    describe('Cloudflare routing', () => {
+        it('wires authoritative read bypass through the same configured platform transport', async () => {
+            const fetchScapi = vi.fn(() => Response.json({}));
+            registerRuntime(Runtime.CLOUDFLARE);
+            await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
+                createApiClients(mockContextProvider, { readCache: 'bypass' });
+                const fresh = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                    headers: { Authorization: 'Bearer fixture-token' },
+                });
+                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                    headers: { Authorization: 'Bearer fixture-token' },
+                });
+                expect(fetchScapi).toHaveBeenCalledTimes(2);
+                expect(fetchScapi).toHaveBeenLastCalledWith(
+                    expect.anything(),
+                    expect.objectContaining({ method: 'GET' })
+                );
+            });
+        });
+        it('passes the same dedupedFetch to createCommerceApiClients and to every custom client built via createOpenApiFetchClient', () => {
+            createApiClients(mockContextProvider);
+
+            // Both the built-in clients and every custom-API client in the registry loop receive
+            // the exact same wrapped fetch — this is what lets Cloudflare routing apply uniformly
+            // without this file (or the SDK) branching per client.
+            const builtInFetch = sdkFetch();
+            const customFetchArg = scapiMocks.mockCreateOpenApiFetchClient.mock.calls[0]?.[0];
+            const customFetch = (customFetchArg as { fetch: unknown }).fetch;
+            expect(builtInFetch).toBe(customFetch);
+        });
+
+        it('routes the shared dedupedFetch through fetchScapi when a Cloudflare context is registered, and dedupe still collapses duplicate in-request calls', async () => {
+            const fetchScapi = vi.fn(
+                () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+            );
+            const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+            // Wire a logger so the dedupe cache-hit log has somewhere to go instead of falling
+            // back to a real console logger.
+            mockContextProvider.set(loggerContext, { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never);
+
+            // `wrapPlatformFetch` reads the registered Cloudflare context synchronously while
+            // `createApiClients` builds `dedupedFetch` — the context must be active for this call.
+            // `createApiClients` itself is synchronous; the `Promise.resolve()` return just
+            // satisfies `runWithCloudflareContext`'s `() => Promise<T>` signature.
+            registerRuntime(Runtime.CLOUDFLARE);
+            await runWithCloudflareContext(fakeCloudflare, () => {
+                createApiClients(mockContextProvider);
+                return Promise.resolve();
+            });
+
+            const dedupedFetch = sdkFetch();
+
+            // Two concurrent identical GET calls collapse to one real call — proving dedupe still
+            // applies — and that one real call reached the platform's `fetchScapi` RPC rather than
+            // `globalThis.fetch`, proving the custom-API (and built-in) Cloudflare bypass is fixed.
+            const [a, b] = await Promise.all([
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                }),
+                dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                }),
+            ]);
+
+            expect(fetchScapi).toHaveBeenCalledOnce();
+            expect(a.status).toBe(200);
+            expect(b.status).toBe(200);
+        });
+
+        it('applies the MRT_REQUEST_TIMEOUT hard timeout to a fetchScapi call that never settles', async () => {
+            vi.useFakeTimers();
+            vi.stubEnv('MRT_REQUEST_TIMEOUT', '1000');
+            try {
+                const fetchScapi = vi.fn(() => new Promise<Response>(() => {}));
+                const warn = vi.fn();
+                mockContextProvider.set(loggerContext, { info: vi.fn(), warn, error: vi.fn() } as never);
+
+                registerRuntime(Runtime.CLOUDFLARE);
+                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, () => {
+                    createApiClients(mockContextProvider);
+                    return Promise.resolve();
+                });
+                const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+
+                const pending = dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
+                    headers: { Authorization: 'Bearer shopper-token' },
+                });
+                await Promise.all([
+                    expect(pending).rejects.toMatchObject({
+                        name: 'TimeoutError',
+                        message: 'fetch timed out after 1000ms',
+                    }),
+                    vi.advanceTimersByTimeAsync(1000),
+                ]);
+                expect(fetchScapi).toHaveBeenCalledOnce();
+                expect(warn).toHaveBeenCalledOnce();
+            } finally {
+                vi.unstubAllEnvs();
+                vi.useRealTimers();
+            }
+        });
+
+        it('does not route through fetchScapi when no Cloudflare context is registered', async () => {
+            const stubFetch = vi.fn(
+                () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+            );
+            vi.stubGlobal('fetch', stubFetch);
+
+            createApiClients(mockContextProvider);
+
+            const dedupedFetch = sdkFetch();
+            await dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y');
+
+            expect(stubFetch).toHaveBeenCalledOnce();
+        });
+    });
+
+    describe('credential source', () => {
+        const scapiUrl = 'https://kv7kzm78.api.commercecloud.salesforce.com/test';
+        const slasUrl =
+            'https://kv7kzm78.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/o/oauth2/token';
+        const bearer: ScapiAuthentication = {
+            type: 'bearer',
+            token: 'client-token',
+            contextHeaders: { sfdc_usid: 'usid-1', sfdc_dw_dnt: '1', sfdc_shopper_context: 'ctx' },
+        };
+
+        function setSession(authMode?: SessionData['authMode'], extra: Partial<SessionData> = {}) {
+            mockContextProvider.set(authContext, {
+                ref: Promise.resolve({
+                    accessToken: 'session-token',
+                    accessTokenExpiry: Date.now() + 60_000,
+                    customerId: 'c',
+                    userType: 'guest',
+                    dwsid: 'session-dwsid',
+                    authMode,
+                    ...extra,
+                } satisfies SessionData),
+            });
+        }
+
+        /** The middleware of clients created after the request's credential source was set, as the edge sets it. */
+        function middlewareFor(authentication?: ScapiAuthentication) {
+            scapiMocks.mockBuiltInUse.mockClear();
+            if (authentication) mockContextProvider.set(scapiAuthenticationContext, authentication);
+            createApiClients(mockContextProvider);
+            return scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+        }
+
+        beforeEach(() => setSession());
+
+        it('ignores a credential source passed as a request option: only the request itself sets it', async () => {
+            scapiMocks.mockBuiltInUse.mockClear();
+            createApiClients(mockContextProvider, { authentication: bearer } as never);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+
+            const result = await middleware.onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('defaults to the session when the request set no credential source', async () => {
+            const result = await middlewareFor().onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('bridges the session DWSID when the request published the session as its source', async () => {
+            const result = await middlewareFor({ type: 'session' }).onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBeNull();
+            expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+        });
+
+        it('reads the source when the request is sent, so a source published later applies', async () => {
+            scapiMocks.mockBuiltInUse.mockClear();
+            createApiClients(mockContextProvider);
+            const middleware = scapiMocks.mockBuiltInUse.mock.calls[1][0] as {
+                onRequest: (args: { request: Request }) => Promise<Request>;
+            };
+            mockContextProvider.set(scapiAuthenticationContext, bearer);
+
+            const result = await middleware.onRequest({ request: new Request(scapiUrl) });
+
+            expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+        });
+
+        describe('bearer', () => {
+            it('sends the token and the context headers and never the session DWSID', async () => {
+                const result = await middlewareFor(bearer).onRequest({ request: new Request(scapiUrl) });
+
+                expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                expect(result.headers.get('sfdc_usid')).toBe('usid-1');
+                expect(result.headers.get('sfdc_dw_dnt')).toBe('1');
+                expect(result.headers.get('sfdc_shopper_context')).toBe('ctx');
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+            });
+
+            it('replaces an existing Authorization header and drops context headers it was not given', async () => {
+                const request = new Request(scapiUrl, {
+                    headers: { Authorization: 'Bearer other', sfdc_usid: 'stale', sfdc_dwsid: 'stale' },
+                });
+
+                const result = await middlewareFor({ type: 'bearer', token: 'client-token' }).onRequest({ request });
+
+                expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                expect(result.headers.get('sfdc_usid')).toBeNull();
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+            });
+
+            it.each([
+                ['token exchange', slasUrl],
+                ['credential login', slasUrl.replace('/oauth2/token', '/oauth2/login')],
+            ])('lets SLAS authenticate its own %s call: no bearer token, no session DWSID, no context headers', async (_name, url) => {
+                setSession(undefined, { dwsid: 'session-dwsid' });
+                const request = new Request(url, { headers: { sfdc_dwsid: 'stale' } });
+
+                const result = await middlewareFor(bearer).onRequest({ request });
+
+                expect(result.headers.get('Authorization')).toBeNull();
+                expect(result.headers.get('sfdc_dwsid')).toBeNull();
+                expect(result.headers.get('sfdc_usid')).toBeNull();
+                expect(result.headers.get('sfdc_dw_dnt')).toBeNull();
+                expect(result.headers.get('sfdc_shopper_context')).toBeNull();
+            });
+        });
+
+        // The credential source (where the credentials come from) and `authMode` (whose identity the session carries)
+        // are separate axes. Every combination is either served with the credentials of its source or refused.
+        describe.each([
+            { source: 'session', authentication: { type: 'session' } as ScapiAuthentication },
+            { source: 'bearer', authentication: bearer },
+        ])('credential source $source', ({ source, authentication }) => {
+            it.each([
+                'shopper',
+                'client-context-token',
+                undefined,
+            ] as const)('serves a session whose authMode is %s with the credentials of its source', async (authMode) => {
+                setSession(authMode);
+
+                const result = await middlewareFor(authentication).onRequest({ request: new Request(scapiUrl) });
+
+                if (source === 'bearer') {
+                    expect(result.headers.get('Authorization')).toBe('Bearer client-token');
+                    expect(result.headers.get('sfdc_dwsid')).toBeNull();
+                } else {
+                    expect(result.headers.get('Authorization')).toBeNull();
+                    expect(result.headers.get('sfdc_dwsid')).toBe('session-dwsid');
+                }
+            });
+
+            it('does not serve a trusted-agent session unless it is the active cookie session of its agent', async () => {
+                setSession('trusted-agent');
+                const middleware = middlewareFor(authentication);
+
+                // No active trusted-agent lifecycle exists in this request: neither source may carry its identity.
+                const outcome = middleware.onRequest({ request: new Request(scapiUrl) });
+
+                if (source === 'bearer') {
+                    await expect(outcome).rejects.toThrow('Bearer authentication cannot carry a trusted agent session');
+                } else {
+                    await expect(outcome).rejects.toMatchObject({ name: 'AuthTokenInvalidError' });
+                }
             });
         });
     });
@@ -711,6 +1593,28 @@ describe('createDedupedFetch', () => {
         });
     }
 
+    it('does not reuse reads after authentication changes within the request', async () => {
+        const ctx = makeContext();
+        const storage = new Map([
+            ['accessToken', 'guest-token'],
+            ['customerId', 'guest'],
+            ['userType', 'guest'],
+        ]);
+        ctx.set(authStorageContext, storage as never);
+        const baseFetch = makeBaseFetch();
+        const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+        const url = 'https://api.example.com/products/product';
+        expect(await (await fetch(url)).json()).toEqual({ id: 1 });
+        storage.set('accessToken', 'registered-token');
+        storage.set('customerId', 'registered');
+        storage.set('userType', 'registered');
+        expect(await (await fetch(url)).json()).toEqual({ id: 2 });
+        expect(await (await fetch(url)).json()).toEqual({ id: 2 });
+        storage.clear();
+        expect(await (await fetch(url)).json()).toEqual({ id: 3 });
+        expect(baseFetch).toHaveBeenCalledTimes(3);
+    });
+
     it('shares one underlying fetch for two parallel identical GETs', async () => {
         const ctx = makeContext();
         const baseFetch = makeBaseFetch();
@@ -738,6 +1642,26 @@ describe('createDedupedFetch', () => {
         expect(ctx.logger.info).toHaveBeenCalledTimes(1);
         // Query keys are sorted and values are masked, so reordered params produce a stable log line.
         expect(ctx.logger.info).toHaveBeenCalledWith('[ApiClients] fetch cache hit GET /x?a=*&b=*');
+    });
+
+    it('masks customer IDs in logged cache-hit paths', async () => {
+        const ctx = makeContext();
+        const fetch = createDedupedFetch(ctx, makeBaseFetch() as unknown as typeof globalThis.fetch);
+        const url = 'https://api.example.com/customer/shopper-customers/v1/customers/derived-id/product-lists';
+        await Promise.all([fetch(url), fetch(url)]);
+        expect(ctx.logger.info).toHaveBeenCalledWith(
+            '[ApiClients] fetch cache hit GET /customer/shopper-customers/v1/customers/*/product-lists'
+        );
+    });
+
+    it('masks shopper context USIDs in logged cache-hit paths', async () => {
+        const ctx = makeContext();
+        const fetch = createDedupedFetch(ctx, makeBaseFetch() as unknown as typeof globalThis.fetch);
+        const url = 'https://api.example.com/shopper/shopper-context/v1/organizations/org/shopper-context/private-usid';
+        await Promise.all([fetch(url), fetch(url)]);
+        expect(ctx.logger.info).toHaveBeenCalledWith(
+            '[ApiClients] fetch cache hit GET /shopper/shopper-context/v1/organizations/org/shopper-context/*'
+        );
     });
 
     it('does not dedupe POST requests', async () => {
@@ -784,6 +1708,20 @@ describe('createDedupedFetch', () => {
 
         // Subsequent identical call retries because the rejected entry was evicted.
         await expect(fetch('https://api.example.com/x')).resolves.toBeInstanceOf(Response);
+        expect(baseFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('evicts a 401 response so a credential-recovery retry reaches the network', async () => {
+        const ctx = makeContext();
+        const baseFetch = vi
+            .fn()
+            .mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
+            .mockResolvedValueOnce(new Response('recovered', { status: 200 }));
+        const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+
+        await expect(fetch('https://api.example.com/x')).resolves.toMatchObject({ status: 401 });
+        await expect((await fetch('https://api.example.com/x')).text()).resolves.toBe('recovered');
+
         expect(baseFetch).toHaveBeenCalledTimes(2);
     });
 
@@ -1058,6 +1996,36 @@ describe('createDedupedFetch', () => {
             );
         });
 
+        it.each([
+            'GET',
+            'HEAD',
+            'POST',
+            'PUT',
+            'PATCH',
+            'DELETE',
+        ])('does not call the underlying fetch for a %s when the caller signal is already aborted', async (method) => {
+            const ctx = makeContext();
+            const baseFetch = makeBaseFetch();
+            const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+            const reason = new Error('already gone');
+
+            await expect(
+                fetch('https://api.example.com/x', { method, signal: AbortSignal.abort(reason) })
+            ).rejects.toBe(reason);
+            expect(baseFetch).not.toHaveBeenCalled();
+        });
+
+        it('does not call the underlying fetch when a Request input carries an already-aborted signal', async () => {
+            const ctx = makeContext();
+            const baseFetch = makeBaseFetch();
+            const fetch = createDedupedFetch(ctx, baseFetch as unknown as typeof globalThis.fetch);
+            const reason = new Error('already gone');
+            const req = new Request('https://api.example.com/x', { method: 'POST', signal: AbortSignal.abort(reason) });
+
+            await expect(fetch(req)).rejects.toBe(reason);
+            expect(baseFetch).not.toHaveBeenCalled();
+        });
+
         it('does not forward a signal carried on a Request input to the underlying fetch', async () => {
             const ctx = makeContext();
             const { baseFetch, resolve } = makeControllableFetch();
@@ -1133,6 +2101,93 @@ describe('createDedupedFetch', () => {
 // ===========================================================================
 
 describe('createTimeoutFetch', () => {
+    it('keeps shared metadata readable when one deduped caller aborts, then releases its only timer', async () => {
+        vi.useFakeTimers();
+        const ctx = makeContext();
+        const deadline = acquirePageMetaTagsDeadline(ctx, 1500);
+        const controlled = makeControllableFetch();
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(
+                ctx,
+                controlled.baseFetch,
+                5000,
+                () => getPageMetaTagsRemainingMs(ctx),
+                () => getPageMetaTagsSignal(ctx)
+            )
+        );
+        const caller = new AbortController();
+        const first = wrapped('https://api.example/page-meta-tags/home', { signal: caller.signal });
+        const rejected = expect(first).rejects.toThrow('caller left');
+        const second = wrapped('https://api.example/page-meta-tags/home');
+        caller.abort(new Error('caller left'));
+        await rejected;
+        expect(deadline.signal.aborted).toBe(false);
+        expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(1);
+        controlled.resolve(new Response('{"data":[]}'));
+        const response = await second;
+        expect(response.bodyUsed).toBe(false);
+        expect(await response.json()).toEqual({ data: [] });
+        deadline.release();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.useRealTimers();
+    });
+    it('cancels a late response from a transport that ignored shared abort', async () => {
+        vi.useFakeTimers();
+        const ctx = makeContext();
+        const deadline = acquirePageMetaTagsDeadline(ctx, 50);
+        let finish!: (response: Response) => void;
+        const baseFetch = vi.fn(
+            () =>
+                new Promise<Response>((resolve) => {
+                    finish = resolve;
+                })
+        );
+        const wrapped = createTimeoutFetch(
+            ctx,
+            baseFetch,
+            null,
+            () => getPageMetaTagsRemainingMs(ctx),
+            () => getPageMetaTagsSignal(ctx)
+        );
+        const pending = wrapped('https://api.example/page-meta-tags/home');
+        const rejected = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+        await vi.advanceTimersByTimeAsync(50);
+        await rejected;
+        const cancel = vi.fn();
+        finish(new Response(new ReadableStream({ cancel })));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cancel).toHaveBeenCalledTimes(1);
+        deadline.release();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.useRealTimers();
+    });
+
+    it('uses the remaining request deadline after page lookup and never restarts an expired budget', async () => {
+        vi.useFakeTimers();
+        try {
+            const ctx = makeContext();
+            startPageMetaTagsDeadline(ctx, 1500);
+            await vi.advanceTimersByTimeAsync(1000);
+            const controlled = makeControllableFetch();
+            const wrapped = createTimeoutFetch(ctx, controlled.baseFetch, null, () => getPageMetaTagsRemainingMs(ctx));
+            const pending = wrapped('https://api.example.test/page-meta-tags/content_detail');
+            const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+            await vi.advanceTimersByTimeAsync(499);
+            expect(controlled.getSignal()?.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            await rejection;
+            startPageMetaTagsDeadline(ctx, 1500);
+            await expect(wrapped('https://api.example.test/page-meta-tags/home')).rejects.toMatchObject({
+                name: 'TimeoutError',
+            });
+            expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     function makeControllableFetch() {
         let resolveCurrent: ((response: Response) => void) | undefined;
         let rejectCurrent: ((reason: unknown) => void) | undefined;
@@ -1177,6 +2232,152 @@ describe('createTimeoutFetch', () => {
         vi.useRealTimers();
     });
 
+    it.each([
+        { global: null, custom: 1500, deadline: 1500 },
+        { global: 1000, custom: 1500, deadline: 1000 },
+        { global: 5000, custom: 1500, deadline: 1500 },
+    ])('aborts the real fetch at the smaller metadata deadline: $deadline', async ({ global, custom, deadline }) => {
+        const ctx = makeContext();
+        const controlled = makeControllableFetch();
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(ctx, controlled.baseFetch, global, () => custom)
+        );
+        const first = wrapped('https://api.example.test/page-meta-tags/home');
+        const second = wrapped('https://api.example.test/page-meta-tags/home');
+        const firstRejection = expect(first).rejects.toMatchObject({ name: 'TimeoutError' });
+        const secondRejection = expect(second).rejects.toMatchObject({ name: 'TimeoutError' });
+        await vi.advanceTimersByTimeAsync(deadline - 1);
+        expect(controlled.getSignal()?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await Promise.all([firstRejection, secondRejection]);
+        expect(controlled.baseFetch).toHaveBeenCalledTimes(1);
+        expect(controlled.getSignal()?.aborted).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves unrelated requests without a new deadline when MRT has none', async () => {
+        const ctx = makeContext();
+        const controlled = makeControllableFetch();
+        const wrapped = createTimeoutFetch(ctx, controlled.baseFetch, null, () => null);
+        const pending = wrapped('https://api.example.test/products');
+        expect(vi.getTimerCount()).toBe(0);
+        controlled.resolve();
+        await expect(pending).resolves.toBeInstanceOf(Response);
+        expect(controlled.getSignal()).toBeUndefined();
+    });
+
+    it.each([
+        null,
+        25,
+    ])('keeps the metadata deadline through a stalled body with global budget %s', async (globalBudget) => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        let stream!: ReadableStreamDefaultController<Uint8Array>;
+        const response = new Response(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    stream = controller;
+                    controller.enqueue(new TextEncoder().encode('{"data":'));
+                },
+                cancel,
+            })
+        );
+        let signal: AbortSignal | null | undefined;
+        const baseFetch: typeof fetch = vi.fn((_input, init) => {
+            signal = init?.signal;
+            return Promise.resolve(response);
+        });
+        const wrapped = createDedupedFetch(
+            ctx,
+            createTimeoutFetch(ctx, baseFetch, globalBudget, () => 50)
+        );
+        const deadline = globalBudget ?? 50;
+        const calls = [
+            wrapped('https://api.example.test/page-meta-tags/home'),
+            wrapped('https://api.example.test/page-meta-tags/home'),
+        ];
+        const results = Promise.allSettled(calls.map(async (call) => (await call).json()));
+        try {
+            await vi.advanceTimersByTimeAsync(deadline - 1);
+            expect(signal?.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(signal?.aborted).toBe(true);
+            expect(await results).toEqual([
+                { status: 'rejected', reason: expect.objectContaining({ name: 'TimeoutError' }) },
+                { status: 'rejected', reason: expect.objectContaining({ name: 'TimeoutError' }) },
+            ]);
+            expect(baseFetch).toHaveBeenCalledTimes(1);
+            expect(cancel).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            if (!cancel.mock.calls.length) stream.error(new Error('test cleanup'));
+            await results;
+        }
+    });
+
+    it('returns the original readable metadata response after its body completes within budget', async () => {
+        const ctx = makeContext();
+        let stream!: ReadableStreamDefaultController<Uint8Array>;
+        const response = new Response(
+            new ReadableStream<Uint8Array>({
+                start(controller) {
+                    stream = controller;
+                },
+            }),
+            {
+                status: 201,
+                statusText: 'Created',
+                headers: { 'x-test': 'preserved' },
+            }
+        );
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), 1000, () => 50);
+        let settled = false;
+        const pending = wrapped('https://api.example.test/page-meta-tags/home').then((value) => {
+            settled = true;
+            return value;
+        });
+        try {
+            await vi.advanceTimersByTimeAsync(25);
+            expect(settled).toBe(false);
+        } finally {
+            stream.enqueue(new TextEncoder().encode('{"data":[]}'));
+            stream.close();
+        }
+        expect(await pending).toBe(response);
+        expect(response.bodyUsed).toBe(false);
+        expect(await response.json()).toEqual({ data: [] });
+        expect(vi.getTimerCount()).toBe(0);
+        expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('cancels a stalled metadata body on caller abort without logging a timeout', async () => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        const response = new Response(new ReadableStream({ cancel }));
+        const controller = new AbortController();
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), null, () => 50);
+        const pending = wrapped('https://api.example.test/page-meta-tags/home', { signal: controller.signal });
+        const rejection = expect(pending).rejects.toThrow('caller left');
+        await vi.advanceTimersByTimeAsync(1);
+        controller.abort(new Error('caller left'));
+        await rejection;
+        expect(cancel).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('preserves header-time streaming for responses without a metadata budget', async () => {
+        const ctx = makeContext();
+        const cancel = vi.fn();
+        const response = new Response(new ReadableStream({ cancel }));
+        const wrapped = createTimeoutFetch(ctx, vi.fn().mockResolvedValue(response), 1000, () => null);
+        expect(await wrapped('https://api.example.test/products')).toBe(response);
+        expect(vi.getTimerCount()).toBe(0);
+        await response.body?.cancel();
+        expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
     it('returns baseFetch unchanged when timeoutMs is null (no wrapping overhead)', () => {
         const ctx = makeContext();
         const baseFetch = vi.fn();
@@ -1184,6 +2385,27 @@ describe('createTimeoutFetch', () => {
         // Identity check: a null timeout yields the very same function.
         expect(wrapped).toBe(baseFetch);
         expect(ctx.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('rejects with a TimeoutError and logs once on Cloudflare when fetchScapi never settles', async () => {
+        const ctx = makeContext();
+        const fetchScapi = vi.fn(() => new Promise<Response>(() => {}));
+        registerRuntime(Runtime.CLOUDFLARE);
+        const platformFetch = await runWithCloudflareContext(
+            { fetchScapi } as unknown as CloudflarePlatformContext,
+            () => Promise.resolve(resolvePlatformFetch(globalThis.fetch))
+        );
+        const wrapped = createTimeoutFetch(ctx, platformFetch, 1000);
+
+        const promise = wrapped('https://api.example.com/x?token=secret', {
+            headers: { Authorization: 'Bearer shopper-token' },
+        });
+        await Promise.all([
+            expect(promise).rejects.toMatchObject({ name: 'TimeoutError', message: 'fetch timed out after 1000ms' }),
+            vi.advanceTimersByTimeAsync(1000),
+        ]);
+        expect(fetchScapi).toHaveBeenCalledTimes(1);
+        expect(ctx.logger.warn).toHaveBeenCalledTimes(1);
     });
 
     describe('input validation (fail-open with warning)', () => {
@@ -1396,8 +2618,12 @@ describe('createTimeoutFetch', () => {
         const [message, metadata] = ctx.logger.warn.mock.calls[0];
         // Pathname + sorted query keys; values for sensitive keys are masked, but `locale` and `siteId` are
         // kept verbatim for diagnostics. Mirrors the dedupe wrapper's `maskUrl()` behavior.
-        expect(message).toBe('[ApiClients] fetch timeout POST /baskets/abc?locale=en-US&siteId=site&token=*');
-        expect(metadata).toEqual({ timeoutMs: 1000 });
+        expect(message).toBe('[ApiClients] fetch timeout');
+        expect(metadata).toEqual({
+            method: 'POST',
+            url: '/baskets/abc?locale=en-US&siteId=site&token=*',
+            timeoutMs: 1000,
+        });
         // Sanity — sensitive values must not leak.
         expect(message).not.toContain('secret');
         expect(message).not.toContain('api.example.com');
@@ -1744,5 +2970,125 @@ describe('createHealthObserverFetch', () => {
             expect(baseFetch).toHaveBeenCalledTimes(2);
             expect(ctx.logger.warn).toHaveBeenCalledTimes(2);
         });
+    });
+});
+
+describe('authoritative SCAPI reads', () => {
+    it('bypasses settled and in-flight request-cache entries without populating the shared cache', async () => {
+        const ctx = makeContext();
+        let sequence = 0;
+        const network = vi.fn(() => Promise.resolve(Response.json({ sequence: ++sequence })));
+        const cached = createDedupedFetch(ctx, network);
+        const fresh = createDedupedFetch(ctx, network, { readCache: 'bypass' });
+        const url = 'https://api.example.com/basket';
+        const first = cached(url);
+        expect(await (await fresh(url)).json()).toEqual({ sequence: 2 });
+        expect(await (await first).json()).toEqual({ sequence: 1 });
+        expect(await (await fresh(url)).json()).toEqual({ sequence: 3 });
+        expect(await (await cached(url)).json()).toEqual({ sequence: 1 });
+        expect(network).toHaveBeenCalledTimes(3);
+        expect(network).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ cache: 'no-store' }));
+    });
+
+    it.each([
+        'basket',
+        'context',
+    ])('rejects a concurrent native %s edit through the real read wrapper', async (changed) => {
+        const { readStoreCartAssessment } = await import('@/lib/cart/store-cart/assessment.server');
+        const ctx = makeContext();
+        let quantity = 1;
+        let store = 'B';
+        const network = vi.fn((input: RequestInfo | URL) => {
+            const url = input instanceof Request ? input.url : String(input);
+            return Promise.resolve(
+                Response.json(
+                    url.endsWith('/basket')
+                        ? {
+                              basketId: 'active',
+                              productItems: [{ itemId: 'line', productId: 'sku', quantity, inventoryId: 'B-stock' }],
+                          }
+                        : { assignmentQualifiers: { store } }
+                )
+            );
+        });
+        const fresh = createDedupedFetch(ctx, network, { readCache: 'bypass' });
+        const readSnapshot = async () => ({
+            basket: await (await fresh('https://api.example.com/basket')).json(),
+            nativeContext: await (await fresh('https://api.example.com/context')).json(),
+            identity: 'shopper',
+            selection: {
+                siteId: 'site',
+                storeId: 'B',
+                inventoryId: 'B-stock',
+                contextRevision: 'rev',
+                fulfillmentMode: 'pickup' as const,
+            },
+        });
+        const result = readStoreCartAssessment({
+            readSnapshot,
+            availability: {
+                getAvailability: () => {
+                    if (changed === 'basket') quantity = 7;
+                    else store = 'C';
+                    return Promise.resolve({
+                        data: {
+                            data: [
+                                { id: 'sku', inventories: [{ id: 'B-stock', orderable: true, stockLevel: 3, ats: 3 }] },
+                            ],
+                        },
+                    });
+                },
+            } as never,
+        });
+        await expect(result).rejects.toThrow('STORE_CART_STALE');
+        expect(network).toHaveBeenCalledTimes(4);
+    });
+
+    it('observes changed inventory on a later assessment in the same request', async () => {
+        const { readStoreCartAssessment } = await import('@/lib/cart/store-cart/assessment.server');
+        let stock = 3;
+        const network = vi.fn(() =>
+            Promise.resolve(
+                Response.json({
+                    data: [
+                        {
+                            id: 'sku',
+                            inventories: [{ id: 'B-stock', orderable: stock > 0, stockLevel: stock, ats: stock }],
+                        },
+                    ],
+                })
+            )
+        );
+        const fresh = createDedupedFetch(makeContext(), network, { readCache: 'bypass' });
+        const options = {
+            readSnapshot: () =>
+                Promise.resolve({
+                    basket: {
+                        basketId: 'active',
+                        productItems: [{ itemId: 'line', productId: 'sku', quantity: 1, inventoryId: 'B-stock' }],
+                    },
+                    nativeContext: {},
+                    identity: 'shopper',
+                    selection: {
+                        siteId: 'site',
+                        storeId: 'B',
+                        inventoryId: 'B-stock',
+                        contextRevision: 'rev',
+                        fulfillmentMode: 'pickup' as const,
+                    },
+                }),
+            availability: {
+                getAvailability: async () => ({
+                    data: await (await fresh('https://api.example.com/availability')).json(),
+                }),
+            } as never,
+        };
+        const first = await readStoreCartAssessment(options);
+        stock = 0;
+        const second = await readStoreCartAssessment(options);
+        expect(first.inventoryReady).toBe(true);
+        expect(second.inventoryReady).toBe(false);
+        expect(second.assessmentId).not.toBe(first.assessmentId);
+        expect(network).toHaveBeenCalledTimes(2);
     });
 });

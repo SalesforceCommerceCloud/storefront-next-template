@@ -21,7 +21,7 @@ type ValidationError = { ok: false; code: typeof ErrorCode.INVALID_INPUT };
 type ValidationResult = ValidationSuccess | ValidationError;
 
 const ORDER_NUMBER_REGEX = /^[a-zA-Z0-9-]{6,32}$/;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const OTP_REGEX = /^\d{6}$/;
 
 export function parseOrderNumber(input: unknown): ValidationResult {

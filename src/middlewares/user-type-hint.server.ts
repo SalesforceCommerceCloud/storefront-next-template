@@ -14,6 +14,13 @@
  * limitations under the License.
  */
 import type { MiddlewareFunction } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isStoreCartReviewRequest,
+    isStoreChangeStatusRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { getAuth } from '@/middlewares/auth.server';
 import { createCookie } from '@/lib/cookie-utils.server';
 import { getLogger } from '@/lib/logger.server';
@@ -52,7 +59,13 @@ const USERTYPE_HINT_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
  * same on-the-wire format as the currency and basket companion cookies — so the client reads it back
  * through the shared `parseCookie` helper rather than a bespoke decoder.
  */
-export const userTypeHintMiddleware: MiddlewareFunction<Response> = async ({ context }, next) => {
+export const userTypeHintMiddleware: MiddlewareFunction<Response> = async (args, next) => {
+    const { context } = args;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const prefix = getConfig(context).url?.prefix;
+    if (isStoreCartReviewRequest(args.request, prefix) || isStoreChangeStatusRequest(args.request, prefix))
+        return next();
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     const response = await next();
 
     const logger = getLogger(context);

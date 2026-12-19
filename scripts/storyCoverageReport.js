@@ -50,6 +50,8 @@ const EXCLUDED_COMPONENTS = new Set([
     'product-carousel/index',
     // Page Designer/Suspense wrapper — `grid.tsx` has the visual merchandising-grid story.
     'product-merchandising-grid/index',
+    // Page Designer/Suspense wrapper — `shelf.tsx` and `skeleton.tsx` have the promoted-brand stories.
+    'promoted-brand/index',
     'product-cart-actions/index',
     'product-image/index',
     'product-item-skeleton/index',
@@ -74,6 +76,9 @@ const EXCLUDED_COMPONENTS = new Set([
     // Lightweight skeleton fallback extracted into its own file so React.lazy() can keep the
     // full section out of the eager bundle. Same convention as other *-skeleton excludes above.
     'customer-preferences/components/interests-preferences-section/skeleton',
+    // Skeleton extracted to its own file to avoid a circular import with index.tsx (which
+    // re-exports it). The Loading story in index.stories.tsx covers the visual skeleton state.
+    'last-order-card/skeleton',
     // Extension UITarget wrappers — thin Suspense/Await wrappers that pull deferred data
     // from `useRouteLoaderData`. Underlying section components have their own stories.
     'customer-preferences/components/target/preferences-target',
@@ -108,6 +113,8 @@ const EXCLUDED_COMPONENTS = new Set([
     // handoff to fire the mini-cart confirmation/error toast after the drawer (and its line item)
     // has unmounted. No visual surface of its own; covered by cart-mutation-toast-watcher unit tests.
     'cart/cart-mutation-toast-watcher',
+    // Runs the registration prompt effect. Its behavior is covered by use-passkey-registration tests.
+    'passkey-registration-trigger',
     // Page Designer Region and Component Wrapper, there is no value in having storybook stories for these
     'region/component',
     'region/component-data-context',
@@ -131,6 +138,8 @@ const EXCLUDED_COMPONENTS = new Set([
     // Internal implementation of the public `navigation-menu/index.tsx` —
     // exercised via the index story; not a public component.
     'navigation-menu/impl',
+    // Thin wrapper over React Router's `Form` that only rewrites the action URL; renders no UI of its own.
+    'form',
     // Storybook-only utility (renders nothing visible), covered by unit test
     'checkout/storybook/checkout-action-logger',
     // These are basically wrappers around other components, so no value in having storybook stories for them
@@ -165,13 +174,48 @@ const EXCLUDED_COMPONENTS = new Set([
     'cimulate/index',
     'cimulate/cimulate-ui',
     'cimulate/cimulate-window',
+    // Appointment Scheduling extension components — exercised end-to-end by the
+    // boutique-appointment/stories/index.stories.tsx story suite and covered by unit tests.
+    // AppointmentAffordance is a thin link; AppointmentLocator wires context → BoutiqueLocator;
+    // AppointmentWizard is fully covered by the boutique-appointment story interactions.
+    'appointment-scheduling/components/AppointmentAffordance',
+    'appointment-scheduling/components/AppointmentLocator',
+    'appointment-scheduling/components/AppointmentWizard',
+    // Plain data array (TabBarItem[]); the visual rendering is covered by the tab-bar/index story.
+    'tab-bar/default-items',
+    // Headless cart reservation owner; exercised by the cart-to-checkout integration tests.
+    'delivery-slots/components/cart-slot-owner',
+    // Delivery Slots extension components — require basket, store-locator, and route-level
+    // slot-state context that is not available in Storybook isolation. Exercised end-to-end
+    // through the checkout flow and covered by unit tests (bff-provider, scheduler, routes).
+    // SchedulerDateSlotPicker (the pure sub-component) has its own story in scheduler/stories/.
+    'delivery-slots/components/CheckoutStoreSlotCard',
+    'delivery-slots/components/DeliverySlotMethodExpansion',
+    'delivery-slots/components/DeliverySlotPicker',
+    'delivery-slots/components/DeliverySlotPickerCheckout',
+    'delivery-slots/components/DeliverySlotSheet',
+    'delivery-slots/components/DeliverySlotShippingSummary',
+    'delivery-slots/components/StoreSlotPanel',
+    // Side-effect-only component (hooks/effects, no UI) — no story surface.
+    'delivery-slots/components/CheckoutSlotAutoSync',
 ]);
 const STORY_ALIASES = new Map([
+    // These retained implementations are invoked by the unchanged public stories through thin re-exports.
+    // Canonical snapshot coverage confirms MiniCartItem, MyCart and OrderSummary execute in those stories.
+    ['cart/base-mini-cart-item', 'cart/mini-cart-item'],
+    ['my-cart/base', 'my-cart'],
+    ['order-summary/base', 'order-summary'],
     ['fulfillment/cart-delivery-option', 'bopis/components/delivery-options/cart-delivery-option'],
     // The public ImageGallery stories render the extracted gallery implementation directly through its thin wrapper.
     ['image-gallery/gallery-content', 'image-gallery'],
     // The public mega-menu stories exercise the extracted responsive navigation engine through its configured wrapper.
     ['navigation-menu-mega/responsive-navigation-menu', 'navigation-menu-mega'],
+    // Parent entry stories render the deferred implementations through the public feature-gated wrappers.
+    ['store-locator/components/required-store-entry', 'store-locator/components/store-entry-gate'],
+    [
+        'store-locator/components/checkout/checkout-store-selection-content',
+        'store-locator/components/checkout/checkout-store-selection',
+    ],
 ]);
 // Ensure OUTPUT DIR exists
 if (!fs.existsSync(OUTPUT_DIR)) {

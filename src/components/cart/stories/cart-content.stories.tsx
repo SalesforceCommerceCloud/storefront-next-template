@@ -22,7 +22,9 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 import { Info, Truck, Heart, Check, MapPin } from 'lucide-react';
 
-import CartContent from '../cart-content';
+import CartContent from '@/components/cart/cart-content';
+import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
+import { mockLocale, mockSiteObject } from '@/test-utils/config';
 import ProductItemsList from '@/components/product-items-list';
 import OrderSummary from '@/components/order-summary';
 import { CartInventoryErrorBanner } from '../cart-inventory-error-banner';
@@ -55,6 +57,17 @@ import { mockStandardProductOrderable } from '@/components/__mocks__/standard-pr
 const meta: Meta<typeof CartContent> = {
     title: 'Cart/Cart Content',
     component: CartContent,
+    decorators: [
+        (Story, { args }) => (
+            <SiteProvider
+                site={mockSiteObject}
+                locale={mockLocale}
+                language={mockSiteObject.defaultLocale}
+                currency={args.basket?.currency ?? mockSiteObject.defaultCurrency}>
+                <Story />
+            </SiteProvider>
+        ),
+    ],
     tags: ['autodocs', 'interaction'],
     parameters: {
         layout: 'fullscreen',
@@ -791,9 +804,8 @@ export const WithErrorBanner: Story = {
     ),
     play: async ({ canvasElement }) => {
         await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        const banner = await canvas.findByRole('alert');
+        const banner = canvasElement.querySelector('#cart-inventory-error-story');
+        await expect(banner).toHaveAttribute('role', 'alert');
         await expect(banner).toBeInTheDocument();
     },
 };

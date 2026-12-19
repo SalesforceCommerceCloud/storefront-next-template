@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 import { useState, useEffect, useRef, type ReactElement } from 'react';
-import { useFetcher } from 'react-router';
-import type { ShopperLogin } from '@/scapi';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { getPasswordlessErrorMessageKey } from '@/lib/auth/error-handler';
 import type { action as verifyPasswordlessOtpAction } from '@/routes/action.verify-passwordless-otp';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -30,10 +29,7 @@ interface OtpModalProps {
     isOpen: boolean;
     onClose: () => void;
     email: string;
-    onSuccess: (
-        tokenResponse?: ShopperLogin.schemas['TokenResponse'],
-        meta?: { wishlistMerge?: 'success' | 'partial' }
-    ) => void;
+    onSuccess: (meta?: { wishlistMerge?: 'success' | 'partial' }) => void;
     onCheckoutAsGuest?: () => void;
     onResendCode?: () => Promise<void>;
     otpLength?: number;
@@ -172,10 +168,7 @@ export default function OtpModal({
             // re-fire this now-consumed code if a caller keeps the modal mounted while
             // closing (isVerifying flips back to false with the slots still full).
             otpInputsRef.current.clear();
-            onSuccess(
-                fetcher.data.tokenResponse,
-                fetcher.data.wishlistMerge ? { wishlistMerge: fetcher.data.wishlistMerge } : undefined
-            );
+            onSuccess(fetcher.data.wishlistMerge ? { wishlistMerge: fetcher.data.wishlistMerge } : undefined);
         }
         // Failure
         else if (fetcher.state === 'idle' && fetcher.data?.success === false && fetcher.data?.error) {

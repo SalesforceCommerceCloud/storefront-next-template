@@ -486,6 +486,21 @@ describe('BonusProductSelection', () => {
             expect(mockUpdateBasket).not.toHaveBeenCalled();
         });
 
+        test('publishes native readback after an incomplete gift assignment while showing the error', async () => {
+            const basket = { basketId: 'basket-1', lastModified: '2026-12-08T22:00:00Z' };
+            mockRequiresVariantSelection.mockReturnValue(false);
+            mockFetcher.state = 'idle';
+            mockFetcher.data = {
+                success: false,
+                basketRefreshed: true,
+                basket,
+                error: { message: 'Assignment failed' },
+            };
+            renderWithRouter(<BonusProductSelection {...getDefaultProps()} />);
+            await waitFor(() => expect(mockUpdateBasket).toHaveBeenCalledWith(basket));
+            expect(mockAddToast).toHaveBeenCalledWith(expect.any(String), 'error');
+        });
+
         test('does not publish a basket on a failed direct add', async () => {
             mockRequiresVariantSelection.mockReturnValue(false);
             mockFetcher.state = 'idle';
@@ -900,6 +915,44 @@ describe('BonusProductSelection', () => {
             await waitFor(() => {
                 const image = screen.getByRole<HTMLImageElement>('img', { name: 'Rule Product with link only' });
                 expect(image.src).toContain('fallback.jpg');
+            });
+        });
+
+        test('requests the product image at the 172px card image width instead of full size', async () => {
+            const { getBonusProductCountsForPromotion } = await import('@/lib/cart/bonus-product-utils');
+            vi.mocked(getBonusProductCountsForPromotion).mockReturnValue({
+                selectedBonusItems: 0,
+                maxBonusItems: 3,
+            });
+
+            mockIsRuleBasedPromotion.mockReturnValue(true);
+
+            const props = {
+                ...getDefaultProps(),
+                bonusDiscountLineItem: createMockBonusDiscountLineItem({ bonusProducts: [] }),
+                ruleBasedBonusProductsPromise: ruleBasedPromise([
+                    {
+                        productId: 'rule-product-1',
+                        id: 'rule-product-1',
+                        productName: 'Rule Product on DIS',
+                        image: {
+                            disBaseLink:
+                                'https://edge.disstg.commercecloud.salesforce.com/dw/image/v2/ZZRF_001/on/demandware.static/-/Sites-catalog/default/images/large/bonus.jpg',
+                        },
+                    },
+                ]),
+            };
+
+            renderWithRouter(<BonusProductSelection {...props} />);
+
+            await waitFor(() => {
+                const image = screen.getByRole<HTMLImageElement>('img', { name: 'Rule Product on DIS' });
+                const sources = Array.from(image.closest('picture')?.querySelectorAll('source') ?? []);
+                expect(sources.length).toBeGreaterThan(0);
+                for (const source of sources) {
+                    expect(source).toHaveAttribute('sizes', '172px');
+                    expect(source.getAttribute('srcset')).toMatch(/sw=172\b.* 172w, .*sw=344\b.* 344w/);
+                }
             });
         });
 

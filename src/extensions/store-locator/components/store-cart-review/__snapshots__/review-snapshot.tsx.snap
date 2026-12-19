@@ -1,0 +1,467 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Store cart review presentation doubles > en-GB review and unverified states > retained native recipe 1`] = `
+<section
+  aria-busy="false"
+  aria-label="Review your items for Store B"
+  class="space-y-4"
+>
+  <h2
+    class="text-lg font-semibold"
+  >
+    Review your items for Store B
+  </h2>
+  <p
+    role="alert"
+  >
+    1 item needs attention at Store B. Checkout is unavailable until it is resolved.
+  </p>
+  <p
+    class="text-sm text-muted-foreground"
+  >
+    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+  </p>
+  <ul
+    class="space-y-6"
+  >
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Avocado toast
+      </h3>
+      <p>
+        Quantity: 2
+      </p>
+      <p>
+        One or more recipe ingredients need attention at Store B.
+      </p>
+      <p
+        class="text-sm"
+      >
+        Your recipe stays together. Remove it or choose a store that can supply every ingredient.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Remove Avocado toast"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+  </ul>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > en-GB review and unverified states > stale 1`] = `
+<section
+  aria-label="Review your items for Store B"
+>
+  <p
+    role="alert"
+  >
+    Your store or cart changed. Check the latest items before continuing.
+  </p>
+  <button
+    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+    data-size="default"
+    data-slot="button"
+    data-variant="default"
+  >
+    Check again
+  </button>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > en-GB review and unverified states > unverified 1`] = `
+<section
+  aria-label="Review your items for Store B"
+>
+  <p
+    role="alert"
+  >
+    We could not verify your items for this store. Checkout is unavailable. Try again.
+  </p>
+  <button
+    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+    data-size="default"
+    data-slot="button"
+    data-variant="default"
+  >
+    Check again
+  </button>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > en-GB review and unverified states 1`] = `
+<section
+  aria-busy="false"
+  aria-label="Review your items for Store B"
+  class="space-y-4"
+>
+  <h2
+    class="text-lg font-semibold"
+  >
+    Review your items for Store B
+  </h2>
+  <p
+    role="alert"
+  >
+    3 items need attention at Store B. Checkout is unavailable until they are resolved.
+  </p>
+  <p
+    class="text-sm text-muted-foreground"
+  >
+    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+  </p>
+  <ul
+    class="space-y-6"
+  >
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 1
+      </h3>
+      <p>
+        Quantity: 1
+      </p>
+      <p>
+        Selected options: size: large
+      </p>
+      <p>
+        Unavailable at Store B.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Remove Product 1"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 2
+      </h3>
+      <p>
+        Quantity: 2
+      </p>
+      <p>
+        Only 1 available for the 2 units of this product across your cart. Adjust the quantity or choose a replacement.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Change quantity for Product 2"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Change quantity
+        </button>
+        <button
+          aria-label="Remove Product 2"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 3
+      </h3>
+      <p>
+        Quantity: 1
+      </p>
+      <p>
+        This item’s store assignment needs attention for Store B before checkout.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="default"
+        >
+          Check again
+        </button>
+        <button
+          aria-label="Remove Product 3"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+  </ul>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > fr-FR review and unverified states > retained native recipe 1`] = `
+<section
+  aria-busy="false"
+  aria-label="Review your items for Store B"
+  class="space-y-4"
+>
+  <h2
+    class="text-lg font-semibold"
+  >
+    Review your items for Store B
+  </h2>
+  <p
+    role="alert"
+  >
+    1 item needs attention at Store B. Checkout is unavailable until it is resolved.
+  </p>
+  <p
+    class="text-sm text-muted-foreground"
+  >
+    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+  </p>
+  <ul
+    class="space-y-6"
+  >
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Avocado toast
+      </h3>
+      <p>
+        Quantity: 2
+      </p>
+      <p>
+        One or more recipe ingredients need attention at Store B.
+      </p>
+      <p
+        class="text-sm"
+      >
+        Your recipe stays together. Remove it or choose a store that can supply every ingredient.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Remove Avocado toast"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+  </ul>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > fr-FR review and unverified states > stale 1`] = `
+<section
+  aria-label="Review your items for Store B"
+>
+  <p
+    role="alert"
+  >
+    Your store or cart changed. Check the latest items before continuing.
+  </p>
+  <button
+    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+    data-size="default"
+    data-slot="button"
+    data-variant="default"
+  >
+    Check again
+  </button>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > fr-FR review and unverified states > unverified 1`] = `
+<section
+  aria-label="Review your items for Store B"
+>
+  <p
+    role="alert"
+  >
+    We could not verify your items for this store. Checkout is unavailable. Try again.
+  </p>
+  <button
+    class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+    data-size="default"
+    data-slot="button"
+    data-variant="default"
+  >
+    Check again
+  </button>
+</section>
+`;
+
+exports[`Store cart review presentation doubles > fr-FR review and unverified states 1`] = `
+<section
+  aria-busy="false"
+  aria-label="Review your items for Store B"
+  class="space-y-4"
+>
+  <h2
+    class="text-lg font-semibold"
+  >
+    Review your items for Store B
+  </h2>
+  <p
+    role="alert"
+  >
+    3 items need attention at Store B. Checkout is unavailable until they are resolved.
+  </p>
+  <p
+    class="text-sm text-muted-foreground"
+  >
+    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+  </p>
+  <ul
+    class="space-y-6"
+  >
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 1
+      </h3>
+      <p>
+        Quantity: 1
+      </p>
+      <p>
+        Selected options: size: large
+      </p>
+      <p>
+        Unavailable at Store B.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Remove Product 1"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 2
+      </h3>
+      <p>
+        Quantity: 2
+      </p>
+      <p>
+        Only 1 available for the 2 units of this product across your cart. Adjust the quantity or choose a replacement.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          aria-label="Change quantity for Product 2"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Change quantity
+        </button>
+        <button
+          aria-label="Remove Product 2"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+    <li
+      class="space-y-2 border-b pb-4"
+    >
+      <h3
+        class="font-medium"
+      >
+        Product 3
+      </h3>
+      <p>
+        Quantity: 1
+      </p>
+      <p>
+        This item’s store assignment needs attention for Store B before checkout.
+      </p>
+      <div
+        class="flex flex-wrap gap-2"
+      >
+        <button
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="default"
+        >
+          Check again
+        </button>
+        <button
+          aria-label="Remove Product 3"
+          class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
+          data-size="default"
+          data-slot="button"
+          data-variant="secondary"
+        >
+          Remove
+        </button>
+      </div>
+    </li>
+  </ul>
+</section>
+`;

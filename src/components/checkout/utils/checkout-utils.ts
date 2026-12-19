@@ -226,6 +226,32 @@ export function hasValidShippingMethodForEveryShipment(
     return Object.values(map).every(shipmentHasValidMethod);
 }
 
+/** Limit single-recipient checkout to native methods available to every occupied delivery group. */
+export function getCommonDeliveryShippingMethods(
+    map: Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']> | undefined,
+    primaryShipmentId: string,
+    shipmentIds: readonly string[]
+): ShopperBasketsV2.schemas['ShippingMethodResult'] | undefined {
+    const primary = map?.[primaryShipmentId];
+    if (!primary || shipmentIds.length < 2) return primary;
+    const alternatives = shipmentIds
+        .filter((id) => id !== primaryShipmentId)
+        .map((id) => new Set(map?.[id]?.applicableShippingMethods?.map((method) => method.id)));
+    const applicableShippingMethods =
+        primary.applicableShippingMethods?.filter(
+            (method) => !!method.id && alternatives.every((ids) => ids.has(method.id))
+        ) ?? [];
+    return {
+        ...primary,
+        applicableShippingMethods,
+        defaultShippingMethodId: applicableShippingMethods.some(
+            (method) => method.id === primary.defaultShippingMethodId
+        )
+            ? primary.defaultShippingMethodId
+            : undefined,
+    };
+}
+
 export function shouldAutoAdvanceForReturningCustomer(
     isRegisteredCustomer: boolean,
     customerProfile?: CustomerProfile

@@ -25,11 +25,20 @@ import {
     useSyncExternalStore,
 } from 'react';
 import { useFetchers } from 'react-router';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    getCommercePresentationScope,
+    isStoreQualificationPending,
+    useStoreCommerceState,
+} from '@/extensions/store-locator/providers/context';
+import { reportStaleCommerceResponse } from '@/extensions/store-locator/lib/stale-response';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { ShopperBasketsV2 } from '@/scapi';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
 import { useScapiFetcherEffect } from '@/hooks/use-scapi-fetcher-effect';
-import { parseBasketCookie } from '@/lib/basket/cookie';
+import { BasketItemStateProvider } from '@/providers/basket-item-state';
+import { parseBasketCookie, type BasketSnapshot } from '@/lib/basket/cookie';
+import type { BasketRefreshResult } from '@/lib/basket/refresh';
 
 // Cookie changes are not observable via an event; the store returns a noop unsubscribe and relies on existing
 // re-render triggers (updater callbacks on mutations) to refresh. useSyncExternalStore guarantees SSR (null) and
@@ -38,8 +47,22 @@ import { parseBasketCookie } from '@/lib/basket/cookie';
 const subscribeBasketCookie = () => () => {};
 const getServerBasketCookieSnapshot = (): BasketSnapshot | null => null;
 
+// Cookie and loader snapshots can have equal fields but different references; useMemo alone cannot preserve
+// their identity. Shallowly compare all own fields for the context merge and props-sync bail-out. Primitive custom
+// fields are included; nested values are compared by reference and missing keys differ from undefined-valued keys.
+// When JSON serialization changes either, keep the existing cookie-wins behavior rather than normalizing props.
+const isSameSnapshot = (a?: BasketSnapshot | null, b?: BasketSnapshot | null): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const keys = Object.keys(a);
+    return (
+        keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && Object.is(a[key], b[key]))
+    );
+};
+
 export type BasketProviderValue = {
     snapshot?: BasketSnapshot | null;
+    commerceScope?: string;
     current?: ShopperBasketsV2.schemas['Basket'];
     /** Whether the full basket has been hydrated */
     hydrated?: boolean;
@@ -49,7 +72,9 @@ export type BasketProviderValue = {
 
 const defaultCreateSnapshot = (basket: ShopperBasketsV2.schemas['Basket']): BasketSnapshot => ({
     basketId: basket.basketId ?? '',
-    totalItemCount: (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0),
+    totalItemCount: Number(
+        (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0).toFixed(12)
+    ),
     uniqueProductCount: (basket.productItems ?? []).length,
     lastModified: basket.lastModified ?? '',
 });
@@ -67,6 +92,7 @@ const BasketContext = createContext<BasketProviderValue>({
 });
 
 type BasketUpdater = {
+    publishRefresh: (result: BasketRefreshResult) => void;
     setBasket: (next: BasketProviderValue | ((prev: BasketProviderValue | undefined) => BasketProviderValue)) => void;
     /**
      * Imperatively load the full basket. Safe to call from anywhere — the provider owns the underlying SCAPI fetcher
@@ -107,7 +133,12 @@ const BasketUpdaterContext = createContext<BasketUpdater | undefined>(undefined)
  *    mutations. Read on the client via `useSyncExternalStore`. Treated as ground truth post-hydration: it overrides
  *    the prop snapshot whenever present.
  *
- * The merge rule is `cookieSnapshot ?? state.snapshot`, i.e. cookie wins whenever the visitor has one.
+ * The merge rule is `cookieSnapshot ?? state.snapshot`, i.e. cookie wins whenever the visitor has one. When the cookie
+ * shallowly matches the props snapshot field for field, the props snapshot object is kept: a new object with the same data would
+ * change the context identity right after hydration, re-rendering consumers and potentially interrupting hydration
+ * of pending Suspense boundaries.
+ * This avoids identity changes for the default flat snapshot and primitive custom fields. Nested custom values and
+ * keys omitted by cookie JSON serialization retain the existing cookie-wins behavior, not structural deduplication.
  *
  * ## Why two sources — enabling cache-safe SSR
  *
@@ -199,6 +230,24 @@ const BasketProvider = (
 ) => {
     const { basket, snapshot, children } = props;
 
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const commerce = useStoreCommerceState();
+    const commerceScope = getCommercePresentationScope(commerce);
+    const scopeRef = useRef(commerceScope);
+    scopeRef.current = commerceScope;
+    const pending = commerce?.wholeBasketSwitchEnabled === true && isStoreQualificationPending(commerce);
+    const completed =
+        commerce?.completedChange?.revision === commerce?.selectionRevision
+            ? commerce?.completedChange?.result
+            : undefined;
+    const completedSnapshot = useMemo(
+        () => (completed ? defaultCreateSnapshot(completed.basket) : undefined),
+        [completed]
+    );
+    const completedRef = useRef(completed);
+    completedRef.current = completed;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     // Providers internal state management.
     const [state, setState] = useState<BasketProviderValue | undefined>(() => {
         if (props.basket === undefined && props.snapshot === undefined) {
@@ -206,18 +255,66 @@ const BasketProvider = (
         }
 
         return {
-            current: props.basket,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            commerceScope,
+            current: basket,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            ...(completed ? { current: completed.basket } : {}),
             snapshot: props.snapshot,
             hydrated: Boolean(props.basket),
             error: null,
         };
     });
 
+    const stateRef = useRef(state);
+    stateRef.current = state;
+
     const setBasket = useCallback(
         (next: BasketProviderValue | ((prev: BasketProviderValue | undefined) => BasketProviderValue)) => {
-            setState(next);
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            if (scopeRef.current !== commerceScope) {
+                reportStaleCommerceResponse('basket', 'scope-changed');
+                return;
+            }
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            setState((previous) => {
+                const { active } = {
+                    active: previous,
+                    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                    // Functional updaters must compare against the basket visible for the completed selection,
+                    // even before an ordinary read has promoted that verified basket into local state.
+                    ...(completedRef.current &&
+                    (previous?.commerceScope !== commerceScope ||
+                        !previous?.current ||
+                        (completedRef.current.basket.lastModified &&
+                            previous?.current?.lastModified &&
+                            completedRef.current.basket.lastModified > previous.current.lastModified))
+                        ? {
+                              active: {
+                                  ...previous,
+                                  current: completedRef.current.basket,
+                                  snapshot: defaultCreateSnapshot(completedRef.current.basket),
+                                  commerceScope,
+                                  hydrated: true,
+                                  error: null,
+                              },
+                          }
+                        : {}),
+                    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                };
+                const resolved = typeof next === 'function' ? next(active) : next;
+                if (resolved === previous) return previous;
+                return {
+                    ...resolved,
+                    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+                    commerceScope,
+                };
+            });
         },
-        []
+        [
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            commerceScope,
+        ]
     );
 
     // Per-provider cache for the parsed cookie snapshot. useSyncExternalStore compares successive getSnapshot
@@ -254,27 +351,76 @@ const BasketProvider = (
         getServerBasketCookieSnapshot
     );
 
-    const ctxValue = useMemo(() => {
-        const effectiveSnapshot = cookieSnapshot ?? state?.snapshot;
-        return {
-            snapshot: effectiveSnapshot,
+    const effectiveSnapshot =
+        cookieSnapshot && !isSameSnapshot(cookieSnapshot, state?.snapshot) ? cookieSnapshot : state?.snapshot;
+
+    const visible = Object.assign(
+        {
             current: state?.current,
+            snapshot: effectiveSnapshot,
+        },
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        // Render from the same committed record as the selection label, before effects run.
+        // Ordinary reads may enrich it only after their scope matches; pending operations expose no totals.
+        {
+            current: pending ? undefined : state?.commerceScope === commerceScope ? state?.current : completed?.basket,
+            snapshot: completed && state?.commerceScope !== commerceScope ? completedSnapshot : effectiveSnapshot,
+        }
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    );
+    const { current: visibleBasket, snapshot: visibleSnapshot } = visible;
+    const ctxValue = useMemo(
+        () => ({
+            snapshot: visibleSnapshot,
+            current: visibleBasket,
             hydrated: state?.hydrated,
             error: state?.error,
-        };
-    }, [state, cookieSnapshot]);
+        }),
+        [state, visibleBasket, visibleSnapshot]
+    );
 
     // Update the internal state when the props change.
     useEffect(() => {
         if (basket === undefined && snapshot === undefined) {
             return;
         }
-        setState((current) => ({
-            current: basket === undefined ? current?.current : basket,
-            snapshot: snapshot === undefined ? current?.snapshot : snapshot,
-            hydrated: basket === undefined ? current?.hydrated : Boolean(basket),
-            error: basket === undefined ? current?.error : null,
-        }));
+        setState((current) => {
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            const sameScope = current?.commerceScope === scopeRef.current;
+            const verified = completedRef.current?.basket;
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            const incoming = {
+                basket,
+                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                ...(verified &&
+                (!basket?.lastModified ||
+                    !verified.lastModified ||
+                    (basket.basketId === verified.basketId && basket.lastModified <= verified.lastModified))
+                    ? { basket: verified }
+                    : {}),
+                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            };
+            const next = {
+                current: incoming.basket === undefined ? current?.current : incoming.basket,
+                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                ...(!sameScope ? { current: completedRef.current?.basket ?? basket } : {}),
+                commerceScope: scopeRef.current,
+                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                snapshot: snapshot === undefined ? current?.snapshot : snapshot,
+                hydrated: basket === undefined ? current?.hydrated : Boolean(basket),
+                error: basket === undefined ? current?.error : null,
+            };
+            // Keep the state object when nothing changed, so the context value stays stable.
+            return current &&
+                // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+                sameScope &&
+                next.current === current.current &&
+                isSameSnapshot(next.snapshot, current.snapshot) &&
+                next.hydrated === current.hydrated &&
+                next.error === current.error
+                ? current
+                : next;
+        });
     }, [basket, snapshot]);
 
     // Provider-owned basket fetcher. Hosting it here (rather than in a hook called from arbitrary
@@ -284,7 +430,7 @@ const BasketProvider = (
     // and effect; both would write the same payload (idempotent but wasteful).
     const basketIdForFetcher = ctxValue.snapshot?.basketId ?? '';
     const basketFetcher = useScapiFetcher('shopperBasketsV2', 'getBasket', {
-        params: { path: { basketId: basketIdForFetcher } },
+        params: { path: { basketId: basketIdForFetcher }, query: { expand: ['approaching_discounts'] } },
     });
 
     // useScapiFetcher returns a fresh object every render (spread + getters), and basketIdForFetcher
@@ -306,6 +452,14 @@ const BasketProvider = (
     // load() call for the new id passes the `===` guard naturally and proceeds.
     const inFlightIdRef = useRef<string | null>(null);
     const loadedIdRef = useRef<string | null>(null);
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const loadScopeRef = useRef(commerceScope);
+    if (loadScopeRef.current !== commerceScope) {
+        loadScopeRef.current = commerceScope;
+        inFlightIdRef.current = null;
+        loadedIdRef.current = null;
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     const loadBasket = useCallback(() => {
         const id = basketIdForFetcherRef.current;
@@ -343,12 +497,20 @@ const BasketProvider = (
             // Functional update: write only the loaded fields. Do not clobber snapshot — it is
             // owned by props and the cookie store, both of which can be fresher than the value
             // captured when this callback was defined.
-            setBasket((prev) => ({
-                snapshot: prev?.snapshot,
-                current: data,
-                hydrated: true,
-                error: null,
-            }));
+            setBasket((prev) => {
+                const previous = prev?.current;
+                if (
+                    previous?.basketId === data.basketId &&
+                    previous?.lastModified &&
+                    data.lastModified &&
+                    previous.lastModified > data.lastModified
+                ) {
+                    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+                    reportStaleCommerceResponse('basket', 'revision-mismatch');
+                    return prev ?? { current: previous, hydrated: true };
+                }
+                return { snapshot: prev?.snapshot, current: data, hydrated: true, error: null };
+            });
         },
         onError: (errors) => {
             const completedId = inFlightIdRef.current;
@@ -369,14 +531,46 @@ const BasketProvider = (
         },
     });
 
+    const publishRefresh = useCallback(
+        (result: BasketRefreshResult) => {
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            if (scopeRef.current !== commerceScope) {
+                reportStaleCommerceResponse('basket', 'scope-changed');
+                return;
+            }
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            if (!result.success || !result.cookie) return;
+            const previous = stateRef.current?.current;
+            const next = result.basket;
+            if (
+                previous?.basketId === next?.basketId &&
+                previous?.lastModified &&
+                next?.lastModified &&
+                previous.lastModified > next.lastModified
+            )
+                return;
+            // This is intentionally outside a React state updater: strict-mode updater replay must
+            // never repeat a cookie side effect. The coordinator has checked context and mutation races.
+            document.cookie = result.cookie;
+            setBasket({ current: next ?? undefined, snapshot: result.snapshot, hydrated: true, error: null });
+        },
+        [
+            setBasket,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            commerceScope,
+        ]
+    );
+
     const updaterValue = useMemo(
-        () => ({ setBasket, loadBasket, reconcileBasket }),
-        [setBasket, loadBasket, reconcileBasket]
+        () => ({ setBasket, loadBasket, reconcileBasket, publishRefresh }),
+        [setBasket, loadBasket, reconcileBasket, publishRefresh]
     );
 
     return (
         <BasketUpdaterContext.Provider value={updaterValue}>
-            <BasketContext.Provider value={ctxValue}>{children}</BasketContext.Provider>
+            <BasketContext.Provider value={ctxValue}>
+                <BasketItemStateProvider value={ctxValue}>{children}</BasketItemStateProvider>
+            </BasketContext.Provider>
         </BasketUpdaterContext.Provider>
     );
 };
@@ -588,5 +782,11 @@ export const useBasketReset = (): (() => void) => {
         });
     }, [updater]);
 };
+
+/** Publish an accepted external revision and its server-calculated snapshot together. */
+// oxlint-disable-next-line react-refresh/only-export-components
+export function useBasketRefreshPublisher() {
+    return useContext(BasketUpdaterContext)?.publishRefresh;
+}
 
 export default BasketProvider;

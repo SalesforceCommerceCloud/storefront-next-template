@@ -64,6 +64,11 @@ export default function CheckoutProvider({ children, customerProfile, shippingDe
           computeStepFromBasket(basket, shipmentDistribution)
         : computeStepFromBasket(basket, shipmentDistribution);
 
+    // Store changes can replace a completed pickup group with an unaddressed delivery group.
+    const requiresDeliveryAddress = shipmentDistribution.hasUnaddressedDeliveryItems;
+    const addressStep = CHECKOUT_STEPS.SHIPPING_ADDRESS;
+    const returnToShippingAddress = requiresDeliveryAddress && (editingStep ?? currentStep) > addressStep;
+
     // Keep currentStepRef in sync with currentStep state so effects that read the ref
     // (without adding currentStep to their dep arrays) always see the latest value.
     useEffect(() => {
@@ -74,7 +79,12 @@ export default function CheckoutProvider({ children, customerProfile, shippingDe
     // For active checkout flow, only ignore basket-based step computation for guest users
     // Returning customers should still benefit from auto-population
     useEffect(() => {
-        if (editingStep === null) {
+        if (returnToShippingAddress) {
+            currentStepRef.current = addressStep;
+            setCurrentStep(addressStep);
+            // After entering the address, the shopper explicitly continues through Shipping Options.
+            setEditingStep(addressStep);
+        } else if (editingStep === null) {
             // Returning customers: always jump to computed step (profile auto-population).
             if (customerProfile) {
                 currentStepRef.current = computedStep;
@@ -91,7 +101,7 @@ export default function CheckoutProvider({ children, customerProfile, shippingDe
                 setCurrentStep(nextStep);
             }
         }
-    }, [computedStep, editingStep, isActiveCheckoutFlow, customerProfile]);
+    }, [computedStep, editingStep, isActiveCheckoutFlow, customerProfile, returnToShippingAddress, addressStep]);
 
     // only used for storybook
     const goToNextStep = () => {
@@ -139,9 +149,9 @@ export default function CheckoutProvider({ children, customerProfile, shippingDe
     };
 
     const value: CheckoutContextValue = {
-        step: currentStep,
+        step: returnToShippingAddress ? addressStep : currentStep,
         computedStep,
-        editingStep,
+        editingStep: returnToShippingAddress ? addressStep : editingStep,
         STEPS: CHECKOUT_STEPS,
         customerProfile,
         shippingDefaultSet,

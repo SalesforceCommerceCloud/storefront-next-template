@@ -78,6 +78,10 @@ const SearchSuggestionsPopup: React.FC<SearchSuggestionsPopupProps> = ({
                                         <DynamicImage
                                             src={`${toImageUrl({ src: suggestion.image, config })}[?sw={width}]`}
                                             alt={suggestion.name || t('productImageAlt')}
+                                            // Literal CSS box width: at most 20% of the 3/5-wide middle
+                                            // column of the desktop flyout (the grid is hidden below `md`). Measured: 67-90px
+                                            // below `lg`, 90-121px from `lg`, 121-151px from `xl` (the container caps at 2xl).
+                                            widths={{ base: 90, lg: 121, xl: 152 }}
                                             imageProps={{
                                                 className: 'absolute inset-0 w-full h-full object-cover block',
                                             }}

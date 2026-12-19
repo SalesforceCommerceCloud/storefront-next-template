@@ -217,3 +217,13 @@ describe('isUnauthorizedError', () => {
         expect(isUnauthorizedError({ step: 'payment' })).toBe(false);
     });
 });
+
+test('explains a mixed-fulfillment restriction instead of showing a generic server failure', () => {
+    expect(
+        getCheckoutDisplayError(
+            { error: { code: 'MIXED_FULFILLMENT_RESTRICTED', message: 'policy' } },
+            undefined,
+            mockT
+        )
+    ).toBe('translated:cart:mixedFulfillmentRestricted');
+});

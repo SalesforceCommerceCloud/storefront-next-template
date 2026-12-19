@@ -22,26 +22,39 @@
  * automatic fallbacks and optimized performance.
  */
 
-import type { LoaderFunctionArgs } from 'react-router';
-import type {
-    ShopperBasketsV2,
-    ShopperProducts,
-    ShopperPromotions,
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+import { projectAssignedInventory } from '@/lib/cart/local-inventory';
+import { resolveConfirmedStoreChangePolicy } from '@/lib/shopper-context/store-change-policy';
+import { violatesFulfillmentPolicy } from '@/lib/cart/fulfillment-policy';
+import { redirect, type LoaderFunctionArgs } from 'react-router';
+import { routes } from '@/route-paths';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { AppConfig } from '@/types/config';
+import {
+    type ShopperBasketsV2,
+    type ShopperProducts,
+    type ShopperPromotions,
     // @sfdc-extension-line SFDC_EXT_BOPIS
-    ShopperStores,
+    type ShopperStores,
 } from '@/scapi';
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import type { SessionData } from '@/lib/api/types';
 import { getAuth } from '@/middlewares/auth.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { getCustomerProfileForCheckout, isRegisteredCustomer } from '@/lib/api/customer.server';
+import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
+import { getCheckoutShippingMethodOptions } from '@/lib/checkout/shipping-methods.server';
 import { getShippingMethodsForShipment } from '@/lib/api/shipping-methods.server';
 import { fetchProductsByIds, getDefaultProductExpansions } from '@/lib/api/products.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { buildUrl, siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getGcpApiKeyLazy } from '@salesforce/storefront-next-runtime/data-store';
 import { getLoginPreferences, LOGIN_PREFERENCES_FALLBACK } from '@/lib/login-preferences.server';
 import { getLogger } from '@/lib/logger.server';
+import { getSingleDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
@@ -58,6 +71,8 @@ import { isAddressEmpty, isOrderBillingAddressIncomplete } from '@/lib/address/a
  * Checkout page data type
  */
 export type CheckoutPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     /**
      * Pre-prefill basket snapshot from `getBasket()`. Enough to render the checkout shell
      * immediately without waiting on any SCAPI writes. Downstream consumers should read from
@@ -151,6 +166,7 @@ export async function fetchShippingMethodsMapForBasket(
     }
 
     const basketId = basket.basketId;
+    const methodOptions = getCheckoutShippingMethodOptions(context, basket.currency);
     const shippingMethodsMap: Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']> = {};
 
     // Fetch shipping methods for each shipment that has a shipping address or already carries a
@@ -163,7 +179,10 @@ export async function fetchShippingMethodsMapForBasket(
         .map(async (shipment) => {
             try {
                 const methods = await getShippingMethodsForShipment(context, basketId, shipment.shipmentId);
-                shippingMethodsMap[shipment.shipmentId] = methods;
+                const applicableShippingMethods = methods.applicableShippingMethods?.filter((method) =>
+                    isShippingMethodForShipment(method, shipment, methodOptions)
+                );
+                shippingMethodsMap[shipment.shipmentId] = { ...methods, applicableShippingMethods };
             } catch (error) {
                 const logger = getLogger(context);
                 logger.error('Checkout: failed to fetch shipping methods for shipment', {
@@ -215,26 +234,34 @@ async function fetchProductsInBasket(
     // Route through the shared helper so baskets with more than SCAPI's 24-ID getProducts
     // limit still load: fetchProductsByIds dedupes the IDs, splits them into batches of
     // SCAPI_GET_PRODUCTS_MAX_IDS, and merges the responses.
-    const products = (
-        await fetchProductsByIds(context, ids, {
-            allImages: true,
-            perPricebook: true,
-            expand: getDefaultProductExpansions(...getSeoSlugExpansion(config.url?.seoRoutes)),
-            ...(currency ? { currency } : {}),
-        })
-    ).reduce(
-        (acc, product) => {
-            acc[product.id] = product;
-            return acc;
-        },
-        {} as Record<string, ShopperProducts.schemas['Product']>
-    );
+    const nativeInventory =
+        config.features?.localInventory?.enabled && !resolveConfirmedStoreChangePolicy(config, currency);
+    const query = {
+        allImages: true,
+        perPricebook: true,
+        expand: getDefaultProductExpansions(...getSeoSlugExpansion(config.url?.seoRoutes)),
+        ...(currency ? { currency } : {}),
+        ...(nativeInventory
+            ? {
+                  inventoryIds: [
+                      ...new Set(productItems.flatMap((item) => (item.inventoryId ? [item.inventoryId] : []))),
+                  ],
+              }
+            : {}),
+    };
+    const documents = nativeInventory
+        ? await fetchProductsByIds(context, ids, query, { inventorySource: 'native' })
+        : await fetchProductsByIds(context, ids, query);
+    const products = Object.fromEntries(documents.map((product) => [product.id, product]));
 
     // Create productsByItemId mapping
     const productsByItemId: Record<string, ShopperProducts.schemas['Product']> = {};
     productItems.forEach((productItem) => {
         if (productItem?.productId && productItem.itemId && products[productItem.productId]) {
-            productsByItemId[productItem.itemId] = products[productItem.productId];
+            const product = products[productItem.productId];
+            productsByItemId[productItem.itemId] = nativeInventory
+                ? projectAssignedInventory(product, productItem.inventoryId)
+                : product;
         }
     });
     return productsByItemId;
@@ -368,9 +395,11 @@ function shouldPrefillBasket(
     const basketCustomerId = basket?.customerInfo?.customerId;
     const profileCustomerId = customerProfile.customer.customerId;
     const customerMismatch = !basketCustomerId || basketCustomerId !== profileCustomerId;
-    const missingShippingAddress = isAddressEmpty(basket?.shipments?.[0]?.shippingAddress);
+    const missingShippingAddress = isAddressEmpty(getSingleDeliveryShipment(basket)?.shippingAddress);
     const hasShippingAddressNoMethod =
-        !missingShippingAddress && basket?.shipments?.[0]?.shippingAddress && !basket?.shipments?.[0]?.shippingMethod;
+        !missingShippingAddress &&
+        getSingleDeliveryShipment(basket)?.shippingAddress &&
+        !getSingleDeliveryShipment(basket)?.shippingMethod;
     const missingPaymentInstrument = !basket?.paymentInstruments?.[0];
     const hasAddresses = !!customerProfile.addresses?.length;
 
@@ -400,17 +429,20 @@ function shouldPrefillBasket(
 }
 
 /**
- * Ensures the first shipment carries a valid delivery shipping method, filtering out BOPIS.
+ * Ensures the active delivery shipment carries a valid delivery shipping method, filtering out BOPIS.
  *
  * @param applicableShippingMethods Optional pre-fetched list.
  */
 export async function applyDefaultShippingMethod(
     context: LoaderFunctionArgs['context'],
     basket: ShopperBasketsV2.schemas['Basket'],
-    applicableShippingMethods?: ShopperBasketsV2.schemas['ShippingMethod'][]
+    applicableShippingMethods?: ShopperBasketsV2.schemas['ShippingMethod'][],
+    targetShipmentId?: string
 ): Promise<ShopperBasketsV2.schemas['Basket']> {
     const logger = getLogger(context);
-    const shipment = basket.shipments?.[0];
+    const shipment = targetShipmentId
+        ? getActiveDeliveryShipments(basket).find((group) => group.shipmentId === targetShipmentId)
+        : getSingleDeliveryShipment(basket);
     if (!shipment?.shippingAddress || isAddressEmpty(shipment.shippingAddress) || !basket.basketId) {
         return basket;
     }
@@ -424,18 +456,69 @@ export async function applyDefaultShippingMethod(
             (await getShippingMethodsForShipment(context, basketId, shipmentId))?.applicableShippingMethods ??
             [];
 
-        const candidateMethods = methods
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+        const config = getConfig(context);
+        const methodOptions = getCheckoutShippingMethodOptions(
+            context,
+            basket.currency,
+            config.commerce.perCurrencyShippingMethodIds ?? false
+        );
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        const applicableMethods = methods
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             // Don't use pickup methods as the auto-default.
-            .filter((method) => !isPickupShippingMethod(method));
+            .filter((method) => !isPickupShippingMethod(method, methodOptions));
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        const candidateMethods = applicableMethods
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            // Don't use slot-tier methods as auto-default — they are set by delivery-slot-confirm.
+            // Keep them in applicableMethods so a confirmed selection is not replaced on reload.
+            .filter((method) => !(method as Record<string, unknown>).c_supportsDeliverySlots);
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: prefer the slot gateway method (c_isDeliverySlotGateway=true) over
+        // generic free-shipping methods (001, 002, etc.) so coverage resolution works via
+        // WorkType.SN_ShippingMethodId__c without a config override.
+        const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+        if (deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store') {
+            candidateMethods.sort((a, b) => {
+                const aIsGateway = !!(a as Record<string, unknown>).c_isDeliverySlotGateway;
+                const bIsGateway = !!(b as Record<string, unknown>).c_isDeliverySlotGateway;
+                return aIsGateway === bIsGateway ? 0 : aIsGateway ? -1 : 1;
+            });
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         if (candidateMethods.length === 0) {
             return basket;
         }
 
         const currentMethodId = shipment.shippingMethod?.id;
-        const stillValid = currentMethodId && candidateMethods.some((m) => m.id === currentMethodId);
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // In store mode, don't treat generic free-shipping methods (001, 002, etc.) as "still valid"
+        // — they have no Core WorkType anchor and break coverage resolution. Force re-assignment to
+        // the slot gateway method (sorted to candidateMethods[0] above).
+        // A method is "slot-managed" if it is the gateway (c_isDeliverySlotGateway=true) or a
+        // confirmed slot tier (c_supportsDeliverySlots=true) — both are set by the slot flow.
+        const currentApplicableMethod = applicableMethods.find((m) => m.id === currentMethodId);
+        const isCurrentSlotManaged =
+            !!(currentApplicableMethod as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+            !!(currentApplicableMethod as Record<string, unknown>)?.c_supportsDeliverySlots;
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        const slotModeRequiresGateway = Boolean(
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store' && !isCurrentSlotManaged
+            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        );
+        const stillValid =
+            !slotModeRequiresGateway &&
+            currentMethodId &&
+            (candidateMethods.some((m) => m.id === currentMethodId) ||
+                Boolean(
+                    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                    deliverySlotsCfg?.enabled && applicableMethods.some((m) => m.id === currentMethodId)
+                    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+                ));
         if (stillValid) {
             return basket;
         }
@@ -513,8 +596,9 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set shipping address if missing
-        const shippingAddress = updatedBasket.shipments?.[0]?.shippingAddress;
-        if (isAddressEmpty(shippingAddress) && customerProfile.addresses?.length > 0) {
+        const deliveryShipment = getSingleDeliveryShipment(updatedBasket);
+        const shippingAddress = deliveryShipment?.shippingAddress;
+        if (deliveryShipment && isAddressEmpty(shippingAddress) && customerProfile.addresses?.length > 0) {
             const defaultAddress =
                 customerProfile.addresses.find((addr) => addr.preferred) || customerProfile.addresses[0];
 
@@ -539,7 +623,7 @@ export async function initializeBasketForReturningCustomer(
                     params: {
                         path: {
                             basketId,
-                            shipmentId: updatedBasket.shipments?.[0]?.shipmentId || 'me',
+                            shipmentId: deliveryShipment.shipmentId,
                         },
                     },
                     body: newShippingAddress,
@@ -551,7 +635,7 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set billing address if missing or only a stub (e.g. phone-only patch from contact step)
-        const shippingAddrForBilling = updatedBasket.shipments?.[0]?.shippingAddress;
+        const shippingAddrForBilling = getSingleDeliveryShipment(updatedBasket)?.shippingAddress;
         if (
             (!updatedBasket.billingAddress || isOrderBillingAddressIncomplete(updatedBasket.billingAddress)) &&
             hasUpdates &&
@@ -585,9 +669,37 @@ export async function initializeBasketForReturningCustomer(
         }
 
         // Set default shipping method when shipment has address but no method (e.g. after prefill or address-only update)
-        if (updatedBasket.shipments?.[0]?.shippingAddress && !updatedBasket.shipments?.[0]?.shippingMethod) {
+        if (
+            getSingleDeliveryShipment(updatedBasket)?.shippingAddress &&
+            !getSingleDeliveryShipment(updatedBasket)?.shippingMethod
+        ) {
             updatedBasket = await applyDefaultShippingMethod(context, updatedBasket);
         }
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: re-apply default when current method is a generic free-shipping method
+        // (e.g. 001, 002) with no Core WorkType anchor. Force assignment to the slot gateway
+        // so coverage resolution works via SN_ShippingMethodId__c.
+        // Skip if the basket already carries a slot-managed method (gateway or confirmed tier).
+        {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            const currentMethod = updatedBasket.shipments?.[0]?.shippingMethod?.id;
+            if (isStoreMode && updatedBasket.shipments?.[0]?.shippingAddress) {
+                const basketId3 = updatedBasket.basketId ?? '';
+                const shipmentId3 = updatedBasket.shipments?.[0]?.shipmentId ?? 'me';
+                const applicableMethods3 =
+                    (await getShippingMethodsForShipment(context, basketId3, shipmentId3))?.applicableShippingMethods ??
+                    [];
+                const currentMethodDef3 = applicableMethods3.find((m) => m.id === currentMethod);
+                const isSlotManaged3 =
+                    !!(currentMethodDef3 as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+                    !!(currentMethodDef3 as Record<string, unknown>)?.c_supportsDeliverySlots;
+                if (!isSlotManaged3) {
+                    updatedBasket = await applyDefaultShippingMethod(context, updatedBasket, applicableMethods3);
+                }
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         // Add saved payment instrument if available
         if (!updatedBasket.paymentInstruments?.[0] && customerProfile.paymentInstruments?.length > 0) {
@@ -641,7 +753,7 @@ export async function initializeBasketForReturningCustomer(
  *
  * IMPORTANT: Returns the updated basket (not the profile) because:
  * - The clientLoader needs the updated basket to check for shipping address
- * - After prefill, basket.shipments[0].shippingAddress is populated
+ * - After prefill, the active delivery shipment has its shippingAddress populated
  * - This allows clientLoader to correctly determine if shipping methods should be fetched
  *
  * @param context - Client loader context
@@ -658,13 +770,42 @@ async function handleBasketPrefill(
 
         const needsPrefill = shouldPrefillBasket(currentBasket, profile);
 
+        let result: ShopperBasketsV2.schemas['Basket'] | null | undefined;
         if (needsPrefill) {
             // Prefill basket with customer's saved data (email, shipping address, billing address)
-            return await initializeBasketForReturningCustomer(context, profile);
+            result = await initializeBasketForReturningCustomer(context, profile);
+        } else {
+            // No prefill needed - basket already has required data
+            result = currentBasket ?? null;
         }
 
-        // No prefill needed - basket already has required data
-        return currentBasket ?? null;
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // Store mode: ensure basket carries the slot gateway shipping method so coverage
+        // resolution works via WorkType.SN_ShippingMethodId__c. Runs even when no prefill
+        // is needed (basket already has address + generic method like 001).
+        // Skip if the basket already carries a slot-managed method (gateway or confirmed tier).
+        if (result) {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            const currentMethod = result.shipments?.[0]?.shippingMethod?.id;
+            if (isStoreMode && result.shipments?.[0]?.shippingAddress) {
+                const basketId4 = result.basketId ?? '';
+                const shipmentId4 = result.shipments?.[0]?.shipmentId ?? 'me';
+                const applicableMethods4 =
+                    (await getShippingMethodsForShipment(context, basketId4, shipmentId4))?.applicableShippingMethods ??
+                    [];
+                const currentMethodDef4 = applicableMethods4.find((m) => m.id === currentMethod);
+                const isSlotManaged4 =
+                    !!(currentMethodDef4 as Record<string, unknown>)?.c_isDeliverySlotGateway ||
+                    !!(currentMethodDef4 as Record<string, unknown>)?.c_supportsDeliverySlots;
+                if (!isSlotManaged4) {
+                    result = await applyDefaultShippingMethod(context, result, applicableMethods4);
+                }
+            }
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+        return result ?? null;
     } catch (error) {
         const logger = getLogger(context);
         logger.error('Checkout: basket prefill failed, returning current basket', { error });
@@ -674,6 +815,19 @@ async function handleBasketPrefill(
 
 /** Checkout route loader: fetches basket, profile (registered), shipping methods; returns promises for streaming. */
 export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData> {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    await assertStoreCartCheckout(args.context, undefined, args.request.signal, 'checkout');
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const contextRevision = args.context.get(shoppingContext)?.contextRevision;
+    const result = await loadCheckout(args);
+    return {
+        ...result,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision,
+    };
+}
+
+async function loadCheckout(args: LoaderFunctionArgs): Promise<CheckoutPageData> {
     try {
         const { context } = args;
         const logger = getLogger(context);
@@ -696,6 +850,24 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
         logger.debug('Checkout: loader starting', { userIsRegistered, hasBasket: Boolean(session.customerId) });
 
         const basket = (await getBasket(context)).current ?? null;
+        if (violatesFulfillmentPolicy(basket, getConfig(context).pages.cart.allowMixedFulfillment)) {
+            const config = getConfig(context);
+            const resolvedSite = context.get(siteContext);
+            if (!resolvedSite) throw new Error('Site context not initialized');
+            const { site, locale } = resolvedSite;
+            // Return to the cart's accessible resolution message before checkout prefill writes.
+            // oxlint-disable-next-line typescript/only-throw-error -- React Router consumes redirects as responses.
+            throw redirect(
+                buildUrl({
+                    to: routes.cart,
+                    urlConfig: config.url,
+                    params: {
+                        siteId: site.alias ?? site.id,
+                        localeId: config.localeAliasMap?.[locale.id] ?? locale.id,
+                    },
+                })
+            );
+        }
 
         const productMapPromise = fetchProductsInBasket(context, basket?.productItems ?? []);
 
@@ -704,7 +876,16 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
         const shippingDefaultSetState = { value: Promise.resolve(undefined) };
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         let storesByStoreId: Map<string, ShopperStores.schemas['Store']> | undefined;
-        const pickupShipment = getPickupShipment(basket);
+        // Always call getPickupShipment so the BOPIS flow works in stripped builds.
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        // When delivery slots are enabled, suppress BOPIS pickup to avoid shipping method conflict.
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+        let pickupShipment = getPickupShipment(basket);
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        if ((getConfig(context) as AppConfig).deliverySlots?.enabled) {
+            pickupShipment = undefined;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         if (pickupShipment) {
             storesByStoreId = await fetchStoresForBasket(context, basket);
             const store = storesByStoreId?.get(pickupShipment.c_fromStoreId as string);
@@ -717,10 +898,20 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
                         basket?.basketId,
                         store,
                         pickupShipment.shipmentId
-                    ).then((updatedBasket) => {
-                        updateBasketResource(context, updatedBasket);
-                        return Promise.resolve(undefined);
-                    });
+                    )
+                        .then((updatedBasket) => {
+                            updateBasketResource(context, updatedBasket);
+                            return Promise.resolve(undefined);
+                        })
+                        .catch((err) => {
+                            logger.warn(
+                                'Checkout: setAddressAndMethodForPickup failed, continuing without BOPIS prefill',
+                                {
+                                    error: err,
+                                }
+                            );
+                            return Promise.resolve(undefined);
+                        });
                 }
             }
         }
@@ -781,6 +972,7 @@ export async function loader(args: LoaderFunctionArgs): Promise<CheckoutPageData
             ...(storesByStoreId && { storesByStoreId }),
         };
     } catch (error) {
+        if (error instanceof Response) throw error;
         const logger = getLogger(args.context);
         logger.error('Checkout: loader failed', { error });
         return {

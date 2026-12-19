@@ -16,7 +16,8 @@
 import { Fragment, type ReactElement, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { UITarget } from '@/targets/ui-target';
 import AddressDisplay from '@/components/address-display';
-import { Await, useFetcher, useParams, useRouteError } from 'react-router';
+import { Await, useParams, useRouteError } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import type { action as postOrderRegisterAction } from '@/routes/action.post-order-register';
 import type { Route } from './+types/_app.order-confirmation.$orderNo';
 import { Link } from '@/components/link';
@@ -27,7 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Typography } from '@/components/typography';
 import ProductImage from '@/components/product-image/product-image';
 import { formatCurrency } from '@/lib/currency';
-import { formatDeliveryWindow } from '@/lib/date-utils';
+// formatDeliveryWindow intentionally removed — slot display uses inline time-aware formatting with store timezone
 import { fetchOrderWithProducts } from '@/lib/api/order.server';
 import { destroyBasket } from '@/middlewares/basket.server';
 import { useBasketReset } from '@/providers/basket';
@@ -47,6 +48,7 @@ import OrderSkeleton from '@/components/order-skeleton';
 import { SeoMeta } from '@/components/seo-meta';
 import { useTranslation } from 'react-i18next';
 import { toImageUrl } from '@/lib/images/dynamic-image';
+import { useAnalytics } from '@/hooks/use-analytics';
 import { getLogger } from '@/lib/logger.server';
 import { getLoginPreferences } from '@/lib/login-preferences.server';
 import { isRegisteredCustomer } from '@/lib/api/customer.server';
@@ -57,6 +59,8 @@ import { getOrderDeliveryShipments, getOrderPickupShipment } from '@/extensions/
 import { getPickupStoreFromMap } from '@/extensions/bopis/lib/store-utils';
 import StoreDetails from '@/extensions/store-locator/components/store-locator/details';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import { clearPreSelectedSlot, clearPreConfirmedCache } from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
 
 type ProductDataById = Record<string, ShopperProducts.schemas['Product'] | undefined>;
 
@@ -304,9 +308,64 @@ function OrderConfirmationContent({
     ];
 
     // Clear the basket context after an order is confirmed.
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Also clear the delivery slot data (slot ID, window, store name, mode).
+    // The store selection (Zustand + storeChoiceRecord cookie) is intentionally kept
+    // so the shopper's boutique preference persists for future orders.
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     useEffect(() => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        clearPreSelectedSlot();
+        clearPreConfirmedCache();
+        // Notify header components (e.g. GrocerySlotPill) to clear the booked slot label.
+        window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-cleared'));
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         resetBasket();
     }, [resetBasket]);
+
+    // Track the order_placed analytics event once per order.
+    // sessionStorage survives page refreshes so the event fires exactly once per order per tab session.
+    // An in-memory ref serves as a dedup fallback when storage is blocked by browser policy.
+    const { trackOrderPlaced } = useAnalytics();
+    const trackedOrders = useRef(new Set<string>());
+    useEffect(() => {
+        const key = `order_tracked_${order.orderNo}`;
+        if (trackedOrders.current.has(key)) return;
+
+        let alreadyTracked = false;
+        try {
+            alreadyTracked = !!sessionStorage.getItem(key);
+        } catch {
+            // Browser policy blocks storage access — fall back to in-memory tracking
+        }
+        if (alreadyTracked) return;
+
+        // In-memory guard against concurrent effect runs
+        trackedOrders.current.add(key);
+
+        const products = (order.productItems ?? []).map((item) => ({
+            productId: item.productId ?? '',
+            quantity: item.quantity ?? 1,
+            price: item.priceAfterItemDiscount ?? item.price ?? item.basePrice ?? 0,
+            productName: item.productName,
+        }));
+
+        void (async () => {
+            const tracked = await trackOrderPlaced({ order, products });
+            if (tracked) {
+                // Persist only after a successful handoff so consent grant can retry
+                try {
+                    sessionStorage.setItem(key, '1');
+                } catch {
+                    // Storage blocked or quota exceeded — in-memory dedup remains active
+                }
+            } else {
+                // Consent was unknown or declined — allow the effect to retry when
+                // consent is later granted and this effect reruns
+                trackedOrders.current.delete(key);
+            }
+        })();
+    }, [order, trackOrderPlaced]);
 
     return (
         <div
@@ -402,17 +461,50 @@ function OrderConfirmationContent({
                             const shippingAddress = shipment.shippingAddress;
                             const shippingMethodName =
                                 shipment.shippingMethod?.name || t('confirmation.fields.defaultShippingMethod');
-                            const deliveryWindowFormatted = formatDeliveryWindow(
-                                {
-                                    startAt: (shipment as Record<string, unknown>).c_deliveryWindowStartAt as
-                                        | string
-                                        | undefined,
-                                    endAt: (shipment as Record<string, unknown>).c_deliveryWindowEndAt as
-                                        | string
-                                        | undefined,
-                                },
-                                i18n.language
-                            );
+                            // eslint-disable-next-line prefer-const
+                            let deliveryWindowFormatted: string | undefined;
+                            // eslint-disable-next-line prefer-const
+                            let slotStoreName: string | undefined;
+                            // eslint-disable-next-line prefer-const
+                            let slotMode: string | undefined;
+                            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+                            const rawWindow = (shipment as Record<string, unknown>).c_deliveryWindow as
+                                | string
+                                | undefined;
+                            const [slotStart, slotEnd] = rawWindow?.split('--') ?? [];
+                            const slotTimezone = (shipment as Record<string, unknown>).c_deliveryTimezone as
+                                | string
+                                | undefined;
+                            deliveryWindowFormatted =
+                                slotStart && slotEnd
+                                    ? (() => {
+                                          const tz = slotTimezone ?? 'UTC';
+                                          const s = new Date(slotStart);
+                                          const e = new Date(slotEnd);
+                                          const dateStr = s.toLocaleDateString('en-GB', {
+                                              weekday: 'short',
+                                              day: 'numeric',
+                                              month: 'short',
+                                              timeZone: tz,
+                                          });
+                                          const startTime = s.toLocaleTimeString('en-GB', {
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                              timeZone: tz,
+                                          });
+                                          const endTime = e.toLocaleTimeString('en-GB', {
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                              timeZone: tz,
+                                          });
+                                          return `${dateStr} · ${startTime}–${endTime}`;
+                                      })()
+                                    : undefined;
+                            slotStoreName = (shipment as Record<string, unknown>).c_deliveryStoreName as
+                                | string
+                                | undefined;
+                            slotMode = (shipment as Record<string, unknown>).c_deliveryMode as string | undefined;
+                            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
                             const estimatedDeliveryTime = deliveryWindowFormatted
                                 ? t('confirmation.summaryLabels.deliveryWindow', { window: deliveryWindowFormatted })
                                 : shipment.shippingMethod?.description ||
@@ -426,8 +518,29 @@ function OrderConfirmationContent({
                                                     <dt className="text-base font-semibold tracking-wide text-foreground">
                                                         {t('confirmation.summaryLabels.arriving')}
                                                     </dt>
-                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground">
-                                                        {estimatedDeliveryTime}
+                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground space-y-0.5">
+                                                        {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+                                                        {slotStoreName && (
+                                                            <p className="font-medium text-foreground">
+                                                                {slotStoreName}
+                                                            </p>
+                                                        )}
+                                                        {slotMode && deliveryWindowFormatted && (
+                                                            <p>
+                                                                {slotMode === 'collect'
+                                                                    ? t(
+                                                                          'confirmation.summaryLabels.collectAtStore',
+                                                                          'Collect at store'
+                                                                      )
+                                                                    : t(
+                                                                          'confirmation.summaryLabels.deliverFromStore',
+                                                                          'Deliver from store'
+                                                                      )}{' '}
+                                                                · {deliveryWindowFormatted}
+                                                            </p>
+                                                        )}
+                                                        {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+                                                        {(!slotStoreName || !slotMode) && estimatedDeliveryTime}
                                                     </dd>
                                                 </div>
                                                 <div>
@@ -448,7 +561,9 @@ function OrderConfirmationContent({
                                                     <dt className="text-base font-semibold tracking-wide text-foreground">
                                                         {t('confirmation.summaryLabels.shippingMethod')}
                                                     </dt>
-                                                    <dd className="mt-3 text-sm font-medium text-muted-foreground">
+                                                    <dd
+                                                        data-testid="order-confirmation-shipping-method"
+                                                        className="mt-3 text-sm font-medium text-muted-foreground">
                                                         {shippingMethodName}
                                                     </dd>
                                                 </div>
@@ -566,6 +681,9 @@ function OrderConfirmationContent({
                                             {row.label}
                                         </span>
                                         <span
+                                            {...(row.key === 'shipping'
+                                                ? { 'data-testid': 'order-confirmation-shipping-total' }
+                                                : {})}
                                             className={
                                                 row.bold
                                                     ? 'font-semibold text-foreground'

@@ -47,7 +47,7 @@ if (
 }
 
 const originalConfig = readFileSync(CONFIG_PATH, 'utf8');
-const excludeRoutesPattern = /^(\s*)excludeRoutes:\s*\[[^\n]*\],$/m;
+const excludeRoutesPattern = /^([ \t]*)excludeRoutes:\s*\[/m;
 const excludeRoutesMatch = originalConfig.match(excludeRoutesPattern);
 
 if (!excludeRoutesMatch || /^\s*seoRoutes:/m.test(originalConfig)) {
@@ -66,7 +66,7 @@ const seoRoutes = [
     `${routeIndentation}},`,
     `${indentation}},`,
 ].join('\n');
-const config = originalConfig.replace(excludeRoutesPattern, (excludeRoutes) => `${excludeRoutes}\n${seoRoutes}`);
+const config = originalConfig.replace(excludeRoutesPattern, (excludeRoutes) => `${seoRoutes}\n${excludeRoutes}`);
 
 writeFileSync(CONFIG_PATH, config, 'utf8');
 console.log(

@@ -15,7 +15,8 @@
  */
 
 import type { ShopperBasketsV2 } from '@/scapi';
-import { isAddressEmpty } from '@/lib/address/address-utils';
+import { isOrderBillingAddressIncomplete } from '@/lib/address/address-utils';
+import { getActiveDeliveryShipments } from '@/lib/cart/shipments';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import {
     getPickupShipmentDistribution,
@@ -35,48 +36,17 @@ import {
 export type SingleShipmentDistribution = {
     /** `true` if the basket has product items assigned to delivery */
     hasDeliveryItems: boolean;
-    /** `true` if there are product items but the first shipment has no valid shipping address (empty or missing) */
+    /** `true` if any occupied delivery group has an incomplete or missing shipping address */
     hasUnaddressedDeliveryItems: boolean;
-    /** `true` if the first shipment exists, has items, and has a falsey shippingMethod */
+    /** `true` if any occupied delivery group has no shipping method ID */
     needsShippingMethods: boolean;
-    /** `true` if the first shipment exists but there are no product items */
+    /** `true` if any group has no assigned items */
     hasEmptyShipments: boolean;
-    /** Array containing the first shipment if it exists and has items (address can be empty), otherwise an empty array */
+    /** Occupied native delivery groups */
     deliveryShipments: ShopperBasketsV2.schemas['Shipment'][];
 };
 
-/**
- * Determines the shopper's current delivery shipment preferences for a single shipment checkout flow.
- *
- * This function assumes there is only one shipment (shipments[0]) and that all product items
- * belong to it. It analyzes the basket to determine:
- * - Whether there are delivery items but no valid shipping address (using isAddressEmpty)
- * - Whether the first shipment exists but has no items assigned
- *
- * Empty addresses are detected using {@link isAddressEmpty}, which checks if an address
- * has meaningful content (not just null/undefined, but also empty address fields).
- *
- * @param basket - The shopping basket containing shipments and product items
- * @returns Object containing flags for delivery distribution:
- *   - `hasUnaddressedDeliveryItems`: `true` if there are product items but the first shipment
- *     has no valid shipping address (empty or missing)
- *   - `needsShippingMethods`: `true` if the first shipment exists, has items, and has a falsey shippingMethod
- *   - `hasEmptyShipments`: `true` if the first shipment exists but there are no product items
- *   - `deliveryShipments`: Array containing the first shipment if it exists and has items
- *     (address can be empty), otherwise an empty array
- *
- * @example
- * ```tsx
- * const basket = (await getBasket(context)).current;
- * const distribution = getSingleShipmentDistribution(basket);
- *
- * if (distribution.hasUnaddressedDeliveryItems) {
- *   // Show address form - items exist but no valid address
- * } else if (distribution.deliveryShipments.length > 0) {
- *   // Proceed with checkout - shipment has items (address may be empty)
- * }
- * ```
- */
+/** Delivery distribution for templates without a fulfillment extension. Empty and pickup groups do not authorize delivery. */
 export function getSingleShipmentDistribution(basket?: ShopperBasketsV2.schemas['Basket']): SingleShipmentDistribution {
     // Early return if basket is invalid
     if (!basket?.shipments || !basket.productItems) {
@@ -89,22 +59,28 @@ export function getSingleShipmentDistribution(basket?: ShopperBasketsV2.schemas[
         };
     }
 
-    // Assume there is only one shipment (shipments[0]) and all items are in it
-    const firstShipment = basket.shipments[0];
-    const hasItems = basket.productItems.length > 0;
-    const hasDeliveryItems = !!firstShipment && hasItems;
-
-    // Check if there are items but no shipping address on the first shipment
-    const hasUnaddressedDeliveryItems = !!(hasDeliveryItems && isAddressEmpty(firstShipment.shippingAddress));
-
-    // Check if the first shipment exists, has items, and needs a shipping method
-    const needsShippingMethods = !!(hasDeliveryItems && !firstShipment.shippingMethod);
-
-    // Check if the first shipment exists but has no items assigned
-    const hasEmptyShipments = !!firstShipment && !hasItems;
-
-    // Return the first shipment if it exists and has items (address can be empty)
-    const deliveryShipments = hasDeliveryItems ? [firstShipment] : [];
+    let deliveryShipments = getActiveDeliveryShipments(basket);
+    // Older single-shipment basket projections can omit each item's shipment ID.
+    // Infer only a sole delivery group; multiple recipients require native assignments.
+    const soleGroup = basket.shipments.length === 1 ? basket.shipments[0] : undefined;
+    if (
+        !deliveryShipments.length &&
+        basket.productItems.length &&
+        basket.productItems.every((item) => !item.shipmentId) &&
+        soleGroup &&
+        !soleGroup.c_fromStoreId
+    )
+        deliveryShipments = [soleGroup];
+    const hasDeliveryItems = deliveryShipments.length > 0;
+    const hasUnaddressedDeliveryItems = deliveryShipments.some((group) =>
+        isOrderBillingAddressIncomplete(group.shippingAddress)
+    );
+    const needsShippingMethods = deliveryShipments.some((group) => !group.shippingMethod?.id);
+    const occupied = new Set(
+        [...(basket.productItems ?? []), ...(basket.giftCertificateItems ?? [])].map((item) => item.shipmentId)
+    );
+    for (const group of deliveryShipments) occupied.add(group.shipmentId);
+    const hasEmptyShipments = basket.shipments.some((group) => !occupied.has(group.shipmentId));
 
     return {
         hasDeliveryItems,
@@ -151,6 +127,7 @@ export function getShipmentDistribution(basket?: ShopperBasketsV2.schemas['Baske
     let result: ShipmentDistribution = getSingleShipmentDistribution(basket) as ShipmentDistribution;
     // now a series of overrides from whatever extensions are installed.
     // these are more complex to compute so we just do one.
+    // @sfdc-extension-line SFDC_EXT_MULTISHIP
     let assigned = false;
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     if (!assigned) {

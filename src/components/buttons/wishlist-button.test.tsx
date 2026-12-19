@@ -15,7 +15,7 @@
  */
 
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { WishlistButton } from './wishlist-button';
 
@@ -75,6 +75,67 @@ describe('WishlistButton — toast UX', () => {
         expect(mockLoad).toHaveBeenCalledTimes(1);
     });
 
+    test('shows a loader only on the product being updated', async () => {
+        let finish!: (value: { success: boolean; data: null }) => void;
+        mockToggle.mockReturnValue(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        const secondProduct = { ...baseProduct, productId: 'prod-456' };
+        const view = render(
+            <>
+                <WishlistButton product={baseProduct} surface="plp" />
+                <WishlistButton product={secondProduct} surface="plp" />
+            </>
+        );
+
+        await userEvent.click(screen.getAllByRole('button')[0]);
+        mockIsPending = true;
+        view.rerender(
+            <>
+                <WishlistButton product={baseProduct} surface="plp" />
+                <WishlistButton product={secondProduct} surface="plp" />
+            </>
+        );
+        const buttons = screen.getAllByRole('button');
+        expect(buttons[0]).toHaveAttribute('data-loading', 'true');
+        expect(buttons[1]).toHaveAttribute('data-loading', 'false');
+        await userEvent.click(buttons[1]);
+        expect(mockToggle).toHaveBeenCalledWith('prod-456');
+        expect(buttons[1]).toHaveAttribute('data-loading', 'true');
+        finish({ success: true, data: null });
+        await waitFor(() => {
+            expect(buttons[0]).toHaveAttribute('data-loading', 'false');
+            expect(buttons[1]).toHaveAttribute('data-loading', 'false');
+        });
+    });
+
+    test('does not start a second update for the same product while removal is pending', async () => {
+        let finish!: (value: { success: boolean; data: null }) => void;
+        mockIsMember.mockReturnValue(true);
+        mockToggle.mockReturnValue(
+            new Promise((resolve) => {
+                finish = resolve;
+            })
+        );
+        render(
+            <>
+                <WishlistButton product={baseProduct} surface="plp" />
+                <WishlistButton product={baseProduct} surface="plp" />
+            </>
+        );
+
+        const buttons = screen.getAllByRole('button');
+        await userEvent.click(buttons[0]);
+        await userEvent.click(buttons[1]);
+        expect(mockToggle).toHaveBeenCalledTimes(1);
+        finish({ success: true, data: null });
+        await waitFor(() => expect(buttons[0]).toHaveAttribute('data-loading', 'false'));
+        await userEvent.click(buttons[1]);
+        expect(mockToggle).toHaveBeenCalledTimes(2);
+    });
+
     test('success add: shows addedToWishlist success toast', async () => {
         mockIsMember.mockReturnValue(false);
         mockToggle.mockResolvedValue({ success: true, data: null });
@@ -86,6 +147,14 @@ describe('WishlistButton — toast UX', () => {
         const [message, level] = mockAddToast.mock.calls[0];
         expect(message).toBe('Added Test Shoe to wishlist.');
         expect(level).toBe('success');
+    });
+
+    test('uses the actual toggle action after the shopper session changes', async () => {
+        mockIsMember.mockReturnValue(true);
+        mockToggle.mockResolvedValue({ success: true, data: { wishlistAction: 'add' } });
+        render(<WishlistButton product={baseProduct} surface="pdp" />);
+        await userEvent.click(screen.getByRole('button'));
+        expect(mockAddToast.mock.calls[0][0]).toBe('Added Test Shoe to wishlist.');
     });
 
     test('success remove: shows removedFromWishlist success toast', async () => {

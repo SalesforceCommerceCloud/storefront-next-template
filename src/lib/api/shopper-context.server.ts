@@ -13,11 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { RouterContextProvider } from 'react-router';
+import { createContext, type RouterContextProvider } from 'react-router';
+import { createShopperContextHelpers, type ShopperContext as ShopperContextNamespace } from '@/scapi';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';
-import type { ShopperContext as ShopperContextNamespace } from '@/scapi';
+import { onAuthenticationChange, CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { getAuth } from '@/middlewares/auth.server';
 
 /**
  * ShopperContext request body type — uses the API schema directly.
@@ -87,4 +89,67 @@ export async function createShopperContext(
         wrappedError.cause = error; // Preserve original error
         throw wrappedError;
     }
+}
+
+const shopperContextHelpersContext = createContext<{
+    usid: string;
+    accessToken: string | undefined;
+    customerId: string | undefined;
+    userType: string | undefined;
+    helpers: ReturnType<typeof createShopperContextHelpers>;
+} | null>(null);
+
+/**
+ * Share native state within a request. Logical identity epochs survive token
+ * refresh, but helpers are credential-bound: reacquire them after any auth change.
+ * An in-flight helper rejects rather than publishing a previous credential's result.
+ */
+export function getShopperContextHelpers(context: Readonly<RouterContextProvider>, usid: string) {
+    const session = getAuth(context);
+    const { accessToken, customerId, userType } = session;
+    if (session.usid !== usid) throw new CommerceContextError('STORE_CONTEXT_IDENTITY_CHANGED', 409);
+    let cached = context.get(shopperContextHelpersContext);
+    if (
+        !cached ||
+        cached.usid !== usid ||
+        cached.accessToken !== accessToken ||
+        cached.customerId !== customerId ||
+        cached.userType !== userType
+    ) {
+        const native = createShopperContextHelpers({ client: createApiClients(context).shopperContext, usid });
+        const assertIdentity = () => {
+            const current = getAuth(context);
+            if (
+                current.usid !== usid ||
+                current.accessToken !== accessToken ||
+                current.customerId !== customerId ||
+                current.userType !== userType
+            ) {
+                throw new CommerceContextError('STORE_CONTEXT_IDENTITY_CHANGED', 409);
+            }
+        };
+        cached = {
+            usid,
+            accessToken,
+            customerId,
+            userType,
+            helpers: {
+                resolve: async () => {
+                    assertIdentity();
+                    const result = await native.resolve();
+                    assertIdentity();
+                    return result;
+                },
+                update: async (body, options) => {
+                    assertIdentity();
+                    const result = await native.update(body, options);
+                    assertIdentity();
+                    return result;
+                },
+            },
+        };
+        context.set(shopperContextHelpersContext, cached);
+        onAuthenticationChange(context, () => context.set(shopperContextHelpersContext, null));
+    }
+    return cached.helpers;
 }

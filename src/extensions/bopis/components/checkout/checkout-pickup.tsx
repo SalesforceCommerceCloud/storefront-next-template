@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useMemo, useCallback, useEffect } from 'react';
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
+import { useMemo } from 'react';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
 import { Typography } from '@/components/typography';
 import { Button } from '@/components/ui/button';
@@ -21,8 +23,7 @@ import AddressDisplay from '@/components/address-display';
 import { orderAddressFromStoreAddress } from '@/extensions/bopis/lib/store-utils';
 import { useTranslation } from 'react-i18next';
 import { usePickup } from '@/extensions/bopis/context/pickup-context';
-import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
-import { useChangePickupStore } from '@/extensions/bopis/hooks/use-change-pickup-store';
+import { useConfirmedPickupStore } from '@/extensions/bopis/components/use-confirmed-pickup-store';
 import { getFirstPickupStore, getPickupProductItemsForStore } from '@/extensions/bopis/lib/basket-utils';
 import {
     getDisplayVariationValues,
@@ -30,8 +31,7 @@ import {
     convertProductsByItemIdToProductId,
 } from '@/lib/product/product-utils';
 import { ProductItemVariantImage } from '@/components/product-item';
-import CurrentPrice from '@/components/product-price/current-price';
-import { getPriceData } from '@/components/product-price/utils';
+import ProductPrice from '@/components/product-price';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
 
@@ -100,29 +100,11 @@ export default function CheckoutPickup({
     const store = getFirstPickupStore(cart, pickupContext?.pickupStores);
     // Get currency from context (automatically derived from locale)
     const { currency } = useSite();
-    const openStoreLocator = useStoreLocator((s) => s.open);
-    const setSelectedStoreInfoRaw = useStoreLocator((s) => s.setSelectedStoreInfo);
-    const selectedStoreInfo = useStoreLocator((s) => s.selectedStoreInfo);
-    const isStoreLocatorOpen = useStoreLocator((s) => s.isOpen);
-    const { changeStore } = useChangePickupStore();
-
-    const handleChangePickupLocation = useCallback(() => {
-        if (!store) return;
-        setSelectedStoreInfoRaw(store);
-        openStoreLocator();
-    }, [store, setSelectedStoreInfoRaw, openStoreLocator]);
-
-    useEffect(() => {
-        if (
-            selectedStoreInfo &&
-            selectedStoreInfo.id !== store?.id &&
-            selectedStoreInfo.inventoryId &&
-            isStoreLocatorOpen
-        ) {
-            void changeStore(selectedStoreInfo);
-        }
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedStoreInfo?.id, selectedStoreInfo?.inventoryId, isStoreLocatorOpen, store?.id]);
+    const confirmedSwitchEnabled = isStoreCartReviewEnabled(useConfig(), useSite().currency);
+    const handleChangePickupLocation = useConfirmedPickupStore(
+        'checkout',
+        store?.id ? { ...store, id: store.id } : null
+    );
 
     // Filter pickup items for the specific store and enrich with product catalog data
     // Skip expensive computation when not editing
@@ -173,6 +155,7 @@ export default function CheckoutPickup({
                                     variant="link"
                                     size="sm"
                                     onClick={handleChangePickupLocation}
+                                    disabled={confirmedSwitchEnabled}
                                     className="ml-auto h-auto p-0 text-muted-foreground hover:text-foreground font-normal">
                                     {tBopis('storePickup.changePickupLocation')}
                                 </Button>
@@ -203,14 +186,6 @@ export default function CheckoutPickup({
                                                 | undefined,
                                             productItem?.variationValues as Record<string, string> | undefined
                                         );
-                                        const priceData = getPriceData(
-                                            productItem as ShopperProducts.schemas['Product'],
-                                            {
-                                                quantity,
-                                                currency,
-                                            }
-                                        );
-                                        const currentPrice = priceData.currentPrice;
                                         return (
                                             <div key={productItem?.itemId || `item-${idx}`}>
                                                 <div className="flex items-start gap-6 pb-6">
@@ -242,10 +217,15 @@ export default function CheckoutPickup({
                                                         variant="h5"
                                                         as="div"
                                                         className="font-semibold text-sm ml-4 whitespace-nowrap">
-                                                        <CurrentPrice
-                                                            price={currentPrice}
+                                                        <ProductPrice
+                                                            product={productItem as ShopperProducts.schemas['Product']}
+                                                            type="unit"
                                                             currency={currency}
-                                                            className="text-foreground text-sm font-semibold"
+                                                            currentPriceOnly
+                                                            hidePromo
+                                                            currentPriceProps={{
+                                                                className: 'text-foreground text-sm font-semibold',
+                                                            }}
                                                         />
                                                     </Typography>
                                                 </div>

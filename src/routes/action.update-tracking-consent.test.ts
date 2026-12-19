@@ -81,7 +81,33 @@ describe('action.update-tracking-consent', () => {
         };
     };
 
+    it.each([
+        true,
+        false,
+    ])('echoes an optional receipt for successful=%s without changing persistence', async (enabled) => {
+        mockIsTrackingConsentEnabled.mockReturnValue(enabled);
+        mockGetAuth.mockReturnValue({ userType: 'guest' });
+        const args = createActionArgs(TrackingConsent.Accepted);
+        const form = await args.request.formData();
+        form.set('consentIntent', 'intent-42');
+        args.request = new Request(args.request.url, { method: 'POST', body: form });
+        const response = await action(args);
+        expect(await response.json()).toMatchObject({ consentIntent: 'intent-42', success: enabled });
+        expect(mockUpdateAuth).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    });
+
     describe('successful updates', () => {
+        it('keeps assisted DNT declined without refresh or ordinary session writers even when accepting is requested', async () => {
+            mockGetAuth.mockReturnValue({
+                authMode: 'trusted-agent',
+                userType: 'registered',
+                trackingConsent: TrackingConsent.Declined,
+            });
+            const response = await action(createActionArgs(TrackingConsent.Accepted));
+            expect(await response.json()).toEqual({ success: true, trackingConsent: TrackingConsent.Declined });
+            expect(mockRefreshAccessToken).not.toHaveBeenCalled();
+            expect(mockUpdateAuth).not.toHaveBeenCalled();
+        });
         it('should successfully update tracking consent to Accepted', async () => {
             mockRefreshAccessToken.mockResolvedValue(mockTokenResponse);
 
@@ -93,7 +119,9 @@ describe('action.update-tracking-consent', () => {
                 trackingConsent: TrackingConsent.Accepted,
             });
             expect(mockUpdateAuth).toHaveBeenCalledTimes(2);
-            expect(mockUpdateAuth).toHaveBeenNthCalledWith(1, mockContextProvider, mockTokenResponse);
+            expect(mockUpdateAuth).toHaveBeenNthCalledWith(1, mockContextProvider, mockTokenResponse, {
+                isRefresh: true,
+            });
             // Verify tracking consent is set in the updater
             const updaterFn = mockUpdateAuth.mock.calls[1][1] as (session: unknown) => unknown;
             const updatedSession = updaterFn({});
@@ -128,6 +156,27 @@ describe('action.update-tracking-consent', () => {
                 trackingConsent: TrackingConsent.Declined,
             });
         });
+    });
+
+    it.each([
+        TrackingConsent.Accepted,
+        TrackingConsent.Declined,
+    ])('updates CCT consent %s without refreshing stale legacy credentials', async (trackingConsent) => {
+        const session = {
+            authMode: 'client-context-token',
+            userType: 'guest',
+            refreshToken: 'stale-token',
+            usid: 'signed-usid',
+        };
+        mockGetAuth.mockReturnValue(session as never);
+
+        const response = await action(createActionArgs(trackingConsent));
+
+        expect(response.status).toBe(200);
+        expect(mockRefreshAccessToken).not.toHaveBeenCalled();
+        expect(mockUpdateAuth).toHaveBeenCalledTimes(1);
+        const update = mockUpdateAuth.mock.calls[0][1] as (value: typeof session) => unknown;
+        expect(update(session)).toEqual({ ...session, trackingConsent });
     });
 
     describe('error handling', () => {

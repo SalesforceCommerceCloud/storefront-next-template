@@ -13,28 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const storefrontNextSdk = vi.hoisted(() => vi.fn((options: unknown) => options));
+const { storefrontNextSdk, sdkPlugins, packageMetadata } = vi.hoisted(() => {
+    const sentinels = [{ name: 'sdk-core' }, { name: 'sdk-registry' }];
+    return {
+        sdkPlugins: sentinels,
+        storefrontNextSdk: vi.fn(() => sentinels),
+        packageMetadata: { name: '@salesforce/template' },
+    };
+});
 
 vi.mock('@salesforce/storefront-next-dev', () => ({ default: storefrontNextSdk }));
+vi.mock('../package.json', () => ({ default: packageMetadata }));
 
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { graphqlOperationsConfig } from './graphql-operations';
 import { storefrontNext } from './storefront-next';
 
 afterEach(() => {
     vi.unstubAllEnvs();
     storefrontNextSdk.mockClear();
+    packageMetadata.name = '@salesforce/template';
 });
 
 describe('storefrontNext', () => {
     it('enables the embedded Page Designer preload manifest', () => {
-        expect(storefrontNext()).toEqual({
+        const plugins = storefrontNext().flat();
+        for (const sdkPlugin of sdkPlugins) expect(plugins).toContain(sdkPlugin);
+        expect(storefrontNextSdk).toHaveBeenCalledWith({
             readableChunkNames: false,
             staticRegistry: {
                 componentPath: 'src/components',
                 registryPath: 'src/lib/page-designer/static-registry.ts',
                 preloadManifest: true,
             },
+            // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            graphql: graphqlOperationsConfig(resolve(import.meta.dirname, '..')),
         });
     });
 
@@ -44,7 +61,7 @@ describe('storefrontNext', () => {
     ])('enables readable chunk names for %s', (environmentVariable) => {
         vi.stubEnv(environmentVariable, 'true');
 
-        storefrontNext();
+        void storefrontNext();
 
         expect(storefrontNextSdk).toHaveBeenCalledWith(expect.objectContaining({ readableChunkNames: true }));
     });

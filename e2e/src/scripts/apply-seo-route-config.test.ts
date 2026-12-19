@@ -30,7 +30,10 @@ afterEach(() => {
 });
 
 describe('apply-seo-route-config', () => {
-    test('adds a parseable SEO route configuration for a hyphenated site ID', () => {
+    test.each([
+        ["['/resource/**', '/action/**']"],
+        ["[\n                '/resource/**',\n                '/action/**',\n            ]"],
+    ])('adds a parseable SEO route configuration with excludeRoutes %s', (excludeRoutes) => {
         const templatePath = mkdtempSync(resolve(tmpdir(), 'apply-seo-route-config-'));
         temporaryDirectories.push(templatePath);
 
@@ -44,7 +47,7 @@ describe('apply-seo-route-config', () => {
     app: {
         url: {
             prefix: '/:siteId/:localeId',
-            excludeRoutes: ['/resource/**', '/action/**'],
+            excludeRoutes: ${excludeRoutes},
         },
     },
 };

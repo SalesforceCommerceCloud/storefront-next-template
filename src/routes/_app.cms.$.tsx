@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { LoaderFunctionArgs } from 'react-router';
+import type { LoaderFunctionArgs, MetaFunction } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, stripPathPrefix } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError, type ShopperExperience } from '@/scapi';
 import { Region } from '@/components/region';
-import { SeoMeta } from '@/components/seo-meta';
+import { loadPageSeo } from '@/lib/seo/page-meta-tags.server';
+import { buildPageSeoMeta, type PageSeoData } from '@/lib/seo/page-meta-tags';
 import HtmlFragment from '@/components/html-fragment';
 import { fetchContent } from '@/lib/api/content.server';
 import {
@@ -33,14 +34,15 @@ import { resolveContentRoute } from '@/lib/seo/url-resolution.server';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { findLegacyRoute } from '@/middlewares/legacy-routes';
 import { createContentUrl } from '@/route-paths';
+import { resolveSeoDescription } from '@/utils/seo-description.server';
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/content';
 
 type ContentAsset = ShopperExperience.schemas['Content'];
 
 export type StandaloneContentPageData =
-    | { type: 'content'; content: ContentAsset; pageUrl: string }
-    | { type: 'page'; page: PageWithComponentData; pageUrl: string };
+    | { pageSeo?: PageSeoData; type: 'content'; content: ContentAsset }
+    | { pageSeo?: PageSeoData; type: 'page'; page: PageWithComponentData };
 
 function notFound(): never {
     throw new Response('Not Found', { status: 404 });
@@ -94,43 +96,52 @@ export async function loader(args: LoaderFunctionArgs): Promise<StandaloneConten
     const pageUrl = buildSeoPageUrl(context, requestUrl);
     try {
         if (resolution.type === 'content') {
-            return { type: 'content', content: await fetchContent(context, resolution.resourceId), pageUrl };
+            const content = await fetchContent(context, resolution.resourceId);
+            // Authored copy can contain HTML, so resolve the meta description to plain text here, server-side.
+            const seoDescription = resolveSeoDescription([content.pageDescription, content.description]);
+            const pageSeo = await loadPageSeo(context, {
+                target: { scope: 'content_detail', contentId: content.id },
+                defaults: {
+                    title: content.pageTitle ?? content.name,
+                    description: seoDescription,
+                    openGraph: { type: 'article', url: pageUrl },
+                },
+            });
+            return { type: 'content', content, pageSeo };
         }
 
         const page = await fetchPageFromLoader(args, { pageId: resolution.resourceId });
-        return { type: 'page', page: attachComponentData(args, page), pageUrl };
+        const pageWithComponentData = attachComponentData(args, page);
+        const seoDescription = resolveSeoDescription([page.pageDescription, page.description]);
+        const pageSeo = await loadPageSeo(context, {
+            page,
+            defaults: {
+                title: page.pageTitle ?? page.name,
+                description: seoDescription,
+                openGraph: { type: 'website', url: pageUrl },
+            },
+        });
+        return { type: 'page', page: pageWithComponentData, pageSeo };
     } catch (error) {
         if (isNotFound(error)) notFound();
         throw error;
     }
 }
 
-function StandardContentPage({ content, pageUrl }: { content: ContentAsset; pageUrl: string }) {
+function StandardContentPage({ content }: { content: ContentAsset }) {
     const body = typeof content.c_body === 'string' ? content.c_body : '';
     return (
         <article className="container mx-auto max-w-4xl px-4 py-8">
-            <SeoMeta
-                title={content.pageTitle ?? content.name}
-                description={content.pageDescription ?? content.description}
-                openGraph={{ type: 'article', url: pageUrl }}
-            />
-            <link rel="canonical" href={pageUrl} />
             {content.name && <h1 className="mb-6 text-3xl font-bold">{content.name}</h1>}
             {body && <HtmlFragment content={body} className="prose max-w-none" />}
         </article>
     );
 }
 
-function PageDesignerPage({ page, pageUrl }: { page: PageWithComponentData; pageUrl: string }) {
+function PageDesignerPage({ page }: { page: PageWithComponentData }) {
     const criticalRegionId = (page.data as { criticalRegionId?: unknown } | undefined)?.criticalRegionId;
     return (
         <div className="container mx-auto px-4 py-8">
-            <SeoMeta
-                title={page.pageTitle ?? page.name}
-                description={page.pageDescription ?? page.description}
-                openGraph={{ type: 'website', url: pageUrl }}
-            />
-            <link rel="canonical" href={pageUrl} />
             {page.regions?.map((region) =>
                 region.id ? (
                     <Region
@@ -147,8 +158,11 @@ function PageDesignerPage({ page, pageUrl }: { page: PageWithComponentData; page
 
 export default function StandaloneContentPage({ loaderData }: { loaderData: StandaloneContentPageData }) {
     return loaderData.type === 'content' ? (
-        <StandardContentPage content={loaderData.content} pageUrl={loaderData.pageUrl} />
+        <StandardContentPage content={loaderData.content} />
     ) : (
-        <PageDesignerPage page={loaderData.page} pageUrl={loaderData.pageUrl} />
+        <PageDesignerPage page={loaderData.page} />
     );
 }
+
+export const meta: MetaFunction<typeof loader> = ({ matches, loaderData, error }) =>
+    buildPageSeoMeta(matches, loaderData instanceof Response ? undefined : loaderData?.pageSeo, error);

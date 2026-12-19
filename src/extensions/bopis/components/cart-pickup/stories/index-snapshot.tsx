@@ -16,16 +16,21 @@
 import { vi, expect, test, describe, afterEach } from 'vitest';
 import type React from 'react';
 
-vi.mock('react-router', () => ({
+vi.mock('react-router', async () => ({
+    UNSAFE_DataRouterContext: (await import('react')).createContext({}),
     href: (path: string) => path,
     createContext: vi.fn().mockImplementation(() => ({})),
+    useRouteError: () => undefined,
+    useRouteLoaderData: () => undefined,
+    useFormAction: () => '.',
     useFetcher: () => ({
         data: null,
         state: 'idle',
-        submit: () => {},
+        submit: () => Promise.resolve(),
         Form: (props: React.PropsWithChildren<Record<string, unknown>>) => <form {...props}>{props.children}</form>,
     }),
     useFetchers: () => [],
+    useRevalidator: () => ({ state: 'idle', revalidate: vi.fn() }),
     useNavigate: () => () => {},
     useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
     useNavigation: () => ({

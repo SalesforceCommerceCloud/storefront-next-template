@@ -20,7 +20,10 @@ import { MapPin } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Typography } from '@/components/typography';
 import { useStoreLocatorLayout } from '@/extensions/store-locator/context/layout';
+import { StoreMapProvider } from '@/extensions/store-locator/context/store-map';
+import { UITarget } from '@/targets/ui-target';
 import StoreAddress from './address';
+import StoreMapImage from './store-map-image';
 import { cn } from '@/lib/utils';
 
 interface StoreDetailsProps {
@@ -44,6 +47,8 @@ interface StoreDetailsProps {
     mobileLayout?: boolean;
     /** Use compact address format with store name inline (for checkout/BOPIS) */
     compactAddress?: boolean;
+    /** Render the store map slot (the `sfcc.storeLocator.store.map` UI target). Off by default. */
+    showMap?: boolean;
 }
 
 /**
@@ -62,6 +67,7 @@ interface StoreDetailsProps {
  * @param primaryAction - Optional slot rendered in the reserved area (top-right on mobile, third column on desktop)
  * @param forceMobile - Force mobile layout regardless of screen size (overrides context)
  * @param compactAddress - Use compact address format with store name inline (for checkout/BOPIS)
+ * @param showMap - Render the store map slot (`sfcc.storeLocator.store.map`); the default content shows the store's `image` URL when present
  * @returns ReactElement | null
  *
  * @example
@@ -96,8 +102,9 @@ export default function StoreDetails({
     primaryAction,
     mobileLayout = false,
     compactAddress = false,
+    showMap = false,
 }: StoreDetailsProps) {
-    const { t } = useTranslation('extStoreLocator');
+    const { t, i18n } = useTranslation('extStoreLocator');
     const { forceMobile: forceMobileContext } = useStoreLocatorLayout();
     // Use prop if provided, otherwise use context value
     const forceMobile = mobileLayout || forceMobileContext;
@@ -112,13 +119,16 @@ export default function StoreDetails({
     const hasEmail = Boolean(showEmail && store.c_customerServiceEmail);
     const showAccordion = hasPhone || hasEmail || hasHours;
 
-    const containerGridClass = cn('grid grid-cols-2 gap-2', !forceMobile && 'md:grid-cols-[260px_1fr_auto]');
+    const containerGridClass = cn(
+        'grid grid-cols-2 gap-2 break-words min-w-0',
+        !forceMobile && 'md:grid-cols-[260px_1fr_auto]'
+    );
 
     return (
         <div id={id} className={containerGridClass}>
             {/* Store Name - only show separately if not using compact address */}
             {store.name && !compactAddress && (
-                <div className="col-span-1">
+                <div className={cn(primaryAction ? 'col-span-1' : 'col-span-2', !forceMobile && 'md:col-span-1')}>
                     <Typography variant="large" as="div">
                         {store.name}
                     </Typography>
@@ -149,11 +159,23 @@ export default function StoreDetails({
                     <Typography variant="muted" as="div" className="text-xs flex items-center gap-1">
                         <MapPin className="size-4" />
                         {t('storeLocator.details.distanceAway', {
-                            distance: store.distance.toFixed(2),
+                            distance: new Intl.NumberFormat(i18n.language, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                            }).format(store.distance),
                             unit: distanceUnit,
                         })}
                     </Typography>
                 </div>
+            )}
+
+            {/* Store map slot. Provider and UITarget add no DOM; the default image places itself in the grid. */}
+            {showMap && (
+                <StoreMapProvider store={store}>
+                    <UITarget targetId="sfcc.storeLocator.store.map">
+                        <StoreMapImage />
+                    </UITarget>
+                </StoreMapProvider>
             )}
 
             {/* Store Hours + Phone/Email - Expandable Accordion (mobile: full width; desktop: columns 2-3) */}

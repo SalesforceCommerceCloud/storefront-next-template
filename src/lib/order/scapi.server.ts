@@ -267,11 +267,13 @@ export async function guestOrderLookup({
     email,
     accessCode,
     context,
+    includeOms = true,
 }: {
     orderNo: string;
     email: string;
     accessCode: string;
     context: Readonly<RouterContextProvider>;
+    includeOms?: boolean;
 }): Promise<LookupResult> {
     const clients = createApiClients(context);
 
@@ -290,7 +292,7 @@ export async function guestOrderLookup({
                 // `omsData.quantityAvailableToCancel`/`quantityAvailableToReturn`) onto the
                 // order, without which cancel/return eligibility could never be computed.
                 // Silently disregarded on a non-OMS org (OAS degrade contract).
-                query: { expand: ['oms', 'oms_shipments'] },
+                ...(includeOms ? { query: { expand: ['oms', 'oms_shipments'] } } : {}),
             },
             body: { email, orderViewCode: accessCode },
         });

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { requestOriginMiddleware } from '@/middlewares/request-origin';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ShopperExperience } from '@/scapi';
@@ -456,15 +457,16 @@ describe('AboutUs', () => {
         let mockContext: ReturnType<typeof createTestContext>;
         let baseLoaderArgs: Route.LoaderArgs;
 
-        beforeEach(() => {
+        beforeEach(async () => {
             mockContext = createTestContext();
             baseLoaderArgs = {
-                request: new Request('http://localhost/about-us'),
+                request: new Request('http://localhost/about-us', { headers: { host: 'localhost' } }),
                 url: new URL('http://localhost/about-us'),
                 params: { siteId: 'test-site', localeId: 'en-US' },
                 context: mockContext,
                 pattern: '/about-us',
             };
+            await requestOriginMiddleware(baseLoaderArgs as never, () => Promise.resolve(new Response()));
         });
 
         describe('loader (server-side)', () => {

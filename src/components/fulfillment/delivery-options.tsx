@@ -25,15 +25,19 @@ import {
     useRef,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import ProductStoreSelection from '@/extensions/store-locator/components/product-store-selection';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import type { ShopperProducts } from '@/scapi';
 import { FulfillmentOptionPicker } from '@/components/fulfillment/fulfillment-option-picker';
 import { useFulfillmentOptions } from '@/components/fulfillment/use-fulfillment-options';
 import {
     createFulfillmentSelection,
     type FulfillmentOptionContributor,
-    type FulfillmentOptionId,
     type SelectedFulfillmentOption,
 } from '@/components/fulfillment/types';
+import type { FulfillmentOptionId } from '@/types/fulfillment';
 import { isSiteOutOfStock } from '@/lib/product/inventory-utils';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
@@ -45,6 +49,8 @@ import { useShippingDelivery } from '@/extensions/shipping-delivery/context/ship
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { useBopisFulfillmentOption } from '@/extensions/bopis/components/delivery-options/pickup-option-contributor';
+// @sfdc-extension-line SFDC_EXT_BOPIS
+import { PickupInventoryRecovery } from '@/extensions/bopis/context/pickup-inventory';
 export interface DeliveryOptionsProps {
     product: ShopperProducts.schemas['Product'];
     quantity: number;
@@ -75,7 +81,32 @@ export function isDeliveryEstimatePresentationHost(options: Array<{ id: string }
 // @sfdc-extension-block-end SFDC_EXT_SHIPPING_DELIVERY
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
-export default function DeliveryOptions({
+export default function DeliveryOptions(props: DeliveryOptionsProps): ReactElement | null {
+    const content = { value: <DeliveryOptionsContent {...props} /> };
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    const config = useConfig();
+    if (config.features?.storeEntry?.enabled && config.pages.cart.allowMixedFulfillment === false) {
+        content.value = (
+            <ProductStoreSelection
+                productId={props.product.id}
+                className={props.className}
+                onSelectionChange={props.onSelectionChange}
+            />
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    return (
+        <>
+            {content.value}
+            <PickupInventoryRecovery />
+        </>
+    );
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    return content.value;
+}
+
+function DeliveryOptionsContent({
     product,
     quantity,
     deliveryAvailable,

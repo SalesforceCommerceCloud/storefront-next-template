@@ -15,9 +15,13 @@
  */
 import { useRef, useEffect, useLayoutEffect } from 'react';
 import { useLocation } from 'react-router';
-import { useAuth } from '@/providers/auth';
+import { useAuth, useAnalyticsIdentity } from '@/providers/auth';
+import { TrackingConsent } from '@/types/tracking-consent';
+import { captureAnalyticsSession } from '@/lib/analytics-session';
+import { isAnalyticsConsentBlocked } from '@/lib/analytics-consent';
+import Cookies from 'js-cookie';
 import type { SessionData } from '@/lib/api/types';
-import type { ShopperBasketsV2, ShopperProducts, ShopperSearch } from '@/scapi';
+import type { ShopperBasketsV2, ShopperOrders, ShopperProducts, ShopperSearch } from '@/scapi';
 import {
     createEvent,
     getEventMediator,
@@ -31,6 +35,7 @@ import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import type { AppConfig } from '@/types/config';
 import { ensureAdaptersInitialized } from '@/lib/adapters/engagement/initialize';
 import { getAllAdapters, buildConsentPreferences } from '@/lib/adapters';
+import { resolveAnalyticsCurrency } from '@/analytics/currency';
 import { useTrackingConsent } from './use-tracking-consent';
 import { getSearchWithoutFiltersParam } from '@/hooks/use-filters-panel-state';
 
@@ -52,12 +57,13 @@ async function getInitializedMediator(appConfig: AppConfig): Promise<EventMediat
  * @param appConfig - The application configuration
  * @param consentPreferences - The visitor's granted consent categories (adapters use this for per-adapter filtering)
  * @param siteInfo - Site identification for multi-site support
+ * @param getCurrency - Resolves the active currency at event creation time
  * @param eventType - The type of event to track
  * @param eventData - The event data (without user payload, as payload is added automatically)
  * @param isCurrent - Optional guard for cancellable current-view impressions
  * @returns Whether a consent-eligible event was handed to the mediator, not delivered
  */
-// ⚠️ Build-time instrumentation check depends on this argument order.
+// ⚠️ The trackEvent wrapper below preserves this argument order for build-time instrumentation.
 // The `eventInstrumentationValidatorPlugin` in `storefront-next-dev` finds instrumented
 // events with a regex that matches the FIRST string literal after the leading positional
 // args (`trackEvent(...≥3 non-string args..., 'event_type', ...)`). If you add or remove a
@@ -65,13 +71,14 @@ async function getInitializedMediator(appConfig: AppConfig): Promise<EventMediat
 // non-literal), update that regex in
 // `packages/storefront-next-dev/src/plugins/eventInstrumentationValidator.ts` — otherwise the
 // check silently stops finding events and reports false "never instrumented" warnings.
-async function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
+async function dispatchAnalyticsEvent<TEventType extends AnalyticsEvent['eventType']>(
     getAuthPromise: () => Promise<SessionData | undefined>,
     appConfig: AppConfig,
     consentPreferences: ConsentPreferences | undefined,
     siteInfo: EventSiteInfo | undefined,
+    getCurrency: () => string,
     eventType: TEventType,
-    eventData: Omit<Parameters<typeof createEvent<TEventType>>[1], 'payload'>,
+    eventData: Omit<Parameters<typeof createEvent<TEventType>>[1], 'payload' | 'currency'>,
     isCurrent: () => boolean = () => true
 ): Promise<boolean> {
     // Don't track if user has declined tracking or hasn't provided consent yet
@@ -82,7 +89,7 @@ async function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
 
     // Wait for auth to be defined before tracking
     let auth = await getAuthPromise();
-    if (auth === undefined || !isCurrent()) {
+    if (auth === undefined || auth.authMode === 'trusted-agent' || !isCurrent()) {
         // Auth not available - silently fail to not break the app
         return false;
     }
@@ -94,12 +101,13 @@ async function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
 
     // Auth may have changed while adapters initialized; wait for the current identity.
     auth = await getAuthPromise();
-    if (auth === undefined || !isCurrent()) {
+    if (auth === undefined || auth.authMode === 'trusted-agent' || !isCurrent()) {
         return false;
     }
 
     const event = createEvent(eventType, {
         ...eventData,
+        currency: getCurrency(),
         payload: {
             userType: auth.userType ?? 'guest',
             encUserId: auth.encUserId ?? undefined,
@@ -116,18 +124,30 @@ async function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
  */
 export const useAnalytics = () => {
     const auth = useAuth();
+    const resolveIdentity = useAnalyticsIdentity();
     const location = useLocation();
     const appConfig = useConfig();
-    const { trackingConsent, isTrackingConsentEnabled } = useTrackingConsent();
-    const { site, language } = useSite();
-    const siteInfo = { siteId: site.id, localeId: language };
+    const { trackingConsent, isTrackingConsentEnabled, createConsentGuard } = useTrackingConsent();
+    const consentRef = useRef(trackingConsent);
+    consentRef.current = trackingConsent;
+    const { site, locale, currency } = useSite();
+    const siteRef = useRef(site.id);
+    siteRef.current = site.id;
+    const getCurrency = () =>
+        resolveAnalyticsCurrency(
+            document.cookie,
+            appConfig.siteContext?.currencyCookieName,
+            site.supportedCurrencies,
+            currency
+        );
+    const siteInfo = { siteId: site.id, localeId: locale.id };
     const consentCategories = appConfig.engagement.analytics.trackingConsent?.consentCategories ?? [];
     const consentPreferences = buildConsentPreferences(trackingConsent, consentCategories, isTrackingConsentEnabled);
     const consentKey = JSON.stringify(consentPreferences ?? []);
     const viewKey = JSON.stringify([
         consentKey,
         site.id,
-        language,
+        locale.id,
         location.pathname,
         getSearchWithoutFiltersParam(location.search),
     ]);
@@ -144,13 +164,56 @@ export const useAnalytics = () => {
         return () => !signal?.aborted && current?.key === viewKey && currentViewRef.current === current;
     };
 
+    // Apply the live consent guard to every event, including manual events that have no view guard.
+    function trackEvent<TEventType extends AnalyticsEvent['eventType']>(
+        ...args: Parameters<typeof dispatchAnalyticsEvent<TEventType>>
+    ): Promise<boolean> {
+        const consentIsCurrent = createConsentGuard();
+        const viewIsCurrent = args[7] ?? (() => true);
+        const sessionIsCurrent = appConfig.auth?.clientContextTokenEnabled
+            ? captureAnalyticsSession(site.id, () => siteRef.current)
+            : () => true;
+        const consentAtStart = consentRef.current;
+        args[7] = () =>
+            consentIsCurrent() &&
+            viewIsCurrent() &&
+            sessionIsCurrent() &&
+            !(consentRef.current !== consentAtStart && consentRef.current === TrackingConsent.Declined) &&
+            !(appConfig.auth?.clientContextTokenEnabled && isAnalyticsConsentBlocked()) &&
+            !(
+                appConfig.auth?.clientContextTokenEnabled &&
+                isTrackingConsentEnabled &&
+                Cookies.get('dw_dnt') === TrackingConsent.Declined
+            );
+        if (appConfig.auth?.clientContextTokenEnabled) {
+            const resolve = args[0];
+            let pending: ReturnType<typeof resolve> | undefined;
+            args[0] = () => (pending ??= resolve());
+        }
+        return dispatchAnalyticsEvent<TEventType>(...args);
+    }
+
     // Store the promise resolver so we can resolve it when auth becomes available
     const authResolverRef = useRef<((value: SessionData | undefined) => void) | null>(null);
 
     // Create a promise that resolves when auth is available
     // This promise is updated via useEffect when auth changes
     const authPromiseRef = useRef<Promise<SessionData | undefined>>(Promise.resolve(auth));
-    const getAuthPromise = () => authPromiseRef.current;
+    const getAuthPromise = async () => {
+        const current = await authPromiseRef.current;
+        if (!resolveIdentity) return current;
+        const isCurrentSession = captureAnalyticsSession(site.id, () => siteRef.current);
+        const identity = await resolveIdentity();
+        if (!identity || !isCurrentSession() || (identity.expiresAt !== undefined && identity.expiresAt <= Date.now()))
+            return undefined;
+        if (
+            appConfig.auth?.clientContextTokenEnabled &&
+            isTrackingConsentEnabled &&
+            identity.trackingConsent !== TrackingConsent.Accepted
+        )
+            return undefined;
+        return { ...current, ...identity };
+    };
 
     // Update the promise when auth changes
     useEffect(() => {
@@ -202,6 +265,7 @@ export const useAnalytics = () => {
             trackWishlistViewed: (_signal?: AbortSignal) => Promise.resolve(false),
             trackWishlistItemMerged: () => {},
             trackWishlistMerged: () => {},
+            trackOrderPlaced: () => {},
         };
         /* oxlint-enable @typescript-eslint/no-empty-function */
     }
@@ -213,7 +277,7 @@ export const useAnalytics = () => {
      * function is provided for manual firing of page views.
      */
     const trackViewPage = async (data: { url: string }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'view_page', {
+        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, getCurrency, 'view_page', {
             path: data.url,
         });
     };
@@ -227,6 +291,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'view_product',
             {
                 path: `${location.pathname}${location.search}${location.hash}`,
@@ -240,7 +305,7 @@ export const useAnalytics = () => {
      * Track add to cart
      */
     const trackCartItemAdd = async (data: { cartItems: ShopperBasketsV2.schemas['ProductItem'][] }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'cart_item_add', {
+        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, getCurrency, 'cart_item_add', {
             cartItems: data.cartItems,
         });
     };
@@ -254,6 +319,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'checkout_start',
             {
                 basket: data.basket,
@@ -278,6 +344,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'checkout_step',
             {
                 stepName: data.stepName,
@@ -310,6 +377,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'view_search',
             {
                 path: `${location.pathname}${location.search}${location.hash}`,
@@ -348,6 +416,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'view_category',
             {
                 path: `${location.pathname}${location.search}${location.hash}`,
@@ -371,10 +440,18 @@ export const useAnalytics = () => {
         category: ShopperProducts.schemas['Category'];
         product: ShopperSearch.schemas['ProductSearchHit'];
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'click_product_in_category', {
-            category: data.category,
-            product: data.product,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'click_product_in_category',
+            {
+                category: data.category,
+                product: data.product,
+            }
+        );
     };
 
     /**
@@ -384,10 +461,18 @@ export const useAnalytics = () => {
         searchInputText: string;
         product: ShopperSearch.schemas['ProductSearchHit'];
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'click_product_in_search', {
-            searchInputText: data.searchInputText,
-            product: data.product,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'click_product_in_search',
+            {
+                searchInputText: data.searchInputText,
+                product: data.product,
+            }
+        );
     };
 
     /**
@@ -406,6 +491,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'view_recommender',
             {
                 recommenderId: data.recommenderId,
@@ -424,11 +510,19 @@ export const useAnalytics = () => {
         recommenderName: string;
         product: ShopperSearch.schemas['ProductSearchHit'];
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'click_product_in_recommender', {
-            recommenderId: data.recommenderId,
-            recommenderName: data.recommenderName,
-            product: data.product,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'click_product_in_recommender',
+            {
+                recommenderId: data.recommenderId,
+                recommenderName: data.recommenderName,
+                product: data.product,
+            }
+        );
     };
 
     /**
@@ -443,6 +537,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'view_search_suggestion',
             {
                 searchInputText: data.searchInputText,
@@ -456,10 +551,18 @@ export const useAnalytics = () => {
      * Track click on a search suggestion
      */
     const trackClickSearchSuggestion = async (data: { searchInputText: string; suggestion: string }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'click_search_suggestion', {
-            searchInputText: data.searchInputText,
-            suggestion: data.suggestion,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'click_search_suggestion',
+            {
+                searchInputText: data.searchInputText,
+                suggestion: data.suggestion,
+            }
+        );
     };
 
     /**
@@ -469,7 +572,7 @@ export const useAnalytics = () => {
         surface: 'pdp' | 'plp' | 'cart' | 'wishlist-page';
         productId: string;
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'wishlist_item_added', {
+        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, getCurrency, 'wishlist_item_added', {
             surface: data.surface,
             productId: data.productId,
         });
@@ -482,10 +585,18 @@ export const useAnalytics = () => {
         surface: 'pdp' | 'plp' | 'cart' | 'wishlist-page';
         productId: string;
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'wishlist_item_removed', {
-            surface: data.surface,
-            productId: data.productId,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'wishlist_item_removed',
+            {
+                surface: data.surface,
+                productId: data.productId,
+            }
+        );
     };
 
     /**
@@ -497,6 +608,7 @@ export const useAnalytics = () => {
             appConfig,
             consentPreferences,
             siteInfo,
+            getCurrency,
             'wishlist_viewed',
             {},
             createCurrentViewGuard(signal)
@@ -507,9 +619,17 @@ export const useAnalytics = () => {
      * Track individual product merged from guest to registered wishlist
      */
     const trackWishlistItemMerged = async (data: { productId: string }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'wishlist_item_merged', {
-            productId: data.productId,
-        });
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'wishlist_item_merged',
+            {
+                productId: data.productId,
+            }
+        );
     };
 
     /**
@@ -523,7 +643,28 @@ export const useAnalytics = () => {
         skippedProductIds: string[];
         failedProductIds: string[];
     }) => {
-        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, 'wishlist_merged', data);
+        return trackEvent(
+            getAuthPromise,
+            appConfig,
+            consentPreferences,
+            siteInfo,
+            getCurrency,
+            'wishlist_merged',
+            data
+        );
+    };
+
+    /**
+     * Track a successfully placed order
+     */
+    const trackOrderPlaced = async (data: {
+        order: ShopperOrders.schemas['Order'];
+        products: Array<{ productId: string; quantity: number; price: number; productName?: string }>;
+    }) => {
+        return trackEvent(getAuthPromise, appConfig, consentPreferences, siteInfo, getCurrency, 'order_placed', {
+            order: data.order,
+            products: data.products,
+        });
     };
 
     return {
@@ -546,5 +687,6 @@ export const useAnalytics = () => {
         trackWishlistViewed,
         trackWishlistItemMerged,
         trackWishlistMerged,
+        trackOrderPlaced,
     };
 };

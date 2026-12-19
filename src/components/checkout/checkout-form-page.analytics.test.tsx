@@ -40,19 +40,28 @@ const state = vi.hoisted(() => ({
     pathname: '/checkout',
 }));
 
-vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth }));
+vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth, useAnalyticsIdentity: () => undefined }));
 vi.mock('@/providers/basket', () => ({
     useBasket: () => state.basket,
     useBasketHydrated: () => state.hydrated,
+    useBasketUpdater: () => vi.fn(),
 }));
 vi.mock('@/hooks/use-tracking-consent', () => ({
-    useTrackingConsent: () => ({ trackingConsent: state.consent, isTrackingConsentEnabled: true }),
+    useTrackingConsent: () => ({
+        trackingConsent: state.consent,
+        isTrackingConsentEnabled: true,
+        createConsentGuard: () => () => state.consent === TrackingConsent.Accepted,
+    }),
 }));
 vi.mock('react-router', async (importOriginal) => ({
     ...(await importOriginal<object>()),
     useLocation: () => ({ pathname: state.pathname, search: '', hash: '' }),
     useNavigation: () => ({ state: state.navigation }),
-    useFetcher: () => ({ state: 'idle', data: null }),
+    useFetcher: () => ({ state: 'idle', data: null, load: vi.fn(), submit: vi.fn() }),
+    useFormAction: () => '/',
+}));
+vi.mock('@/hooks/use-auth-fetcher', () => ({
+    useAuthFetcher: () => ({ state: 'idle', data: null }),
 }));
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
     useConfig: () => ({
@@ -104,6 +113,15 @@ vi.mock('@/components/my-cart', () => ({ default: () => null }));
 vi.mock('@/components/order-summary', () => ({ default: () => null }));
 vi.mock('@/components/order-summary/mobile-heading', () => ({ OrderSummaryMobileAccordion: () => null }));
 vi.mock('@/targets/ui-target', () => ({ UITarget: ({ children }: { children?: ReactNode }) => children }));
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useOptionalStoreLocatorApi: () => undefined,
+    useSelectedStoreSource: () => undefined,
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 const beacon = vi.fn<(url: string, payload: Blob) => boolean>();
 const props = { productMapPromise: Promise.resolve({}) };

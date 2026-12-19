@@ -15,20 +15,23 @@
  */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv, normalizePath } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import devtoolsJson from 'vite-plugin-devtools-json';
 
 import { envValidation } from './vite-plugins/env-validation';
+import { localeFallback } from './vite-plugins/locale-fallback';
 import { reactRouter } from './vite-plugins/react-router';
 import { storefrontNext } from './vite-plugins/storefront-next';
 import { bundlesize } from './vite-plugins/bundlesize';
+import { createClientManualChunks } from './vite-plugins/client-chunks';
 import { bundleVisualizer } from './vite-plugins/bundle-visualizer';
 import { hybridProxy } from './vite-plugins/hybrid-proxy';
+import { themeBreakpoints } from './vite-plugins/theme-breakpoints';
+import { serverOnlyConfigGuard } from './vite-plugins/server-only-config-guard';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const imageGalleryDirectory = `${normalizePath(resolve(__dirname, 'src/components/image-gallery'))}/`;
 
 /** @see {@link https://vite.dev/config/} */
 export default defineConfig(({ mode }) => {
@@ -60,11 +63,7 @@ export default defineConfig(({ mode }) => {
                             // Rollup hoists ImageGallery into the shared child-products chunk because the PDP also imports
                             // it. Keep that interaction code in its own shared chunk so the child-products shell stays
                             // within its budget while PDP consumers retain the same gallery implementation.
-                            manualChunks(id) {
-                                if (id.startsWith(imageGalleryDirectory)) {
-                                    return 'image-gallery';
-                                }
-                            },
+                            manualChunks: createClientManualChunks(__dirname, { inlineUi: true }),
                         },
                     },
                 },
@@ -79,14 +78,17 @@ export default defineConfig(({ mode }) => {
         },
         plugins: [
             envValidation(env, mode),
+            localeFallback(),
             reactRouter(mode),
             tailwindcss(),
             tsconfigPaths(),
             devtoolsJson(),
             storefrontNext(),
+            serverOnlyConfigGuard(),
             bundlesize(),
             bundleVisualizer(),
             hybridProxy({ mode, env }),
+            themeBreakpoints({ entry: resolve(__dirname, './src/theme/index.css') }),
         ],
     };
 });

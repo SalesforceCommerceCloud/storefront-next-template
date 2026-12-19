@@ -14,6 +14,28 @@
  * limitations under the License.
  */
 
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-cart-review/config';
+vi.mock('@/extensions/store-locator/lib/store-cart-review/config', () => ({
+    isStoreCartReviewEnabled: vi.fn(() => false),
+}));
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+vi.mock('@/extensions/store-locator/lib/store-cart-review/checkout.server', () => ({
+    assertStoreCartCheckout: vi.fn(() => Promise.resolve()),
+    createStoreCartCommerceGuard: vi.fn(() => ({})),
+}));
+beforeEach(() => {
+    vi.mocked(assertStoreCartCheckout).mockResolvedValue(undefined);
+    vi.mocked(isStoreCartReviewEnabled).mockReturnValue(false);
+    vi.mocked(assertStoreCartCheckout).mockClear();
+    vi.mocked(assertLocalBasketStock).mockClear();
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
+vi.mock('@/lib/cart/local-inventory.server', () => ({ assertLocalBasketStock: vi.fn() }));
+import { RouterContextProvider } from 'react-router';
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
+import { mockConfig } from '@/test-utils/config';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ShopperBasketsV2, ShopperOrders } from '@/scapi';
 import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
@@ -61,7 +83,8 @@ vi.mock('@/lib/url.server', () => ({
     buildUrlFromContext: (path: string) => `/site${path}`,
 }));
 
-vi.mock('@/route-paths', () => ({
+vi.mock('@/route-paths', async (original) => ({
+    ...(await original<typeof import('@/route-paths')>()),
     routes: { orderConfirmation: '/order-confirmation/:orderNo' },
     routeHref: (pattern: string, params: Record<string, string>) =>
         pattern.replace(/:(\w+)/g, (_, key: string) => params[key] ?? `:${key}`),
@@ -97,7 +120,8 @@ vi.mock('@/lib/error-codes', () => ({
 }));
 
 // Bare `as never` cast: none of the helpers under test inspect the context shape.
-const ctx = {} as never;
+const ctx = new RouterContextProvider();
+ctx.set(appConfigContext, mockConfig);
 
 beforeEach(() => {
     calculateBasketMock.mockReset();
@@ -217,6 +241,22 @@ describe('validatePlaceOrderPreconditions', () => {
 // ─── calculateBasketForOrder ────────────────────────────────────────────────────
 
 describe('calculateBasketForOrder', () => {
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it('leaves coordinated stock checks at checkout boundaries rather than repeating them for calculation', async () => {
+        vi.mocked(isStoreCartReviewEnabled).mockReturnValue(true);
+        calculateBasketMock.mockResolvedValue({ basketId: 'basket-1', orderTotal: 10 });
+        await calculateBasketForOrder(ctx, { basketId: 'basket-1' });
+        expect(assertStoreCartCheckout).not.toHaveBeenCalled();
+        expect(assertLocalBasketStock).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    it('preserves the local-stock preflight without a selected-store assessment', async () => {
+        const basket = { basketId: 'basket-1' };
+        calculateBasketMock.mockResolvedValue(basket);
+        await calculateBasketForOrder(ctx, basket);
+        expect(assertLocalBasketStock).toHaveBeenCalledWith(ctx, basket);
+    });
+
     it('calculates with the basket currency and updates the local resource', async () => {
         getBasketCurrencyMock.mockReturnValue('USD');
         calculateBasketMock.mockResolvedValue({ basketId: 'basket-1', orderTotal: 99 });
@@ -816,6 +856,38 @@ describe('saveProfileAddressesAndPhone', () => {
         contactPhone: '5551234567',
     });
 
+    it('saves the actual delivery recipient after pickup me is left empty', async () => {
+        const input = baseAddressInput();
+        input.order = {
+            ...input.order,
+            shipments: [
+                { shipmentId: 'me', c_fromStoreId: 'store-a', shippingAddress: { address1: 'Old pickup store' } },
+                {
+                    shipmentId: 'delivery-b',
+                    shippingAddress: {
+                        address1: 'Actual home',
+                        city: 'London',
+                        postalCode: 'SW1A 1AA',
+                        countryCode: 'GB',
+                    },
+                },
+            ],
+            productItems: [{ itemId: 'regular', productId: 'p', quantity: 1, shipmentId: 'delivery-b' }],
+        } as Order;
+        await saveProfileAddressesAndPhone(ctx, input);
+        expect(saveShippingAddressMock).toHaveBeenCalledWith(
+            ctx,
+            input.customerId,
+            expect.objectContaining({ address1: 'Actual home' }),
+            true
+        );
+        expect(saveShippingAddressMock).not.toHaveBeenCalledWith(
+            ctx,
+            input.customerId,
+            expect.objectContaining({ address1: 'Old pickup store' }),
+            true
+        );
+    });
     it('does nothing for non-registering, non-empty-profile shoppers', async () => {
         const input = baseAddressInput();
         input.registeredViaCheckout = false;
@@ -848,4 +920,14 @@ describe('saveProfileAddressesAndPhone', () => {
         await saveProfileAddressesAndPhone(ctx, baseAddressInput());
         expect(savePaymentMethodMock).not.toHaveBeenCalled();
     });
+});
+
+it('leaves provider-owned amount contracts to the provider when no native card is updated', async () => {
+    const basket = {
+        basketId: 'basket',
+        orderTotal: 50,
+        paymentInstruments: [{ paymentInstrumentId: 'external', paymentMethodId: 'EXTERNAL' }],
+    };
+    await expect(syncPaymentInstrumentAmount(ctx, basket)).resolves.toBe(basket);
+    expect(updatePaymentInstrumentMock).not.toHaveBeenCalled();
 });

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import type { Route } from './+types/action.update-shopper-context';
 import { data } from 'react-router';
 import { extractQualifiersFromInput, updateShopperContext } from '@/lib/shopper-context/server-utils.server';
@@ -21,6 +22,7 @@ import { getAuth } from '@/middlewares/auth.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode, type ActionError } from '@/lib/error-codes';
 import { getLogger } from '@/lib/logger.server';
+import { getHttpAuthErrorStatus } from '@/lib/api/normalized-api-error';
 
 /** Response shape returned by the update-shopper-context action. */
 export type UpdateShopperContextResponse = {
@@ -38,6 +40,18 @@ export async function action({
     context,
 }: Route.ActionArgs): Promise<ReturnType<typeof data<UpdateShopperContextResponse>>> {
     const logger = getLogger(context);
+    if (!getConfig(context).features.shopperContext.enabled) {
+        logger.warn('UpdateShopperContext: update denied', {
+            actor: getAuth(context).customerId ?? 'anonymous',
+            action: 'update_shopper_context',
+            target: 'shopper_context',
+            timestamp: new Date().toISOString(),
+            outcome: 'denied',
+            reason: 'feature_disabled',
+            method: request.method,
+        });
+        return data({ success: false, message: 'Shopper context is disabled.' }, { status: 403 });
+    }
 
     logger.debug('UpdateShopperContext: starting', { method: request.method });
 
@@ -78,8 +92,9 @@ export async function action({
         const allNewQualifiers =
             qualifiersJson && typeof qualifiersJson === 'string' ? parseJsonToStringRecord(qualifiersJson) : {};
 
-        const { qualifiers: newShopperContext, sourceCodeQualifiers: newSourceCodeContext } =
-            extractQualifiersFromInput(allNewQualifiers);
+        const { qualifiers: newShopperContext, sourceCodeQualifiers } = extractQualifiersFromInput(allNewQualifiers);
+        // A source code attributes the order to a campaign, which would misattribute an agent-placed order.
+        const newSourceCodeContext = session.authMode === 'trusted-agent' ? {} : sourceCodeQualifiers;
 
         logger.debug('UpdateShopperContext: extracted qualifiers', {
             shopperContextCount: Object.keys(newShopperContext).length,
@@ -127,6 +142,26 @@ export async function action({
             { headers }
         );
     } catch (error) {
+        if (session.authMode === 'client-context-token') {
+            // The SCAPI error can contain the verified USID in its request URL.
+            logger.error('UpdateShopperContext: failed');
+            const status = getHttpAuthErrorStatus(error);
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code:
+                            status === 401
+                                ? ErrorCode.NOT_AUTHENTICATED
+                                : status === 403
+                                  ? ErrorCode.NOT_AUTHORIZED
+                                  : ErrorCode.OPERATION_FAILED,
+                        message: status ? 'Shopper Context authorization failed.' : 'Unable to update shopper context.',
+                    }),
+                },
+                { status: status ?? 500 }
+            );
+        }
         logger.error('UpdateShopperContext: failed', { error });
         return data(
             {

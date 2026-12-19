@@ -15,7 +15,8 @@
  */
 import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
 import { mockAltSiteObject } from '@/test-utils/config';
-import { SHOPPER_CONTEXT_SEARCH_PARAMS } from '@/lib/shopper-context/constants';
+import { SHOPPER_CONTEXT_REVISION_COOKIE_NAME, SHOPPER_CONTEXT_SEARCH_PARAMS } from '@/lib/shopper-context/constants';
+import { createCookie } from '@/lib/cookie-utils.server';
 import {
     isPageDesignerMode,
     extractQualifiersFromUrl,
@@ -34,6 +35,13 @@ vi.mock('@/lib/shopper-context/constants', async (importOriginal) => {
         ...actual,
         SHOPPER_CONTEXT_SEARCH_PARAMS: {
             ...actual.SHOPPER_CONTEXT_SEARCH_PARAMS,
+            customQualifiers: {
+                ...actual.SHOPPER_CONTEXT_SEARCH_PARAMS.customQualifiers,
+                device: {
+                    [actual.QUALIFIER_MAPPING_PARAM_NAME]: 'device',
+                    [actual.QUALIFIER_MAPPING_API_FIELD_NAME]: 'clientDevice',
+                },
+            },
             effectiveDateTime: {
                 [actual.QUALIFIER_MAPPING_PARAM_NAME]: 'effectiveDateTime',
                 [actual.QUALIFIER_MAPPING_API_FIELD_NAME]: 'effectiveDateTime',
@@ -50,8 +58,9 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({
     getConfig: vi.fn(),
 }));
 
+const mockPatchContext = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api/shopper-context.server', () => ({
-    createShopperContext: vi.fn(),
+    getShopperContextHelpers: vi.fn(() => ({ update: mockPatchContext })),
 }));
 
 const mockLogger = vi.hoisted(() => ({
@@ -835,10 +844,8 @@ describe('shopper-context-utils', () => {
         let mockContext: RouterContextProvider;
         let mockCreateShopperContext: ReturnType<typeof vi.fn>;
 
-        beforeEach(async () => {
-            const { createShopperContext } = await import('@/lib/api/shopper-context.server');
-
-            mockCreateShopperContext = vi.mocked(createShopperContext);
+        beforeEach(() => {
+            mockCreateShopperContext = mockPatchContext;
 
             mockContext = {
                 get: vi.fn(),
@@ -876,17 +883,79 @@ describe('shopper-context-utils', () => {
 
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
             expect(mockCreateShopperContext).toHaveBeenCalledWith(
-                mockContext,
-                'test-usid',
                 expect.objectContaining({
                     customQualifiers: {
                         deviceType: 'mobile',
                     },
-                })
+                }),
+                expect.objectContaining({ initialContext: { customQualifiers: { deviceType: 'mobile' } } })
             );
 
-            expect(mockSerialize).toHaveBeenCalledTimes(1);
-            expect(result.setCookieHeaders).toHaveLength(1);
+            expect(mockSerialize).toHaveBeenCalledTimes(2);
+            expect(result.setCookieHeaders).toHaveLength(2);
+        });
+
+        test('keeps legacy URL store qualification when store selection is not opted in', async () => {
+            vi.mocked(getConfig).mockReturnValue({
+                features: {
+                    shopperContext: {
+                        enabled: true,
+                        storeSelection: { qualifierKeys: ['store'], storesBySite: {}, cleanup: false },
+                    },
+                },
+            } as any);
+            const input = extractQualifiersFromUrl(new URL('https://example.com/?store=Boston'));
+            await updateShopperContext({
+                context: mockContext,
+                usid: 'test-usid',
+                newShopperContext: input.qualifiers,
+                newSourceCodeContext: input.sourceCodeQualifiers,
+                cookieHeader: null,
+            });
+            expect(mockCreateShopperContext.mock.calls[0]?.[0]).toEqual({ assignmentQualifiers: { store: 'Boston' } });
+        });
+
+        test('provides permitted cookie qualifiers only as missing-context creation defaults', async () => {
+            vi.mocked(getConfig).mockReturnValue({
+                features: {
+                    shopperContext: {
+                        enabled: true,
+                        storeSelectionEnabled: true,
+                        storeSelection: { qualifierKeys: ['store'] },
+                    },
+                },
+            } as any);
+            mockParse
+                .mockResolvedValueOnce(JSON.stringify({ deviceType: 'mobile', store: 'untrusted', unknown: 'discard' }))
+                .mockResolvedValueOnce('old-source');
+            await updateShopperContext({
+                context: mockContext,
+                usid: 'test-usid',
+                newShopperContext: {},
+                newSourceCodeContext: { sourceCode: 'new-source' },
+                cookieHeader: 'cookies',
+            });
+            expect(mockCreateShopperContext).toHaveBeenCalledWith(
+                { sourceCode: 'new-source' },
+                {
+                    initialContext: { sourceCode: 'new-source', customQualifiers: { deviceType: 'mobile' } },
+                }
+            );
+        });
+
+        test('restores cookie qualifiers by canonical API field rather than URL alias', async () => {
+            mockParse.mockResolvedValueOnce(JSON.stringify({ clientDevice: 'mobile' })).mockResolvedValueOnce(null);
+            await updateShopperContext({
+                context: mockContext,
+                usid: 'test-usid',
+                newShopperContext: {},
+                newSourceCodeContext: { sourceCode: 'new' },
+                cookieHeader: 'cookies',
+            });
+            expect(mockCreateShopperContext).toHaveBeenCalledWith(
+                { sourceCode: 'new' },
+                { initialContext: { sourceCode: 'new', customQualifiers: { clientDevice: 'mobile' } } }
+            );
         });
 
         test('should update source code context', async () => {
@@ -903,15 +972,14 @@ describe('shopper-context-utils', () => {
 
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
             expect(mockCreateShopperContext).toHaveBeenCalledWith(
-                mockContext,
-                'test-usid',
                 expect.objectContaining({
                     sourceCode: 'email',
-                })
+                }),
+                { initialContext: { sourceCode: 'email' } }
             );
 
-            expect(mockSerialize).toHaveBeenCalledTimes(1);
-            expect(result.setCookieHeaders).toHaveLength(1);
+            expect(mockSerialize).toHaveBeenCalledTimes(2);
+            expect(result.setCookieHeaders).toHaveLength(2);
         });
 
         test('should update both shopper context and source code context', async () => {
@@ -927,8 +995,8 @@ describe('shopper-context-utils', () => {
             });
 
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
-            expect(mockSerialize).toHaveBeenCalledTimes(2);
-            expect(result.setCookieHeaders).toHaveLength(2);
+            expect(mockSerialize).toHaveBeenCalledTimes(3);
+            expect(result.setCookieHeaders).toHaveLength(3);
         });
 
         test('should merge new context with existing cookie context', async () => {
@@ -997,6 +1065,68 @@ describe('shopper-context-utils', () => {
             expect(result.setCookieHeaders).toHaveLength(0);
         });
 
+        describe('revision cookie (a readable signal that the shopper context changed)', () => {
+            const revisionOf = async (shopperContext: Record<string, string>, sourceCode: Record<string, string>) => {
+                mockSerialize.mockClear();
+                await updateShopperContext({
+                    context: mockContext,
+                    usid: 'test-usid',
+                    newShopperContext: shopperContext,
+                    newSourceCodeContext: sourceCode,
+                    cookieHeader: null,
+                });
+                const revision = mockSerialize.mock.calls.at(-1)?.[0];
+                expect(typeof revision).toBe('string');
+                return revision as string;
+            };
+
+            test('is written as a script-readable cookie next to the httpOnly ones', async () => {
+                await revisionOf({ deviceType: 'mobile' }, {});
+                const call = vi
+                    .mocked(createCookie)
+                    .mock.calls.find(([name]) => name === SHOPPER_CONTEXT_REVISION_COOKIE_NAME);
+                expect(call?.[1]).toMatchObject({ httpOnly: false });
+                expect(
+                    vi.mocked(createCookie).mock.calls.filter(([, config]) => config.httpOnly === true)
+                ).toHaveLength(2);
+            });
+
+            test('is written for a source code change alone', async () => {
+                const result = await updateShopperContext({
+                    context: mockContext,
+                    usid: 'test-usid',
+                    newShopperContext: {},
+                    newSourceCodeContext: { sourceCode: 'email' },
+                    cookieHeader: null,
+                });
+                expect(result.setCookieHeaders).toHaveLength(2);
+            });
+
+            test('changes with the context, stays the same for the same context, and reveals no qualifier value', async () => {
+                const mobile = await revisionOf({ deviceType: 'mobile' }, { sourceCode: 'email' });
+                expect(await revisionOf({ deviceType: 'mobile' }, { sourceCode: 'email' })).toBe(mobile);
+                expect(await revisionOf({ deviceType: 'desktop' }, { sourceCode: 'email' })).not.toBe(mobile);
+                expect(await revisionOf({ deviceType: 'mobile' }, { sourceCode: 'sms' })).not.toBe(mobile);
+                expect(mobile).not.toMatch(/mobile|email/);
+            });
+
+            test('does not depend on the order the qualifiers were given in', async () => {
+                const first = await revisionOf({ a: '1', b: '2' }, {});
+                expect(await revisionOf({ b: '2', a: '1' }, {})).toBe(first);
+            });
+
+            test('is not written when nothing changes', async () => {
+                const result = await updateShopperContext({
+                    context: mockContext,
+                    usid: 'test-usid',
+                    newShopperContext: {},
+                    newSourceCodeContext: {},
+                    cookieHeader: null,
+                });
+                expect(result.setCookieHeaders).toHaveLength(0);
+            });
+        });
+
         test('should propagate API errors', async () => {
             const newShopperContext = { deviceType: 'mobile' };
             const newSourceCodeContext = {};
@@ -1032,8 +1162,8 @@ describe('shopper-context-utils', () => {
             });
 
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
-            expect(mockSerialize).toHaveBeenCalledTimes(1);
-            expect(result.setCookieHeaders).toHaveLength(1);
+            expect(mockSerialize).toHaveBeenCalledTimes(2);
+            expect(result.setCookieHeaders).toHaveLength(2);
         });
 
         test('should handle invalid JSON in cookies', async () => {
@@ -1054,8 +1184,8 @@ describe('shopper-context-utils', () => {
 
             // Should still work with empty context from invalid JSON
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
-            expect(mockSerialize).toHaveBeenCalledTimes(1);
-            expect(result.setCookieHeaders).toHaveLength(1);
+            expect(mockSerialize).toHaveBeenCalledTimes(2);
+            expect(result.setCookieHeaders).toHaveLength(2);
         });
 
         test('should overwrite existing qualifiers with new values', async () => {
@@ -1097,13 +1227,13 @@ describe('shopper-context-utils', () => {
             });
 
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
-            const apiBody = mockCreateShopperContext.mock.calls[0][2];
+            const apiBody = mockCreateShopperContext.mock.calls[0][0];
             expect(apiBody).not.toHaveProperty('sourceCode');
         });
 
-        test('preserves persisted source code on qualifier-only updates and does not rewrite the source-code cookie', async () => {
-            // A persisted bare-string `dwsourcecode_*` cookie must be merged into the SCAPI body,
-            // and a qualifier-only update (no newSourceCodeContext) must NOT re-serialize it.
+        test('leaves native source code unchanged on qualifier-only updates and does not rewrite its cookie', async () => {
+            // A qualifier-only PATCH leaves native source code unchanged and must not
+            // re-serialize the persisted bare-string `dwsourcecode_*` cookie.
             mockParse
                 .mockResolvedValueOnce(null) // shopper context cookie (empty)
                 .mockResolvedValueOnce('persisted-source'); // source code cookie (bare string)
@@ -1119,15 +1249,15 @@ describe('shopper-context-utils', () => {
                 cookieHeader: 'some-header',
             });
 
-            // SCAPI body includes the persisted source code (merged from the cookie).
+            // PATCH leaves the authoritative native source code unchanged.
             expect(mockCreateShopperContext).toHaveBeenCalledTimes(1);
-            const apiBody = mockCreateShopperContext.mock.calls[0][2];
-            expect(apiBody.sourceCode).toBe('persisted-source');
+            const apiBody = mockCreateShopperContext.mock.calls[0][0];
+            expect(apiBody).not.toHaveProperty('sourceCode');
 
             // Only the shopper-context cookie was re-serialized; source-code cookie was left alone.
-            expect(mockSerialize).toHaveBeenCalledTimes(1);
+            expect(mockSerialize).toHaveBeenCalledTimes(2);
             expect(mockSerialize).toHaveBeenCalledWith(JSON.stringify({ deviceType: 'mobile' }), expect.any(Object));
-            expect(result.setCookieHeaders).toHaveLength(1);
+            expect(result.setCookieHeaders).toHaveLength(2);
         });
     });
 });

@@ -13,12 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { ShopperBasketsV2 } from '@/scapi';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { act, type ReactNode, type ComponentProps } from 'react';
 import i18next from 'i18next';
-import { mockAltSiteObject } from '@/test-utils/config';
+import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import CheckoutFormPage from './checkout-form-page';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import {
+    clearPreSelectedSlot,
+    writePreSelectedSlot,
+    setPreConfirmedCache,
+    getPreConfirmedCache,
+    clearPreConfirmedCache,
+} from '@/extensions/delivery-slots/lib/pre-selected-slot-cookie';
+const slotStoreMock = vi.hoisted(() => ({ id: null as string | null }));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // Type definitions for mock components
 interface MockButtonProps extends ComponentProps<'button'> {
@@ -38,6 +50,26 @@ interface MockTypographyProps extends ComponentProps<'p'> {
 interface MockFormProps extends ComponentProps<'form'> {
     children: ReactNode;
 }
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+// The Vite UI-target transform injects the extension before tests execute.
+vi.mock('@/extensions/store-locator/components/checkout/checkout-store-selection', () => ({
+    default: () => <span data-testid="checkout-store-selection" />,
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/delivery-slots/lib/use-authoritative-slot-store', () => ({
+    useAuthoritativeSlotStore: () => slotStoreMock.id,
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
 // Mock functions
 const mockUseCartStore = vi.fn();
@@ -302,9 +334,11 @@ vi.mock('@/providers/cart-store', () => ({
 }));
 
 // Mock basket provider
+const mockUpdateBasket = vi.fn();
 vi.mock('@/providers/basket', () => ({
     useBasket: () => mockUseBasket(),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => mockUpdateBasket,
 }));
 
 // Mock auth provider - default to guest; tests for registered users override this
@@ -319,10 +353,12 @@ vi.mock('react-router', async () => {
     return {
         ...actual,
         useActionData: () => mockUseActionData(),
+        useFormAction: () => '.',
         useNavigation: () => mockUseNavigation(),
         useFetcher: () => ({
             data: null,
             state: 'idle',
+            load: vi.fn(),
             submit: vi.fn(),
             Form: ({ children, ...props }: MockFormProps) => <form {...props}>{children}</form>,
         }),
@@ -339,17 +375,36 @@ vi.mock('./components/shipping-address', () => ({
     default: () => <div data-testid="shipping-address">Shipping Address Form</div>,
 }));
 
+let capturedShippingMethods: ShopperBasketsV2.schemas['ShippingMethodResult'] | undefined;
 vi.mock('./components/shipping-options', () => ({
-    default: () => <div data-testid="shipping-options">Shipping Options Form</div>,
+    default: ({ shippingMethods }: { shippingMethods?: ShopperBasketsV2.schemas['ShippingMethodResult'] }) => {
+        capturedShippingMethods = shippingMethods;
+        return (
+            <div data-testid="shipping-options">
+                Shipping Options Form
+                {shippingMethods?.applicableShippingMethods?.map((method) => (
+                    <span key={method.id}>{method.name}</span>
+                ))}
+            </div>
+        );
+    },
 }));
 
 let mockPaymentFormDataGetter: (() => Record<string, unknown>) | null = null;
 let capturedSetFormErrors: ((errors: Record<string, { type: string; message: string }>) => void) | null = null;
-let mockOnPlaceOrder: (() => Promise<string | null>) | null = null;
+let mockOnPlaceOrder: (() => Promise<string | null | { ok: boolean; [key: string]: unknown }>) | null = null;
 let mockBillingAddressGetter: (() => Record<string, unknown> | null) | null = null;
 
 vi.mock('./components/payment', () => ({
-    default: ({ paymentSubmissionRef }: { paymentSubmissionRef?: { current: Record<string, unknown> } }) => {
+    default: ({
+        paymentSubmissionRef,
+        disabled,
+        isEditing,
+    }: {
+        paymentSubmissionRef?: { current: Record<string, unknown> };
+        disabled?: boolean;
+        isEditing?: boolean;
+    }) => {
         if (paymentSubmissionRef) {
             paymentSubmissionRef.current.formDataGetter = mockPaymentFormDataGetter;
             paymentSubmissionRef.current.setFormErrors = (
@@ -360,7 +415,11 @@ vi.mock('./components/payment', () => ({
             paymentSubmissionRef.current.onPlaceOrder = mockOnPlaceOrder;
             paymentSubmissionRef.current.billingAddressGetter = mockBillingAddressGetter;
         }
-        return <div data-testid="payment">Payment Form</div>;
+        return (
+            <div data-testid="payment" data-disabled={disabled} data-editing={isEditing}>
+                Payment Form
+            </div>
+        );
     },
 }));
 
@@ -384,6 +443,9 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({
                 einstein: { enabled: true },
             },
         },
+        commerce: {
+            perCurrencyShippingMethodIds: false,
+        },
     })),
 }));
 
@@ -393,6 +455,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
         ...actual,
         useSite: vi.fn(() => ({
             site: { id: mockAltSiteObject.id, defaultLocale: mockAltSiteObject.defaultLocale },
+            locale: mockAltLocale,
             language: mockAltSiteObject.defaultLocale,
             currency: mockAltSiteObject.defaultCurrency,
         })),
@@ -433,6 +496,10 @@ describe('CheckoutFormPage', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        slotStoreMock.id = null;
+        clearPreSelectedSlot();
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         mockAnalytics.trackCheckoutStart.mockReset().mockResolvedValue(true);
         mockAnalytics.trackCheckoutStep.mockReset().mockResolvedValue(true);
         mockUseAnalytics.mockImplementation(() => ({
@@ -484,8 +551,282 @@ describe('CheckoutFormPage', () => {
     });
 
     afterEach(() => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        clearPreSelectedSlot();
+        clearPreConfirmedCache();
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         vi.restoreAllMocks();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    describe('pre-booked slot store validation', () => {
+        test.each([
+            'store-B',
+            null,
+        ])('does not confirm a mismatched or unresolved store on direct checkout or reload (%s)', async (id) => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = id;
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+            try {
+                const first = await renderCheckoutPage();
+                expect(fetchSpy).not.toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything());
+                first.unmount();
+                await renderCheckoutPage();
+                expect(fetchSpy).not.toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything());
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('invalidates checkout-ready state if the store changes after preselection', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+            const dispatch = vi.spyOn(window, 'dispatchEvent');
+            try {
+                const view = await renderCheckoutPage();
+                await waitFor(() =>
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(true)
+                );
+                slotStoreMock.id = 'store-B';
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                await waitFor(() =>
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === true
+                        )
+                    ).toBe(true)
+                );
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test.each([
+            { order: 'before', status: 200 },
+            { order: 'after', status: 200 },
+            { order: 'before', status: 500 },
+            { order: 'after', status: 500 },
+        ])('handles status $status settling $order store resolution', async ({ order, status }) => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            let resolve!: (response: Response) => void;
+            const request = new Promise<Response>((done) => {
+                resolve = done;
+            });
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValue(request);
+            const dispatch = vi.spyOn(window, 'dispatchEvent');
+            try {
+                const view = await renderCheckoutPage();
+                await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+                slotStoreMock.id = null;
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                expect(
+                    dispatch.mock.calls.some(
+                        ([event]) =>
+                            event.type === 'sfcc:delivery-slot-state' &&
+                            (event as CustomEvent).detail?.required === true
+                    )
+                ).toBe(true);
+                dispatch.mockClear();
+                if (order === 'before') {
+                    await act(async () => {
+                        resolve(new Response('{}', { status }));
+                        await request;
+                    });
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(false);
+                }
+                slotStoreMock.id = 'store-A';
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                if (order === 'after')
+                    await act(async () => {
+                        resolve(new Response('{}', { status }));
+                        await request;
+                    });
+                if (status === 200) {
+                    await waitFor(() =>
+                        expect(
+                            dispatch.mock.calls.some(
+                                ([event]) =>
+                                    event.type === 'sfcc:delivery-slot-state' &&
+                                    (event as CustomEvent).detail?.required === false &&
+                                    (event as CustomEvent).detail?.serviceAppointmentId === 'held-A'
+                            )
+                        ).toBe(true)
+                    );
+                } else {
+                    expect(
+                        dispatch.mock.calls.some(
+                            ([event]) =>
+                                event.type === 'sfcc:delivery-slot-state' &&
+                                (event as CustomEvent).detail?.required === false
+                        )
+                    ).toBe(false);
+                    expect(getPreConfirmedCache()).toBeNull();
+                }
+                expect(fetchSpy).toHaveBeenCalledTimes(1);
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('ignores a late failed confirmation after a newer booking replaces its cache', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            let resolveA!: (response: Response) => void;
+            vi.spyOn(globalThis, 'fetch').mockImplementation(
+                () =>
+                    new Promise<Response>((done) => {
+                        resolveA = done;
+                    })
+            );
+            try {
+                const view = await renderCheckoutPage();
+                const newer = { window: '2030-06-06T10:00:00Z--2030-06-06T12:00:00Z', storeId: 'store-B' };
+                slotStoreMock.id = 'store-B';
+                setPreConfirmedCache(newer);
+                view.rerender(<CheckoutFormPage {...defaultProps} />);
+                await act(async () => {
+                    resolveA(new Response('{}', { status: 500 }));
+                    await Promise.resolve();
+                });
+                expect(getPreConfirmedCache()).toEqual(newer);
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+        test('confirms when the authoritative store matches', async () => {
+            const config = vi.mocked(useConfig);
+            const original = config.getMockImplementation();
+            config.mockImplementation(
+                () =>
+                    ({
+                        engagement: { adapters: { einstein: { enabled: true } } },
+                        commerce: { perCurrencyShippingMethodIds: false },
+                        deliverySlots: { enabled: true, mode: 'store' },
+                    }) as ReturnType<typeof useConfig>
+            );
+            slotStoreMock.id = 'store-A';
+            mockUseBasket.mockReturnValue({
+                basketId: 'test-basket',
+                productItems: [],
+                shipments: [{ shipmentId: 'me' }],
+            });
+            writePreSelectedSlot(
+                'held-A',
+                '2030-06-05T10:00:00Z--2030-06-05T12:00:00Z',
+                'delivery',
+                'deliver',
+                'store-A'
+            );
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+            try {
+                await renderCheckoutPage();
+                await waitFor(() =>
+                    expect(fetchSpy).toHaveBeenCalledWith('/action/delivery-slot-confirm', expect.anything())
+                );
+            } finally {
+                if (original) config.mockImplementation(original);
+            }
+        });
+    });
+
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
     describe('Basic Rendering', () => {
         test('renders without crashing', async () => {
@@ -760,6 +1101,19 @@ describe('CheckoutFormPage', () => {
     });
 
     describe('Mobile order summary', () => {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        test('keeps shopping selection outside the collapsed mobile totals and inside the desktop summary', async () => {
+            await renderCheckoutPage();
+            const rows = screen.getAllByTestId('checkout-store-selection');
+            expect(rows).toHaveLength(2);
+            const mobile = rows[0];
+            expect(mobile.parentElement).toHaveClass('md:hidden');
+            expect(mobile.parentElement?.firstElementChild).toBe(mobile);
+            expect(mobile.closest('[data-slot="accordion-content"]')).toBeNull();
+            expect(screen.getByTestId('checkout-order-summary-sidebar')).toContainElement(rows[1]);
+        });
+
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         test('renders order summary and cart content on mobile', async () => {
             await renderCheckoutPage();
 
@@ -1849,7 +2203,115 @@ describe('CheckoutFormPage', () => {
         });
     });
 
+    test.each([
+        { bonusMethod: 'common', expected: ['common'] },
+        { bonusMethod: 'bonus-only', expected: [] },
+    ])('offers only native methods shared with $bonusMethod in a same-recipient group', async ({
+        bonusMethod,
+        expected,
+    }) => {
+        mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.SHIPPING_OPTIONS }));
+        const address = {
+            firstName: 'A',
+            lastName: 'B',
+            address1: '1 Main',
+            city: 'London',
+            postalCode: 'SW1A 1AA',
+            countryCode: 'GB',
+        };
+        mockUseBasket.mockReturnValue({
+            basketId: 'owned',
+            shipments: [
+                { shipmentId: 'bonus', shippingAddress: address },
+                { shipmentId: 'ordinary', shippingAddress: address },
+            ],
+            productItems: [
+                { itemId: 'gift', productId: 'gift', quantity: 1, shipmentId: 'bonus', bonusProductLineItem: true },
+                { itemId: 'paid', productId: 'paid', quantity: 1, shipmentId: 'ordinary' },
+            ],
+        });
+        await renderCheckoutPage({
+            shippingMethodsMapPromise: Promise.resolve({
+                bonus: { applicableShippingMethods: [{ id: bonusMethod }] },
+                ordinary: {
+                    applicableShippingMethods: [{ id: 'ordinary-only' }, { id: 'common' }],
+                    defaultShippingMethodId: 'ordinary-only',
+                },
+            }),
+        });
+        await screen.findByTestId('shipping-options');
+        expect(capturedShippingMethods?.applicableShippingMethods?.map((method) => method.id)).toEqual(expected);
+        expect(capturedShippingMethods?.defaultShippingMethodId).toBeUndefined();
+    });
+
     describe('No shipping methods toast', () => {
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+        test.each([
+            false,
+            true,
+        ])('ignores pickup-only method results when checkout has delivery items: %s', async (hasDeliveryItems) => {
+            const showToast = vi.fn();
+            const pinToStep = vi.fn();
+            const address = {
+                firstName: 'Grocery Next San Francisco',
+                lastName: 'Pickup',
+                address1: '845 Market Street',
+                city: 'San Francisco',
+                stateCode: 'CA',
+                postalCode: '94103',
+                countryCode: 'US',
+            };
+            mockUseBasket.mockReturnValue({
+                basketId: 'collection-basket',
+                productItems: [
+                    { itemId: 'collection-item', productId: 'ciabatta', quantity: 1, shipmentId: 'pickup' },
+                    ...(hasDeliveryItems
+                        ? [{ itemId: 'delivery-item', productId: 'rolls', quantity: 1, shipmentId: 'me' }]
+                        : []),
+                ],
+                shipments: [
+                    { shipmentId: 'me', ...(hasDeliveryItems ? { shippingAddress: address } : {}) },
+                    {
+                        shipmentId: 'pickup',
+                        c_fromStoreId: 'grocery-next-san-francisco',
+                        shippingAddress: address,
+                        shippingMethod: { id: 'grocery-pickup-gbp' },
+                    },
+                ],
+            });
+            mockUseCheckoutContext.mockReturnValue(
+                buildCheckoutContext({
+                    step: defaultSteps.PLACE_ORDER,
+                    pinToStep,
+                    shipmentDistribution: {
+                        ...buildCheckoutContext().shipmentDistribution,
+                        hasDeliveryItems,
+                        hasPickupItems: true,
+                    },
+                })
+            );
+
+            await renderCheckoutPage({
+                showToast,
+                shippingMethodsMapPromise: Promise.resolve({
+                    pickup: {
+                        applicableShippingMethods: [{ id: 'grocery-pickup-gbp', c_storePickupEnabled: true }],
+                    },
+                    ...(hasDeliveryItems
+                        ? { me: { applicableShippingMethods: [{ id: 'standard', name: 'Delivery', price: 0 }] } }
+                        : {}),
+                }),
+            });
+
+            expect(showToast).not.toHaveBeenCalledWith(
+                i18next.t('errors:checkout.noShippingMethodsForAddress'),
+                'error'
+            );
+            expect(pinToStep).not.toHaveBeenCalled();
+            expect(screen.getByRole('button', { name: /Place Order/ })).toBeInTheDocument();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
         test('fires error toast when shipping address succeeds but yields no shipping methods', async () => {
             const mockShowToast = vi.fn();
 
@@ -2082,6 +2544,43 @@ describe('CheckoutFormPage', () => {
                 },
             ],
         };
+
+        test('gates Payment until the delivery shipment has an address and usable methods', async () => {
+            const checkout = buildCheckoutContext({ step: defaultSteps.PAYMENT });
+            mockUseBasket.mockReturnValue({ ...addressedBasket, shipments: [{ shipmentId: 'me' }] });
+            mockUseCheckoutContext.mockReturnValue({
+                ...checkout,
+                shipmentDistribution: { ...checkout.shipmentDistribution, hasUnaddressedDeliveryItems: true },
+            });
+            type MethodMap = Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']>;
+            const props = { ...defaultProps, shippingMethodsMapPromise: new Promise<MethodMap>(() => {}) };
+
+            const view = await renderCheckoutPage(props);
+
+            const payment = await screen.findByTestId('payment');
+            expect(payment).toHaveAttribute('data-disabled', 'true');
+            expect(payment).toHaveAttribute('data-editing', 'false');
+            expect(screen.queryByRole('button', { name: /Place Order/ })).not.toBeInTheDocument();
+
+            mockUseBasket.mockReturnValue(addressedBasket);
+            mockUseCheckoutContext.mockReturnValue(checkout);
+            view.rerender(<CheckoutFormPage {...props} />);
+            expect(payment).toHaveAttribute('data-disabled', 'true');
+
+            const readyMethods = Promise.resolve<MethodMap>({
+                me: {
+                    applicableShippingMethods: [{ id: 'standard', name: 'Standard Shipping', price: 5.99 }],
+                    defaultShippingMethodId: 'standard',
+                },
+            });
+            await act(async () => {
+                view.rerender(<CheckoutFormPage {...props} shippingMethodsMapPromise={readyMethods} />);
+                await readyMethods;
+            });
+            expect(screen.getByTestId('payment')).toHaveAttribute('data-disabled', 'false');
+            expect(screen.getByTestId('payment')).toHaveAttribute('data-editing', 'true');
+            expect(screen.getByRole('button', { name: /Place Order/ })).toBeInTheDocument();
+        });
 
         test('hides Place Order while the streamed shipping-methods map is still pending', async () => {
             mockUseBasket.mockReturnValue(addressedBasket);
@@ -2335,6 +2834,7 @@ describe('CheckoutFormPage', () => {
             originalFetch = globalThis.fetch;
             originalLocation = window.location;
             assignedHref = null;
+            mockUpdateBasket.mockReset();
             // Replace window.location with a stub that captures href assignment.
             // jsdom's default location object's href setter triggers a real navigation
             // (NotSupportedError); capturing here keeps the test environment stable.
@@ -2440,12 +2940,24 @@ describe('CheckoutFormPage', () => {
             mockUseBasket.mockReturnValue(basketWithPayment);
             mockOnPlaceOrder = vi.fn().mockResolvedValue(null);
 
-            const fetchMock = vi.fn().mockResolvedValueOnce(
-                new Response(JSON.stringify({ success: true }), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                })
-            );
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
             globalThis.fetch = fetchMock as typeof fetch;
 
             await renderCheckoutPage();
@@ -2459,10 +2971,200 @@ describe('CheckoutFormPage', () => {
                 expect(mockOnPlaceOrder).toHaveBeenCalledTimes(1);
             });
             expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
-            // Prepare fired; finalize did not.
-            expect(fetchMock).toHaveBeenCalledTimes(1);
+            // Prepare fired; recover reloads basket and keeps payment instruments.
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
             expect(fetchMock.mock.calls[0]?.[0]).toBe('/action/place-order-prepare');
+            expect(fetchMock.mock.calls[1]?.[0]).toBe('/action/place-order-recover');
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
             expect(assignedHref).toBeNull();
+        });
+
+        test('structured payment failure recovers and clears the primary instrument', async () => {
+            const giftCardInstrument = {
+                paymentInstrumentId: 'gc-1',
+                paymentMethodId: 'COMMERCE_APP_GIFT_CARD',
+            };
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const recoveredBasket = {
+                basketId: 'test-basket',
+                lastModified: '2026-12-04T00:00:00.000Z',
+                productItems: basketWithPayment.productItems,
+                paymentInstruments: [giftCardInstrument],
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+            expect(fetchMock.mock.calls[1]?.[0]).toBe('/action/place-order-recover');
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({
+                clearPrimaryPaymentInstrument: true,
+                paymentMethodId: 'Salesforce Payments',
+            });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
+            expect(mockUpdateBasket.mock.calls[0]?.[0].paymentInstruments).toEqual([giftCardInstrument]);
+        });
+
+        test('does not clear the primary instrument when payment failed but the basket was not recovered', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                basketRecovered: false,
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
+        });
+
+        test('does not updateBasket when recover returns 400 (no existing basket)', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({
+                ok: false,
+                reason: 'payment',
+                basketRecovered: true,
+                paymentMethodId: 'Salesforce Payments',
+            });
+
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: false, error: { code: 'NOT_FOUND' } }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockUpdateBasket).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+        });
+
+        test('unknown failure recovers without clearing payment instruments', async () => {
+            mockUseCheckoutContext.mockReturnValue(buildCheckoutContext({ step: defaultSteps.PLACE_ORDER }));
+            mockUseBasket.mockReturnValue(basketWithPayment);
+            mockOnPlaceOrder = vi.fn().mockResolvedValue({ ok: false, reason: 'unknown' });
+
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
+            globalThis.fetch = fetchMock as typeof fetch;
+
+            await renderCheckoutPage();
+
+            const placeOrderButton = screen.getByRole('button', { name: /Place Order/ });
+            act(() => {
+                fireEvent.click(placeOrderButton);
+            });
+
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            expect(mockSubmitPlaceOrder).not.toHaveBeenCalled();
+            expect(assignedHref).toBeNull();
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
         });
 
         test('falls through to existing place-order flow when onPlaceOrder is null', async () => {
@@ -2605,12 +3307,24 @@ describe('CheckoutFormPage', () => {
             mockUseBasket.mockReturnValue(basketWithPayment);
             mockOnPlaceOrder = vi.fn().mockRejectedValue(new Error('PSP confirmation failed'));
 
-            const fetchMock = vi.fn().mockResolvedValueOnce(
-                new Response(JSON.stringify({ success: true }), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json' },
-                })
-            );
+            const recoveredBasket = {
+                ...basketWithPayment,
+                lastModified: '2026-12-04T00:00:00.000Z',
+            };
+            const fetchMock = vi
+                .fn()
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+                .mockResolvedValueOnce(
+                    new Response(JSON.stringify({ success: true, basket: recoveredBasket }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                );
             globalThis.fetch = fetchMock as typeof fetch;
 
             await renderCheckoutPage();
@@ -2626,6 +3340,12 @@ describe('CheckoutFormPage', () => {
             await waitFor(() => {
                 expect(mockOnPlaceOrder).toHaveBeenCalled();
             });
+            await waitFor(() => {
+                expect(fetchMock).toHaveBeenCalledTimes(2);
+            });
+            const recoverCall = fetchMock.mock.calls[1]?.[1] as { body: string };
+            expect(JSON.parse(recoverCall.body)).toEqual({ clearPrimaryPaymentInstrument: false });
+            expect(mockUpdateBasket).toHaveBeenCalledWith(recoveredBasket);
             expect(assignedHref).toBeNull();
         });
 

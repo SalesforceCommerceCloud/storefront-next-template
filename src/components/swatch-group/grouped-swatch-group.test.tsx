@@ -88,6 +88,29 @@ describe('GroupedSwatchGroup', () => {
         expect(screen.getByText('Emerald', { selector: '[data-slot="swatch-short-label"]' })).toBeInTheDocument();
     });
 
+    test('sizes image tiles by their rendered grid-cell width at each breakpoint', () => {
+        const disLink =
+            'https://edge.disstg.commercecloud.salesforce.com/dw/image/v2/ZZRF_001/on/demandware.static/-/Sites-catalog/default/navy.jpg';
+        renderInRouter(
+            <GroupedSwatchGroup
+                label="Fabric"
+                value="navy"
+                values={[{ ...fabricValues[0], image: { link: disLink, disBaseLink: disLink, alt: 'Navy velvet' } }]}
+                useHref
+                allLabel="All"
+            />
+        );
+
+        const picture = screen.getByRole('img', { name: 'Navy velvet' }).closest('picture');
+        const sources = Array.from(picture?.querySelectorAll('source') ?? []);
+        // Literal CSS box widths, not candidate widths: fluid 3 / 4 columns below `lg`, then fixed cells.
+        expect(new Set(sources.map((s) => s.getAttribute('sizes')))).toEqual(
+            new Set(['33vw', '25vw', '82px', '104px'])
+        );
+        const lgSource = sources.find((s) => s.getAttribute('sizes') === '82px');
+        expect(lgSource?.getAttribute('srcset')).toMatch(/sw=82\b.* 82w, .*sw=164\b.* 164w/);
+    });
+
     test('renders the per-option price-delta hint when present', () => {
         renderInRouter(<GroupedSwatchGroup label="Fabric" value="navy" values={fabricValues} useHref allLabel="All" />);
 

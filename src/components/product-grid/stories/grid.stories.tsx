@@ -23,7 +23,8 @@ import ProductGrid from '../grid';
 
 const { t } = getTranslation();
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
-import { mockLocale, mockSiteObject } from '@/test-utils/config';
+import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
+import { mockConfig, mockLocale, mockSiteObject } from '@/test-utils/config';
 import {
     mockProductSearchItem,
     mockStandardProductHit,
@@ -269,5 +270,49 @@ export const Loading: StoryObj<typeof ProductGrid> = {
         const loadingState = canvasElement.querySelector('[data-testid="product-grid-loading-state"]');
         await expect(loadingState).toBeInTheDocument();
         await expect(loadingState).toHaveAttribute('aria-busy');
+    },
+};
+
+const portraitConfig = {
+    ...mockConfig,
+    global: {
+        ...mockConfig.global,
+        productListing: { ...mockConfig.global.productListing, defaultProductTileImgAspectRatio: 0.75 },
+    },
+};
+
+/**
+ * Portrait (3:4) tiles followed by pending-tile skeletons, as on a PLP whose
+ * `defaultProductTileImgAspectRatio` is 0.75. The skeleton image must reserve the
+ * same height as the real tile image so the swap doesn't shift the grid.
+ */
+export const PortraitTilesWithSkeletons: StoryObj<typeof ProductGrid> = {
+    args: {
+        critical: ALL_PRODUCTS.slice(0, 2),
+        skeletonCount: 6,
+    },
+    decorators: [
+        (Story: ComponentType) => (
+            <ConfigProvider config={portraitConfig}>
+                <Story />
+            </ConfigProvider>
+        ),
+    ],
+    play: async ({ canvasElement }) => {
+        await waitForStorybookReady(canvasElement);
+        const skeletons = canvasElement.querySelectorAll('.product-tile-skeleton');
+        await expect(skeletons).toHaveLength(6);
+
+        const tileImage = canvasElement.querySelector<HTMLElement>('.product-image > div > div');
+        const skeletonImage = skeletons[0].querySelector<HTMLElement>('[data-slot="card-header"] > *');
+        await expect(tileImage).not.toBeNull();
+        await expect(skeletonImage).not.toBeNull();
+        const tileRect = tileImage?.getBoundingClientRect();
+        const skeletonRect = skeletonImage?.getBoundingClientRect();
+        // Portrait: taller than wide, and the skeleton keeps the same height/width ratio as the tile image.
+        // Compare ratios, not pixels: verticals can change tile padding and so the column width.
+        const ratio = (rect?: DOMRect) => (rect && rect.width > 0 ? rect.height / rect.width : 0);
+        await expect(ratio(skeletonRect)).toBeGreaterThan(1);
+        await expect(Math.abs(ratio(skeletonRect) - ratio(tileRect))).toBeLessThanOrEqual(0.02);
     },
 };

@@ -119,6 +119,8 @@ export type HelperMethodParameters<
  * @template T - The type of data returned on success
  */
 export interface ApiResponse<T = unknown> {
+    /** Opaque context revision captured by a dependent server read; never an ordering token. */
+    contextRevision?: string;
     /** Whether the operation was successful */
     success: boolean;
     /** Array of error messages if the operation failed */

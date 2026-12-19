@@ -69,6 +69,8 @@ Both instances support **dynamic language switching** at runtime without page re
 6. Subsequent translation requests use the cached data (no additional requests)
 7. When users switch languages, the client loads the new language's translations dynamically (if not already cached) and updates the UI immediately
 
+Cart has additional default labels in `src/lib/cart/locales/`. They load with the cart, and corresponding keys in `translations.json` or a vertical override take precedence. Add or override these keys in the normal `cart` namespace to customize the text.
+
 ## File Structure
 
 ```
@@ -165,11 +167,9 @@ See the Currency Switcher component in `src/components/currency-switcher/` for t
 
 ### Locale Detection
 
-The middleware automatically detects the user's locale from:
+Site context selects the commerce locale. By default, it checks the URL path, the `lng` query parameter, the `lng` cookie, and the `Accept-Language` header, in that order. It uses the first locale supported by the selected site. If none matches, it uses that site's `defaultLocale`. See [Multi-Site & Locale Routing](./README-MULTI-SITE.md#request-flow) for details.
 
-1. The `lng` cookie (if previously set)
-2. The `Accept-Language` HTTP header
-3. Falls back to the configured `fallbackLng`
+The server translation middleware uses the resolved commerce locale to select a language for storefront text. If it cannot match that locale to `i18n.supportedLngs`, `i18n.fallbackLng` supplies the translation language.
 
 ### Switching Languages and Currencies at Runtime
 
@@ -846,3 +846,7 @@ t('shippingAddress.title');
 - Use colon separator: `namespace:key.path`
 - Group related translations by feature/domain
 - Common namespaces: `common`, `errors`, `validation`, `product`, `checkout`, `customer`, etc.
+
+Missing labels use `app.i18n.fallbackLng` during the Vite build. Set it to one locale string, such as `en-GB`; arrays and fallback maps are unsupported. The locale fallback plugin fills absent keys in existing core and extension JSON files without changing source files or downloading a second locale at hydration. Existing translations, including base labels used for plural counts, and locale formatting stay intact. The canonical and mirrored builds read this setting from `config.server.ts`. Rebuild after changing it; a runtime override cannot change labels already bundled.
+
+Fallback reads the sibling locale's `translations.json`. It does not evaluate `overrides.ts`; with the default `en-GB`, a source vertical's missing labels use base English copy rather than its English overrides. Generated storefronts use the JSON that already contains their merged vertical overrides. The plugin does not create missing extension locale files or add namespaces omitted by extension locale aggregation; those namespaces can still render as keys.

@@ -406,7 +406,7 @@ export const Empty: Story = {
  * Designer design mode (`mode="EDIT"`). Feeds empty `PopularCategory` (Category Card) children
  * through the real CarouselSection render path, so each renders its own placeholder card (image +
  * default "Category" title). On the live storefront an unconfigured carousel renders nothing (see
- * the SkeletonState/Empty stories).
+ * the Empty story).
  */
 export const UnconfiguredDesignMode: Story = {
     args: {},
@@ -448,29 +448,6 @@ export const UnconfiguredDesignMode: Story = {
 /**
  * No props state
  */
-export const SkeletonState: Story = {
-    args: {},
-    parameters: {
-        docs: {
-            description: {
-                story: 'Component with no props - renders the section wrapper but no content (use Loading story for skeleton state).',
-            },
-        },
-    },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-
-        // With no props, the component renders the section wrapper but no content
-        const section = canvasElement.querySelector('section');
-        await expect(section).toBeInTheDocument();
-
-        // No title or categories should be rendered
-        const canvas = within(canvasElement);
-        await expect(canvas.queryByText('Style for Real Life')).not.toBeInTheDocument();
-        const shopNowButtons = canvas.queryAllByText(/shop now/i);
-        await expect(shopNowButtons.length).toBe(0);
-    },
-};
 
 /**
  * Interactive test - testing user interactions with category cards
@@ -517,5 +494,32 @@ export const InteractionTest: Story = {
         // Descriptions are hidden by default (showDescription defaults to false)
         await expect(canvas.queryByText(/elegant jewelry pieces/i)).not.toBeInTheDocument();
         await expect(canvas.queryByText(/stylish and comfortable/i)).not.toBeInTheDocument();
+    },
+};
+
+export const CircularRow: Story = {
+    args: {
+        data: mockPopularCategories,
+        title: 'Shop by category',
+        layout: 'row',
+        showHeading: false,
+        labelPosition: 'below',
+        imageShape: 'circle',
+        imageFit: 'contain',
+    },
+    play: async ({ canvasElement }) => {
+        await waitForStorybookReady(canvasElement);
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('navigation', { name: 'Shop by category' })).toBeInTheDocument();
+        await expect(canvas.getAllByRole('listitem').length).toBe(mockPopularCategories.length);
+    },
+};
+
+export const LabelsAbove: Story = {
+    ...CircularRow,
+    args: {
+        ...CircularRow.args,
+        data: mockPopularCategories.map((category) => ({ ...category, image: '/images/hero-01.webp' })),
+        labelPosition: 'above',
     },
 };

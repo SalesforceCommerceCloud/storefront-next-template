@@ -112,6 +112,23 @@ describe('action.set-site-context', () => {
     });
 
     describe('type: locale', () => {
+        test.each([
+            '//attacker.example/phish',
+            '/\\attacker.example/phish',
+            '/.//attacker.example',
+            '/\n/attacker.example',
+        ])('rejects unsafe locale redirect %j', async (pathname) => {
+            const result = (await action(createArgs('locale', { locale: 'en-GB', pathname }))) as Response;
+            expect(result.status).toBe(302);
+            expect(result.headers.get('Location')).toBe('/');
+            expect(result.headers.get('Set-Cookie')).toContain('lng=en-GB');
+        });
+        test('preserves locale return query and fragment', async () => {
+            const pathname = '/global/en-GB/search?q=caf%C3%A9#results';
+            const result = (await action(createArgs('locale', { locale: 'en-GB', pathname }))) as Response;
+            expect(result.headers.get('Location')).toBe(pathname);
+        });
+
         test('sets locale cookie and redirects to pathname', async () => {
             const result = (await action(
                 createArgs('locale', { locale: 'it-IT', pathname: '/global/it-IT/products' })

@@ -20,6 +20,7 @@ import { createProductUrl, getSiteSeoRoutes } from '@/route-paths';
 import { type ShopperProducts } from '@/scapi';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { isSafeSlugSegment } from '@/lib/seo/scapi-slugs';
+import { getSafeReturnUrl } from '@/lib/utils';
 
 /**
  * Converge a trailing-slash path variant onto its slash-free canonical form with
@@ -33,17 +34,16 @@ import { isSafeSlugSegment } from '@/lib/seo/scapi-slugs';
  * stripped tracking params would run before any client analytics and destroy
  * campaign attribution.
  *
- * Precondition: callers mount this on segment-prefixed routes (`/product`,
- * `/category`, `/search`), so `pathname` is always a single-slash same-origin
- * path. Do not call it from a root or splat route without first rejecting
- * protocol-relative paths (a leading `//host` or `/\host`) — those would turn
- * the `redirect` Location into an off-origin open redirect.
+ * Only emit a validated local path, including when called from a root or splat
+ * route whose pathname could begin with a protocol-relative authority.
  */
 export function redirectToCanonicalPath(requestUrl: URL): void {
     const { pathname } = requestUrl;
     if (pathname.length > 1 && pathname.endsWith('/')) {
-        // oxlint-disable-next-line @typescript-eslint/only-throw-error -- redirect() returns a Response; React Router expects it thrown.
-        throw redirect(`${pathname.replace(/\/+$/, '')}${requestUrl.search}`, 301);
+        const destination = getSafeReturnUrl(`${pathname.replace(/\/+$/, '')}${requestUrl.search}`, '');
+        if (!destination) return;
+        // oxlint-disable-next-line @typescript-eslint/only-throw-error -- The local guard above returns an empty sentinel and the preceding check rejects it.
+        throw redirect(destination, 301);
     }
 }
 
@@ -55,7 +55,7 @@ export function redirectToCanonicalPath(requestUrl: URL): void {
  * canonical values win when keys collide.
  */
 export function getCanonicalResourceRedirect(requestUrl: URL, canonicalPath: string): Response | undefined {
-    if (!canonicalPath.startsWith('/') || canonicalPath.startsWith('//') || canonicalPath.includes('\\')) return;
+    if (!getSafeReturnUrl(canonicalPath, '')) return;
 
     const canonicalUrl = new URL(canonicalPath, requestUrl.origin);
     if (canonicalUrl.origin !== requestUrl.origin || canonicalUrl.pathname === requestUrl.pathname) return;

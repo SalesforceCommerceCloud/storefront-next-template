@@ -35,13 +35,10 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
     useSite: () => ({ site: { id: tracking.siteId }, locale: { id: tracking.localeId } }),
 }));
 
-// ProductPage reads `nonce` from the root loader. Tests render the page outside
-// a real data router, so stub `useRouteLoaderData` with a deterministic value.
 vi.mock('react-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router')>();
     return {
         ...actual,
-        useRouteLoaderData: (id: string) => (id === 'root' ? { nonce: undefined } : undefined),
         useLocation: () => tracking.location,
         useNavigation: () => ({ state: tracking.navigationState }),
     };
@@ -179,6 +176,7 @@ vi.mock('@/targets/ui-target', () => ({
     UITarget: () => null,
 }));
 
+// @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
 vi.mock('@/extensions/ratings-reviews/providers/product-reviews-context', () => ({
     ProductReviewsProvider: ({ children }: any) => <div data-testid="product-reviews-provider">{children}</div>,
 }));
@@ -190,12 +188,16 @@ vi.mock('@/extensions/ratings-reviews/components/target/reviews-section-target',
 vi.mock('@/extensions/ratings-reviews/components/target/reviews-summary-target', () => ({
     default: () => <div data-testid="reviews-summary-target" />,
 }));
+// @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 vi.mock('@/extensions/store-locator/middlewares/selected-store.server', () => ({
     // `defaultValue: null` so the loader's `context.get(selectedStoreContext)` resolves to null
     // (no store selected) instead of throwing, since the test context never sets this key.
     selectedStoreContext: { id: 'selectedStoreContext', defaultValue: null },
+}));
+vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
+    resolveSelectedStore: vi.fn(() => Promise.resolve({ selectedStoreInfo: null, store: null, error: null })),
 }));
 
 vi.mock('@/extensions/bopis/context/pickup-context', () => ({
@@ -231,20 +233,24 @@ vi.mock('@/lib/seo/route-fallback.server', () => ({
 vi.mock('@/lib/product/swatch-products.server', () => ({
     resolveSwatchProductImages: vi.fn(),
 }));
+vi.mock('@/lib/api/availability.server', () => ({ fetchAvailabilityByIds: vi.fn(() => Promise.resolve([])) }));
 
 vi.mock('@/lib/page-designer/page-loader.server', () => ({
     fetchPageWithComponentData: vi.fn(),
 }));
 
-vi.mock('@/utils/product-schema', () => ({
+vi.mock('@/utils/product-schema', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/utils/product-schema')>()),
     generateProductSchema: vi.fn(),
 }));
 
+// @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
 vi.mock('@/extensions/ratings-reviews/lib/api/reviews.server', () => ({
     getReviewsSummary: vi.fn(),
     getReviews: vi.fn(),
     getWriteReviewForm: vi.fn(),
 }));
+// @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
 vi.mock('@/extensions/bnpl/lib/api/bnpl.server', () => ({
     getBuyNowPayLaterMessage: vi.fn(),
@@ -264,10 +270,14 @@ vi.mock('@/extensions/product-content/lib/pdp-sections', () => ({
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { createTestContext } from '@/lib/test-utils';
 import { fetchProductById } from '@/lib/api/products.server';
+import { loadProductPurchaseData } from '@/lib/product/purchase-data.server';
+vi.mock('@/lib/product/purchase-data.server', () => ({ loadProductPurchaseData: vi.fn() }));
+import { fetchAvailabilityByIds } from '@/lib/api/availability.server';
 import { resolveProductRoute } from '@/lib/seo/url-resolution.server';
 import { resolveSwatchProductImages } from '@/lib/product/swatch-products.server';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { generateProductSchema } from '@/utils/product-schema';
+// @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
 import { getReviewsSummary, getReviews, getWriteReviewForm } from '@/extensions/ratings-reviews/lib/api/reviews.server';
 import { getBuyNowPayLaterMessage, getBuyNowPayLaterLearnMore } from '@/extensions/bnpl/lib/api/bnpl.server';
 import { getReturnsAndWarranty } from '@/extensions/product-content/lib/api/product-content.server';
@@ -390,7 +400,7 @@ describe('Product Detail Route', () => {
             page: mockPage,
             pageKey: mockProduct.id,
             pageUrl: '/p/test-product-123',
-            productSchema: Promise.resolve(null),
+
             ...mockExtensionLoaderData,
         });
 
@@ -645,6 +655,29 @@ describe('Product Detail Route', () => {
             expect(result).toBe(true);
         });
 
+        test('exposes the resolved description through route metadata without a component fallback', async () => {
+            const { default: ProductPage, meta } = await import('./_app.p.$');
+            const loaderData: ProductPageData = {
+                product: mockProduct,
+                page: mockPage,
+                pageKey: 'test-product-123',
+                pageUrl: 'http://localhost/product/test',
+                pageSeo: {
+                    meta: [{ name: 'description', content: 'Plain loader copy' }],
+                    jsonLd: [],
+                    merchantSchemaTypes: [],
+                    primarySource: 'defaults',
+                },
+                ...mockExtensionLoaderData,
+            };
+            expect(meta({ matches: [], loaderData } as unknown as Parameters<typeof meta>[0])).toContainEqual({
+                name: 'description',
+                content: 'Plain loader copy',
+            });
+            renderProductPage(ProductPage, loaderData);
+            expect(document.head.querySelector('meta[name="description"]')).toBeNull();
+        });
+
         test('should handle product without shortDescription', async () => {
             vi.mocked(isProductSet).mockReturnValue(false);
             vi.mocked(isProductBundle).mockReturnValue(false);
@@ -660,7 +693,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -686,7 +719,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -707,7 +740,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -725,7 +758,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -753,7 +786,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -767,7 +800,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -775,7 +808,6 @@ describe('Product Detail Route', () => {
             expect(mockLoaderData).toHaveProperty('product');
             expect(mockLoaderData).toHaveProperty('page');
             expect(mockLoaderData).toHaveProperty('pageKey');
-            expect(mockLoaderData).toHaveProperty('productSchema');
         });
 
         test('renders ProductContent directly with resolved product (no Suspense around product)', async () => {
@@ -788,7 +820,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -808,7 +840,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -821,7 +853,7 @@ describe('Product Detail Route', () => {
         });
         // @sfdc-extension-block-end SFDC_EXT_SHIPPING_DELIVERY
 
-        test('renders product JSON-LD after main page content', async () => {
+        test('leaves Product schema to the head renderer without adding a body script', async () => {
             vi.mocked(isProductSet).mockReturnValue(false);
             vi.mocked(isProductBundle).mockReturnValue(false);
 
@@ -831,11 +863,17 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: '/product/test-product-123',
-                productSchema: Promise.resolve({
-                    '@context': 'https://schema.org',
-                    '@type': 'Product',
-                    name: 'Test Product',
-                }),
+                pageSeo: {
+                    meta: [],
+                    jsonLd: [],
+                    merchantSchemaTypes: [],
+                    primarySource: 'legacy',
+                    productSchema: {
+                        '@context': 'https://schema.org',
+                        '@type': 'Product',
+                        name: 'Test Product',
+                    },
+                },
                 ...mockExtensionLoaderData,
             };
 
@@ -843,14 +881,10 @@ describe('Product Detail Route', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('product-view')).toBeInTheDocument();
-                expect(screen.getByTestId('product-schema')).toBeInTheDocument();
+                expect(screen.queryByTestId('product-schema')).not.toBeInTheDocument();
             });
 
-            const pageContent = screen.getByTestId('product-view');
-            const productSchema = screen.getByTestId('product-schema');
-            expect(Boolean(pageContent.compareDocumentPosition(productSchema) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
-                true
-            );
+            expect(document.body.querySelector('script#product-schema')).toBeNull();
         });
 
         test('renders breadcrumbs from the product primary_category expansion', async () => {
@@ -866,7 +900,7 @@ describe('Product Detail Route', () => {
                 page: mockPage,
                 pageKey: 'test-product-123',
                 pageUrl: 'http://localhost/product/test',
-                productSchema: Promise.resolve(null),
+
                 ...mockExtensionLoaderData,
             };
 
@@ -917,6 +951,7 @@ describe('Product Detail Route loader', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(resolveProductRoute).mockReturnValue({ productId: 'test-product-123' });
+        vi.mocked(loadProductPurchaseData).mockResolvedValue(undefined);
         mockAttemptRouteSeoFallback.mockResolvedValue(undefined);
         vi.mocked(fetchProductById).mockResolvedValue(mockProduct);
         vi.mocked(resolveSwatchProductImages).mockResolvedValue(undefined);
@@ -925,12 +960,34 @@ describe('Product Detail Route loader', () => {
             '@context': 'https://schema.org',
             '@type': 'Product',
         } as never);
+        // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
         vi.mocked(getReviewsSummary).mockResolvedValue({} as never);
         vi.mocked(getReviews).mockResolvedValue({} as never);
         vi.mocked(getWriteReviewForm).mockResolvedValue({} as never);
+        // @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
         vi.mocked(getBuyNowPayLaterMessage).mockResolvedValue({} as never);
         vi.mocked(getBuyNowPayLaterLearnMore).mockResolvedValue({} as never);
         vi.mocked(getReturnsAndWarranty).mockResolvedValue({} as never);
+    });
+
+    test('preserves native purchase presentation and plain-text SEO copy together', async () => {
+        const purchaseData = {
+            initialQuantity: 1.5,
+            quote: { productId: mockProduct.id, quantity: 1.5, currency: 'USD', price: 8.99 },
+        };
+        vi.mocked(loadProductPurchaseData).mockResolvedValue(purchaseData);
+        vi.mocked(fetchProductById).mockResolvedValue({
+            ...mockProduct,
+            pageDescription: '<p>Fresh &amp; ready</p>',
+        });
+        const args = createLoaderArgs('https://example.com/global/en-US/p/test-product-123?quantity=1.5', noSeoContext);
+
+        const result = await loader(args);
+
+        expect(loadProductPurchaseData).toHaveBeenCalledExactlyOnceWith(args, result.product);
+        expect(result.purchaseData).toEqual(purchaseData);
+        expect(result.seoDescription).toBe('Fresh & ready');
+        expect(fetchProductById).toHaveBeenCalledOnce();
     });
 
     test('preserves the compatible product request when SEO routes are disabled', async () => {
@@ -938,6 +995,32 @@ describe('Product Detail Route loader', () => {
 
         const options = vi.mocked(fetchProductById).mock.calls[0]?.[2];
         expect(options?.expand).not.toContain('slug');
+        expect(fetchAvailabilityByIds).toHaveBeenCalledExactlyOnceWith(mockContext, ['test-product-123']);
+    });
+
+    describe('meta description', () => {
+        async function loadDescription(product: Partial<ShopperProducts.schemas['Product']>) {
+            vi.mocked(fetchProductById).mockResolvedValue({ ...mockProduct, ...product });
+            const result = await loader(
+                createLoaderArgs('https://example.com/global/en-US/p/test-product-123', noSeoContext)
+            );
+            return result.seoDescription;
+        }
+
+        test('prefers the merchant page description, as plain text', async () => {
+            expect(await loadDescription({ pageDescription: '<p>Page &amp; SEO copy</p>' })).toBe('Page & SEO copy');
+        });
+
+        test('falls back to the short description when the page description has no text', async () => {
+            expect(await loadDescription({ pageDescription: '<p> </p>', shortDescription: '<b>Short</b> copy' })).toBe(
+                'Short copy'
+            );
+        });
+
+        test('falls back to generated copy when the product has no descriptions', async () => {
+            const description = await loadDescription({ pageDescription: undefined, shortDescription: undefined });
+            expect(description).toContain(mockProduct.name);
+        });
     });
 
     test('requests the product slug when SEO routes are enabled', async () => {
@@ -962,6 +1045,7 @@ describe('Product Detail Route loader', () => {
             '/global/en-US/p/current%20caf%C3%A9/test-product-123?color=blue'
         );
         expect(fetchProductById).toHaveBeenCalledOnce();
+        expect(fetchAvailabilityByIds).not.toHaveBeenCalled();
         expect(mockAttemptRouteSeoFallback).not.toHaveBeenCalled();
     });
 
@@ -976,7 +1060,11 @@ describe('Product Detail Route loader', () => {
             )
         );
 
-        expect(result.product).toBe(variant);
+        expect(result.product).toEqual({
+            ...variant,
+            inventory: { id: 'unavailable', ats: 0, stockLevel: 0, orderable: false },
+        });
+        expect(fetchAvailabilityByIds).toHaveBeenCalledExactlyOnceWith(seoContext, ['variant-456']);
         expect(fetchProductById).toHaveBeenCalledWith(seoContext, 'variant-456', expect.any(Object));
         expect(mockAttemptRouteSeoFallback).not.toHaveBeenCalled();
     });
@@ -1006,7 +1094,7 @@ describe('Product Detail Route loader', () => {
         );
 
         expect(generateProductSchema).toHaveBeenCalledWith(
-            mockProduct,
+            { ...mockProduct, inventory: { id: 'unavailable', ats: 0, stockLevel: 0, orderable: false } },
             'http://localhost:3000/global/en-US/p/test-product-123?sort=price'
         );
     });

@@ -17,10 +17,11 @@ import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import shopperContextMiddleware from './shopper-context.server';
 import { createTestContext } from '@/lib/test-utils';
-import { createShopperContext } from '@/lib/api/shopper-context.server';
+
 import { getAuth } from './auth.server';
 import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { ApiError } from '@/scapi';
 import { resourceRoutes } from '@/route-paths';
 import config from '@/config/server';
 
@@ -47,8 +48,14 @@ vi.mock('@/lib/shopper-context/constants', async (importOriginal) => {
     };
 });
 
+const patchShopperContext = vi.hoisted(() => vi.fn());
+
+function expectPatch(body: unknown) {
+    expect(patchShopperContext).toHaveBeenCalledWith(body, { initialContext: body });
+}
+
 vi.mock('@/lib/api/shopper-context.server', () => ({
-    createShopperContext: vi.fn(),
+    getShopperContextHelpers: vi.fn(() => ({ update: patchShopperContext })),
 }));
 
 vi.mock('./auth.server', () => ({
@@ -138,7 +145,7 @@ describe('shopper-context.server', () => {
         mockNext = vi.fn().mockImplementation(() => Promise.resolve(new Response('test'))) as MiddlewareNext;
 
         vi.mocked(getAuth).mockReturnValue({ usid: 'test-usid' } as any);
-        vi.mocked(createShopperContext).mockResolvedValue(undefined);
+        vi.mocked(patchShopperContext).mockResolvedValue(undefined);
     });
 
     afterEach(() => {
@@ -146,6 +153,28 @@ describe('shopper-context.server', () => {
     });
 
     describe('middleware execution flow', () => {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        test.each([
+            'store-change-status',
+            'STORE-change-status',
+            'store-change-%73tatus.data',
+            'store-cart-review',
+            'store-cart-review.data',
+        ])('%s remains read-only even with URL and cookie qualification inputs', async (resource) => {
+            const request = new Request(
+                `https://example.com/resource/${resource}?customerGroupIds=loyal&sourceCode=campaign`,
+                {
+                    headers: {
+                        Cookie: `shopperContext_${SITE_ID}=${encodeURIComponent(JSON.stringify({ couponCodes: ['SAVE'] }))}`,
+                    },
+                }
+            );
+            await shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext);
+            expect(mockNext).toHaveBeenCalledOnce();
+            expect(patchShopperContext).not.toHaveBeenCalled();
+        });
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
         test('should call next() when feature flag is disabled', async () => {
             // Temporarily override getConfig to disable feature
             const configModule = await import('@salesforce/storefront-next-runtime/config');
@@ -166,7 +195,7 @@ describe('shopper-context.server', () => {
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
                 expect(mockNext).toHaveBeenCalledOnce();
-                expect(createShopperContext).not.toHaveBeenCalled();
+                expect(patchShopperContext).not.toHaveBeenCalled();
                 expect(result).toBeInstanceOf(Response);
                 expect((result as Response).headers.get('Set-Cookie')).toBeNull();
             } finally {
@@ -192,7 +221,7 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             // Verify no cookies were set
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Set-Cookie')).toBeNull();
@@ -204,7 +233,7 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             // Verify no cookies were set
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Set-Cookie')).toBeNull();
@@ -216,7 +245,7 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Set-Cookie')).toBeNull();
         });
@@ -228,7 +257,7 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Set-Cookie')).toBeNull();
         });
@@ -240,17 +269,27 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', { sourceCode: 'email' });
+            expectPatch({ sourceCode: 'email' });
             // Verify cookies were set
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
             const sourceCodeCookieHandler = createCookie('dwsourcecode', cookieConfig, mockContext);
             const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
             expect(sourceCodeCookieValue).toBe('email');
+        });
+
+        test('should ignore the URL source code during an assisted session', async () => {
+            vi.mocked(getAuth).mockReturnValue({ usid: 'test-usid', authMode: 'trusted-agent' } as any);
+            mockRequest = new Request('https://example.com?src=email');
+
+            const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
+
+            expect(patchShopperContext).not.toHaveBeenCalled();
+            expect((result as Response).headers.getSetCookie()).toEqual([]);
         });
     });
 
@@ -282,10 +321,10 @@ describe('shopper-context.server', () => {
 
             // Should still process and set new cookies even when existing cookies parse to null
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', { sourceCode: 'email' });
+            expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -321,10 +360,10 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', { sourceCode: 'email' });
+            expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
 
             // Verify sourceCode cookie was set with the bare source-code string (SFRA-compatible)
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -350,14 +389,14 @@ describe('shopper-context.server', () => {
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
                 expect(mockNext).toHaveBeenCalledOnce();
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     customQualifiers: {
                         deviceType: 'mobile',
                     },
                 });
                 expect(result).toBeInstanceOf(Response);
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(1);
+                expect(setCookieHeaders.length).toBe(2);
 
                 // Verify context cookie was set with correct data (not sourceCode cookie)
                 const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
@@ -386,7 +425,7 @@ describe('shopper-context.server', () => {
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
                 expect(mockNext).toHaveBeenCalledOnce();
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     sourceCode: 'email',
                     customQualifiers: {
                         deviceType: 'mobile',
@@ -394,7 +433,7 @@ describe('shopper-context.server', () => {
                 });
                 expect(result).toBeInstanceOf(Response);
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(2);
+                expect(setCookieHeaders.length).toBe(3);
 
                 // Verify both cookies were set with correct data. Source-code is a bare string
                 // (SFRA-compatible); context is JSON. Disambiguate by namespaced cookie name.
@@ -433,7 +472,7 @@ describe('shopper-context.server', () => {
 
             // Should compute effective context but not call API since no new qualifiers
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
 
             // Note: sourceCode cookie already has the value, so it won't be updated (no change)
             // No new qualifiers in URL, so no cookies should be set
@@ -461,7 +500,7 @@ describe('shopper-context.server', () => {
 
             // The middleware checks if context changed before calling API
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             // Verify no cookies were set
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Set-Cookie')).toBeNull();
@@ -469,8 +508,51 @@ describe('shopper-context.server', () => {
     });
 
     describe('error handling', () => {
-        test('should not fail request when createShopperContext throws', async () => {
-            vi.mocked(createShopperContext).mockRejectedValue(new Error('API Error'));
+        test.each([
+            401, 403,
+        ])('surfaces CCT authorization failure %s instead of continuing without shopper context', async (status) => {
+            vi.mocked(getAuth).mockReturnValue({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'private-usid',
+            } as any);
+            const cause = new ApiError({
+                status,
+                statusText: 'Forbidden',
+                headers: new Headers(),
+                body: {} as any,
+                rawBody: '',
+                url: '/shopper-context/private-usid',
+                method: 'PUT',
+            });
+            vi.mocked(patchShopperContext).mockRejectedValue(new Error('context update failed', { cause }));
+            const request = new Request('https://example.com?src=email');
+
+            await expect(
+                shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext)
+            ).resolves.toMatchObject({ status });
+            expect(mockNext).not.toHaveBeenCalled();
+        });
+
+        test('does not log the CCT guest USID or the SCAPI error containing it', async () => {
+            vi.mocked(getAuth).mockReturnValue({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'private-usid',
+            } as any);
+            vi.mocked(patchShopperContext).mockRejectedValue(new Error('request /shopper-context/private-usid failed'));
+            const request = new Request('https://example.com?src=email');
+
+            const response = await shopperContextMiddleware(createMiddlewareArgs(request, mockContext), mockNext);
+
+            expect(response).toBeInstanceOf(Response);
+            expect((response as Response).status).toBe(500);
+            expect(mockNext).not.toHaveBeenCalled();
+            expect(mockLogger.error).toHaveBeenCalledWith('ShopperContext: middleware failed', { url: '/' });
+        });
+
+        test('should not fail request when patchShopperContext throws', async () => {
+            vi.mocked(patchShopperContext).mockRejectedValue(new Error('API Error'));
 
             const url = new URL('https://example.com?src=email');
             mockRequest = new Request(url.toString());
@@ -536,7 +618,7 @@ describe('shopper-context.server', () => {
             mockRequest = new Request(rootDataUrl);
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             // Verify no cookies were set
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.getSetCookie().length).toBe(0);
@@ -586,11 +668,11 @@ describe('shopper-context.server', () => {
                     cookieForNextRequest ? { headers: { Cookie: cookieForNextRequest } } : {}
                 );
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     sourceCode: expected,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toBe(1);
+                expect(setCookieHeaders.length).toBe(2);
                 const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
                 expect(sourceCodeCookieValue).toBe(expectedCookie);
                 cookieForNextRequest = setCookieHeaders[0].split(';')[0];
@@ -620,7 +702,7 @@ describe('shopper-context.server', () => {
                     cookieForNextRequest ? { headers: { Cookie: cookieForNextRequest } } : {}
                 );
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     effectiveDateTime: expected,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
@@ -653,7 +735,7 @@ describe('shopper-context.server', () => {
                     cookieForNextRequest ? { headers: { Cookie: cookieForNextRequest } } : {}
                 );
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     customerGroupIds: expectedBody,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
@@ -701,11 +783,11 @@ describe('shopper-context.server', () => {
                     cookieForNextRequest ? { headers: { Cookie: cookieForNextRequest } } : {}
                 );
                 const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-                expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+                expectPatch({
                     couponCodes: expectedBody,
                 });
                 const setCookieHeaders = (result as Response).headers.getSetCookie();
-                expect(setCookieHeaders.length).toEqual(1);
+                expect(setCookieHeaders.length).toEqual(2);
                 expect(await getContextCookieValue(setCookieHeaders)).toEqual({
                     couponCodes: expectedCookie,
                 });
@@ -718,10 +800,10 @@ describe('shopper-context.server', () => {
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?deviceType=`);
             let result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 customQualifiers: { deviceType: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({
                 deviceType: '',
             });
@@ -730,10 +812,10 @@ describe('shopper-context.server', () => {
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?deviceType=%20%20`);
             result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 customQualifiers: { deviceType: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({
                 deviceType: '',
             });
@@ -742,22 +824,22 @@ describe('shopper-context.server', () => {
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?deviceType=null`);
             result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 customQualifiers: { deviceType: 'null' },
             });
             const setCookieHeadersNull = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersNull.length).toEqual(1);
+            expect(setCookieHeadersNull.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersNull)).toEqual({ deviceType: 'null' });
 
             // Valid string → included
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?deviceType=mobile`);
             result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 customQualifiers: { deviceType: 'mobile' },
             });
             const setCookieHeadersValid = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersValid.length).toEqual(1);
+            expect(setCookieHeadersValid.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersValid)).toEqual({
                 deviceType: 'mobile',
             });
@@ -768,31 +850,31 @@ describe('shopper-context.server', () => {
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?store=`);
             let result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 assignmentQualifiers: { store: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({ store: '' });
 
             // Whitespace only → trimmed to ''
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?store=%20%20`);
             result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 assignmentQualifiers: { store: '' },
             });
-            expect((result as Response).headers.getSetCookie().length).toEqual(1);
+            expect((result as Response).headers.getSetCookie().length).toEqual(2);
             expect(await getContextCookieValue((result as Response).headers.getSetCookie())).toEqual({ store: '' });
 
             // Valid string → included
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?store=store123`);
             result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', {
+            expectPatch({
                 assignmentQualifiers: { store: 'store123' },
             });
             const setCookieHeadersValid = (result as Response).headers.getSetCookie();
-            expect(setCookieHeadersValid.length).toEqual(1);
+            expect(setCookieHeadersValid.length).toEqual(2);
             expect(await getContextCookieValue(setCookieHeadersValid)).toEqual({
                 store: 'store123',
             });
@@ -801,9 +883,7 @@ describe('shopper-context.server', () => {
             vi.clearAllMocks();
             mockRequest = new Request(`${baseUrl}?src=email`);
             await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
-            expect(createShopperContext).toHaveBeenCalledWith(
-                mockContext,
-                'test-usid',
+            expectPatch(
                 expect.objectContaining({
                     sourceCode: 'email',
                 })
@@ -821,10 +901,10 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', { sourceCode: 'email' });
+            expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
             const sourceCodeCookieHandler = createCookie('dwsourcecode', cookieConfig, mockContext);
             const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
@@ -839,10 +919,10 @@ describe('shopper-context.server', () => {
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
 
             expect(mockNext).toHaveBeenCalledOnce();
-            expect(createShopperContext).toHaveBeenCalledWith(mockContext, 'test-usid', { sourceCode: 'email' });
+            expectPatch({ sourceCode: 'email' });
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();
-            expect(setCookieHeaders.length).toBe(1);
+            expect(setCookieHeaders.length).toBe(2);
             const cookieConfig = getCookieConfig({ httpOnly: false }, mockContext);
             const sourceCodeCookieHandler = createCookie('dwsourcecode', cookieConfig, mockContext);
             const sourceCodeCookieValue = await sourceCodeCookieHandler.parse(setCookieHeaders[0]);
@@ -864,7 +944,7 @@ describe('shopper-context.server', () => {
             // No URL params
             const result = await shopperContextMiddleware(createMiddlewareArgs(mockRequest, mockContext), mockNext);
             // No new qualifiers, so API should not be called
-            expect(createShopperContext).not.toHaveBeenCalled();
+            expect(patchShopperContext).not.toHaveBeenCalled();
             // Verify no cookies were set since no new qualifiers
             expect(result).toBeInstanceOf(Response);
             const setCookieHeaders = (result as Response).headers.getSetCookie();

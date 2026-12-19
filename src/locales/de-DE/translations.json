@@ -48,6 +48,13 @@
         "productTile": {
             "emptyTitle": "Produkt"
         },
+        "contentCarousel": {
+            "label": "Inhaltskarussell",
+            "emptyLabel": "Inhaltskarussell",
+            "play": "Diashow abspielen",
+            "pause": "Diashow pausieren",
+            "position": "Element {{current}} von {{count}}"
+        },
         "productRecommendations": {
             "emptyTitle": "Produktempfehlungen"
         }
@@ -93,6 +100,7 @@
         "title": "Artikel im Warenkorb bearbeiten",
         "quickAddTitle": "Direkt hinzufügen",
         "loadError": "Produktdetails konnten nicht geladen werden. Bitte versuchen Sie es erneut.",
+        "degradedLoadError": "Produktdetails sind derzeit nicht verfügbar.",
         "retry": "Erneut versuchen",
         "loadingProduct": "Ladevorgang ..."
     },
@@ -328,6 +336,10 @@
         "insufficientStock": "Nicht genügend Bestand verfügbar"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Das könnte Ihnen auch gefallen"
+        },
+        "handoffWarning": "Sie sind angemeldet, aber wir konnten die Übertragung Ihres Warenkorbs nicht bestätigen. Prüfen Sie Ihren Warenkorb vor dem Bezahlen.",
         "title": "Warenkorb",
         "delivery": {
             "heading": "Lieferung – {{deliveryCount}} von {{totalCount}} Artikeln",
@@ -1154,6 +1166,11 @@
             "title": "Top-Produkte",
             "shopAll": "Alle anzeigen"
         },
+        "promotedBrand": {
+            "promoted": "Gesponsert",
+            "viewAll": "Alle ansehen",
+            "shelfLabel": "{{brand}} gesponsertes Markenregal"
+        },
         "categoryGrid": {
             "title": "Stilvoll durch den Alltag",
             "description": "Bei Market Street sind wir der Meinung, dass Mode unkompliziert, authentisch und zugänglich sein sollte. Unsere Kollektionen sind für moderne Menschen geschaffen, die Wert auf Qualität, Vielseitigkeit und zeitlosen Stil legen.",
@@ -1403,6 +1420,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Etwas ist schiefgelaufen",
+        "defaultDescription": "Ein Fehler ist aufgetreten",
+        "goToHomepage": "Zur Startseite"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1627,5 +1649,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Wir konnten Ihre Assistentensitzung nicht starten. Bitte versuchen Sie es erneut.",
+        "headerText": "Einkaufsassistent",
+        "disclaimerMarkdown": "KI-generierte Antworten können ungenau sein. Bitte überprüfen Sie wichtige Angaben."
     }
 }

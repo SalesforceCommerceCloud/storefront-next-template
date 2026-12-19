@@ -15,7 +15,7 @@
  */
 
 // React
-import { type ReactElement, useCallback, useState, useId } from 'react';
+import { type ReactElement, useCallback, useState, useId, useEffect } from 'react';
 
 // Components
 import QuantityPicker from '@/components/quantity-picker/quantity-picker';
@@ -24,9 +24,12 @@ import { Label } from '@/components/ui/label';
 
 // Utils
 import { cn } from '@/lib/utils';
+import { getQuantityRules, isValidQuantity, type ProductQuantityRules } from '@/lib/product/quantity';
 import { useTranslation } from 'react-i18next';
 
 interface ProductQuantityPickerProps {
+    /** Native minimum and increment from the selected product. */
+    product?: ProductQuantityRules;
     /** Current quantity value as string */
     value: string;
     /** Callback when quantity changes */
@@ -73,14 +76,17 @@ export default function ProductQuantityPicker({
     isBundle = false,
     maxQuantity,
     hideLabel = false,
+    product,
 }: ProductQuantityPickerProps): ReactElement {
     const [quantity, setQuantity] = useState<string>(value);
     const { t: tQuantity } = useTranslation('quantitySelector');
     const { t: tProduct } = useTranslation('product');
     const { t: tCommon } = useTranslation('common');
     const quantityId = `quantity-${useId()}`;
+    const rules = getQuantityRules(product, maxQuantity);
+    useEffect(() => setQuantity(value), [value]);
 
-    // Handle quantity change - let QuantityPicker handle validation with min=1
+    // Preserve the editable input while the picker applies native minimum and step rules.
     const handleQuantityChange = useCallback(
         (stringValue: string, numberValue: number) => {
             if (numberValue >= 0) {
@@ -99,7 +105,14 @@ export default function ProductQuantityPicker({
         }
 
         // Priority 2: Check if stockLevel < quantity
-        const currentQuantity = parseInt(quantity, 10) || 0;
+        const currentQuantity = Number(quantity) || 0;
+        if (currentQuantity > 0 && !isValidQuantity(currentQuantity, rules) && currentQuantity <= rules.max) {
+            return tQuantity('invalidQuantity', {
+                defaultValue: 'Choose an amount of {{min}} or more in increments of {{step}}.',
+                min: rules.min,
+                step: rules.step,
+            });
+        }
         if (stockLevel !== undefined && stockLevel > 0 && stockLevel < currentQuantity) {
             if (isBundle) {
                 return tQuantity('onlyLeftForProduct', {
@@ -131,8 +144,9 @@ export default function ProductQuantityPicker({
             <QuantityPicker
                 id={quantityId}
                 value={quantity}
-                min={1}
-                max={maxQuantity}
+                min={rules.min}
+                step={rules.step}
+                max={rules.max}
                 onChange={handleQuantityChange}
                 productName={productName}
                 disabled={disabled}

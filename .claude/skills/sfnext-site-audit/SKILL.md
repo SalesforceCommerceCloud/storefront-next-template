@@ -201,4 +201,6 @@ The user opens the full report from the dashboard's **Open report** button. Base
 3. List the not-verified rules and what would verify each.
 4. Offer to fix specific findings, one at a time, now that the audit is done.
 
+To share the report (for example with stakeholders who won't run the dashboard), the user can click **Export PDF** in the report header, or you can run `pnpm exec sfnext audit export`. It prints the path of the PDF it writes (`<run>/audit-report.pdf` unless `--out` names another file; `--paper a4` for A4). Export came after the other audit commands: if `pnpm exec sfnext audit export --help` prints `Command audit:export not found`, the installed SDK predates PDF export (and has no button either): tell the user it needs a newer `@salesforce/storefront-next-dev`, and upgrade only if they ask.
+
 If the dashboard was closed, run `pnpm exec sfnext audit serve` again: it opens the latest run, and its run picker switches to or deletes earlier ones. Stop the background server job when the user is done. Each `prepare` creates a new run, and `progress` and `finalize` always act on the latest one.

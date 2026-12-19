@@ -57,7 +57,7 @@ export async function addToCartWithAddons({
     additionalItems,
     handleAddToCart,
     handleProductSetAddToCart,
-}: AddToCartWithAddonsParams): Promise<void> {
+}: AddToCartWithAddonsParams): Promise<boolean | void> {
     if (additionalItems.length > 0) {
         await handleProductSetAddToCart([
             { product, variant: currentVariant ?? undefined, quantity },
@@ -67,6 +67,6 @@ export async function addToCartWithAddons({
             })),
         ]);
     } else {
-        await handleAddToCart();
+        return handleAddToCart();
     }
 }

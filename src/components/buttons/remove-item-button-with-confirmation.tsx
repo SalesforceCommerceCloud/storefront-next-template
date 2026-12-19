@@ -22,7 +22,7 @@
  */
 
 // React
-import { type ReactElement, useCallback, useEffect, useState } from 'react';
+import { type Ref, type ReactElement, useCallback, useEffect, useState } from 'react';
 
 // Hooks
 import { useItemFetcher } from '@/hooks/use-item-fetcher';
@@ -44,7 +44,11 @@ export interface RemoveItemConfig {
 }
 
 interface RemoveItemButtonWithConfirmationProps {
+    /** Optional trigger reference for coordinated cart controls. */
+    buttonRef?: Ref<HTMLButtonElement>;
     itemId: string;
+    /** Product name for a contextual accessible trigger label. */
+    productName?: string;
     config?: RemoveItemConfig;
     className?: string;
 }
@@ -62,8 +66,10 @@ interface RemoveItemButtonWithConfirmationProps {
  */
 export function RemoveItemButtonWithConfirmation({
     itemId,
+    productName,
     config,
     className = '',
+    buttonRef,
 }: RemoveItemButtonWithConfirmationProps): ReactElement {
     const appConfig = useConfig();
     const removeAction = config?.action || appConfig.pages.cart.removeAction;
@@ -127,11 +133,13 @@ export function RemoveItemButtonWithConfirmation({
     return (
         <>
             <Button
+                ref={buttonRef}
                 variant="link"
                 size="sm"
                 disabled={isLoading}
                 className={`text-sm font-medium leading-5 text-primary cursor-pointer hover:no-underline ${className ?? ''}`}
                 title={t('title')}
+                aria-label={productName ? t(isLoading ? 'removingFor' : 'buttonFor', { name: productName }) : undefined}
                 data-testid={`remove-item-${itemId}`}
                 aria-busy={isLoading}
                 onClick={() => setShowConfirmation(true)}>

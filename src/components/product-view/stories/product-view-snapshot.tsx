@@ -17,7 +17,7 @@ import React from 'react';
 import { vi, expect, test, describe, afterEach } from 'vitest';
 import { composeStories } from '@storybook/react-vite';
 import * as ProductViewStories from './product-view.stories';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, within } from '@testing-library/react';
 
 function normalizeReactIds(element: Element): Element {
     const clone = element.cloneNode(true) as Element;
@@ -31,7 +31,8 @@ function normalizeReactIds(element: Element): Element {
 }
 
 // Mock useItemFetcher
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcherLoading: () => false,
     useItemFetcher: () => ({ Form: (props: any) => <form {...props} />, state: 'idle', submit: vi.fn() }),
 }));
@@ -55,6 +56,7 @@ vi.mock('react-router', async (importOriginal) => {
     return {
         ...actual,
         useFetcher: () => fetcherMock,
+        useFormAction: () => '.',
         useFetchers: () => [],
         useNavigate: () => vi.fn(),
         useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
@@ -108,6 +110,9 @@ const { storeLocatorState } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useOptionalStoreLocatorApi: () => undefined,
+    useSelectedStoreSource: () => null,
+    useLateAuthRecovery: () => () => {},
     useStoreLocator: (selector: (state: typeof storeLocatorState) => unknown) => selector(storeLocatorState),
 }));
 
@@ -129,8 +134,10 @@ afterEach(() => {
 
 describe('ProductView stories snapshot', () => {
     for (const [storyName, Story] of Object.entries(composed)) {
-        test(`${storyName} story renders and matches snapshot`, () => {
+        test(`${storyName} story renders and matches snapshot`, async () => {
             const { container } = render(<Story />);
+            // A vertical may lazy-load its product view; snapshot the loaded product, not its skeleton.
+            await within(container).findByRole('heading', { level: 1 });
             const snapshotElement = normalizeReactIds(container.firstElementChild as Element);
             expect(snapshotElement).toMatchSnapshot();
         });

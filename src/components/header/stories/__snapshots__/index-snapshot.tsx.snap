@@ -5,7 +5,7 @@ exports[`Header stories snapshot > CheckoutVariant story renders and matches sna
   class="min-h-screen bg-background"
 >
   <header
-    class="bg-header-background text-header-foreground sticky top-0 z-50 [@media(max-height:400px)]:static"
+    class="bg-header-background text-header-foreground sticky top-[var(--agent-banner-height,0px)] z-50 [@media(max-height:400px)]:static"
     style="--header-height: 0px;"
   >
     <div
@@ -75,17 +75,18 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
   class="min-h-screen bg-background"
 >
   <header
-    class="bg-header-background text-header-foreground sticky top-0 z-50 [@media(max-height:400px)]:static"
+    class="bg-header-background text-header-foreground sticky top-[var(--agent-banner-height,0px)] z-50 [@media(max-height:400px)]:static border-b border-transparent transition-[border-color] duration-200 ease-out"
+    data-compact="false"
     style="--header-height: 0px;"
   >
     <div
       class="flex justify-end section-container"
     />
     <div
-      class="section-container py-6"
+      class="section-container lg:px-8 xl:px-12 transition-[padding] duration-200 ease-out motion-reduce:transition-none py-6"
     >
       <div
-        class="flex items-center gap-x-1 lg:gap-x-6"
+        class="flex items-center gap-x-1 lg:gap-x-2 xl:gap-x-4"
       >
         <a
           class="flex-shrink-0 flex items-center"
@@ -94,12 +95,12 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
         >
           <img
             alt="Home"
-            class="h-3 lg:h-4 w-auto [filter:var(--header-logo-filter)]"
+            class="h-3 w-auto lg:h-auto lg:w-[clamp(7rem,12vw,10.25rem)] [filter:var(--header-logo-filter)]"
             src="__ASSET_MOCK__"
           />
         </a>
         <div
-          class="hidden lg:flex min-w-0 flex-1 self-stretch items-center"
+          class="hidden lg:flex min-w-0 flex-1 self-stretch items-center [&_[data-slot=navigation-menu-trigger]]:px-1 [&_[data-slot=navigation-menu-trigger]]:text-xs xl:[&_[data-slot=navigation-menu-trigger]]:px-2 xl:[&_[data-slot=navigation-menu-trigger]]:text-sm [&_[data-slot=navigation-menu-trigger]]:whitespace-nowrap [&_[data-slot=navigation-menu-link]]:px-1 [&_[data-slot=navigation-menu-link]]:text-xs xl:[&_[data-slot=navigation-menu-link]]:px-2 xl:[&_[data-slot=navigation-menu-link]]:text-sm [&_[data-slot=navigation-menu-link]]:whitespace-nowrap"
         >
           <button
             aria-expanded="false"
@@ -141,7 +142,7 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
           class="flex-1 lg:hidden"
         />
         <div
-          class="hidden lg:block"
+          class="hidden lg:block min-w-32 w-[clamp(8rem,14vw,14rem)] shrink"
           data-testid="header-search-desktop"
         >
           <div
@@ -200,13 +201,16 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
           </div>
         </div>
         <div
-          class="flex items-center"
+          class="flex shrink-0 items-center [&_[data-slot=button]]:size-9 [&_[data-slot=button]]:px-0 [&_[data-header-control]]:max-lg:w-9 [&_[data-header-label]]:max-lg:hidden [&_[data-header-detail]]:max-lg:hidden"
         >
           <button
-            aria-label="Find a Store"
-            class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:opacity-50 transition-opacity"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Choose your store"
+            class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:text-inherit! hover:opacity-50 transition-opacity max-lg:w-9 max-lg:px-0! lg:w-auto! lg:max-w-64 lg:px-3!"
             data-size="default"
             data-slot="button"
+            data-store-selection-trigger="header"
             data-variant="ghost"
           >
             <svg
@@ -232,6 +236,12 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
                 d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"
               />
             </svg>
+            <span
+              class="hidden max-w-40 truncate lg:inline"
+              data-header-label="true"
+            >
+              Choose your store
+            </span>
           </button>
           <button
             aria-controls="radix-_r_2_"
@@ -434,6 +444,56 @@ exports[`Header stories snapshot > Default story renders and matches snapshot 1`
       </div>
     </div>
   </header>
+  <section
+    aria-labelledby="store-locator-home-prompt-heading"
+    class="border-b border-border bg-muted text-foreground mt-[var(--store-prompt-offset,0px)]"
+    data-home-store-prompt="true"
+    data-testid="store-locator-home-prompt"
+  >
+    <div
+      class="section-container flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between"
+    >
+      <div
+        class="min-w-0"
+      >
+        <h2
+          class="text-sm font-semibold"
+          id="store-locator-home-prompt-heading"
+        >
+          Choose your store
+        </h2>
+        <p
+          class="text-sm text-muted-foreground"
+        >
+          Choose a preferred store to save it. You can change it anytime.
+        </p>
+      </div>
+      <div
+        class="flex flex-wrap items-center gap-2"
+      >
+        <button
+          aria-expanded="false"
+          aria-haspopup="dialog"
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+          data-size="sm"
+          data-slot="button"
+          data-variant="default"
+          type="button"
+        >
+          Choose a store
+        </button>
+        <button
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+          data-size="sm"
+          data-slot="button"
+          data-variant="ghost"
+          type="button"
+        >
+          Not now
+        </button>
+      </div>
+    </div>
+  </section>
 </div>
 `;
 
@@ -445,8 +505,7 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
     class="header-mobile-story"
   >
     <style>
-      
-                .header-mobile-story button.lg\\:hidden {
+      .header-mobile-story button.lg\\:hidden {
                     display: inline-flex !important;
                 }
                 .header-mobile-story div.lg\\:hidden:not([aria-hidden]) {
@@ -460,20 +519,20 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
                 .header-mobile-story [aria-hidden="false"].lg\\:hidden {
                     display: block !important;
                 }
-            
     </style>
     <header
-      class="bg-header-background text-header-foreground sticky top-0 z-50 [@media(max-height:400px)]:static"
+      class="bg-header-background text-header-foreground sticky top-[var(--agent-banner-height,0px)] z-50 [@media(max-height:400px)]:static border-b border-transparent transition-[border-color] duration-200 ease-out"
+      data-compact="false"
       style="--header-height: 0px;"
     >
       <div
         class="flex justify-end section-container"
       />
       <div
-        class="section-container py-6"
+        class="section-container lg:px-8 xl:px-12 transition-[padding] duration-200 ease-out motion-reduce:transition-none py-6"
       >
         <div
-          class="flex items-center gap-x-1 lg:gap-x-6"
+          class="flex items-center gap-x-1 lg:gap-x-2 xl:gap-x-4"
         >
           <a
             class="flex-shrink-0 flex items-center"
@@ -482,12 +541,12 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
           >
             <img
               alt="Home"
-              class="h-3 lg:h-4 w-auto [filter:var(--header-logo-filter)]"
+              class="h-3 w-auto lg:h-auto lg:w-[clamp(7rem,12vw,10.25rem)] [filter:var(--header-logo-filter)]"
               src="__ASSET_MOCK__"
             />
           </a>
           <div
-            class="hidden lg:flex min-w-0 flex-1 self-stretch items-center"
+            class="hidden lg:flex min-w-0 flex-1 self-stretch items-center [&_[data-slot=navigation-menu-trigger]]:px-1 [&_[data-slot=navigation-menu-trigger]]:text-xs xl:[&_[data-slot=navigation-menu-trigger]]:px-2 xl:[&_[data-slot=navigation-menu-trigger]]:text-sm [&_[data-slot=navigation-menu-trigger]]:whitespace-nowrap [&_[data-slot=navigation-menu-link]]:px-1 [&_[data-slot=navigation-menu-link]]:text-xs xl:[&_[data-slot=navigation-menu-link]]:px-2 xl:[&_[data-slot=navigation-menu-link]]:text-sm [&_[data-slot=navigation-menu-link]]:whitespace-nowrap"
           >
             <button
               aria-expanded="false"
@@ -529,7 +588,7 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
             class="flex-1 lg:hidden"
           />
           <div
-            class="hidden lg:block"
+            class="hidden lg:block min-w-32 w-[clamp(8rem,14vw,14rem)] shrink"
             data-testid="header-search-desktop"
           >
             <div
@@ -588,13 +647,16 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
             </div>
           </div>
           <div
-            class="flex items-center"
+            class="flex shrink-0 items-center [&_[data-slot=button]]:size-9 [&_[data-slot=button]]:px-0 [&_[data-header-control]]:max-lg:w-9 [&_[data-header-label]]:max-lg:hidden [&_[data-header-detail]]:max-lg:hidden"
           >
             <button
-              aria-label="Find a Store"
-              class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:opacity-50 transition-opacity"
+              aria-expanded="false"
+              aria-haspopup="dialog"
+              aria-label="Choose your store"
+              class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:text-inherit! hover:opacity-50 transition-opacity max-lg:w-9 max-lg:px-0! lg:w-auto! lg:max-w-64 lg:px-3!"
               data-size="default"
               data-slot="button"
+              data-store-selection-trigger="header"
               data-variant="ghost"
             >
               <svg
@@ -620,6 +682,12 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
                   d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"
                 />
               </svg>
+              <span
+                class="hidden max-w-40 truncate lg:inline"
+                data-header-label="true"
+              >
+                Choose your store
+              </span>
             </button>
             <button
               aria-controls="radix-_r_7_"
@@ -822,6 +890,56 @@ exports[`Header stories snapshot > MobileView story renders and matches snapshot
         </div>
       </div>
     </header>
+    <section
+      aria-labelledby="store-locator-home-prompt-heading"
+      class="border-b border-border bg-muted text-foreground mt-[var(--store-prompt-offset,0px)]"
+      data-home-store-prompt="true"
+      data-testid="store-locator-home-prompt"
+    >
+      <div
+        class="section-container flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between"
+      >
+        <div
+          class="min-w-0"
+        >
+          <h2
+            class="text-sm font-semibold"
+            id="store-locator-home-prompt-heading"
+          >
+            Choose your store
+          </h2>
+          <p
+            class="text-sm text-muted-foreground"
+          >
+            Choose a preferred store to save it. You can change it anytime.
+          </p>
+        </div>
+        <div
+          class="flex flex-wrap items-center gap-2"
+        >
+          <button
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+            data-size="sm"
+            data-slot="button"
+            data-variant="default"
+            type="button"
+          >
+            Choose a store
+          </button>
+          <button
+            class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+            data-size="sm"
+            data-slot="button"
+            data-variant="ghost"
+            type="button"
+          >
+            Not now
+          </button>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 `;
@@ -845,17 +963,18 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
     </div>
   </div>
   <header
-    class="bg-header-background text-header-foreground sticky top-0 z-50 [@media(max-height:400px)]:static"
+    class="bg-header-background text-header-foreground sticky top-[var(--agent-banner-height,0px)] z-50 [@media(max-height:400px)]:static border-b border-transparent transition-[border-color] duration-200 ease-out"
+    data-compact="false"
     style="--header-height: 0px;"
   >
     <div
       class="flex justify-end section-container"
     />
     <div
-      class="section-container py-6"
+      class="section-container lg:px-8 xl:px-12 transition-[padding] duration-200 ease-out motion-reduce:transition-none py-6"
     >
       <div
-        class="flex items-center gap-x-1 lg:gap-x-6"
+        class="flex items-center gap-x-1 lg:gap-x-2 xl:gap-x-4"
       >
         <a
           class="flex-shrink-0 flex items-center"
@@ -864,12 +983,12 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
         >
           <img
             alt="Home"
-            class="h-3 lg:h-4 w-auto [filter:var(--header-logo-filter)]"
+            class="h-3 w-auto lg:h-auto lg:w-[clamp(7rem,12vw,10.25rem)] [filter:var(--header-logo-filter)]"
             src="__ASSET_MOCK__"
           />
         </a>
         <div
-          class="hidden lg:flex min-w-0 flex-1 self-stretch items-center"
+          class="hidden lg:flex min-w-0 flex-1 self-stretch items-center [&_[data-slot=navigation-menu-trigger]]:px-1 [&_[data-slot=navigation-menu-trigger]]:text-xs xl:[&_[data-slot=navigation-menu-trigger]]:px-2 xl:[&_[data-slot=navigation-menu-trigger]]:text-sm [&_[data-slot=navigation-menu-trigger]]:whitespace-nowrap [&_[data-slot=navigation-menu-link]]:px-1 [&_[data-slot=navigation-menu-link]]:text-xs xl:[&_[data-slot=navigation-menu-link]]:px-2 xl:[&_[data-slot=navigation-menu-link]]:text-sm [&_[data-slot=navigation-menu-link]]:whitespace-nowrap"
         >
           <button
             aria-expanded="false"
@@ -911,7 +1030,7 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
           class="flex-1 lg:hidden"
         />
         <div
-          class="hidden lg:block"
+          class="hidden lg:block min-w-32 w-[clamp(8rem,14vw,14rem)] shrink"
           data-testid="header-search-desktop"
         >
           <div
@@ -970,13 +1089,16 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
           </div>
         </div>
         <div
-          class="flex items-center"
+          class="flex shrink-0 items-center [&_[data-slot=button]]:size-9 [&_[data-slot=button]]:px-0 [&_[data-header-control]]:max-lg:w-9 [&_[data-header-label]]:max-lg:hidden [&_[data-header-detail]]:max-lg:hidden"
         >
           <button
-            aria-label="Find a Store"
-            class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:opacity-50 transition-opacity"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Choose your store"
+            class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:text-accent-foreground dark:hover:bg-accent/50 h-9 px-4 py-2 has-[>svg]:px-3 hover:bg-transparent hover:text-inherit! hover:opacity-50 transition-opacity max-lg:w-9 max-lg:px-0! lg:w-auto! lg:max-w-64 lg:px-3!"
             data-size="default"
             data-slot="button"
+            data-store-selection-trigger="header"
             data-variant="ghost"
           >
             <svg
@@ -1002,6 +1124,12 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
                 d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"
               />
             </svg>
+            <span
+              class="hidden max-w-40 truncate lg:inline"
+              data-header-label="true"
+            >
+              Choose your store
+            </span>
           </button>
           <button
             aria-controls="radix-_r_c_"
@@ -1204,5 +1332,55 @@ exports[`Header stories snapshot > WithAnnouncementBanner story renders and matc
       </div>
     </div>
   </header>
+  <section
+    aria-labelledby="store-locator-home-prompt-heading"
+    class="border-b border-border bg-muted text-foreground mt-[var(--store-prompt-offset,0px)]"
+    data-home-store-prompt="true"
+    data-testid="store-locator-home-prompt"
+  >
+    <div
+      class="section-container flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between"
+    >
+      <div
+        class="min-w-0"
+      >
+        <h2
+          class="text-sm font-semibold"
+          id="store-locator-home-prompt-heading"
+        >
+          Choose your store
+        </h2>
+        <p
+          class="text-sm text-muted-foreground"
+        >
+          Choose a preferred store to save it. You can change it anytime.
+        </p>
+      </div>
+      <div
+        class="flex flex-wrap items-center gap-2"
+      >
+        <button
+          aria-expanded="false"
+          aria-haspopup="dialog"
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+          data-size="sm"
+          data-slot="button"
+          data-variant="default"
+          type="button"
+        >
+          Choose a store
+        </button>
+        <button
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5"
+          data-size="sm"
+          data-slot="button"
+          data-variant="ghost"
+          type="button"
+        >
+          Not now
+        </button>
+      </div>
+    </div>
+  </section>
 </div>
 `;

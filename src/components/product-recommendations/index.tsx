@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
 import { useRecommenders, type Product, type Recommendation } from '@/hooks/recommenders/use-recommenders';
 import { useAnalytics } from '@/hooks/use-analytics';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 import { useIntersectionObserver } from '@/hooks/use-intersection-observer';
 import type { ShopperSearch } from '@/scapi';
 import ProductCarousel from '@/components/product-carousel/carousel';
@@ -152,6 +153,10 @@ export interface ProductRecommendationsProps {
  */
 export default function ProductRecommendations(props: ProductRecommendationsProps): ReactElement | null {
     const recommender = useRecommenderConfig(props);
+    // Recommendations are identity-based and unavailable while store context is degraded; also covers results
+    // already loaded before the failure.
+    const contextDegraded = useContextDegraded();
+    if (contextDegraded) return null;
 
     if (props.data) {
         return (

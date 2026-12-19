@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import type { Logger } from '@salesforce/storefront-next-runtime/logger';
+
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
 const LEVEL_PRIORITY: Record<LogLevel, number> = {
@@ -122,12 +124,7 @@ function mergeMetadata(
  * - `debug` — Internal progress: "starting X", "parsed Y", intermediate steps.
  *             Useful for local debugging but too noisy for production.
  */
-export interface Logger {
-    error(message: string, metadata?: Record<string, unknown>): void;
-    warn(message: string, metadata?: Record<string, unknown>): void;
-    info(message: string, metadata?: Record<string, unknown>): void;
-    debug(message: string, metadata?: Record<string, unknown>): void;
-}
+export type { Logger };
 
 /**
  * Create a level-gated logger for the template application.

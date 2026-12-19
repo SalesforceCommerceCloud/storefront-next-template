@@ -25,6 +25,11 @@ vi.mock('@/lib/scapi/fetcher-registry', () => ({
     invokeMatchingFetchers: (predicate: unknown) => mockInvokeMatching(predicate),
 }));
 
+vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    getConfig: () => ({ features: { localInventory: { enabled: true } } }),
+}));
+
 /** Flush the `queueMicrotask` that resets the once-per-pass guard. */
 const flushMicrotasks = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
@@ -142,13 +147,13 @@ describe('store-selection policy (BOPIS: reload store-scoped inventory fetchers)
         }
     });
 
-    it('does not reload a product fetcher that is not scoped to a store inventory', async () => {
+    it('reloads product fetchers whose inventory scope is injected server-side', async () => {
         const matches = await policyPredicate({ formAction: resourceRoutes.setSelectedStore });
-        // Site-default availability (no inventoryIds) is unchanged by a store switch.
+        // The browser no longer needs to supply inventoryIds for a store-scoped read.
         expect(matches(inv('shopperProducts', 'getProduct', { params: { query: { expand: ['availability'] } } }))).toBe(
-            false
+            true
         );
-        expect(matches(inv('shopperProducts', 'getProduct'))).toBe(false);
+        expect(matches(inv('shopperProducts', 'getProduct'))).toBe(true);
     });
 
     it('does not reload for a GET request on a store-selection route', async () => {

@@ -13,12 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { readsQualifiedCommerce } from '@/lib/scapi/qualified-reads';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { resourceRoutes } from '@/route-paths';
 import { invokeMatchingFetchers } from '@/lib/scapi/fetcher-registry';
 import type { DecodedResource } from '@/lib/scapi/resource-encoding';
-import { getActionPath, isContextMutation } from './shared';
+import {
+    getActionPath,
+    isContextMutation,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    isStoreInventoryMutation,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    isStoreQualificationMutation,
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    isUnsettledStoreSelection,
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+} from './shared';
 
 /**
  * A single revalidation rule: when a mutation matching `when` completes, reload every registered fetcher whose
@@ -54,8 +69,8 @@ const STORE_SELECTION_MUTATIONS: ReadonlySet<string> = new Set([
 /**
  * True when the decoded resource is scoped to a specific store's inventory (`options.params.query.inventoryIds`).
  * Keying off this query field rather than the SCAPI method covers every store-scoped call uniformly — `getProduct`,
- * the bulk `getProducts` child-inventory fetch, and any future product call that reads store inventory. A call
- * without `inventoryIds` reads site-default availability, which a store switch does not change, so it is left alone.
+ * the bulk `getProducts` child-inventory fetch, and any future product call that reads store inventory.
+ * The separate preparing-store rule handles server-injected stock without browser inventory parameters.
  */
 function requestsInventoryIds(resource: DecodedResource): boolean {
     const inventoryIds = (resource.options as { params?: { query?: { inventoryIds?: unknown } } })?.params?.query
@@ -98,15 +113,34 @@ function requestsInventoryIds(resource: DecodedResource): boolean {
 const REVALIDATION_RULES: readonly ScapiRevalidationRule[] = [
     // A context switch (site/currency/locale or shopper context) re-scopes pricing and localization, and every read
     // this route governs is priced/localized — so it invalidates every registered fetcher unconditionally.
+    // A basket GET hydrates stored amounts; it does not calculate them. Retain hydration until
+    // the shared apply contract guarantees publication of the calculated basket for that context.
     {
         when: matchesMutation(isContextMutation),
         affects: () => true,
     },
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    {
+        when: (args) => matchesMutation((path) => isStoreInventoryMutation(path, args.actionResult))(args),
+        affects: (resource) =>
+            Boolean(getConfig().features?.localInventory?.enabled) &&
+            resource.client === 'shopperProducts' &&
+            (resource.method === 'getProduct' || resource.method === 'getProducts'),
+    },
+    {
+        when: (args) => matchesMutation((path) => isStoreQualificationMutation(path, args.actionResult))(args),
+        affects: readsQualifiedCommerce,
+    },
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     // Switching the selected/pickup store changes which store's inventory a product call reads, so reload anything
-    // scoped to a store's inventory.
+    // scoped to a store's inventory. An uncertain native write waits for the existing recovery read.
     {
-        when: matchesMutation((actionPath) => STORE_SELECTION_MUTATIONS.has(actionPath)),
+        when: (args) => {
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            if (isUnsettledStoreSelection(args.formAction ?? '', args.actionResult)) return false;
+            return matchesMutation((actionPath) => STORE_SELECTION_MUTATIONS.has(actionPath))(args);
+        },
         affects: requestsInventoryIds,
     },
     // @sfdc-extension-block-end SFDC_EXT_BOPIS

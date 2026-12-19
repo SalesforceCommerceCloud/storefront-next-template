@@ -13,7 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import { OrderOptions } from '@/components/account/order-details/order-options';
 import { Link } from '@/components/link';
 import { Button } from '@/components/ui/button';
 import { Typography } from '@/components/typography';
@@ -45,9 +46,13 @@ export type OrderItemsListProps = {
     productsById: ProductDataById;
     /** Parent order number; used in fallback line keys when SCAPI omits `itemId` on a line. */
     orderNo?: string;
+    /** Persisted order currency; browsing currency can change after placement. */
+    orderCurrency?: string;
     /** When set with `onOrderLineReviewSubmitted`, shows Rate & review per shippable line with product data. */
     submittedReviewLineKeys?: ReadonlySet<string>;
     onOrderLineReviewSubmitted?: (lineKey: string) => void;
+    /** Render slot for per-line trailing actions. When provided, replaces the default "Buy Again" link. */
+    lineActions?: (item: OrderItem, productData: ShopperProducts.schemas['Product'] | undefined) => ReactNode;
 };
 
 /**
@@ -57,13 +62,17 @@ export type OrderItemsListProps = {
 export function OrderItemsList({
     items,
     productsById,
+    // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
     orderNo,
+    orderCurrency,
     submittedReviewLineKeys,
     onOrderLineReviewSubmitted,
+    lineActions,
 }: OrderItemsListProps): ReactElement {
     const { t } = useTranslation('account');
     const { t: tProduct } = useTranslation('product');
-    const { currency } = useSite();
+    const { currency: siteCurrency } = useSite();
+    const currency = orderCurrency ?? siteCurrency;
     const seoUrlContext = useSeoUrlContext();
     const showLineReviews = submittedReviewLineKeys != null && onOrderLineReviewSubmitted != null;
 
@@ -107,6 +116,7 @@ export function OrderItemsList({
                             <div className="min-w-0 flex-1 space-y-1">
                                 <ProductItemVariantName productItem={enrichedItem} headingLevel="h4" />
                                 <ProductItemVariantAttributes productItem={enrichedItem} />
+                                <OrderOptions item={item} />
                                 <p className="text-xs text-muted-foreground">
                                     {t('orders.quantityLabel', { count: item.quantity ?? 1 })}
                                 </p>
@@ -133,17 +143,19 @@ export function OrderItemsList({
                                         labelForA11y={productName}
                                     />
                                 ) : null}
-                                {item.productId && (
-                                    <Button
-                                        asChild
-                                        variant="default"
-                                        size="sm"
-                                        className={`${accountPrimaryButtonClasses} text-xs`}>
-                                        <Link to={createProductUrl({ productId: item.productId }, seoUrlContext)}>
-                                            {t('orders.buyAgain')}
-                                        </Link>
-                                    </Button>
-                                )}
+                                {lineActions
+                                    ? lineActions(item, productData)
+                                    : item.productId && (
+                                          <Button
+                                              asChild
+                                              variant="default"
+                                              size="sm"
+                                              className={`${accountPrimaryButtonClasses} text-xs`}>
+                                              <Link to={createProductUrl({ productId: item.productId }, seoUrlContext)}>
+                                                  {t('orders.buyAgain')}
+                                              </Link>
+                                          </Button>
+                                      )}
                             </div>
                         </div>
                     </li>

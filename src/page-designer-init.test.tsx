@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
-import { PageDesignerInit } from './page-designer-init';
+import { render, screen, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+import { PageDesignerInit, PageDesignerRoot } from './page-designer-init';
 import { usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
-import { useBlocker, useLocation } from 'react-router';
+import { useBlocker } from 'react-router';
+import { AuthContext } from '@/providers/auth';
+import type { PublicSessionData } from '@/lib/api/types';
 
 const mockCssImport = vi.fn();
-const notifyClientRouteChangedMock = vi.fn();
 
 vi.mock(import('@salesforce/storefront-next-runtime/design/styles.css'), () => {
     mockCssImport();
@@ -28,19 +30,24 @@ vi.mock(import('@salesforce/storefront-next-runtime/design/styles.css'), () => {
     return { default: {} };
 });
 
+const { providerProps, testRegistry } = vi.hoisted(() => ({
+    providerProps: vi.fn(),
+    testRegistry: { name: 'test-registry' },
+}));
+
 vi.mock('@salesforce/storefront-next-runtime/design/react/core', () => ({
     usePageDesignerMode: vi.fn(() => ({ isDesignMode: true })),
-    usePreviewContext: vi.fn(() => ({
-        isPreviewMode: false,
-        isConnected: false,
-        notifyClientRouteChanged: notifyClientRouteChangedMock,
-    })),
+    PageDesignerProvider: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => {
+        providerProps(props);
+        return <div data-testid="page-designer-provider">{children}</div>;
+    },
 }));
+
+vi.mock('@/lib/page-designer/registry', () => ({ registry: testRegistry }));
 
 vi.mock('react-router', () => ({
     href: (path: string) => path,
     useBlocker: vi.fn(),
-    useLocation: vi.fn(() => ({ pathname: '/', search: '', hash: '' })),
 }));
 
 describe('Page Designer Styles Component', () => {
@@ -94,42 +101,67 @@ describe('Page Designer Styles Component', () => {
         });
     });
 
-    describe('client route notifications', () => {
-        it('emits the composed origin+pathname+search+hash URL to notifyClientRouteChanged', async () => {
-            (usePageDesignerMode as Mock).mockReturnValue({ isDesignMode: false, isPreviewMode: true });
-            (useLocation as Mock).mockReturnValue({
-                pathname: '/products/abc',
-                search: '?utm=x',
-                hash: '#top',
-            });
-            render(<PageDesignerInit />);
+    describe('PageDesignerRoot', () => {
+        const renderWithAuth = (auth: PublicSessionData | undefined, mode?: 'EDIT' | 'PREVIEW') =>
+            render(
+                <AuthContext.Provider value={auth}>
+                    <PageDesignerRoot mode={mode}>
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
 
-            const expected = `${window.location.origin}/products/abc?utm=x#top`;
-            await waitFor(() => {
-                expect(notifyClientRouteChangedMock).toHaveBeenLastCalledWith(expected);
-            });
-        });
+        it('passes the usid from auth context, the registry and the mode to PageDesignerProvider', () => {
+            renderWithAuth({ userType: 'guest', usid: 'usid-1' } as PublicSessionData, 'PREVIEW');
 
-        it('emits a URL without query or hash when the route has neither', async () => {
-            (usePageDesignerMode as Mock).mockReturnValue({ isDesignMode: false, isPreviewMode: true });
-            (useLocation as Mock).mockReturnValue({
-                pathname: '/home',
-                search: '',
-                hash: '',
-            });
-            render(<PageDesignerInit />);
-
-            await waitFor(() => {
-                expect(notifyClientRouteChangedMock).toHaveBeenLastCalledWith(`${window.location.origin}/home`);
+            expect(screen.getByText('content')).toBeTruthy();
+            // PageDesignerInit is mounted inside the provider
+            expect(useBlocker).toHaveBeenCalledWith(expect.any(Function));
+            expect(providerProps).toHaveBeenLastCalledWith({
+                clientId: 'storefront-next',
+                targetOrigin: '*',
+                usid: 'usid-1',
+                registry: testRegistry,
+                mode: 'PREVIEW',
             });
         });
 
-        it('does not emit when not in preview mode', () => {
-            (usePageDesignerMode as Mock).mockReturnValue({ isDesignMode: true, isPreviewMode: false });
-            (useLocation as Mock).mockReturnValue({ pathname: '/home', search: '', hash: '' });
-            render(<PageDesignerInit />);
+        it('passes the usid once it is resolved after the first render', () => {
+            const view = renderWithAuth({ userType: 'guest' } as PublicSessionData, 'PREVIEW');
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: undefined }));
 
-            expect(notifyClientRouteChangedMock).not.toHaveBeenCalled();
+            view.rerender(
+                <AuthContext.Provider value={{ userType: 'guest', usid: 'resolved-usid' } as PublicSessionData}>
+                    <PageDesignerRoot mode="PREVIEW">
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
+
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: 'resolved-usid' }));
+        });
+
+        it('passes the usid through when auth clears it again', () => {
+            const renderUsid = (usid?: string) => (
+                <AuthContext.Provider value={{ userType: 'guest', usid } as PublicSessionData}>
+                    <PageDesignerRoot mode="EDIT">
+                        <span>content</span>
+                    </PageDesignerRoot>
+                </AuthContext.Provider>
+            );
+            const view = render(renderUsid('usid-1'));
+
+            view.rerender(renderUsid(undefined));
+            expect(providerProps).toHaveBeenLastCalledWith(expect.objectContaining({ usid: undefined }));
+        });
+
+        it('renders without auth context', () => {
+            renderWithAuth(undefined);
+
+            expect(screen.getByTestId('page-designer-provider')).toBeTruthy();
+            expect(providerProps).toHaveBeenLastCalledWith(
+                expect.objectContaining({ usid: undefined, mode: undefined })
+            );
         });
     });
 });

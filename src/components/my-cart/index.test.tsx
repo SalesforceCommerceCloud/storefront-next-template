@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { render as rtlRender, screen, type RenderOptions } from '@testing-library/react';
+import {
+    render as rtlRender,
+    screen,
+    // @sfdc-extension-line SFDC_EXT_BOPIS
+    within,
+    type RenderOptions,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import MyCart from './index';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
@@ -135,6 +141,89 @@ describe('MyCart', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    it('labels each line by its shipment, including the same SKU in pickup and delivery shipments', () => {
+        render(
+            <MyCart
+                basket={{
+                    ...basket,
+                    productItems: [
+                        { itemId: 'pickup-line', productId: 'same-sku', shipmentId: 'pickup', quantity: 1 },
+                        {
+                            itemId: 'delivery-line',
+                            productId: 'same-sku',
+                            shipmentId: 'delivery',
+                            inventoryId: 'local',
+                            quantity: 1,
+                        },
+                    ],
+                    shipments: [{ shipmentId: 'pickup', c_fromStoreId: 'flagship' }, { shipmentId: 'delivery' }],
+                }}
+            />
+        );
+        const [pickup, delivery] = screen.getAllByTestId('my-cart-item-same-sku');
+        expect(within(pickup).getByText('deliveryOptions.pickupOrDelivery.storePickupLabel')).toBeInTheDocument();
+        expect(within(pickup).queryByText('myCart.delivery')).not.toBeInTheDocument();
+        expect(within(delivery).getByText('myCart.delivery')).toBeInTheDocument();
+        expect(
+            within(delivery).queryByText('deliveryOptions.pickupOrDelivery.storePickupLabel')
+        ).not.toBeInTheDocument();
+    });
+
+    it('updates fulfillment labels when shipment data changes without replacing the product items', () => {
+        const productItems = [{ itemId: 'line', productId: 'sku', shipmentId: 'shipment', quantity: 1 }];
+        const { rerender } = render(
+            <MyCart basket={{ ...basket, productItems, shipments: [{ shipmentId: 'shipment' }] }} />
+        );
+        expect(screen.getByText('myCart.delivery')).toBeInTheDocument();
+        rerender(
+            <MyCart
+                basket={{ ...basket, productItems, shipments: [{ shipmentId: 'shipment', c_fromStoreId: 'flagship' }] }}
+            />
+        );
+        expect(screen.getByText('deliveryOptions.pickupOrDelivery.storePickupLabel')).toBeInTheDocument();
+        expect(screen.queryByText('myCart.delivery')).not.toBeInTheDocument();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+    it('shows a stock warning for duplicate-SKU consumption at checkout', () => {
+        const localProduct = {
+            id: 'sku',
+            name: 'Milk',
+            c_localInventoryId: 'list-A',
+            inventory: { id: 'list-A', orderable: true, stockLevel: 3, ats: 3 },
+        };
+        render(
+            <MyCart
+                basket={{
+                    productItems: [
+                        { itemId: 'one', productId: 'sku', quantity: 2 },
+                        { itemId: 'two', productId: 'sku', quantity: 2 },
+                    ],
+                }}
+                productMap={{ one: localProduct, two: localProduct }}
+            />
+        );
+        expect(screen.getByRole('alert')).toHaveTextContent('inventory.blockMessage');
+        expect(screen.getAllByText('outOfStockLabel')).toHaveLength(2);
+    });
+
+    it('preserves fractional quantities with Grocery native units and ordinary quantity wording at checkout', () => {
+        render(
+            <MyCart
+                basket={{
+                    basketId: 'b1',
+                    productItems: [{ itemId: 'item-1', productId: 'prod-1', quantity: 0.55, price: 3.52 }],
+                }}
+                productMap={{
+                    'item-1': { id: 'prod-1', name: 'Chicken', unit: 'kg', minOrderQuantity: 0.05, stepQuantity: 0.05 },
+                }}
+            />
+        );
+        const expectedQuantity = process.env.VERTICAL === 'grocery' ? '0.55 kg' : '0.55';
+        expect(screen.getByText(`attributes.quantity ${expectedQuantity}`)).toBeInTheDocument();
     });
 
     it('renders the cart items container', () => {
@@ -444,7 +533,7 @@ describe('MyCart', () => {
         expect(screen.queryByText(/each/)).not.toBeInTheDocument();
     });
 
-    it('calls getPriceData with actual item quantity', () => {
+    it('passes the active currency to native amount comparison', () => {
         render(
             <MyCart
                 basket={{
@@ -455,6 +544,32 @@ describe('MyCart', () => {
             />
         );
 
-        expect(getPriceData).toHaveBeenCalledWith(expect.anything(), { quantity: 5, currency: 'GBP' });
+        expect(getPriceData).toHaveBeenCalledWith(expect.anything(), { currency: 'GBP' });
     });
+});
+
+it('does not replace a missing calculated line price with a catalog unit price', () => {
+    vi.mocked(getPriceData).mockReturnValue({
+        currentPrice: 0,
+        listPrice: undefined,
+        isOnSale: false,
+        isASet: false,
+        isMaster: false,
+        isRange: false,
+        pricePerUnit: undefined,
+        tieredPrice: undefined,
+        maxPrice: undefined,
+        hasPrice: false,
+    });
+    render(
+        <MyCart
+            basket={{ basketId: 'basket', productItems: [{ itemId: 'line', productId: 'sku', quantity: 2 }] }}
+            productMap={{ line: { id: 'sku', price: 12 } }}
+        />
+    );
+    expect(vi.mocked(getPriceData)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ itemId: 'line', price: undefined }),
+        expect.anything()
+    );
+    expect(screen.queryByText(/0[.,]00 each/)).not.toBeInTheDocument();
 });

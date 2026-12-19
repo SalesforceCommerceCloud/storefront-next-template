@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+import type { StoreChangeStatus } from '@/extensions/store-locator/lib/store-change';
+import type { CompletedStoreChange } from '@/extensions/store-locator/lib/completed-change';
+import type { PendingAddIntent } from '@/extensions/store-locator/lib/pending-add';
+import type { FulfillmentMode, StoreEntryEligibility } from '@/extensions/store-locator/lib/store-entry';
+
 export type StoreLocatorConfig = {
     supportedCountries: Array<{ countryCode: string; countryName: string }>;
     radius: number;
@@ -30,12 +35,36 @@ export type GeoCoordinates = {
 export type FormSearchParams = {
     countryCode: string;
     postalCode: string;
+    searchType?: 'postalCode' | 'city';
 };
 
 export type SelectedStoreInfo = {
+    fulfillmentMode?: FulfillmentMode;
     id: string;
     name?: string;
     inventoryId?: string;
+    postalCode?: string;
+    countryCode?: string;
+    distance?: number;
+};
+
+export type StoreSearchResult = {
+    fulfillmentMode?: string;
+    eligibility?: Record<string, StoreEntryEligibility>;
+    success: boolean;
+    stores?: ShopperStores.schemas['StoreResult'];
+    error?: string;
+};
+
+/** Stable fetcher key shared by Store Locator selection controls and observers. */
+export const SELECTED_STORE_FETCHER_KEY = 'store-locator-selected-store';
+
+/** One confirmed chooser selection, claimable once by its initiating caller. */
+export type ConfirmedStoreSelection = { owner: string; session: number; generation: number; store: SelectedStoreInfo };
+export type StoreChooserOptions = {
+    selectedStoreInfo?: SelectedStoreInfo | null;
+    owner?: string;
+    pickupContext?: PickupContext;
 };
 
 /**
@@ -49,6 +78,42 @@ export type PickupContext = {
 };
 
 type StoreLocatorState = {
+    /** Explicit whole-basket policy; ordinary store preference changes retain their shopping shell. */
+    wholeBasketSwitchEnabled: boolean;
+    fulfillmentMode: FulfillmentMode | null;
+    returnFocusTarget: HTMLElement | null;
+    pendingAddLoad: { owner: string; cancel?: () => void } | null;
+    pendingAdd: {
+        owner: string;
+        intent: PendingAddIntent;
+        resume: (intent: PendingAddIntent, selection: SelectedStoreInfo) => void;
+        /** Installed by the optional add module; the shared coordinator still owns confirmation. */
+        resumeAfterSelection: () => void;
+        cancel?: () => void;
+        origin?: string;
+    } | null;
+    identityScope?: string;
+    contextRevision?: string;
+    selectionRevision: number;
+    completedChange: { revision: number; result: CompletedStoreChange } | null;
+    unverifiedStoreChange: StoreChangeStatus | null;
+    /** Revision window of the last confirmed write: reads captured while it was pending (`from`) end at `to`. */
+    selectionSettlement: { from: number; to: number } | null;
+    generation: number;
+    session: number;
+    chooserStoreInfo: SelectedStoreInfo | null;
+    chooserOwner: string | null;
+    confirmedSelection: ConfirmedStoreSelection | null;
+    selectionPending: boolean;
+    /** Presentation and explicit retry intent only; the server freshly validates every cart mutation. */
+    selectionTarget?: {
+        storeId: string | null;
+        fulfillmentMode?: FulfillmentMode;
+        generation: number;
+        session: number;
+    };
+    selectionIntent: 'set' | 'clear' | 'reconcile';
+    selectionError: string | null;
     isOpen: boolean;
     mode: 'input' | 'device';
     shouldSearch: boolean;
@@ -57,19 +122,28 @@ type StoreLocatorState = {
     geoError: boolean;
     selectedStoreInfo: SelectedStoreInfo | null;
     pickupContext: PickupContext | null;
+    homeStorePromptDismissed: boolean;
+    searchResult: StoreSearchResult | null;
     config: StoreLocatorConfig;
 };
 
 type StoreLocatorActions = {
+    setFulfillmentMode: (mode: FulfillmentMode) => void;
+    cancelAdd: (owner: string) => void;
     open: (context?: PickupContext) => void;
-    close: () => void;
+    openChooser: (options?: StoreChooserOptions) => void;
+    openSelectedStore: () => void;
+    close: (session?: number) => void;
+    claimConfirmedSelection: (owner: string) => SelectedStoreInfo | null;
     searchByForm: (params: FormSearchParams) => void;
     setShouldSearch: (should: boolean) => void;
     setDeviceCoordinates: (coords: GeoCoordinates) => void;
     setGeoError: (value: boolean) => void;
+    setSearchResult: (result: StoreSearchResult | null) => void;
     setSelectedStoreInfo: (
         info: SelectedStoreInfo | ShopperStores.schemas['Store'] | Partial<ShopperStores.schemas['Store']> | null
     ) => void;
+    setHomeStorePromptDismissed: (dismissed: boolean) => void;
 };
 
 export type StoreLocatorStore = StoreLocatorState & StoreLocatorActions;
@@ -105,6 +179,12 @@ const normalizeStoreInfo = (
         id: store.id,
         name: store.name || store.id,
         inventoryId: store.inventoryId,
+        ...('fulfillmentMode' in store && store.fulfillmentMode
+            ? { fulfillmentMode: store.fulfillmentMode as FulfillmentMode }
+            : {}),
+        ...(store.postalCode ? { postalCode: store.postalCode } : {}),
+        ...(store.countryCode ? { countryCode: store.countryCode } : {}),
+        ...(typeof store.distance === 'number' ? { distance: store.distance } : {}),
     };
 };
 
@@ -130,6 +210,23 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
     const listeners = new Set<() => void>();
 
     const initialState: StoreLocatorState = {
+        fulfillmentMode: null,
+        returnFocusTarget: null,
+        wholeBasketSwitchEnabled: false,
+        pendingAdd: null,
+        pendingAddLoad: null,
+        selectionRevision: 0,
+        completedChange: null,
+        unverifiedStoreChange: null,
+        selectionSettlement: null,
+        generation: 0,
+        session: 0,
+        chooserStoreInfo: null,
+        chooserOwner: null,
+        confirmedSelection: null,
+        selectionPending: false,
+        selectionIntent: 'set',
+        selectionError: null,
         isOpen: false,
         mode: 'input',
         shouldSearch: false,
@@ -138,15 +235,119 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
         geoError: false,
         selectedStoreInfo: null,
         pickupContext: null,
+        homeStorePromptDismissed: false,
+        searchResult: null,
         config: defaultConfig,
         ...init,
     };
 
     const actions: StoreLocatorActions = {
-        open: (context) => store.setState({ isOpen: true, pickupContext: context ?? null }),
-        close: () => store.setState({ isOpen: false, pickupContext: null }),
+        setFulfillmentMode: (fulfillmentMode) => {
+            if (state.selectionPending || state.selectionError === 'outcome_unknown') return;
+            store.setState({
+                fulfillmentMode,
+                shouldSearch: false,
+                // Keep the entered location; results must be searched again for the new mode.
+                searchResult: null,
+                geoError: false,
+                selectionError: null,
+            });
+        },
+        cancelAdd: (owner) => {
+            if (state.pendingAdd?.owner === owner) {
+                state.pendingAdd.cancel?.();
+                store.setState({ pendingAdd: null });
+            }
+            if (state.pendingAddLoad?.owner === owner) {
+                state.pendingAddLoad.cancel?.();
+                store.setState({ pendingAddLoad: null });
+            }
+        },
+        open: (context) => store.getState().openChooser({ pickupContext: context }),
+        openChooser: (options) =>
+            store.setState((state) => ({
+                isOpen: true,
+                returnFocusTarget:
+                    typeof document !== 'undefined' &&
+                    document.activeElement instanceof HTMLElement &&
+                    document.activeElement !== document.body
+                        ? document.activeElement
+                        : state.returnFocusTarget,
+                pendingAdd: null,
+                pendingAddLoad: null,
+                fulfillmentMode: state.selectedStoreInfo?.fulfillmentMode ?? state.fulfillmentMode,
+                pickupContext: options?.pickupContext ?? null,
+                session: state.session + 1,
+                selectionError: state.selectionError === 'outcome_unknown' ? state.selectionError : null,
+                chooserStoreInfo:
+                    options?.selectedStoreInfo === undefined ? state.selectedStoreInfo : options.selectedStoreInfo,
+                chooserOwner: options?.owner ?? null,
+                confirmedSelection: null,
+            })),
+        openSelectedStore: () => {
+            store.getState().open();
+            const { selectedStoreInfo, searchResult } = store.getState();
+            const hasSelectedStoreInResults = searchResult?.stores?.data?.some(
+                (store) => store.id === selectedStoreInfo?.id
+            );
+            if (hasSelectedStoreInResults) {
+                store.setState({ isOpen: true });
+                return;
+            }
+
+            if (selectedStoreInfo?.countryCode && selectedStoreInfo.postalCode) {
+                store.setState({
+                    isOpen: true,
+                    mode: 'input',
+                    searchParams: {
+                        countryCode: selectedStoreInfo.countryCode,
+                        postalCode: selectedStoreInfo.postalCode,
+                    },
+                    shouldSearch: true,
+                    geoError: false,
+                });
+                return;
+            }
+
+            store.setState({ isOpen: true });
+        },
+        close: (session) => {
+            if (session === undefined || session === store.getState().session) {
+                state.pendingAdd?.cancel?.();
+                state.pendingAddLoad?.cancel?.();
+            }
+            if (session === undefined || session === store.getState().session)
+                store.setState({
+                    isOpen: false,
+                    pendingAdd: null,
+                    pendingAddLoad: null,
+                    pickupContext: null,
+                    chooserOwner: null,
+                    confirmedSelection: null,
+                });
+        },
+        claimConfirmedSelection: (owner) => {
+            const state = store.getState();
+            const notification = state.confirmedSelection;
+            if (
+                !notification ||
+                notification.owner !== owner ||
+                notification.session !== state.session ||
+                notification.generation !== state.generation
+            )
+                return null;
+            // Clear before handing control to the caller, including synchronous subscriptions/remounts.
+            store.setState({ confirmedSelection: null });
+            return notification.store;
+        },
         searchByForm: (params) =>
-            store.setState({ mode: 'input', searchParams: params, shouldSearch: true, geoError: false }),
+            store.setState({
+                mode: 'input',
+                searchParams: params,
+                shouldSearch: true,
+                geoError: false,
+                searchResult: null,
+            }),
         setDeviceCoordinates: (coords) =>
             store.setState({
                 mode: 'device',
@@ -154,13 +355,18 @@ export const createStoreLocatorStore = (init?: Partial<StoreLocatorState>): Stor
                 searchParams: null,
                 shouldSearch: true,
                 geoError: false,
+                searchResult: null,
             }),
         setGeoError: (value) => store.setState({ geoError: value }),
         setShouldSearch: (should) => store.setState({ shouldSearch: should }),
+        setSearchResult: (result) => store.setState({ searchResult: result }),
         setSelectedStoreInfo: (info) => {
             const normalized = normalizeStoreInfo(info);
-            store.setState({ selectedStoreInfo: normalized });
+            store.setState({
+                selectedStoreInfo: normalized,
+            });
         },
+        setHomeStorePromptDismissed: (dismissed) => store.setState({ homeStorePromptDismissed: dismissed }),
     };
 
     let state: StoreLocatorStore = {

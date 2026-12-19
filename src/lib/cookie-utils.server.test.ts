@@ -49,7 +49,9 @@ vi.mock('@salesforce/storefront-next-runtime/env', () => ({
 
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { isRemote } from '@salesforce/storefront-next-runtime/env';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import type { AppConfig } from '@/types/config';
+import { modeDetectionContext } from '@/middlewares/mode-detection';
 
 describe('cookie-utils', () => {
     const mockAppConfig = {
@@ -60,9 +62,7 @@ describe('cookie-utils', () => {
                 clientId: 'test-client',
                 organizationId: 'test-org',
                 shortCode: 'test123',
-                proxy: '/mobify/proxy/api',
                 callback: '/callback',
-                privateKeyEnabled: false,
                 registeredRefreshTokenExpirySeconds: undefined,
                 guestRefreshTokenExpirySeconds: undefined,
             },
@@ -516,8 +516,17 @@ describe('cookie-utils', () => {
                 })),
             });
 
-            it('should apply partitioned cookie attributes in design mode', () => {
-                const mockContext = createMockContext(true) as any;
+            it.each([
+                {
+                    name: 'EDIT',
+                    mode: { isDesignMode: true, isPreviewMode: false },
+                },
+                {
+                    name: 'PREVIEW',
+                    mode: { isDesignMode: false, isPreviewMode: true },
+                },
+            ])('should apply partitioned cookie attributes in $name mode', ({ mode }) => {
+                const mockContext = { get: vi.fn(() => mode) } as any;
 
                 const config = getCookieConfig({}, mockContext);
 
@@ -551,12 +560,19 @@ describe('cookie-utils', () => {
                 });
             });
 
-            it('should allow overriding design mode attributes with provided options', () => {
-                const mockContext = createMockContext(true) as any;
+            // A caller's Lax or Strict cookie would be dropped in the cross-site frame, and a
+            // `Lax; Partitioned` copy can shadow the shopper's own cookie outside Page Designer.
+            it.each([
+                { name: 'EDIT', mode: { isDesignMode: true, isPreviewMode: false } },
+                { name: 'PREVIEW', mode: { isDesignMode: false, isPreviewMode: true } },
+            ])('should keep cookies cross-site and partitioned in $name mode despite provided options', ({ mode }) => {
+                const mockContext = { get: vi.fn(() => mode) } as any;
 
                 const config = getCookieConfig(
                     {
-                        sameSite: 'strict',
+                        httpOnly: false,
+                        sameSite: 'lax',
+                        secure: false,
                         partitioned: false,
                     },
                     mockContext
@@ -564,10 +580,19 @@ describe('cookie-utils', () => {
 
                 expect(config).toEqual({
                     path: '/',
-                    sameSite: 'strict',
+                    httpOnly: false,
+                    sameSite: 'none',
                     secure: true,
-                    partitioned: false,
+                    partitioned: true,
                 });
+            });
+
+            it('should keep provided sameSite outside Page Designer', () => {
+                const mockContext = createMockContext(false) as any;
+
+                const config = getCookieConfig({ sameSite: 'strict' }, mockContext);
+
+                expect(config).toEqual({ path: '/', sameSite: 'strict', secure: true });
             });
 
             it('should handle context.get returning undefined for modeDetection', () => {
@@ -761,6 +786,29 @@ describe('cookie-utils', () => {
             const header = await cookie.serialize('', { maxAge: 0 });
             expect(header).toContain(`token_${mockAltSiteObject.id}=`);
             expect(header).toContain('Max-Age=0');
+        });
+
+        it('serializes PREVIEW auth session cookies with the cross-site partitioned policy', async () => {
+            const previewContext = {
+                get: vi.fn((key: unknown) => {
+                    if (key === modeDetectionContext) {
+                        return { isDesignMode: false, isPreviewMode: true };
+                    }
+                    if (key === siteContext) {
+                        return { site: { id: mockAltSiteObject.id } };
+                    }
+                    return undefined;
+                }),
+            } as any;
+
+            const usidCookie = createCookie<string>('usid', { path: '/' }, previewContext);
+            const header = await usidCookie.serialize('guest-usid');
+
+            expect(header).toContain(`usid_${mockAltSiteObject.id}=guest-usid`);
+            expect(header).toContain('SameSite=None');
+            expect(header).toContain('Secure');
+            expect(header).toContain('Partitioned');
+            expect(header).not.toContain('SameSite=Lax');
         });
 
         it('should store values as-is without encoding', async () => {

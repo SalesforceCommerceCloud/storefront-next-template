@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Produktanbefalinger"
+        },
+        "contentCarousel": {
+            "label": "Indholdskarrusel",
+            "emptyLabel": "Indholdskarrusel",
+            "play": "Afspil diasshow",
+            "pause": "Sæt diasshow på pause",
+            "position": "Element {{current}} af {{count}}"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "Rediger varen i kurven",
         "quickAddTitle": "Hurtig tilføjelse",
         "loadError": "Kunne ikke indlæse produktoplysninger. Prøv igen.",
+        "degradedLoadError": "Produktoplysninger er ikke tilgængelige lige nu.",
         "retry": "Prøv igen",
         "loadingProduct": "Indlæser ..."
     },
@@ -329,6 +337,10 @@
         "insufficientStock": "Ikke nok på lager"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Du vil måske også synes om"
+        },
+        "handoffWarning": "Du er logget ind, men vi kunne ikke bekræfte, at din kurv blev overført. Kontrollér din kurv før betaling.",
         "title": "Kurv",
         "delivery": {
             "heading": "Levering – {{deliveryCount}} ud af {{totalCount}} varer",
@@ -1155,6 +1167,11 @@
             "title": "Fremhævede produkter",
             "shopAll": "Køb alle"
         },
+        "promotedBrand": {
+            "promoted": "Annonceret",
+            "viewAll": "Se alle",
+            "shelfLabel": "{{brand}} sponsoreret brandreol"
+        },
         "categoryGrid": {
             "title": "Stil til det virkelige liv",
             "description": "Hos Market Street mener vi, at mode skal være ubesværet, autentisk og tilgængelig. Vores kollektioner er designet til det moderne menneske, der værdsætter kvalitet, alsidighed og tidløs stil.",
@@ -1403,6 +1420,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Noget gik galt",
+        "defaultDescription": "Der opstod en fejl",
+        "goToHomepage": "Gå til forsiden"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1627,5 +1649,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Vi kunne ikke starte din assistentsession. Prøv igen.",
+        "headerText": "Shoppingassistent",
+        "disclaimerMarkdown": "AI-genererede svar kan være unøjagtige. Bekræft vigtige oplysninger."
     }
 }

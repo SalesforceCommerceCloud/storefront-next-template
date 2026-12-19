@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createTestContext } from '@/lib/test-utils';
+import { createApiClients } from '@/lib/api-clients.server';
 import { ApiError } from '@/scapi';
 import { NormalizedApiError } from './normalized-api-error';
 import {
@@ -72,7 +74,7 @@ describe('getDefaultProductExpansions', () => {
 });
 
 describe('fetchProductById', () => {
-    const mockContext = {} as any;
+    const mockContext = createTestContext({ currency: 'GBP' });
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -99,7 +101,7 @@ describe('fetchProductById', () => {
         expect(mockGetProduct).toHaveBeenCalledWith({
             params: {
                 path: { id: 'sku-123' },
-                query: { allImages: true },
+                query: { currency: 'GBP', allImages: true },
             },
         });
     });
@@ -182,13 +184,25 @@ describe('fetchProductById', () => {
 });
 
 describe('fetchProductsByIds', () => {
-    const mockContext = {} as any;
+    const mockContext = createTestContext({ currency: 'GBP' });
 
     beforeEach(() => {
         vi.clearAllMocks();
         mockLoggerError.mockClear();
     });
 
+    test('forwards cancellation to native reads and rejects pre-aborted work', async () => {
+        const controller = new AbortController();
+        mockGetProducts.mockResolvedValue({ data: { data: [{ id: 'sku' }] } });
+        await fetchProductsByIds(mockContext, ['sku'], {}, { signal: controller.signal, inventorySource: 'native' });
+        expect(mockGetProducts).toHaveBeenCalledWith(expect.objectContaining({ signal: controller.signal }));
+        mockGetProducts.mockClear();
+        controller.abort();
+        await expect(fetchProductsByIds(mockContext, ['sku'], {}, { signal: controller.signal })).rejects.toMatchObject(
+            { name: 'AbortError' }
+        );
+        expect(mockGetProducts).not.toHaveBeenCalled();
+    });
     test('returns empty array for empty input', async () => {
         const result = await fetchProductsByIds(mockContext, []);
         expect(result).toEqual([]);
@@ -201,6 +215,13 @@ describe('fetchProductsByIds', () => {
         expect(mockGetProducts).not.toHaveBeenCalled();
     });
 
+    test('passes authoritative read-cache policy separately from SCAPI query parameters', async () => {
+        mockGetProducts.mockResolvedValue({ data: { data: [{ id: 'sku-1' }] } });
+        await fetchProductsByIds(mockContext, ['sku-1'], { currency: 'GBP' }, { readCache: 'bypass' });
+        expect(createApiClients).toHaveBeenCalledWith(mockContext, { readCache: 'bypass' });
+        expect(mockGetProducts).toHaveBeenCalledWith({ params: { query: { ids: ['sku-1'], currency: 'GBP' } } });
+    });
+
     test('trims and deduplicates IDs', async () => {
         mockGetProducts.mockResolvedValue({ data: { data: [{ id: 'sku-1' }, { id: 'sku-2' }] } });
 
@@ -209,6 +230,7 @@ describe('fetchProductsByIds', () => {
         expect(mockGetProducts).toHaveBeenCalledWith({
             params: {
                 query: {
+                    currency: 'GBP',
                     ids: ['sku-1', 'sku-2'],
                 },
             },

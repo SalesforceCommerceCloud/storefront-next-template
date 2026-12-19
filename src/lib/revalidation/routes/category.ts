@@ -14,13 +14,22 @@
  * limitations under the License.
  */
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSearchWithoutClientOnlyParams } from '@/hooks/use-filters-panel-state';
-import { getActionPath, isAmbientMutation } from './shared';
+import { resourceRoutes } from '@/route-paths';
+import {
+    getActionPath,
+    isAmbientMutation,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    isStoreInventoryMutation,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    isStoreQualificationMutation,
+} from './shared';
 
 /**
  * Shared `shouldRevalidate` policy for the product listing pages (category + search). Both routes derive their data
- * purely from the URL (`q` / `refine` / `sort` / `offset` / category id) and the site context (currency), so the
- * loader only needs to re-run when one of those actually changes.
+ * from the URL, site context and preparing-store selection, so the loader refreshes when those inputs change.
  *
  * Two cases are suppressed beyond React Router's default:
  *
@@ -35,9 +44,8 @@ import { getActionPath, isAmbientMutation } from './shared';
  *    cannot be confirmed as an ambient dimension, so it is skipped too. (Wishlist eviction is handled by the
  *    `_app` shell from client auth, not this loader.)
  *
- * `setSelectedStore` / `cartPickupStoreUpdate` are intentionally NOT admitted: the listing's `productSearch` read
- * passes no `query.inventoryIds`, so a store change cannot stale its results. If a tile ever surfaces store-scoped
- * availability, this policy must enumerate those mutations itself.
+ * Committed/reconciled store effects also invalidate stock and refinements after a failed account-default save.
+ * Uncertain effects wait for the existing recovery; preference-only changes do not change stock.
  *
  * Everything else falls through to `defaultShouldRevalidate`, so genuine navigations (new query, refinement, sort,
  * page) and explicit `useRevalidator()` calls (no `formMethod`) behave normally.
@@ -47,8 +55,17 @@ export function shouldRevalidate({
     nextUrl,
     formMethod,
     formAction,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    actionResult,
     defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs): boolean {
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    // A verified operation wins even when the shopper toggled a panel during its response.
+    if (formMethod && formMethod !== 'GET' && actionResult?.storeChange) {
+        const path = getActionPath(formAction, currentUrl.origin);
+        if (path) return isStoreQualificationMutation(path, actionResult);
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // Client-only param toggles (filters panel, pending action)
     const clientOnlyParamsChanged =
         currentUrl.pathname === nextUrl.pathname &&
@@ -63,7 +80,15 @@ export function shouldRevalidate({
     // `formAction`) cannot be confirmed as an ambient dimension, so it is skipped too.
     if (formMethod && formMethod !== 'GET') {
         const actionPath = getActionPath(formAction, currentUrl.origin);
-        if (!actionPath || !isAmbientMutation(actionPath)) {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        if (
+            actionPath &&
+            (isStoreQualificationMutation(actionPath, actionResult) ||
+                (getConfig().features?.localInventory?.enabled && isStoreInventoryMutation(actionPath, actionResult)))
+        )
+            return true;
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        if (!actionPath || (!isAmbientMutation(actionPath) && actionPath !== resourceRoutes.cartPickupStoreUpdate)) {
             return false;
         }
     }

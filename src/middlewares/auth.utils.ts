@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { createContext, type RouterContextProvider } from 'react-router';
+import type { ScapiAuthentication } from '@/lib/api-clients.server';
 import { AuthTokenInvalidError, type ShopperLogin } from '@/scapi';
 import type { SessionData as AuthData, PublicSessionData } from '@/lib/api/types';
 import {
@@ -30,6 +31,9 @@ import { TrackingConsent, booleanToTrackingConsent } from '@/types/tracking-cons
 // Maximum allowed refresh token expiry times (in seconds) per Salesforce Commerce Cloud limits
 export const MAX_GUEST_REFRESH_TOKEN_EXPIRY = 30 * 24 * 60 * 60; // 30 days
 export const MAX_REGISTERED_REFRESH_TOKEN_EXPIRY = 90 * 24 * 60 * 60; // 90 days
+
+// Maximum CCT guest session lifetime (in seconds).
+export const MAX_GUEST_SESSION_EXPIRY = 30 * 24 * 60 * 60; // 30 days
 
 // Cookie names for split auth storage
 // These are used on both server and client for auth token management
@@ -48,7 +52,50 @@ export const COOKIE_CODE_VERIFIER = 'cc-cv'; // OAuth2 PKCE code verifier (serve
 export const COOKIE_TRACKING_CONSENT = 'dw_dnt'; // Tracking consent preference (cookie value matches TrackingConsent enum)
 export const COOKIE_DWSID = 'dwsid'; // Hybrid storefront session ID (for session bridge)
 export const COOKIE_AUTH_RECOVERY_GUARD = 'cc-auth-recover'; // Auth recovery loop guard
+
+/**
+ * Recovery stage encoded in the guard cookie: 0 = no guard, 1 = a refresh-and-redirect already ran,
+ * 2 = the session was already destroyed and redirected. Any other value is 0, so an unknown value never
+ * escalates. The cookie is not signed: a client can set `1` or `2` itself, which only skips earlier stages
+ * of recovery for that client's own session (a 401 must still follow).
+ */
+export type AuthRecoveryStage = 0 | 1 | 2;
+export const getAuthRecoveryStage = (guardCookieValue: string | null | undefined): AuthRecoveryStage =>
+    guardCookieValue === '2' ? 2 : guardCookieValue === '1' ? 1 : 0;
 export const AUTH_TOKEN_INVALID_ERROR = 'AUTH_TOKEN_INVALID';
+/** API (e.g. `checkout/shopper-baskets/v2`) of the first SCAPI call this request that rejected the access token. */
+export const authTokenInvalidApiContext = createContext<string | null>(null);
+/**
+ * Name the SCAPI API of a request URL without its IDs: up to three path segments before `organizations`,
+ * e.g. `https://host/checkout/shopper-baskets/v2/organizations/f_ecom_x/baskets/123` → `checkout/shopper-baskets/v2`.
+ */
+export const getScapiApiName = (url: string): string | null => {
+    const segments = (URL.parse(url)?.pathname ?? '').split('/').filter(Boolean);
+    const organizationsIndex = segments.indexOf('organizations');
+    return organizationsIndex > 0
+        ? segments.slice(Math.max(0, organizationsIndex - 3), organizationsIndex).join('/')
+        : null;
+};
+/**
+ * Fingerprints (see `fingerprintCredential`) of access tokens that token-invalidation recovery replaced
+ * during this request. A 401 for one of them comes from a loader that was still in flight, so it must not
+ * flag the request as token-invalid again and fail a recovery that succeeded.
+ */
+export const supersededCredentialsContext = createContext<readonly string[]>(Object.freeze([]));
+// Explicit login completion is distinct from refresh/setup: its proof cannot be replayed.
+export const registeredLoginCompletedContext = createContext(false);
+export const completedLoginRecoveryContext = createContext<{
+    customerId?: string;
+    usid?: string;
+    siteId: string;
+    guard: boolean;
+    refresh?: Promise<void>;
+    failed?: boolean;
+    supersededCredential?: string;
+    recoveredCredential?: string;
+} | null>(null);
+// An uncertain transfer preserves its guest candidate for the rest of this request.
+export const uncertainBasketHandoffContext = createContext(false);
 
 /**
  * Check if tracking consent feature is enabled in the app configuration.
@@ -82,10 +129,22 @@ export function isTrackingConsentEnabled(context: Readonly<RouterContextProvider
 export function getPublicSessionData(session: AuthData): PublicSessionData {
     return {
         userType: session.userType,
-        customerId: session.customerId,
-        usid: session.usid,
+        customerId: session.authMode === 'client-context-token' ? undefined : session.customerId,
+        // Client-context USIDs are request credentials and must remain server-only.
+        ...(session.authMode === 'client-context-token' ? {} : { usid: session.usid }),
         encUserId: session.encUserId,
         trackingConsent: session.trackingConsent,
+        ...(session.authGeneration && { authContextVersion: session.authGeneration }),
+        ...(session.authMode && session.authMode !== 'client-context-token' && { authMode: session.authMode }),
+        ...(session.actingAgent && {
+            actingAgent: {
+                agentId: session.actingAgent.agentId,
+                loginId: session.actingAgent.loginId,
+                contextVersion: session.actingAgent.contextVersion,
+                status: session.actingAgent.status,
+                tokenExpiresAt: session.actingAgent.tokenExpiresAt,
+            },
+        }),
     };
 }
 
@@ -177,6 +236,60 @@ export type AuthStorageData = AuthData & StorageMetaData & StorageErrorData;
 export const authContext = createContext<{ ref: Promise<AuthData | undefined> }>();
 export const authStorageContext = createContext<Map<keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]>>();
 
+/** Holds the auth data of the current request for `getAuth` and its synchronous readers. */
+export const authCacheContext = createContext<{ ref: AuthData | undefined }>();
+
+/**
+ * Lets an earlier middleware shape how the auth middleware treats a request, without the auth middleware knowing why.
+ * Unset, the auth middleware runs its cookie session flow unchanged.
+ */
+export interface AuthRequestPolicy {
+    /**
+     * `authContext`, `authStorageContext` and `authCacheContext` already hold the request's auth data: the auth
+     * middleware passes the request through without reading cookies or logging in.
+     */
+    authenticated?: boolean;
+    /** Response for a request that carries no session cookie and so must not bootstrap a guest session. */
+    missingSession?: () => Response;
+    /** Response that replaces the recovery redirect once a rotated session has been established. */
+    recovered?: () => Response;
+}
+/** The default is shared by every request that sets no policy, so it is frozen: set a new policy, never edit one. */
+export const authRequestPolicyContext = createContext<AuthRequestPolicy>(Object.freeze({}));
+
+const SESSION_AUTHENTICATION: ScapiAuthentication = Object.freeze({ type: 'session' });
+
+/**
+ * Where the credentials of this request's outgoing SCAPI calls come from (see {@link ScapiAuthentication}). A property
+ * of the request, not of a call: only the request's edge sets it, through {@link publishRequestAuth}; `createApiClients`
+ * reads it and no caller can override it. It is independent of `AuthData.authMode`, which says whose identity the
+ * session carries. The default is shared by every request that sets no source, so it is frozen: set a new value,
+ * never edit one.
+ */
+export const scapiAuthenticationContext = createContext<ScapiAuthentication>(SESSION_AUTHENTICATION);
+
+/**
+ * Publishes the final auth state of a request the auth middleware must not resolve itself, and sets the policy that
+ * makes it skip its cookie flow. Without `authData` the request is unauthenticated. `authentication` names where the
+ * request's outgoing SCAPI calls get their credentials (see {@link ScapiAuthentication}); it is always replaced, so a
+ * request never keeps the source of an earlier identity.
+ */
+export function publishRequestAuth(
+    context: Readonly<RouterContextProvider>,
+    authData?: Partial<AuthStorageData>,
+    authentication: ScapiAuthentication = SESSION_AUTHENTICATION
+): void {
+    const storage = new Map<keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]>(
+        Object.entries(authData ?? {}) as [keyof AuthStorageData, AuthStorageData[keyof AuthStorageData]][]
+    );
+    const cache: { ref: AuthData | undefined } = { ref: authData as AuthData | undefined };
+    context.set(authStorageContext, storage);
+    context.set(authCacheContext, cache);
+    context.set(authContext, { ref: Promise.resolve(cache.ref) });
+    context.set(scapiAuthenticationContext, authentication);
+    context.set(authRequestPolicyContext, { authenticated: true });
+}
+
 /**
  * Shared utility to write Commerce API auth information from a given token response into the given storage container.
  *
@@ -193,6 +306,8 @@ export const updateAuthStorageDataByTokenResponse = (
     appConfig?: AppConfig,
     dwsid?: string
 ): void => {
+    if (storage.get('authMode') === 'trusted-agent')
+        throw new Error('Ordinary token ingestion cannot replace trusted agent authentication');
     const now = Date.now();
 
     // Transform SLAS API response (snake_case) to internal storage (camelCase)
@@ -286,6 +401,8 @@ export const updateAuthStorageData = (
         | ((data: AuthData & StorageErrorData) => AuthData & StorageErrorData),
     appConfig?: AppConfig
 ) => {
+    if (storage.get('authMode') === 'trusted-agent')
+        throw new Error('Ordinary auth updates cannot replace trusted agent authentication');
     // Extract/store current storage data
     const publicData = unpackStorage(storage);
 

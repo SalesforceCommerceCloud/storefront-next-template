@@ -13,8 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
 import { data, type ActionFunctionArgs } from 'react-router';
-import { ApiError, type ShopperBasketsV2 } from '@/scapi';
+import { LocalInventoryError } from '@/lib/product/local-inventory.server';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { ApiError, InventoryQuantityError, type ShopperBasketsV2 } from '@/scapi';
 import type { AppClients } from '@/scapi/custom-clients';
 import type { Logger } from '@/lib/logger';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
@@ -29,6 +32,7 @@ type Basket = ShopperBasketsV2.schemas['Basket'];
 /** Enum of all registered basket action operations. */
 export enum BasketAction {
     CartItemRemove = 'CartItemRemove',
+    CartItemsRemove = 'CartItemsRemove',
     CartItemUpdate = 'CartItemUpdate',
     CartItemAdd = 'CartItemAdd',
     CartSetAdd = 'CartSetAdd',
@@ -38,6 +42,8 @@ export enum BasketAction {
     PromoCodeRemove = 'PromoCodeRemove',
     BonusProductAdd = 'BonusProductAdd',
     SwatchOrder = 'SwatchOrder',
+    CartReorder = 'CartReorder',
+    CartItemSwap = 'CartItemSwap',
 }
 
 /** Shared params available to every basket action handler. */
@@ -48,6 +54,8 @@ interface BaseHandlerParams {
     basket: Basket;
     /** React Router context for accessing middleware state. */
     context: ActionFunctionArgs['context'];
+    /** Cancellation from the current request; never proof that a dispatched write failed. */
+    signal?: AbortSignal;
     /** Pre-configured Commerce API clients. */
     clients: AppClients;
     /** Request-scoped logger. */
@@ -155,10 +163,9 @@ export function createBasketAction<TInput>(
         }
 
         const clients = createApiClients(context);
-        const formData = await request.formData();
-
         let parsedData: TInput;
         try {
+            const formData = await request.formData();
             parsedData = parse(formData);
         } catch (error) {
             logger.warn(`${action}: failed to parse form data`, { error });
@@ -173,6 +180,7 @@ export function createBasketAction<TInput>(
 
         try {
             const result = await handler({
+                signal: request.signal,
                 basketId: basket.basketId,
                 basket,
                 context,
@@ -201,7 +209,20 @@ export function createBasketAction<TInput>(
             // coupon code → 400), not a server fault — pass its status through so
             // it isn't misreported as a 500 in error-rate monitoring. Server-side
             // (5xx) and non-API errors still surface as 500.
-            const status = error instanceof ApiError && error.status >= 400 && error.status < 500 ? error.status : 500;
+            if (error instanceof CommerceContextError) {
+                return data(
+                    { ...(error.change ?? { success: false, code: error.code }), error: createActionError({ error }) },
+                    { status: error.status, headers: { 'Cache-Control': 'private, no-store' } }
+                );
+            }
+            const status =
+                error instanceof InventoryQuantityError
+                    ? 400
+                    : error instanceof LocalInventoryError || error instanceof StoreCartError
+                      ? error.status
+                      : error instanceof ApiError && error.status >= 400 && error.status < 500
+                        ? error.status
+                        : 500;
             return data({ success: false, error: createActionError({ error }) }, { status });
         }
     };

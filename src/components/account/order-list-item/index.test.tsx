@@ -150,6 +150,22 @@ describe('OrderListItem', () => {
             expect(images).toHaveLength(2);
         });
 
+        it.each([undefined, 1])('keeps ordinary thumbnail output unchanged for quantity %s', (quantity) => {
+            renderWithProviders(
+                <OrderListItem
+                    order={{
+                        ...mockOrder,
+                        itemCount: 1,
+                        productItems: [{ productId: 'prod-1', quantity, imageUrl: '/shirt.jpg', imageAlt: 'Shirt' }],
+                    }}
+                />
+            );
+            expect(screen.getByRole('img', { name: 'Shirt' })).toBeInTheDocument();
+            expect(screen.queryByLabelText(/^Quantity:/)).not.toBeInTheDocument();
+            expect(screen.getByText('1')).toBeInTheDocument();
+            expect(screen.getByText('View Order Details')).toBeInTheDocument();
+        });
+
         it('shows quantity badge for items with quantity > 1', () => {
             renderWithProviders(<OrderListItem order={mockOrder} />);
 
@@ -419,5 +435,21 @@ describe('OrderListItem', () => {
 
             expect(screen.getByText('Completed')).toBeInTheDocument();
         });
+    });
+});
+
+describe('native historical order money', () => {
+    it.each([
+        { total: undefined, currency: 'EUR' },
+        { total: 12, currency: undefined },
+        { total: NaN, currency: 'EUR' },
+    ])('shows unavailable instead of fabricating amount/currency: %j', (missing) => {
+        renderWithProviders(<OrderListItem order={{ ...mockOrder, ...missing }} />);
+        expect(screen.getByText('—')).toBeVisible();
+        expect(screen.queryByText(/\$12.00|€12.00/)).not.toBeInTheDocument();
+    });
+    it('preserves a real zero in the order currency', () => {
+        renderWithProviders(<OrderListItem order={{ ...mockOrder, total: 0, currency: 'EUR' }} />);
+        expect(screen.getByText('€0.00')).toBeVisible();
     });
 });

@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
 /**
  * Internal building blocks for placing an order. The default `action.place-order`
@@ -28,8 +30,14 @@
  *   - finalizeOrderSuccess
  */
 
+import { getCheckoutDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-cart-review/config';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import type { ActionFunctionArgs } from 'react-router';
-import type { ShopperBasketsV2, ShopperOrders } from '@/scapi';
+import { type ShopperBasketsV2, type ShopperOrders } from '@/scapi';
 import { calculateBasket, getBasketCurrency, updatePaymentInstrumentInBasket } from '@/lib/api/basket.server';
 import { destroyBasket, updateBasketResource } from '@/middlewares/basket.server';
 import {
@@ -40,7 +48,7 @@ import {
     updateCustomerContactInfo,
 } from '@/lib/api/customer.server';
 import { getAddressBookFromCustomer, getPaymentMethodsFromCustomer } from '@/lib/customer/profile-utils';
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
 import { getLogger } from '@/lib/logger.server';
@@ -126,6 +134,16 @@ export async function calculateBasketForOrder(context: ActionContext, basket: Ba
     if (!basket.basketId) {
         throw new Error('calculateBasketForOrder: basket has no basketId');
     }
+    let assessmentOwnsStockChecks = false;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    assessmentOwnsStockChecks = isStoreCartReviewEnabled(
+        getConfig(context),
+        basket.currency ?? context.get(siteContext)?.currency
+    );
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    // Entry, payment-write, authorization and order guards own the coordinated assessment.
+    // Checkout without that assessment retains its existing local-stock preflight.
+    if (!assessmentOwnsStockChecks) await assertLocalBasketStock(context, basket);
     const currency = getBasketCurrency(context, basket);
     const calculated = await calculateBasket(context, basket.basketId, currency);
     updateBasketResource(context, calculated);
@@ -289,8 +307,9 @@ export async function saveProfileAddressesAndPhone(
     const existingAddresses = getAddressBookFromCustomer(profileSnapshot ?? undefined);
     const savePromises: Promise<void>[] = [];
 
-    if (order.shipments?.[0]?.shippingAddress) {
-        const shippingAddress = order.shipments[0].shippingAddress;
+    const deliveryShipment = getCheckoutDeliveryShipment(order) ?? getActiveDeliveryShipments(order)[0];
+    if (deliveryShipment?.shippingAddress) {
+        const shippingAddress = deliveryShipment.shippingAddress;
         const alreadySaved = existingAddresses.some((address) => isSameAddress(address, shippingAddress));
         if (!alreadySaved) {
             savePromises.push(

@@ -81,11 +81,10 @@ export const mockBuildConfig: Config = {
                 clientId: 'test-client',
                 organizationId: 'test-org',
                 shortCode: 'test123',
-                proxy: '/mobify/proxy/api',
                 callback: '/callback',
-                privateKeyEnabled: false,
                 registeredRefreshTokenExpirySeconds: undefined,
                 guestRefreshTokenExpirySeconds: undefined,
+                guestSessionExpirySeconds: undefined,
             },
             sites: [
                 {
@@ -138,8 +137,17 @@ export const mockBuildConfig: Config = {
             shopperContext: {
                 enabled: false,
             },
+            sharePreview: {
+                enabled: true,
+            },
             mrtBasedPageDesignerResolution: false,
-            livePreview: false,
+            // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+            appointment: {
+                enabled: true,
+                provider: 'scapi',
+                advanceNoticeMinutes: 120,
+            },
+            // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
         },
         guestOrderLookup: {
             enabled: false,
@@ -207,7 +215,7 @@ export const mockBuildConfig: Config = {
                 defaultProductTileImgAspectRatio: 1,
             },
             inventory: { lowStockThreshold: 5 },
-            carousel: { defaultItemCount: 4 },
+            carousel: { defaultItemCount: 5 },
             badges: [
                 { propertyName: 'c_isSale', label: 'Sale', color: 'orange', priority: 1 },
                 { propertyName: 'c_isNew', label: 'New', color: 'green', priority: 2 },
@@ -303,6 +311,7 @@ export const mockBuildConfig: Config = {
                         wishlist_viewed: true,
                         wishlist_item_merged: true,
                         wishlist_merged: true,
+                        order_placed: false,
                     },
                 },
                 data360: {
@@ -330,6 +339,7 @@ export const mockBuildConfig: Config = {
                         wishlist_viewed: false,
                         wishlist_item_merged: false,
                         wishlist_merged: false,
+                        order_placed: false,
                     },
                 },
                 activeData: {
@@ -357,6 +367,33 @@ export const mockBuildConfig: Config = {
                         wishlist_viewed: false,
                         wishlist_item_merged: false,
                         wishlist_merged: false,
+                        order_placed: false,
+                    },
+                },
+                tiktokAds: {
+                    enabled: false,
+                    pixelId: '',
+                    consentCategory: 'marketing',
+                    eventToggles: {
+                        view_page: true,
+                        view_product: true,
+                        view_search: true,
+                        view_category: true,
+                        view_recommender: true,
+                        click_product_in_category: true,
+                        click_product_in_search: true,
+                        click_product_in_recommender: true,
+                        cart_item_add: true,
+                        checkout_start: true,
+                        checkout_step: true,
+                        view_search_suggestion: false,
+                        click_search_suggestion: false,
+                        wishlist_item_added: true,
+                        wishlist_item_removed: false,
+                        wishlist_viewed: true,
+                        wishlist_item_merged: false,
+                        wishlist_merged: false,
+                        order_placed: false,
                     },
                 },
             },
@@ -435,6 +472,13 @@ export function getSitePrefix(site = mockSiteObject) {
 export const mockLocale =
     mockSiteObject.supportedLocales.find((l) => l.id === mockSiteObject.defaultLocale) ??
     mockSiteObject.supportedLocales[0];
+
+/**
+ * The alternative mock locale object for use with `SiteProvider` in tests.
+ */
+export const mockAltLocale =
+    mockAltSiteObject.supportedLocales.find((l) => l.id === mockAltSiteObject.defaultLocale) ??
+    mockAltSiteObject.supportedLocales[0];
 
 /**
  * React Testing Library wrapper component that provides ConfigProvider context

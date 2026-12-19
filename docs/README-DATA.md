@@ -240,6 +240,24 @@ SCAPI endpoints expose several knobs that control response size and cacheability
 
 **Example (product search):** The `expand` parameter is typically the most common offender. `expand=variations,images` on a product with 50 color variants and 5 images each produces 250 image objects, and `expand=availability` shortens the cached response's effective TTL. Trim the `expand` list to what the PLP actually renders, and defer availability to a non-critical loader. The same reasoning applies to other SCAPI endpoints. See [expand Parameter Impact on Cache Hit Rates](https://developer.salesforce.com/docs/commerce/commerce-api/guide/server-side-web-tier-caching.html#expand-parameter-impact-on-cache-hit-rates).
 
+### Listing History Cache
+
+The category and search routes export a `clientLoader` (`createListingClientLoader`) that answers Back/Forward arrivals from memory and defers to the server loader for everything else. It is the one documented exception to "no `clientLoader`" besides the selected-store route's `clientAction`.
+
+| Part | Behavior |
+|------|----------|
+| `@/lib/history-cache` | Generic in-memory cache keyed by history entry. Settled loader data (every streamed promise resolved) plus one attachment per entry. `peekResolved` reads a settled promise synchronously. |
+| `@/lib/product/listing-loader-cache` | The listing's cache instance: TTL 5 min, 5 entries, cookie context. |
+| `useListingLoaderCache` | Called by the listing page. Stores the settled loader data and marks the entry on screen so its own revalidation always hits the server. |
+| `useHistoryLoadMore` | Persists the products loaded with "Load more" as the entry's attachment; `useLoadMoreProducts` calls it. Back/Forward restores them without a request. |
+| `useHistoryCacheInvalidation` | Mounted in `root.tsx`. Clears every cache when login, logout, currency or shopper context change, also in other tabs. |
+
+The cache context is a snapshot of script-readable cookies: user type, currency, selected store and the shopper context revision (`__sfdc_context_rev`, a digest of the httpOnly context cookies, so a `?src=` URL qualifier invalidates too). An entry is only served while they are unchanged. Add any further script-readable cookie that changes what a listing shows to `LISTING_CACHE_CONTEXT_COOKIES` in `@/lib/product/listing-loader-cache`. "Load more" products saved before the first page has finished streaming wait for its entry.
+
+This is not the browser's native bfcache (the `pageshow` handlers): the native one restores a whole page on cross-document Back, this one restores loader data on in-app Back/Forward.
+
+`clientLoader.hydrate` stays `false`, so document loads keep the server data. A route with both loaders may issue its own `.data` request instead of being batched with its parents on navigations that also revalidate them.
+
 ## Actions
 
 Action functions handle data mutations, such as form submissions, updates, or deletions, the counterpart to loaders. While loaders handle read operations, actions handle writes. A GET/POST/PUT/DELETE distinction is a useful mental model, though React Router routes requests by navigation intent rather than HTTP method alone.
@@ -383,7 +401,7 @@ This example shows a resource route that encapsulates complex business logic for
 
 ```typescript
 // src/routes/resource.basket.add.ts
-import type { ActionFunctionArgs } from "react-router";
+import { data, type ActionFunctionArgs } from "react-router";
 import { addToBasket } from "@/lib/basket";
 import { validateInventory } from "@/lib/inventory";
 import { createActionError } from "@/lib/action-error-helpers.server";
@@ -397,7 +415,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   // Business logic: validate inventory
   const available = await validateInventory(productId, quantity);
   if (!available) {
-    return Response.json(
+    return data(
       {
         success: false,
         error: createActionError({
@@ -412,9 +430,9 @@ export async function action({ request, context }: ActionFunctionArgs) {
   try {
     // Add to basket via API
     const basket = await addToBasket(context, productId, quantity);
-    return Response.json({ success: true, basket });
+    return data({ success: true, basket });
   } catch (error) {
-    return Response.json(
+    return data(
       { success: false, error: createActionError({ error }) },
       { status: 500 },
     );

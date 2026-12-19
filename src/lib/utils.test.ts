@@ -807,6 +807,58 @@ describe('parseJsonToStringRecord', () => {
 });
 
 describe('getSafeReturnUrl', () => {
+    it.each([
+        ...Array.from({ length: 32 }, (_, value) => value),
+        127,
+    ])('rejects literal control character %i', (code) => {
+        expect(getSafeReturnUrl(`/cart${String.fromCharCode(code)}?coupon=20%25`)).toBe('/');
+    });
+
+    it.each([42, true, {}, []])('rejects non-string return values %j', (target) => {
+        expect(getSafeReturnUrl(target)).toBe('/');
+    });
+    it.each([
+        'https://evil.example',
+        '//evil.example',
+        '/\\evil.example',
+        '\\evil.example',
+        'javascript:alert(1)',
+        'data:text/html,phish',
+        'checkout',
+        '?next=checkout',
+        ' /checkout',
+        '/\n/evil.example',
+        '/\t/evil.example',
+        '/cart\u0000',
+        '/cart\u007f',
+        '/.//evil.example',
+        '/a/..//evil.example',
+        '/%2e//evil.example',
+        '%2F%2Fevil.example',
+        '%252F%252Fevil.example',
+    ])('rejects unsafe or malformed return path %j', (target) => {
+        expect(getSafeReturnUrl(target)).toBe('/');
+        expect(getSafeReturnUrl(target, '')).toBe('');
+    });
+
+    it.each([
+        '/',
+        '/cart?coupon=20%25#summary',
+        '/global/en-GB/checkout?step=payment',
+        '/search?q=caf%C3%A9',
+        '/c/50%-off?storeId=x',
+        '/caf%E9',
+        '/bad%escape',
+        '/bad%FF',
+        '/%2F%2Fevil.example',
+        '/%252F%252Fevil.example',
+        '/cart?next=https%3A%2F%2Fevil.example',
+    ])('preserves safe return path without decoding %j', (target) => {
+        const result = getSafeReturnUrl(target);
+        expect(result).toBe(target);
+        expect(new URL(result, 'https://storefront.example').origin).toBe('https://storefront.example');
+    });
+
     it('returns fallback for null', () => {
         expect(getSafeReturnUrl(null)).toBe('/');
     });

@@ -36,6 +36,7 @@ import { HydratedRouter } from 'react-router/dom';
 import { whenI18nReady } from '@/i18n-client-init';
 import { createLogger } from '@/lib/logger';
 import { initializeRegistry } from '@/lib/page-designer/static-registry';
+import { TrackingConsentLifetime } from '@/providers/tracking-consent';
 import { registerServerRenderedComponentTypes } from '@/lib/page-designer/registry-components';
 
 const logger = createLogger();
@@ -52,7 +53,9 @@ void Promise.all([whenI18nReady(), pageDesignerRegistration]).then(() => {
         hydrateRoot(
             document,
             <StrictMode>
-                <HydratedRouter />
+                <TrackingConsentLifetime>
+                    <HydratedRouter />
+                </TrackingConsentLifetime>
             </StrictMode>
         );
     });

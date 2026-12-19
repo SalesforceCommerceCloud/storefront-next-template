@@ -15,7 +15,7 @@
  */
 
 // React
-import { type ReactElement, lazy, Suspense, useState } from 'react';
+import { type Ref, type ReactElement, lazy, Suspense, useState } from 'react';
 
 // Types
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
@@ -31,6 +31,8 @@ const CartItemModal = lazy(() =>
 );
 
 interface CartItemEditButtonProps {
+    /** Optional trigger reference for coordinated cart controls. */
+    buttonRef?: Ref<HTMLButtonElement>;
     product: ShopperBasketsV2.schemas['ProductItem'] & Partial<ShopperProducts.schemas['Product']>;
     className?: string;
 }
@@ -48,7 +50,7 @@ interface CartItemEditButtonProps {
  * @param props - Component props
  * @returns JSX element with edit button and product modal
  */
-export function CartItemEditButton({ product, className }: CartItemEditButtonProps): ReactElement {
+export function CartItemEditButton({ product, className, buttonRef }: CartItemEditButtonProps): ReactElement {
     // Modal state management
     const { t } = useTranslation('actionCard');
     const [isOpen, setIsOpen] = useState(false);
@@ -57,6 +59,7 @@ export function CartItemEditButton({ product, className }: CartItemEditButtonPro
     return (
         <>
             <Button
+                ref={buttonRef}
                 variant="link"
                 size="sm"
                 className={cn('text-xs cursor-pointer hover:no-underline', className)}

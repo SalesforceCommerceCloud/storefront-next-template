@@ -17,21 +17,23 @@
 import 'reflect-metadata';
 import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { getPageMetaTags } from '@/lib/api/shopper-seo.server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { ApiError, type ShopperExperience, type ShopperProducts, type ShopperSearch } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
-import CategoryPage, { loader, ProductListingPageMetadata, shouldRevalidate } from './_app.c.$';
+import CategoryPage, { clientLoader, loader, ProductListingPageMetadata, shouldRevalidate } from './_app.c.$';
 import { shouldRevalidate as sharedShouldRevalidate } from '@/lib/revalidation/routes/category';
 import { createTestContext } from '@/lib/test-utils';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchCategory } from '@/lib/api/categories.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
-import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { AppConfig } from '@/types/config';
 import { getRegionDefinition } from '@/lib/decorators/region-definition';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
-import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
+import { SiteProvider, siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { mockSiteObject } from '@/test-utils/config';
 import { generateCategorySchema } from '@/utils/category-schema';
 import { useAnalytics } from '@/hooks/use-analytics';
@@ -39,6 +41,15 @@ import type { Route } from './+types/_app.c.$';
 
 const mockAttemptRouteSeoFallback = vi.hoisted(() => vi.fn());
 const mockNavigation = vi.hoisted(() => vi.fn(() => ({ state: 'idle', location: undefined })));
+
+vi.mock('@/lib/api/shopper-seo.server', () => ({
+    getPageMetaTags: vi.fn(() =>
+        Promise.resolve({
+            status: 'success',
+            result: { scope: 'home', locale: 'en-GB', data: [{ id: 'title', type: 'title', value: 'Shopper SEO' }] },
+        })
+    ),
+}));
 
 vi.mock('@/lib/seo/route-fallback.server', () => ({
     attemptRouteSeoFallback: mockAttemptRouteSeoFallback,
@@ -137,9 +148,12 @@ vi.mock('@/components/region', () => ({
 
 // Mock DeferredProductGrid component
 vi.mock('@/components/product-grid', () => ({
-    default: function DeferredProductGridMock({ critical, nonCriticalCount, handleProductClick }: any) {
+    default: function DeferredProductGridMock({ critical, nonCritical, nonCriticalCount, handleProductClick }: any) {
         return (
             <div data-testid="product-grid">
+                <div data-testid="non-critical-settled" style={{ display: 'none' }}>
+                    {peekResolved(nonCritical) ? 'settled' : 'pending'}
+                </div>
                 <div data-testid="critical-count" style={{ display: 'none' }}>
                     {critical?.length ?? 0}
                 </div>
@@ -258,38 +272,24 @@ vi.mock('@/hooks/use-analytics', () => ({
 // Mock config
 vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => {
     const actual = await importOriginal<object>();
-    const mockConfigValue = {
-        commerce: {
-            sites: [
-                {
-                    id: 'test-site',
-                    defaultLocale: 'en-US',
-                },
-            ],
-        },
-        search: {
-            products: {
-                hits: {
-                    limit: 10,
-                    critical: 2,
-                },
-            },
-        },
-    } as AppConfig;
     return {
         ...actual,
-        getConfig: vi.fn(() => mockConfigValue),
-        useConfig: vi.fn(() => mockConfigValue),
+        getConfig: vi.fn(),
+        useConfig: vi.fn(),
     };
 });
 
 describe('CategoryPage', () => {
     const mockContext = createTestContext();
+    const activeSiteContext = mockContext.get(siteContext);
+    if (!activeSiteContext) throw new Error('Test site context is not available');
+    const activeSiteId = activeSiteContext.site.id;
+    const otherSiteId = `${activeSiteId}-other`;
     const mockConfig: AppConfig = {
         commerce: {
             sites: [
                 {
-                    id: 'test-site',
+                    id: activeSiteId,
                     defaultLocale: 'en-US',
                 },
             ],
@@ -307,7 +307,7 @@ describe('CategoryPage', () => {
         ...mockConfig,
         url: {
             seoRoutes: {
-                RefArchGlobal: {
+                [activeSiteId]: {
                     product: { prefix: 'p' },
                     category: { prefix: 'catalog', mode: 'slug-path' as const },
                 },
@@ -318,7 +318,7 @@ describe('CategoryPage', () => {
         ...mockConfig,
         url: {
             seoRoutes: {
-                RefArchGlobal: {
+                [activeSiteId]: {
                     product: { prefix: 'p' },
                     category: { prefix: 'c', mode: 'id-suffix' as const },
                 },
@@ -330,7 +330,7 @@ describe('CategoryPage', () => {
         request: new Request(url),
         url: new URL(url),
         context: mockContext,
-        params: { siteId: 'test-site', localeId: 'en-US', '*': 'electronics', ...overrides?.params },
+        params: { siteId: activeSiteId, localeId: 'en-US', '*': 'electronics', ...overrides?.params },
         pattern: '/c/*',
     });
 
@@ -344,6 +344,7 @@ describe('CategoryPage', () => {
             trackClickProductInCategory: mockTrackClickProductInCategory,
         } as never);
         (getConfig as any).mockReturnValue(mockConfig);
+        vi.mocked(useConfig).mockReturnValue(mockConfig);
         (fetchCategory as any).mockResolvedValue(mockCategory);
         (fetchSearchProducts as any).mockResolvedValue(mockSearchResult);
         (fetchPageWithComponentData as any).mockResolvedValue({
@@ -387,12 +388,45 @@ describe('CategoryPage', () => {
     });
 
     describe('loader', () => {
+        describe('meta description', () => {
+            async function loadDescription(category: Partial<ShopperProducts.schemas['Category']>) {
+                vi.mocked(fetchCategory).mockResolvedValue({ ...mockCategory, ...category });
+                const result = await loader(createLoaderArgs('https://example.com/c/electronics'));
+                return result.seoDescription;
+            }
+
+            test('prefers the page description, as plain text', async () => {
+                expect(await loadDescription({ pageDescription: '<p>TVs &amp; audio</p>' })).toBe('TVs & audio');
+            });
+
+            test('falls back to the category description', async () => {
+                expect(await loadDescription({ pageDescription: '', description: 'All <em>electronics</em>' })).toBe(
+                    'All electronics'
+                );
+            });
+
+            test('falls back to generated copy when the category has no descriptions', async () => {
+                const description = await loadDescription({
+                    name: 'Electronics',
+                    pageDescription: undefined,
+                    description: undefined,
+                });
+                expect(description).toContain('Electronics');
+            });
+        });
+
         test('should fetch category data and search results with correct parameters', async () => {
             const args = createLoaderArgs('https://example.com/c/electronics');
 
             const result = await loader(args);
 
             expect(fetchCategory).toHaveBeenCalledWith(mockContext, 'electronics', 1);
+            expect(getPageMetaTags).toHaveBeenCalledWith(expect.anything(), {
+                scope: 'product_listing',
+                categoryId: 'electronics',
+            });
+            expect(result.pageSeo?.primarySource).toBe('generic');
+            expect(result.pageSeo?.meta).toContainEqual({ title: 'Shopper SEO' });
             expect(fetchSearchProducts).toHaveBeenCalledWith(mockContext, {
                 limit: 2,
                 offset: 0,
@@ -510,6 +544,14 @@ describe('CategoryPage', () => {
             )) as unknown as Response;
 
             expect(response.headers.get('Location')).toBe('/catalog/sale-category');
+            expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'sale', 1);
+            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+                limit: 2,
+                offset: 0,
+                sort: '',
+                refine: ['cgslug=sale'],
+                currency: 'GBP',
+            });
             expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
         });
 
@@ -558,11 +600,11 @@ describe('CategoryPage', () => {
                 ...mockConfig,
                 url: {
                     seoRoutes: {
-                        RefArchGlobal: {
+                        [activeSiteId]: {
                             product: { prefix: 'p' },
                             category: { prefix: 'c', mode: 'id-suffix' },
                         },
-                        OtherSite: {
+                        [otherSiteId]: {
                             product: { prefix: 'product' },
                             category: { prefix: 'catalog', mode: 'slug-path' },
                         },
@@ -593,6 +635,14 @@ describe('CategoryPage', () => {
             const result = await loader(createLoaderArgs('https://example.com/catalog/sale'));
 
             expect(result).toBe(redirect);
+            expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'sale', 1);
+            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+                limit: 2,
+                offset: 0,
+                sort: '',
+                refine: ['cgslug=sale'],
+                currency: 'GBP',
+            });
             expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
             expect(fetchPageWithComponentData).not.toHaveBeenCalled();
         });
@@ -648,6 +698,14 @@ describe('CategoryPage', () => {
             const result = await loader(createLoaderArgs('https://example.com/catalog/womens/shoes'));
 
             expect(result).toBe(redirect);
+            expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'womens/shoes', 1);
+            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+                limit: 2,
+                offset: 0,
+                sort: '',
+                refine: ['cgslug=womens/shoes'],
+                currency: 'GBP',
+            });
             expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
         });
 
@@ -1088,7 +1146,7 @@ describe('CategoryPage', () => {
                 }),
                 config: mockConfig,
                 seoUrlContext: {
-                    siteId: 'RefArchGlobal',
+                    siteId: activeSiteId,
                     urlPrefix: undefined,
                     seoRoutes: undefined,
                 },
@@ -1273,6 +1331,38 @@ describe('CategoryPage', () => {
     });
 
     describe('CategoryPage Component', () => {
+        test('renders the loader-resolved meta description', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: mockSearchResult,
+                searchResultNonCritical: Promise.resolve(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                seoDescription: 'Plain loader copy',
+                initialFiltersOpen: false,
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 24,
+            };
+            render(
+                <MemoryRouter initialEntries={['/c/electronics']}>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+            await waitFor(() => {
+                expect(document.head.querySelector('meta[name="description"]')).toHaveAttribute(
+                    'content',
+                    'Plain loader copy'
+                );
+            });
+        });
+
         test('should apply initialFiltersOpen from loader data', async () => {
             const openLoaderData: CategoryPageData = {
                 category: mockCategory,
@@ -1587,7 +1677,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 0,
             };
 
             render(
@@ -1603,8 +1693,7 @@ describe('CategoryPage', () => {
             });
         });
 
-        test('should show 0 skeletons when criticalCount >= 8', async () => {
-            // Create 8 critical hits
+        test('should reserve only the first-page tiles left after many critical hits', async () => {
             const manyHits = Array.from({ length: 8 }, (_, i) => ({
                 productId: `product-${i}`,
                 productName: `Product ${i}`,
@@ -1624,7 +1713,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1637,11 +1726,12 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('8');
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                // initialCount (min(limit 10, 100 - 0)) - 8 critical = 2
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('2');
             });
         });
 
-        test('should cap at 8 total tiles when many products remain', async () => {
+        test('should reserve every first-page tile that streams in after the critical hits', async () => {
             const loaderData: CategoryPageData = {
                 category: mockCategory,
                 searchResultCritical: {
@@ -1659,7 +1749,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1672,12 +1762,12 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 100) - 2) = 6
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
+                // initialCount (min(limit 10, 100 - 0)) - 2 critical = 8
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('8');
             });
         });
 
-        test('should respect remaining products when fewer than 8 available', async () => {
+        test('should respect remaining products when fewer than a page is available', async () => {
             const loaderData: CategoryPageData = {
                 category: mockCategory,
                 searchResultCritical: {
@@ -1695,7 +1785,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 6,
             };
 
             render(
@@ -1708,7 +1798,7 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 6) - 2) = 4
+                // initialCount (min(limit 10, 6 - 0)) - 2 critical = 4
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
             });
         });
@@ -1733,7 +1823,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 10,
             };
 
             render(
@@ -1746,8 +1836,8 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('4');
-                // Math.max(0, Math.min(8, 10, 30-20) - 4) = Math.max(0, 8-4) = 4
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
+                // initialCount (min(limit 10, 30 - 20)) - 4 critical = 6
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
             });
         });
 
@@ -1769,7 +1859,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 0,
             };
 
             render(
@@ -1782,8 +1872,67 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 24-24) - 2) = Math.max(0, 0-2) = 0
+                // initialCount (min(limit 10, 24 - 24)) - 2 critical = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+            });
+        });
+
+        test('renders settled (cache-restored) first-page data without placeholders', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: { ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1), total: 100 },
+                searchResultNonCritical: resolvedPromise(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 10,
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('settled');
+            });
+        });
+
+        test('keeps streamed first-page data pending until it resolves', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: { ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1), total: 100 },
+                searchResultNonCritical: new Promise(() => {}),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 10,
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('pending');
             });
         });
 
@@ -1807,7 +1956,7 @@ describe('CategoryPage', () => {
                 pageUrl: 'http://localhost/category/test',
                 categorySchema: Promise.resolve(null),
                 seoPagination: null,
-                initialCount: 24,
+                initialCount: 5,
             };
 
             render(
@@ -1820,7 +1969,7 @@ describe('CategoryPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('10');
-                // Math.max(0, Math.min(8, 10, 5) - 10) = Math.max(0, 5-10) = 0
+                // initialCount (min(limit 10, 5 - 0)) - 10 critical = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
@@ -2614,6 +2763,14 @@ describe('CategoryPage', () => {
                 expect(screen.getByText('Electronics (25)')).toBeInTheDocument();
             });
         });
+    });
+});
+
+describe('CategoryPage clientLoader', () => {
+    test('is the listing history cache loader', () => {
+        expect(clientLoader).toEqual(expect.any(Function));
+        // Document loads keep the server data: a `hydrate` flag would run the client loader on them.
+        expect(clientLoader).not.toHaveProperty('hydrate', true);
     });
 });
 

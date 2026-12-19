@@ -18,6 +18,7 @@ import type { Route } from './+types/_empty.maintenance';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { Link } from '@/components/link';
 import { getLogger } from '@/lib/logger.server';
+import { getSafeReturnUrl } from '@/lib/utils';
 import { Settings } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -64,7 +65,7 @@ export default function MaintenancePage() {
     const { t } = useTranslation('maintenancePage');
     const htmlContent = useLoaderData<typeof loader>();
     const [searchParams] = useSearchParams();
-    const returnTo = searchParams.get('returnTo') || '/';
+    const returnTo = getSafeReturnUrl(searchParams.get('returnTo'));
 
     // If we have HTML content from the CDN, render it directly
     if (htmlContent) {

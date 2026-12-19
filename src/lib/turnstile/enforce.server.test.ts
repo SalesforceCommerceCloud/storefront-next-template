@@ -694,6 +694,44 @@ describe('enforceTurnstile', () => {
             expect(mockGetTurnstileSiteKey).toHaveBeenCalledWith(expect.anything(), 'https://storefront.example.com');
         });
 
+        it('resolves the site key from siteOrigin when a no-referrer page sends Origin: null', async () => {
+            mockGetTurnstileSiteKey.mockImplementation((_config: unknown, url: string) =>
+                url === 'https://storefront.example.com' ? 'site-key-123' : null
+            );
+            mockGetTurnstileSecretKey.mockReturnValue('secret-456');
+            mockVerifyTurnstileToken.mockResolvedValue({ success: true, errorCodes: [] });
+
+            const result = await enforce({
+                request: makeRequest('null'),
+                config: TURNSTILE_ENABLED_CONFIG,
+                turnstileToken: 'token',
+                logger: mockLogger(),
+                actionName: 'test',
+                siteOrigin: 'https://storefront.example.com',
+            });
+
+            expect(result.allowed).toBe(true);
+            expect(mockGetTurnstileSiteKey).toHaveBeenCalledWith(expect.anything(), 'https://storefront.example.com');
+            expect(mockVerifyTurnstileToken).toHaveBeenCalled();
+        });
+
+        it('blocks Origin: null without siteOrigin because no site key matches', async () => {
+            mockGetTurnstileSiteKey.mockImplementation((_config: unknown, url: string) =>
+                url === 'https://storefront.example.com' ? 'site-key-123' : null
+            );
+
+            const result = await enforce({
+                request: makeRequest('null'),
+                config: TURNSTILE_ENABLED_CONFIG,
+                turnstileToken: 'token',
+                logger: mockLogger(),
+                actionName: 'test',
+            });
+
+            expect(result.allowed).toBe(false);
+            expect(mockVerifyTurnstileToken).not.toHaveBeenCalled();
+        });
+
         it('extracts remote IP from cf-connecting-ip when x-forwarded-for is absent', async () => {
             mockGetTurnstileSiteKey.mockReturnValue('site-key-123');
             mockGetTurnstileSecretKey.mockReturnValue('secret-456');

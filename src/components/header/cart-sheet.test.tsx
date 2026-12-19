@@ -16,10 +16,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { PropsWithChildren } from 'react';
+import { createElement, type ComponentType, type PropsWithChildren } from 'react';
+// These behavior assertions describe the canonical design; the dialog contract below also tests the resolved overlay.
 import CartSheet from './cart-sheet';
+import ResolvedCartSheet from '@/components/header/cart-sheet';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 import { setMiniCartOpen } from '@/hooks/mini-cart-store';
+import cartSheetStyles from '@/theme/overrides/cart-sheet.css?raw';
 
 const mockUpdateBasket = vi.fn();
 const mockSubmit = vi.fn();
@@ -48,6 +51,7 @@ vi.mock('react-router', async (importOriginal) => {
     return {
         ...actual,
         useFetcher: () => currentFetcher,
+        useFormAction: () => '.',
         useLocation: () => ({ pathname: currentPathname }),
     };
 });
@@ -77,6 +81,16 @@ const buildDefaultMiniCartData = () => ({
 });
 
 let miniCartDataFactory: () => unknown = buildDefaultMiniCartData;
+let mockSwapping = false;
+vi.mock('@/components/cart/mini-cart-review', () => ({
+    default: ({ children }: import('@/components/cart/mini-cart-review').MiniCartReviewProps) =>
+        children({
+            unavailableItemIds: new Set(),
+            checkoutBlocked: false,
+            swapping: mockSwapping,
+            progress: mockSwapping ? <p role="status">Updating your basket…</p> : undefined,
+        }),
+}));
 
 vi.mock('@/hooks/use-mini-cart-data', () => ({
     useMiniCartData: () => miniCartDataFactory(),
@@ -124,21 +138,51 @@ vi.mock('react-i18next', () => ({
     }),
 }));
 
-vi.mock('@/components/ui/sheet', () => ({
-    Sheet: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetTrigger: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetContent: ({
-        children,
-        onOpenAutoFocus: _onOpenAutoFocus,
-        ...props
-    }: PropsWithChildren<Record<string, unknown>>) => <div {...props}>{children}</div>,
-    SheetHeader: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetTitle: ({ children }: PropsWithChildren) => <h2>{children}</h2>,
-    SheetFooter: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SheetClose: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
-        <button {...props}>{children}</button>
-    ),
-}));
+let useRealSheet = false;
+vi.mock('@/components/ui/sheet', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/components/ui/sheet')>();
+    const doubles = {
+        Sheet: ({ children }: PropsWithChildren) => <div>{children}</div>,
+        SheetTrigger: ({ children }: PropsWithChildren) => <div>{children}</div>,
+        SheetContent: ({
+            children,
+            onOpenAutoFocus: _onOpenAutoFocus,
+            ...props
+        }: PropsWithChildren<Record<string, unknown>>) => (
+            <div data-slot="sheet-content" {...props}>
+                {children}
+                <button>Close</button>
+            </div>
+        ),
+        SheetHeader: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <div {...props}>{children}</div>
+        ),
+        SheetDescription: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <p {...props}>{children}</p>
+        ),
+        SheetTitle: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <h2 {...props}>{children}</h2>
+        ),
+        SheetFooter: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <div {...props}>{children}</div>
+        ),
+        SheetClose: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => (
+            <button data-slot="sheet-close" {...props}>
+                {children}
+            </button>
+        ),
+    };
+    return Object.fromEntries(
+        Object.entries(doubles).map(([name, Double]) => [
+            name,
+            (props: PropsWithChildren<Record<string, unknown>>) =>
+                createElement(
+                    (useRealSheet ? actual[name as keyof typeof actual] : Double) as ComponentType<typeof props>,
+                    props
+                ),
+        ])
+    );
+});
 
 vi.mock('@/components/ui/button', () => ({
     Button: ({ children, onClick }: PropsWithChildren<{ onClick?: () => void }>) => (
@@ -204,6 +248,20 @@ describe('CartSheet remove flow', () => {
     afterEach(() => {
         // Module-scoped store — reset so an open state can't leak into other suites.
         setMiniCartOpen(false);
+    });
+
+    it('uses the theme override to show only the translated close control', () => {
+        const style = document.createElement('style');
+        style.textContent = cartSheetStyles;
+        document.head.append(style);
+        try {
+            renderCartSheet();
+            expect(screen.getAllByRole('button', { name: /close/i })).toHaveLength(1);
+            expect(screen.getByRole('button', { name: 'closeAriaLabel' })).toBeVisible();
+            expect(screen.getByText('Close').closest('button')).not.toBeVisible();
+        } finally {
+            style.remove();
+        }
     });
 
     it('updates basket context from remove action response', async () => {
@@ -377,6 +435,86 @@ describe('CartSheet remove flow', () => {
 
         expect(screen.getByText('Test Product')).toBeVisible();
         expect(mockAddToast).toHaveBeenCalledWith('failed', 'error');
+    });
+
+    describe('reconciling against the live basket', () => {
+        const twoItems = [
+            { itemId: 'item-1', productId: 'prod-1', quantity: 2, productName: 'Product One' },
+            { itemId: 'item-2', productId: 'prod-2', quantity: 1, productName: 'Product Two' },
+        ];
+        const basketData = (productItems: typeof twoItems) => () => ({
+            basket: { basketId: 'basket-1', productItems, orderTotal: 12.5, productTotal: 12.5 },
+            productItems,
+            productsById: {},
+            isLoading: false,
+            error: null,
+        });
+        const rerenderSheet = (rerender: ReturnType<typeof render>['rerender']) =>
+            rerender(
+                <CartSheet>
+                    <button>open-mini-cart</button>
+                </CartSheet>
+            );
+
+        afterEach(() => {
+            miniCartDataFactory = buildDefaultMiniCartData;
+        });
+
+        it('re-enables checkout when the removed line leaves the basket before its settle effect runs', async () => {
+            // On success React Router idles the fetcher in the same commit the revalidated basket drops the
+            // line, so the line unmounts before `onRemoveEnd` can fire. Model it: the fetcher stays in flight.
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            // The list is reversed, so the first remove button belongs to the last line (item-2).
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            expect(mockSubmit).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            miniCartDataFactory = basketData(twoItems.slice(0, 1));
+            rerenderSheet(rerender);
+
+            const checkoutLink = screen.getByRole('link', { name: /checkout/i });
+            expect(checkoutLink).not.toHaveAttribute('aria-disabled', 'true');
+            expect(checkoutLink).not.toHaveClass('pointer-events-none');
+            expect(screen.queryByText('loading')).toBeNull();
+        });
+
+        it('keeps a removal pending while the line is still in the basket', async () => {
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            rerenderSheet(rerender);
+
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+        });
+
+        it('does not clear an in-flight removal while the basket is temporarily unavailable', async () => {
+            const user = userEvent.setup();
+            miniCartDataFactory = basketData(twoItems);
+            const { rerender } = renderCartSheet();
+
+            await user.click(screen.getAllByRole('button', { name: 'remove-item' })[0]);
+            currentFetcher = { state: 'submitting', data: undefined, submit: mockSubmit };
+            miniCartDataFactory = () => ({
+                basket: undefined,
+                productItems: [],
+                productsById: {},
+                isLoading: true,
+                error: null,
+            });
+            rerenderSheet(rerender);
+
+            miniCartDataFactory = basketData(twoItems);
+            rerenderSheet(rerender);
+
+            expect(screen.getByRole('link', { name: /checkout/i })).toHaveAttribute('aria-disabled', 'true');
+        });
     });
 });
 
@@ -619,5 +757,65 @@ describe('CartSheet focus visibility (W-23325700)', () => {
 
         const checkoutLink = screen.getByRole('link', { name: /checkout/i });
         expect(scrollRegion?.contains(checkoutLink)).toBe(false);
+    });
+});
+
+it('makes mini-cart controls inert during a swap and releases them after completion', () => {
+    mockSwapping = true;
+    setMiniCartOpen(true);
+    const ui = (
+        <CartSheet>
+            <button>open</button>
+        </CartSheet>
+    );
+    const { rerender } = render(ui);
+    const panel = screen.getByTestId('mini-cart-flyout');
+    expect(panel).toHaveAttribute('data-swap-pending', 'true');
+    expect(panel.querySelectorAll('[inert]')).toHaveLength(3);
+    expect(panel.querySelector('[data-slot="sheet-close"]')).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Updating your basket…');
+    expect(screen.getByRole('status').closest('[inert]')).toBeNull();
+    mockSwapping = false;
+    rerender(
+        <CartSheet>
+            <button>open</button>
+        </CartSheet>
+    );
+    expect(panel.querySelector('[inert]')).toBeNull();
+    expect(panel.querySelector('[data-slot="sheet-close"]')).toBeEnabled();
+    setMiniCartOpen(false);
+});
+
+describe('CartSheet accessible dialog name', () => {
+    afterEach(() => {
+        useRealSheet = false;
+        miniCartDataFactory = buildDefaultMiniCartData;
+        setMiniCartOpen(false);
+    });
+
+    it('keeps the actual Radix dialog named and title focused through loading and loaded states', async () => {
+        useRealSheet = true;
+        setMiniCartOpen(true);
+        miniCartDataFactory = () => ({ ...buildDefaultMiniCartData(), isLoading: true });
+        const ui = (
+            <ResolvedCartSheet>
+                <button>open-mini-cart</button>
+            </ResolvedCartSheet>
+        );
+        const { rerender } = render(ui);
+        const dialog = await screen.findByRole('dialog', { name: /cartTitle/ });
+        const title = screen.getByRole('heading', { name: /cartTitle/ });
+        expect(dialog).toHaveAccessibleName(title.textContent ?? '');
+        expect(title).toHaveFocus();
+        const titleId = title.id;
+        expect(titleId).not.toBe('');
+        miniCartDataFactory = buildDefaultMiniCartData;
+        rerender(
+            <ResolvedCartSheet>
+                <button>open-mini-cart</button>
+            </ResolvedCartSheet>
+        );
+        expect(screen.getByRole('dialog', { name: /cartTitle/ })).toHaveAttribute('aria-labelledby', titleId);
+        expect(document.querySelectorAll(`[id="${titleId}"]`)).toHaveLength(1);
     });
 });

@@ -16,21 +16,21 @@
 
 type ResourceRequestKind = 'loader' | 'action';
 
-const RESOURCE_OPERATIONS: Record<ResourceRequestKind, Readonly<Record<string, readonly string[]>>> = {
-    loader: {
-        shopperBasketsV2: ['getBasket'],
-        shopperProducts: ['getProduct', 'getProducts'],
-        shopperSearch: ['getSearchSuggestions'],
-    },
-    action: {
-        shopperCustomers: [
-            'createCustomerAddress',
-            'updateCustomerAddress',
-            'updateCustomer',
-            'updateCustomerPassword',
-            'removeCustomerAddress',
-        ],
-    },
+type ResourceOperations = Readonly<Record<string, readonly string[]>>;
+
+const LOADER_OPERATIONS: ResourceOperations = {
+    shopperBasketsV2: ['getBasket'],
+    shopperProducts: ['getProduct', 'getProducts'],
+    shopperSearch: ['getSearchSuggestions'],
+};
+const ACTION_OPERATIONS: ResourceOperations = {
+    shopperCustomers: [
+        'createCustomerAddress',
+        'updateCustomerAddress',
+        'updateCustomer',
+        'updateCustomerPassword',
+        'removeCustomerAddress',
+    ],
 };
 
 const SERVER_OWNED_PATH_PARAMETERS = new Set(['organizationId']);
@@ -47,24 +47,51 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function copyOperationParameters(value: unknown, serverOwnedKeys: ReadonlySet<string>): Record<string, unknown> {
+function copyOperationParameters(
+    value: unknown,
+    serverOwnedKeys: ReadonlySet<string>,
+    isPath: boolean
+): Record<string, unknown> {
     if (!isRecord(value)) {
         return {};
     }
 
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !serverOwnedKeys.has(key)));
+    const entries = Object.entries(value).filter(([key]) => !serverOwnedKeys.has(key));
+    const primitive = (item: unknown) =>
+        typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean';
+    for (const [, item] of entries) {
+        // The SDK guard validates path structure and query keys; here we only keep
+        // non-primitive (and non-array query) values from reaching serialization.
+        const valid = primitive(item) || (!isPath && Array.isArray(item) && item.every(primitive));
+        if (!valid) {
+            throw new TypeError('Invalid resource parameter');
+        }
+    }
+    return Object.fromEntries(entries);
 }
 
 /**
  * Returns whether a browser-facing resource request may invoke the selected SCAPI operation.
  * Loaders are intentionally read-only; mutations are intentionally action-only.
  */
-export function isResourceOperationAllowed(kind: ResourceRequestKind, client: unknown, method: unknown): boolean {
+function isOperationAllowed(operations: ResourceOperations, client: unknown, method: unknown): boolean {
     if (typeof client !== 'string' || typeof method !== 'string') {
         return false;
     }
 
-    return RESOURCE_OPERATIONS[kind][client]?.includes(method) ?? false;
+    return operations[client]?.includes(method) ?? false;
+}
+
+/** Shared read policy; browser consumers do not need the action allowlist. */
+export function isResourceLoaderAllowed(client: unknown, method: unknown): boolean {
+    return isOperationAllowed(LOADER_OPERATIONS, client, method);
+}
+
+/** Returns whether the resource route may invoke the operation for this request kind. */
+export function isResourceOperationAllowed(kind: ResourceRequestKind, client: unknown, method: unknown): boolean {
+    return kind === 'loader'
+        ? isResourceLoaderAllowed(client, method)
+        : isOperationAllowed(ACTION_OPERATIONS, client, method);
 }
 
 /**
@@ -76,8 +103,8 @@ export function sanitizeResourceOptions(value: unknown): SanitizedResourceOption
         return {};
     }
 
-    const path = copyOperationParameters(value.params.path, SERVER_OWNED_PATH_PARAMETERS);
-    const query = copyOperationParameters(value.params.query, SERVER_OWNED_QUERY_PARAMETERS);
+    const path = copyOperationParameters(value.params.path, SERVER_OWNED_PATH_PARAMETERS, true);
+    const query = copyOperationParameters(value.params.query, SERVER_OWNED_QUERY_PARAMETERS, false);
 
     if (Object.keys(path).length === 0 && Object.keys(query).length === 0) {
         return {};

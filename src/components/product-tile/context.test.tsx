@@ -18,6 +18,7 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 import { type PropsWithChildren, useReducer } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import { minWidthQuery } from '@/lib/theme/breakpoints';
 import { isDesktopViewport, ProductTileProvider, useProductTileContext } from './context';
 
 const mockNavigate = vi.fn();
@@ -166,7 +167,7 @@ describe('ProductTileProvider', () => {
 
         void result.current.navigate('/product/123');
         // The navigate wrapper prepends the site/locale prefix before calling the router navigate
-        expect(mockNavigate).toHaveBeenCalledWith('/global/en-US/product/123', undefined);
+        expect(mockNavigate).toHaveBeenCalledWith('/global/en-GB/product/123', undefined);
     });
 });
 
@@ -419,6 +420,15 @@ describe('isDesktopViewport', () => {
         }));
 
         expect(isDesktopViewport()).toBe(false);
+    });
+
+    test('asks for the theme lg breakpoint', () => {
+        const matchMedia = vi.fn().mockReturnValue({ matches: true });
+        globalThis.matchMedia = matchMedia;
+
+        isDesktopViewport();
+
+        expect(matchMedia).toHaveBeenCalledWith(minWidthQuery('lg'));
     });
 
     test('returns true at or above the lg breakpoint (desktop)', () => {

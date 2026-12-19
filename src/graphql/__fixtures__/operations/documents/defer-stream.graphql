@@ -1,0 +1,22 @@
+query DeferStream {
+    alphaItem {
+        id
+        ... @defer {
+            tag
+        }
+    }
+    alphaItems @stream(initialCount: 1) {
+        id
+    }
+}
+
+query MergedDefer {
+    alphaItem {
+        id
+    }
+    ... @defer {
+        alphaItem {
+            tag
+        }
+    }
+}

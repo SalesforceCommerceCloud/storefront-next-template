@@ -21,6 +21,7 @@ import type { ShopperBasketsV2 } from '@/scapi';
  */
 export const basketWithBonusOpportunity: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-bonus-1',
+    currency: 'GBP',
     productItems: [
         {
             itemId: 'item-1',
@@ -61,6 +62,7 @@ export const basketWithBonusOpportunity: ShopperBasketsV2.schemas['Basket'] = {
  */
 export const basketWithBonusOpportunityPartialSelection: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-bonus-2',
+    currency: 'GBP',
     productItems: [
         {
             itemId: 'item-1',
@@ -111,6 +113,7 @@ export const basketWithBonusOpportunityPartialSelection: ShopperBasketsV2.schema
  */
 export const basketWithBonusOpportunityAllSlotsFilled: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-bonus-3',
+    currency: 'GBP',
     productItems: [
         {
             itemId: 'item-1',
@@ -171,6 +174,7 @@ export const basketWithBonusOpportunityAllSlotsFilled: ShopperBasketsV2.schemas[
  */
 export const basketWithMultipleBonusOpportunities: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-bonus-4',
+    currency: 'GBP',
     productItems: [
         {
             itemId: 'item-1',
@@ -247,6 +251,7 @@ export const basketWithMultipleBonusOpportunities: ShopperBasketsV2.schemas['Bas
  */
 export const emptyBasketWithNoBonus: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-empty',
+    currency: 'GBP',
     productItems: [],
     bonusDiscountLineItems: [],
     productSubTotal: 0,
@@ -259,6 +264,7 @@ export const emptyBasketWithNoBonus: ShopperBasketsV2.schemas['Basket'] = {
  */
 export const basketWithNonQualifyingProduct: ShopperBasketsV2.schemas['Basket'] = {
     basketId: 'test-basket-regular',
+    currency: 'GBP',
     productItems: [
         {
             itemId: 'item-1',

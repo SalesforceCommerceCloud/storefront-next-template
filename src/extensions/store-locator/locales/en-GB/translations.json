@@ -5,34 +5,63 @@
         }
     },
     "storeLocator": {
+        "selection": {
+            "unknown": "The save outcome could not be confirmed. Try again to check your current preference before continuing.",
+            "saving": "Saving your store…",
+            "clearing": "Clearing your preferred store…",
+            "error": "Your store could not be saved. Your previous store is unchanged. Try again.",
+            "retry": "Try again",
+            "checking": "Checking your preferred store…",
+            "completed": "Store changed to {{store}}.",
+            "paymentResetTitle": "Switch to {{store}} and reset payment?",
+            "paymentResetDescription": "Your current basket card selection will be cleared. Saved cards in your account stay available. Review your new total and choose payment again at checkout.",
+            "paymentResetCancel": "Keep current store",
+            "paymentResetConfirm": "Switch store and re-enter payment",
+            "paymentResetDone": "Store updated. Choose your payment again at checkout.",
+            "paymentBlocked": "Your current payment selection prevents a store change. Return to checkout to complete your purchase with the current store.",
+            "bonusRemoved": "These promotional gifts no longer apply at your selected store: {{items}}. Your purchased items have been kept.",
+            "multipleDeliveryGroups": "This basket has more than one delivery group. Review the item delivery options at checkout before changing stores.",
+            "returnToCheckout": "Return to checkout"
+        },
         "title": "Find a Store",
-        "description": "Search for stores by country and postal code or use your current location.",
+        "description": "Search for stores by country and postcode or use your current location.",
         "form": {
             "searchFormAriaLabel": "Store search form",
             "countryLabel": "Country",
             "selectCountry": "Select a country",
             "selectCountryValidation": "Select a country.",
-            "postalCodeLabel": "Postal Code",
-            "postalCodePlaceholder": "Enter postal code",
-            "postalCodeValidation": "Enter a postal code.",
+            "postalCodeLabel": "Postcode",
+            "postalCodePlaceholder": "Enter postcode",
+            "postalCodeValidation": "Enter a postcode.",
             "findButton": "Find",
             "or": "Or",
             "useMyLocationButton": "Use My Location"
         },
         "trigger": {
             "ariaLabel": "Find a Store",
-            "openAriaLabel": "Open Find a Store"
+            "openAriaLabel": "Open Find a Store",
+            "chooseAriaLabel": "Choose your store",
+            "selectedAriaLabel": "Change your store: {{storeName}}, {{postalCode}}",
+            "selectedWithoutPostalAriaLabel": "Change your store: {{storeName}}"
+        },
+        "homePrompt": {
+            "title": "Choose your store",
+            "description": "Choose a preferred store to save it. You can change it anytime.",
+            "open": "Choose a store",
+            "dismiss": "Not now"
         },
         "sheet": {
             "closeAriaLabel": "Close store locator"
         },
         "list": {
-            "geoError": "To use your location, enable location sharing.",
+            "geoError": "Your location is unavailable. Enter a postcode or city instead.",
             "noResults": "Sorry, there are no locations in this area.",
             "statusInput": "Viewing stores within {{distanceText}} of {{postal}} in {{countryName}}",
             "statusLocation": "Viewing stores near your location",
             "loadMoreButton": "Load More",
-            "fetchError": "Something went wrong. Try again!"
+            "fetchError": "Something went wrong. Try again!",
+            "storeChangeUnavailable": "We can’t change your store while your basket has items. Your current store is unchanged.",
+            "searching": "Searching for stores…"
         },
         "details": {
             "phoneLabel": "Phone:",
@@ -44,6 +73,94 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "entry": {
+            "chooseMode": "How would you like to receive your order?",
+            "requiredTitle": "Choose a store to continue",
+            "requiredDescription": "Choose a store and how you would like to receive your order before shopping.",
+            "chooseStore": "Choose store",
+            "loadingSelection": "Loading store selection…",
+            "pickup": "Collection",
+            "delivery": "Delivery",
+            "searchBy": "Search by",
+            "postcode": "Postcode",
+            "city": "City",
+            "location": "Postcode or city",
+            "locationPlaceholder": "Enter a postcode or city",
+            "retrySearch": "Retry search",
+            "retrySelection": "Retry selection",
+            "ineligible": "Not eligible for this fulfilment mode",
+            "current": "{{store}} · {{mode}}",
+            "selected": "Selected {{store}} for {{mode}}.",
+            "invalidSearch": "Enter a valid postcode or city, or try your location again.",
+            "invalidPostalSearch": "Enter a valid postcode, or try your location again.",
+            "cityValidation": "Enter a city.",
+            "checkout": {
+                "label": "Shopping store",
+                "change": "Change",
+                "changeAriaLabel": "Change shopping store: {{store}} · {{mode}}"
+            },
+            "delivery-slot": "Delivery"
+        },
+        "cartReview": {
+            "title": "Review your items for {{store}}",
+            "loading": "Checking your items at {{store}}…",
+            "ready": "Your items are assigned to {{store}} and current stock checks passed.",
+            "attention_one": "{{count}} item needs attention at {{store}}. Checkout is unavailable until it is resolved.",
+            "attention_other": "{{count}} items need attention at {{store}}. Checkout is unavailable until they are resolved.",
+            "provisional": "Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.",
+            "unverified": "We could not verify your items for this store. Checkout is unavailable. Try again.",
+            "stale": "Your store or cart changed. Check the latest items before continuing.",
+            "retry": "Check again",
+            "quantity": "Quantity: {{quantity}}",
+            "options": "Selected options: {{options}}",
+            "unavailable": "Unavailable at {{store}}.",
+            "insufficient": "Only {{available}} available for the {{requested}} units of this product across your cart. Adjust the quantity or choose a replacement.",
+            "needsUpdate": "This item’s store assignment needs attention for {{store}} before checkout.",
+            "find": "Find a replacement",
+            "findFor": "Find a replacement for {{name}}",
+            "change": "Change quantity",
+            "changeFor": "Change quantity for {{name}}",
+            "remove": "Remove",
+            "removeFor": "Remove {{name}}",
+            "finding": "Finding available replacements…",
+            "suggestionError": "We could not check replacements. Try again or remove the item.",
+            "noSuggestions": "No suitable replacements are available right now. You can remove this item or keep shopping.",
+            "suggestionPrices": "Item prices before cart discounts. Your cart is recalculated after a replacement.",
+            "replace": "Choose replacement",
+            "replaceFor": "Choose replacement: {{replacement}} for {{name}}",
+            "checkoutBlocked": "Review your cart items before checkout. Totals are provisional until availability is resolved.",
+            "selectedStore": "your selected store",
+            "actionsUnavailable": "Some cart actions are unavailable for this item. Checkout stays blocked until all items are resolved.",
+            "replacementUnavailable": "Replacing items is temporarily unavailable. You can edit or remove the original item.",
+            "keepItem": "Keep this item",
+            "bundleAttention": "One or more recipe ingredients need attention at {{store}}.",
+            "bundleRetained": "Your recipe stays together. Remove it or choose a store that can supply every ingredient."
+        },
+        "recovery": {
+            "retryMessage": "We couldn’t confirm your store change. Select a store to try again.",
+            "title": "Store change unavailable",
+            "unavailable": "We can’t safely complete this store change yet. This status check keeps your basket and sign-in intact. Please try again later.",
+            "checkAgain": "Check again",
+            "inspectCurrent": "Check current store and basket",
+            "readbackTitle": "Current store and basket",
+            "readbackPending": "Review your current store and basket. Your basket must be verified before checkout.",
+            "readbackStore": "Preparing store",
+            "readbackUnknown": "Not verified",
+            "readbackItems": "Products in your basket",
+            "readbackAssignments": "Store assignment",
+            "readbackMatch": "Items are assigned to this store. Prices and checkout still need verification.",
+            "readbackNeedsUpdate": "Some items still need a store update or verification.",
+            "continueChange": "Continue store change",
+            "chooseForExistingCart": "Choose a store for your existing basket. Your items stay in your basket; review any unavailable items after the change."
+        },
+        "degraded": {
+            "title": "Store-specific information is unavailable.",
+            "transient": "Prices, availability and checkout are unavailable until your store is confirmed. Your basket is unchanged.",
+            "conflict": "Your store settings need attention. Prices, availability and checkout are unavailable. Retrying will not change your store or basket.",
+            "pendingConfirmation": "A store change awaits your confirmation. Prices, availability and checkout are unavailable. Retrying will not confirm the change.",
+            "retry": "Try again",
+            "retryWait": "Try again in {{wait}}"
         }
     }
 }

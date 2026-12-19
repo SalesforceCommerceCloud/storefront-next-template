@@ -25,7 +25,8 @@ vi.mock('@/lib/api/component.server', () => ({
     fetchComponent: vi.fn(),
 }));
 
-vi.mock('@salesforce/storefront-next-runtime/design/mode', () => ({
+vi.mock('@salesforce/storefront-next-runtime/design/mode', async (importOriginal) => ({
+    getUrlMode: (await importOriginal<typeof import('@salesforce/storefront-next-runtime/design/mode')>()).getUrlMode,
     isDesignModeActive: vi.fn(),
     isPreviewModeActive: vi.fn(),
 }));
@@ -124,6 +125,19 @@ describe('componentLoader', () => {
                 componentId: MOCK_COMPONENT_ID,
                 mode: 'PREVIEW',
                 pdToken: previewToken,
+            });
+        });
+
+        test('reads the transported pdMode when mode is absent', async () => {
+            mockedIsPreviewModeActive.mockReturnValue(true);
+            const args = createLoaderArgs(`${BASE_URL}?pdMode=PREVIEW&pdToken=${MOCK_PD_TOKEN}`);
+
+            await fetchComponentFromLoader(args, { componentId: MOCK_COMPONENT_ID });
+
+            expect(fetchComponent).toHaveBeenCalledWith(TEST_CONTEXT, {
+                componentId: MOCK_COMPONENT_ID,
+                mode: 'PREVIEW',
+                pdToken: MOCK_PD_TOKEN,
             });
         });
 

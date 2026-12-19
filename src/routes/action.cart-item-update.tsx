@@ -14,11 +14,19 @@
  * limitations under the License.
  */
 import { data } from 'react-router';
+import { scaleInventoryQuantity, type ShopperProducts } from '@/scapi';
+import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { canResolveRetainedCartLine } from '@/lib/cart/retained-substitution.server';
+import { keepRetainedCartItem } from '@/lib/cart/keep-retained-item.server';
+import { CartSubstitutionError } from '@/lib/cart/substitution-policy';
+import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { cartItemUpdateSchema } from '@/lib/cart/basket-schemas';
 import { ErrorCode } from '@/lib/error-codes';
 import { isSiteOutOfStock } from '@/lib/product/inventory-utils';
+import { isValidQuantity } from '@/lib/product/quantity';
+import { getCartQuantityRules, needsCartQuantityRules } from '@/lib/product/cart-quantity-policy';
 
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { handleCartItemDeliveryOptionChange } from '@/extensions/bopis/lib/actions/cart-item-delivery-option-handler.server';
@@ -51,22 +59,17 @@ export const action = createBasketAction(
             itemId: fd.get('itemId')?.toString() || '',
             productId: fd.get('productId')?.toString() || undefined,
             quantity: fd.get('quantity')?.toString() || '',
+            optionItems: fd.get('optionItems')?.toString() || undefined,
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             deliveryOption: fd.get('deliveryOption')?.toString() || undefined,
+            targetShipmentId: fd.get('targetShipmentId')?.toString() || undefined,
+            deliveryDestination: fd.get('deliveryDestination')?.toString() || undefined,
             storeId: fd.get('storeId')?.toString() || undefined,
             inventoryId: fd.get('inventoryId')?.toString() || undefined,
             // @sfdc-extension-block-end SFDC_EXT_BOPIS
         }),
     },
-    async ({
-        input,
-        basket,
-        basketId,
-        // @sfdc-extension-line SFDC_EXT_BOPIS
-        context,
-        clients,
-        logger,
-    }) => {
+    async ({ input, basket, basketId, context, clients, logger, signal }) => {
         const validationResult = cartItemUpdateSchema.safeParse(input);
 
         if (!validationResult.success) {
@@ -83,7 +86,31 @@ export const action = createBasketAction(
             );
         }
 
-        const { itemId, productId, quantity } = validationResult.data;
+        const { itemId, productId, quantity, optionItems } = validationResult.data;
+
+        const changingFulfillment = { value: false };
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        changingFulfillment.value = Boolean(validationResult.data.deliveryOption);
+        if (getLocalInventoryContext(context) && !changingFulfillment.value) {
+            await assertLocalBasketStock(
+                context,
+                basket,
+                (basket.productItems ?? []).map((item) =>
+                    item.itemId === itemId
+                        ? {
+                              ...item,
+                              productId: productId || item.productId,
+                              quantity,
+                              bundledProductItems: item.bundledProductItems?.map((child) => ({
+                                  ...child,
+                                  quantity: scaleInventoryQuantity(child.quantity ?? 0, quantity, item.quantity ?? 0),
+                              })),
+                          }
+                        : item
+                ),
+                { signal }
+            );
+        }
 
         logger.debug('CartItemUpdate: updating item', { itemId, productId, quantity, basketId });
 
@@ -101,9 +128,59 @@ export const action = createBasketAction(
         // A pure decrease or no-op on the same variant can never breach stock, so it skips the lookup.
         const existingItem = basket.productItems?.find((item) => item.itemId === itemId);
         const targetProductId = productId || existingItem?.productId;
+        let nativeProduct: ShopperProducts.schemas['Product'] | undefined;
+        let nativeLookupFailed = false;
+        const validateNativeRules = needsCartQuantityRules(quantity, Boolean(optionItems?.length));
         const isVariantSwap = !!productId && productId !== existingItem?.productId;
         const isQuantityIncrease = quantity > (existingItem?.quantity ?? 1);
-        if (existingItem && targetProductId && (isQuantityIncrease || isVariantSwap)) {
+        if (targetProductId && (validateNativeRules || isVariantSwap || isQuantityIncrease))
+            try {
+                const { data: products } = await clients.shopperProducts.getProducts({
+                    params: { query: { ids: [targetProductId], expand: ['availability', 'options'] } },
+                });
+                nativeProduct = products?.data?.[0];
+            } catch (error) {
+                nativeLookupFailed = true;
+                logger.warn('CartItemUpdate: native product rules unavailable', { targetProductId, error });
+            }
+        const savedOptions = existingItem?.optionItems?.flatMap((item) =>
+            item.optionId && item.optionValueId ? [{ optionId: item.optionId, optionValueId: item.optionValueId }] : []
+        );
+        const requestedOptions =
+            optionItems ??
+            ((!productId || productId === existingItem?.productId) && quantity === existingItem?.quantity
+                ? savedOptions
+                : undefined);
+        if (validateNativeRules && !nativeProduct) {
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code: ErrorCode.INVALID_INPUT,
+                        message: 'Product amount options are unavailable. Please try again.',
+                    }),
+                },
+                { status: 400 }
+            );
+        }
+        if (validateNativeRules && !isValidQuantity(quantity, getCartQuantityRules(nativeProduct))) {
+            return data(
+                {
+                    success: false,
+                    error: createActionError({
+                        code: ErrorCode.INVALID_INPUT,
+                        message: 'Choose a quantity that matches the product minimum and increment',
+                    }),
+                },
+                { status: 400 }
+            );
+        }
+        if (
+            !getLocalInventoryContext(context) &&
+            existingItem &&
+            targetProductId &&
+            (isQuantityIncrease || isVariantSwap)
+        ) {
             const isPickupItem = { value: false };
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             // A pickup line is bound to a store's inventory, not site ATS. The minicart stepper submits only
@@ -157,24 +234,8 @@ export const action = createBasketAction(
             // Check site availability. A pickup line (identified by its shipment c_fromStoreId) is bound to store
             // stock, not site ATS, so the site check does not apply to it.
             if (!isPickupItem.value) {
-                let product;
-                let siteLookupFailed = false;
-                try {
-                    const { data: productsData } = await clients.shopperProducts.getProducts({
-                        params: { query: { ids: [targetProductId], expand: ['availability'] } },
-                    });
-                    product = productsData?.data?.[0];
-                } catch (error) {
-                    // A transient product-service failure must not block a cart edit that SCAPI would otherwise
-                    // accept. Fail open: log and fall through to the write. The place-order backstop still catches a
-                    // genuine out-of-stock at checkout.
-                    siteLookupFailed = true;
-                    logger.warn('CartItemUpdate: site availability lookup failed, allowing update', {
-                        itemId,
-                        targetProductId,
-                        error,
-                    });
-                }
+                const product = nativeProduct;
+                const siteLookupFailed = nativeLookupFailed;
                 // Reject when the product document is missing (empty result for a delisted/unknown SKU) or when its
                 // site inventory shows insufficient stock. A product with no top-level `inventory` block (a set or
                 // bundle, whose stock lives on its children) is left to SCAPI — isSiteOutOfStock would otherwise
@@ -192,11 +253,45 @@ export const action = createBasketAction(
             }
         }
 
-        const updateBody: { quantity: number; productId?: string } = { quantity };
+        const updateBody: {
+            quantity: number;
+            productId?: string;
+            optionItems?: { optionId: string; optionValueId: string }[];
+        } = {
+            quantity,
+            ...(requestedOptions ? { optionItems: requestedOptions } : {}),
+        };
         if (productId) {
             updateBody.productId = productId;
         }
 
+        const destination = getLocalInventoryContext(context);
+        if (
+            destination &&
+            existingItem &&
+            quantity < (existingItem.quantity ?? 0) &&
+            !isVariantSwap &&
+            !optionItems?.length &&
+            !existingItem.optionItems?.length &&
+            !existingItem.bonusProductLineItem &&
+            !existingItem.bundledProductItems?.length &&
+            !!existingItem.inventoryId &&
+            existingItem.inventoryId !== destination.inventoryId &&
+            (await canResolveRetainedCartLine(context, basket, existingItem))
+        ) {
+            try {
+                return await keepRetainedCartItem(context, itemId, undefined, {
+                    quantity,
+                    expectedBasket: basket,
+                });
+            } catch (error) {
+                // An intermediate reduction can still exceed B's stock. No write has occurred for this
+                // refusal; retain the old assignment and let the normal quantity-only decrease proceed.
+                if (!(error instanceof CartSubstitutionError)) throw error;
+                if (error.code !== 'CART_SUBSTITUTION_UNAVAILABLE')
+                    return data({ success: false, error: createActionError({ error }) }, { status: error.status });
+            }
+        }
         const { data: updatedBasket } = await clients.shopperBasketsV2.updateItemInBasket({
             params: {
                 path: {

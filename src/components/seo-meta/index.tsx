@@ -15,54 +15,16 @@
  */
 
 import { useTranslation } from 'react-i18next';
+import { buildDefaultSeoMeta, DEFAULT_SITE_NAME_KEY, type SeoMetaProps } from '@/lib/seo/default-meta';
 
-/** Translation key for the default site name (within the `common` namespace). */
-export const DEFAULT_SITE_NAME_KEY = 'defaultSiteName';
-
-export interface SeoMetaProps {
-    /**
-     * Page title. How it renders depends on `rawTitle`:
-     *
-     * - **Default** (`rawTitle` omitted): `"My Page | NextGen PWA Kit Store"` — site name is appended.
-     * - **`rawTitle` set**: `"My Page"` — rendered exactly as given, no suffix.
-     *
-     * When omitted entirely, the site name alone is used as the title.
-     */
-    title?: string;
-    /**
-     * Render `title` exactly as provided, without appending ` | {siteName}`.
-     * Useful for pages where the title already contains the site name or needs
-     * full control (e.g., the homepage: `<SeoMeta rawTitle title="Store Name" />`).
-     */
-    rawTitle?: boolean;
-    /** Meta description. */
-    description?: string;
-    /** When true, renders `<meta name="robots" content="noindex">` to prevent search engine indexing. */
-    noIndex?: boolean;
-    /** Override the default site name used in the title suffix. Defaults to the localized `common:defaultSiteName` translation. */
-    siteName?: string;
-    /** X (formerly Twitter) Card metadata. Omit to skip Card tags entirely (unless `openGraph` is set, in which case Card tags are auto-derived). The `twitter:` meta tag prefix is part of the Card spec and is still used by X. */
-    twitter?: {
-        cardType?: 'summary' | 'summary_large_image';
-        image?: string;
-    };
-    /** Open Graph metadata for social sharing (Facebook, LinkedIn, etc.). When set without an explicit `twitter` prop, X (formerly Twitter) Card tags are auto-derived from the Open Graph values. */
-    openGraph?: {
-        /** The OG object type. Defaults to `'website'`. */
-        type?: 'website' | 'product' | 'article';
-        /** Canonical page URL. Should be an absolute URL matching the `<link rel="canonical">`. */
-        url?: string;
-        /** Primary image URL. Must be an absolute URL for social platforms to fetch. */
-        image?: string;
-    };
-}
+export { DEFAULT_SITE_NAME_KEY, type SeoMetaProps } from '@/lib/seo/default-meta';
 
 /**
  * Renders SEO `<title>`, `<meta>`, Open Graph, and X (formerly Twitter) Card tags using
  * React 19 document metadata hoisting.
  *
  * Tags rendered anywhere in the component tree are automatically hoisted to `<head>`
- * and deduplicated (by `name` for `<meta>`, by `property` for OG, single instance for `<title>`).
+ * without merging conflicting values. Routes using resolved PMTs merge descriptors before rendering.
  * This works with streaming/Suspense — when data resolves, the tags are sent and hoisted.
  *
  * **X Card auto-derivation:** When `openGraph` is provided without an explicit `twitter` prop,
@@ -92,39 +54,25 @@ export interface SeoMetaProps {
  * <SeoMeta title="Order History" noIndex />
  * ```
  */
-export function SeoMeta({ title, rawTitle, description, noIndex, twitter, openGraph, siteName }: SeoMetaProps) {
+export function SeoMeta(props: SeoMetaProps) {
     const { t } = useTranslation('common');
-    const resolvedSiteName = siteName ?? t(DEFAULT_SITE_NAME_KEY);
-    const fullTitle = title ? (rawTitle ? title : `${title} | ${resolvedSiteName}`) : resolvedSiteName;
-    const socialTitle = title || resolvedSiteName;
-
-    const renderTwitter = twitter || openGraph;
-    const twitterCardType = twitter?.cardType ?? (openGraph?.image ? 'summary_large_image' : 'summary');
-    const twitterImage = twitter?.image ?? openGraph?.image;
-
+    const meta = buildDefaultSeoMeta({ ...props, siteName: props.siteName ?? t(DEFAULT_SITE_NAME_KEY) });
     return (
         <>
-            <title>{fullTitle}</title>
-            {description && <meta name="description" content={description} />}
-            {noIndex && <meta name="robots" content="noindex" />}
-            {openGraph && (
-                <>
-                    <meta property="og:title" content={socialTitle} />
-                    {description && <meta property="og:description" content={description} />}
-                    <meta property="og:type" content={openGraph.type ?? 'website'} />
-                    {openGraph.url && <meta property="og:url" content={openGraph.url} />}
-                    {openGraph.image && <meta property="og:image" content={openGraph.image} />}
-                    <meta property="og:site_name" content={resolvedSiteName} />
-                </>
-            )}
-            {renderTwitter && (
-                <>
-                    <meta name="twitter:card" content={twitterCardType} />
-                    <meta name="twitter:title" content={socialTitle} />
-                    {description && <meta name="twitter:description" content={description} />}
-                    {twitterImage && <meta name="twitter:image" content={twitterImage} />}
-                </>
-            )}
+            {meta.map((descriptor) => {
+                if ('title' in descriptor) return <title key="title">{descriptor.title}</title>;
+                if ('name' in descriptor)
+                    return <meta key={`name:${descriptor.name}`} name={descriptor.name} content={descriptor.content} />;
+                if ('property' in descriptor)
+                    return (
+                        <meta
+                            key={`property:${descriptor.property}`}
+                            property={descriptor.property}
+                            content={descriptor.content}
+                        />
+                    );
+                return null;
+            })}
         </>
     );
 }

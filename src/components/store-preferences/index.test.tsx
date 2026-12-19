@@ -50,7 +50,7 @@ vi.mock('@/components/toast', () => ({
 
 describe('StorePreferences', () => {
     const renderStorePreferences = () => {
-        vi.mocked(useLoaderData).mockReturnValue({ preferredStore: null, error: null });
+        vi.mocked(useLoaderData).mockReturnValue({ activeStore: null, activeError: null });
         return render(<StorePreferences />);
     };
 

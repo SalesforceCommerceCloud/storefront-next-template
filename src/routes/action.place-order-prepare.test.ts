@@ -14,6 +14,20 @@
  * limitations under the License.
  */
 
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+// Shared preflight is stubbed in action unit tests; the native transport boundary has its own integration tests.
+vi.mock('@/extensions/store-locator/lib/store-cart-review/checkout.server', () => ({
+    assertStoreCartCheckout: vi.fn(() => Promise.resolve()),
+    createStoreCartCommerceGuard: vi.fn(() => ({})),
+}));
+beforeEach(() => {
+    vi.mocked(assertStoreCartCheckout).mockResolvedValue(undefined);
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+import { InventoryQuantityError } from '@/scapi';
+import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { action as actionImpl } from './action.place-order-prepare';
 
@@ -85,6 +99,20 @@ describe('action.place-order-prepare', () => {
         expect(getBasketMock).not.toHaveBeenCalled();
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it('blocks an unresolved cart before shipment, calculation or payment preparation writes', async () => {
+        vi.mocked(assertStoreCartCheckout).mockRejectedValueOnce(
+            Response.json({ code: 'STORE_CART_REVIEW_REQUIRED' }, { status: 409 })
+        );
+        const response = await action({ request: buildRequest(), context: ctx, params: {} });
+        expect(response.status).toBe(409);
+        expect(calculateBasketForOrderMock).not.toHaveBeenCalled();
+        expect(syncPaymentInstrumentAmountMock).not.toHaveBeenCalled();
+        // @sfdc-extension-line SFDC_EXT_MULTISHIP
+        expect(resolveEmptyShipmentsMock).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     it('returns 200 success when basket validates and recalculates', async () => {
         const response = await action({ request: buildRequest(), context: ctx, params: {} });
         expect(response.status).toBe(200);
@@ -117,6 +145,39 @@ describe('action.place-order-prepare', () => {
         const response = await action({ request: buildRequest(), context: ctx, params: {} });
         expect(response.status).toBe(400);
         expect(calculateBasketForOrderMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [new InventoryQuantityError(), 400, 'INVALID_INPUT'],
+        [new LocalInventoryError('LOCAL_STOCK_UNAVAILABLE', 422), 422, 'OUT_OF_STOCK'],
+        [new LocalInventoryError('INVALID_INVENTORY_LIST'), 503, 'OPERATION_FAILED'],
+        [
+            new CommerceContextError('STORE_CHANGE_CONFIRMATION_REQUIRED', 409),
+            409,
+            'STORE_CHANGE_CONFIRMATION_REQUIRED',
+        ],
+    ])('preserves %s as HTTP %s', async (error, status, code) => {
+        calculateBasketForOrderMock.mockRejectedValueOnce(error);
+        const response = await action({ request: buildRequest(), context: ctx, params: {} });
+        expect(response.status).toBe(status);
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(await response.json()).toMatchObject({ success: false, error: { code }, step: 'placeOrder' });
+        expect(syncPaymentInstrumentAmountMock).not.toHaveBeenCalled();
+    });
+
+    it('preserves the shared store-change confirmation payload', async () => {
+        const change = {
+            success: false as const,
+            code: 'STORE_CHANGE_CONFIRMATION_REQUIRED' as const,
+            current: { storeId: 'A' },
+            candidate: { storeId: 'B' },
+        };
+        calculateBasketForOrderMock.mockRejectedValueOnce(new CommerceContextError(change.code, 409, { change }));
+        const response = await action({ request: buildRequest(), context: ctx, params: {} });
+        expect(response.status).toBe(409);
+        const body = await response.json();
+        expect(body).toMatchObject({ ...change, error: { code: change.code } });
+        expect(body).not.toHaveProperty('recovery');
     });
 
     it('returns 500 when calculate throws', async () => {

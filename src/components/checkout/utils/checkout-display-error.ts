@@ -47,6 +47,14 @@ const STEP_ERROR_KEYS: StepCodeMap = {
 };
 
 const GLOBAL_ERROR_KEYS: Record<string, string> = {
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    STORE_CART_REVIEW_REQUIRED: 'extStoreLocator:storeLocator.cartReview.checkoutBlocked',
+    STORE_CART_STALE: 'extStoreLocator:storeLocator.cartReview.stale',
+    STORE_CART_UNVERIFIED: 'extStoreLocator:storeLocator.cartReview.unverified',
+    STORE_CART_NO_BASKET: 'extStoreLocator:storeLocator.cartReview.stale',
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+    MIXED_FULFILLMENT_RESTRICTED: 'cart:mixedFulfillmentRestricted',
     NOT_FOUND: 'errors:api.basketNotFound',
     NOT_AUTHENTICATED: 'errors:api.unauthorized',
     NOT_AUTHORIZED: 'errors:api.unauthorized',

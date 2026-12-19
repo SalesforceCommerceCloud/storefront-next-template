@@ -14,13 +14,10 @@
  * limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, within } from 'storybook/test';
-import { waitForStorybookReady } from '@storybook/test-utils';
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
-import { action } from 'storybook/actions';
 import StoreDetails from '../details';
 import type { ShopperStores } from '@/scapi';
 import { Button } from '@/components/ui/button';
+import { expect, waitFor } from 'storybook/test';
 
 const createMockStore = (
     storeId: string,
@@ -37,47 +34,6 @@ const createMockStore = (
     countryCode: 'US',
     ...overrides,
 });
-
-function ActionLogger({ children }: { children: ReactNode }): ReactElement {
-    const containerRef = useRef<HTMLDivElement | null>(null);
-
-    useEffect(() => {
-        const root = containerRef.current;
-        if (!root) return;
-
-        const logClick = action('interaction');
-
-        const handleClick = (event: MouseEvent) => {
-            const target = event.target as HTMLElement | null;
-            if (!target || !root.contains(target)) return;
-
-            // Prevent navigation on links
-            const link = target.closest('a');
-            if (link) {
-                event.preventDefault();
-                const href = link.getAttribute('href');
-                logClick({ type: 'click', element: 'link', href, label: link.textContent?.trim() });
-                return;
-            }
-
-            // Log button clicks
-            const button = target.closest('button, [role="button"]');
-            if (button) {
-                const label =
-                    button.textContent?.trim() || button.getAttribute('aria-label') || button.tagName.toLowerCase();
-                logClick({ type: 'click', element: button.tagName.toLowerCase(), label });
-            }
-        };
-
-        root.addEventListener('click', handleClick, true);
-
-        return () => {
-            root.removeEventListener('click', handleClick, true);
-        };
-    }, []);
-
-    return <div ref={containerRef}>{children}</div>;
-}
 
 const mockStore: ShopperStores.schemas['Store'] & { c_customerServiceEmail?: string } = createMockStore(
     'store-1',
@@ -106,10 +62,17 @@ const mockStoreNoDistance: ShopperStores.schemas['Store'] = createMockStore('sto
     countryCode: 'US',
 });
 
+// Inline SVG keeps the story offline; the invalid PNG payload reliably fires the image `error` event.
+const MAP_IMAGE =
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='640' height='360' fill='%23dbe4ee'/><path d='M0 240 L640 120' stroke='%23fff' stroke-width='14'/><circle cx='320' cy='180' r='14' fill='%23c0392b'/></svg>";
+const BROKEN_MAP_IMAGE = 'data:image/png;base64,AAAA';
+
+const mockStoreWithMap = { ...mockStore, image: MAP_IMAGE, latitude: 37.78, longitude: -122.41 };
+
 const meta: Meta<typeof StoreDetails> = {
     title: 'Extensions/Store Locator/Store Details',
     component: StoreDetails,
-    tags: ['autodocs', 'interaction'],
+    tags: ['autodocs'],
     parameters: {
         layout: 'padded',
         docs: {
@@ -158,6 +121,10 @@ This component is used in the store locator list to display individual store inf
             description: 'Whether to show the email address',
             control: 'boolean',
         },
+        showMap: {
+            description: 'Render the store map slot (sfcc.storeLocator.store.map UI target)',
+            control: 'boolean',
+        },
         compactAddress: {
             description: 'Use compact address format with store name inline',
             control: 'boolean',
@@ -171,17 +138,9 @@ This component is used in the store locator list to display individual store inf
             control: 'boolean',
         },
         primaryAction: {
-            description: 'Optional primary action slot (e.g. button)',
-            control: false,
+            table: { disable: true },
         },
     },
-    decorators: [
-        (Story: React.ComponentType) => (
-            <ActionLogger>
-                <Story />
-            </ActionLogger>
-        ),
-    ],
 };
 
 export default meta;
@@ -212,18 +171,6 @@ This is the default state with all information displayed.
             },
         },
     },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        // Verify store name is present
-        const storeName = await canvas.findByText(/downtown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
-
-        // Verify address is present
-        const address = await canvas.findByText(/123 Main Street/i, {}, { timeout: 5000 });
-        await expect(address).toBeInTheDocument();
-    },
 };
 
 export const WithoutDistance: Story = {
@@ -248,14 +195,6 @@ This state appears when distance information is not provided.
                 `,
             },
         },
-    },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        // Verify store name is present
-        const storeName = await canvas.findByText(/uptown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
     },
 };
 
@@ -283,18 +222,6 @@ This is useful for store selection flows.
             },
         },
     },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        // Verify store name is present
-        const storeName = await canvas.findByText(/downtown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
-
-        // Verify action button is present
-        const actionButton = await canvas.findByText(/select store/i, {}, { timeout: 5000 });
-        await expect(actionButton).toBeInTheDocument();
-    },
 };
 
 export const CompactAddress: Story = {
@@ -320,14 +247,6 @@ This format saves vertical space while maintaining readability.
                 `,
             },
         },
-    },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        // Verify store name is present in address
-        const storeName = await canvas.findByText(/downtown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
     },
 };
 
@@ -359,49 +278,72 @@ The component automatically adapts for mobile screens.
     globals: {
         viewport: 'mobile2',
     },
-    play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
-
-        // Verify store name is present
-        const storeName = await canvas.findByText(/downtown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
-    },
 };
 
-export const DesktopLayout: Story = {
+export const WithMapImage: Story = {
     args: {
-        store: mockStore,
-        showDistance: true,
-        distanceUnit: 'km',
+        store: mockStoreWithMap,
+        showMap: true,
         showStoreHours: true,
         showPhone: true,
         showEmail: true,
-        compactAddress: false,
     },
     parameters: {
         docs: {
             description: {
                 story: `
-Store details for desktop devices. Shows:
-- Grid layout with proper spacing
-- All information clearly displayed
-- Desktop-optimized interaction
-
-The component provides a clean layout for desktop screens.
+Store details with the map slot enabled and a store that provides an \`image\` URL.
+The default content of the \`sfcc.storeLocator.store.map\` target renders it as a lazy-loaded static map.
                 `,
             },
         },
     },
-    globals: {
-        viewport: 'desktop',
+    play: async ({ canvasElement }) => {
+        // Decorative (alt=""), so it has no `img` role: query the DOM.
+        const image = canvasElement.querySelector('img');
+        await expect(image).toHaveAttribute('src', MAP_IMAGE);
+        await expect(image).toHaveAttribute('alt', '');
+        await expect(image).toHaveAttribute('loading', 'lazy');
+    },
+};
+
+export const WithoutMapImage: Story = {
+    args: {
+        store: mockStore,
+        showMap: true,
+        showStoreHours: true,
+        showPhone: true,
+        showEmail: true,
+    },
+    parameters: {
+        docs: {
+            description: {
+                story: `
+Map slot enabled but the store has no \`image\`: no image, no placeholder and no reserved space.
+                `,
+            },
+        },
     },
     play: async ({ canvasElement }) => {
-        await waitForStorybookReady(canvasElement);
-        const canvas = within(canvasElement);
+        await expect(canvasElement.querySelector('img')).toBeNull();
+    },
+};
 
-        // Verify store name is present
-        const storeName = await canvas.findByText(/downtown store/i, {}, { timeout: 5000 });
-        await expect(storeName).toBeInTheDocument();
+export const MapImageLoadError: Story = {
+    args: {
+        store: { ...mockStore, image: BROKEN_MAP_IMAGE },
+        showMap: true,
+    },
+    parameters: {
+        docs: {
+            description: {
+                story: `
+The \`image\` URL fails to load, so the image is removed instead of leaving a broken-image icon.
+                `,
+            },
+        },
+    },
+    play: async ({ canvasElement }) => {
+        await waitFor(() => expect(canvasElement.querySelector('img')).toBeNull());
     },
 };

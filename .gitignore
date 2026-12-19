@@ -10,6 +10,7 @@ node_modules/
 # Build outputs
 dist/
 build/
+release-artifacts/
 .react-router/
 *.tsbuildinfo
 
@@ -18,6 +19,7 @@ build/
 .env.local
 .env.*.local
 # Per-vertical dev env files (may hold instance secrets)
+.env.luxury
 .env.footwear
 
 # Logs
@@ -34,7 +36,12 @@ coverage/
 
 # Storybook
 storybook-static/
+.storybook/.static-assets/
 .storybook/tests/generated-stories/
+
+# GraphQL schema contract: a pending breaking-change decision (the committed contract is schema.graphql)
+src/graphql/generated/schema.draft.graphql
+src/graphql/generated/schema.exceptions.json
 
 # OS
 .DS_Store
@@ -67,11 +74,16 @@ dw.json
 # Generated per-vertical tsconfigs (see scripts/internal/generate-vertical-tsconfig.mjs).
 # tsconfig.json (fashion/default) is checked in; non-default verticals are
 # generated on demand by `typecheck:<vertical>`.
+/tsconfig.minimal.json
 /tsconfig.cosmetic.json
 /tsconfig.foundations.json
 /tsconfig.footwear.json
 /tsconfig.furniture.json
 /tsconfig.luxury.json
-# The generator test writes a throwaway tsconfig.fashion.json for the route-less
-# case and deletes it in afterAll; ignore it so an interrupted run can't stage it.
+/tsconfig.grocery.json
+# Fashion uses the generated config to exclude inactive verticals consistently.
 /tsconfig.fashion.json
+.env.fashion
+.env.cosmetic
+.vercel
+.env*

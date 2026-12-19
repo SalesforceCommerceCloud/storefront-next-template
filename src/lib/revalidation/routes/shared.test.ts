@@ -63,12 +63,23 @@ describe('isContextMutation', () => {
         expect(isContextMutation(resourceRoutes.cartItemAdd)).toBe(false);
     });
 
-    test('does NOT match a selected-store change', () => {
+    test('leaves selected-store effects to the outcome-aware rule', () => {
         expect(isContextMutation(resourceRoutes.setSelectedStore)).toBe(false);
     });
 });
 
 describe('isIdentityMutation', () => {
+    test.each([
+        resourceRoutes.verifyPasswordlessOtp,
+        resourceRoutes.passkeyFinishAuthentication,
+        resourceRoutes.postOrderRegister,
+        routes.resetPassword,
+    ])('refreshes identity-dependent reads after %s', (path) => {
+        expect(isIdentityMutation(path)).toBe(true);
+        expect(isIdentityMutation(`/MarketStreet/en-US${path}`)).toBe(true);
+        expect(isAmbientMutation(path)).toBe(true);
+    });
+
     test('matches the unprefixed login path', () => {
         expect(isIdentityMutation(routes.login)).toBe(true);
     });
@@ -149,9 +160,8 @@ describe('isAmbientMutation', () => {
             expect(isAmbientMutation(resourceRoutes.wishlistAdd)).toBe(false);
         });
 
-        // setSelectedStore / cartPickupStoreUpdate are deliberately excluded — a store change only stales reads that
-        // pass query.inventoryIds, which the suppress-by-default page loaders don't. Pin that decision here.
-        test('does NOT match a selected-store change', () => {
+        // Active selection changes native pricing/promotions regardless of inventoryIds.
+        test('leaves selected-store effects to the outcome-aware rule', () => {
             expect(isAmbientMutation(resourceRoutes.setSelectedStore)).toBe(false);
         });
     });

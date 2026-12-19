@@ -17,39 +17,27 @@
 // NOTE: This file is auto-generated. Do not edit manually.
 // Run 'pnpm locales:aggregate-extensions' to regenerate this file.
 
-// @sfdc-extension-line SFDC_EXT_BNPL
+import appointmentSchedulingTranslations from '@/extensions/appointment-scheduling/locales/en-GB/translations.json';
 import bnplTranslations from '@/extensions/bnpl/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_BOPIS
 import bopisTranslations from '@/extensions/bopis/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES
 import customerPreferencesTranslations from '@/extensions/customer-preferences/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_MULTISHIP
+import deliverySlotsTranslations from '@/extensions/delivery-slots/locales/en-GB/translations.json';
 import multishipTranslations from '@/extensions/multiship/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_PRODUCT_CONTENT
 import productContentTranslations from '@/extensions/product-content/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
 import ratingsReviewsTranslations from '@/extensions/ratings-reviews/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
 import shippingDeliveryTranslations from '@/extensions/shipping-delivery/locales/en-GB/translations.json';
-// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import storeLocatorTranslations from '@/extensions/store-locator/locales/en-GB/translations.json';
 
 // Namespace is based on the following convention: extPascalCase, and it's the pascal case of the folder name (e.g. store-locator -> extStoreLocator)
 export default {
-    // @sfdc-extension-line SFDC_EXT_BNPL
+    extAppointmentScheduling: appointmentSchedulingTranslations,
     extBnpl: bnplTranslations,
-    // @sfdc-extension-line SFDC_EXT_BOPIS
     extBopis: bopisTranslations,
-    // @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES
     extCustomerPreferences: customerPreferencesTranslations,
-    // @sfdc-extension-line SFDC_EXT_MULTISHIP
+    extDeliverySlots: deliverySlotsTranslations,
     extMultiship: multishipTranslations,
-    // @sfdc-extension-line SFDC_EXT_PRODUCT_CONTENT
     extProductContent: productContentTranslations,
-    // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
     extRatingsReviews: ratingsReviewsTranslations,
-    // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
     extShippingDelivery: shippingDeliveryTranslations,
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     extStoreLocator: storeLocatorTranslations,
 };

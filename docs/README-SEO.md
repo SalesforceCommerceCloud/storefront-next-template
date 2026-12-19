@@ -134,6 +134,44 @@ it('preserves view param', () => {
 
 **When not to add a parameter:** If the parameter doesn't change the page's main content, don't add it to the allowlist. Examples include analytics flags, modal triggers, and UI preferences.
 
+## robots.txt and Root Public Files
+
+| What | Where it is served | Notes |
+|------|--------------------|-------|
+| `/robots.txt` | [`src/routes/robots[.txt].ts`](../src/routes/robots%5B.txt%5D.ts) | Allow-all by default. Deny-all when `app.robots.allowCrawlers` is `false`. |
+| Other top-level files in `public/` (verification files, `ads.txt`, `favicon.ico`) | `/<name>` and `<basePath>/<name>` | Served by the preview and Managed Runtime server before the app. Nested folders (`public/images/...`) are not served at the root. |
+| `/.well-known/*` | Not served in preview or on Managed Runtime | Add a resource route, or route the path at the CDN. |
+
+### Deny crawlers on non-production environments
+
+One bundle is promoted across Managed Runtime environments, so a static `public/robots.txt` cannot differ between production and staging. Set this variable on every non-production environment:
+
+```bash
+PUBLIC__app__robots__allowCrawlers=false
+```
+
+The route then returns `User-agent: *` / `Disallow: /`. Leave it unset (or `true`) on production. See [`app.robots`](./README-CONFIG-OPTIONS.md#robots).
+
+To serve a richer policy (sitemap links, per-path rules), edit the response bodies in the route. In a multi-site setup one policy applies to every site on the host, so use a route that reads the request host if sites need different policies.
+
+### Let Business Manager own robots.txt
+
+To manage the policy in Business Manager instead of code, route `/robots.txt` to the B2C Commerce origin with an eCDN routing rule:
+
+```
+http.request.uri.path eq "/robots.txt"
+```
+
+The eCDN picks the origin before the request reaches Managed Runtime, so the route can stay in place. The B2C Commerce origin serves the [Business Manager robots.txt](https://help.salesforce.com/s/articleView?id=cc.b2c_generating_a_robots_txt_file.htm&type=5) for the instance with a `200`, and the host must be in the site's hostname aliases. See [Configure Routing Rules in Business Manager](https://developer.salesforce.com/docs/commerce/sfnext/guide/sfnext-mrt-routing-bm.html).
+
+### Rules for root public files
+
+- **Precedence:** a route for the same path always wins, as does a custom server middleware. A same-named file shadows a splat or SEO URL rule for that path.
+- **Development:** Vite serves `public/` itself and runs before React Router, so in `pnpm dev` a file wins over a route of the same path. Preview and production prefer the route.
+- **Caching:** `Cache-Control: public, max-age=3600, s-maxage=3600`. A changed file can take up to an hour to reach the CDN after a deploy. `/robots.txt` from the route uses a five-minute TTL.
+- **Skipped:** dotfiles, directories, source maps, and React Router build artifacts (`*.data`, `__spa-fallback.html`, `index.html`).
+- **Security headers:** these responses bypass the app's [security headers](./README-SECURITY-HEADERS.md) and set only `X-Content-Type-Options: nosniff`. Do not put HTML that relies on CSP in `public/`.
+
 ## Page Titles and Meta Tags (`SeoMeta`)
 
 `SeoMeta` is a React component defined in [`src/components/seo-meta/index.tsx`](../src/components/seo-meta/index.tsx). Route components render this component to add page-level `<title>` and `<meta>` tags. `SeoMeta` handles page titles, descriptions, robots directives, Open Graph tags, and X (formerly Twitter) Card tags.
@@ -158,7 +196,7 @@ For an ecommerce storefront, these tags are especially useful because:
 |---------|------|
 | Title | `<title>` |
 | Description | `<meta name="description">` |
-| Robots | `<meta name="robots" content="noindex">` when `noIndex` is true |
+| Robots | `<meta name="robots" content="noindex">` when `noIndex` is true; `noindex,nofollow` when `noFollow` is also set |
 | Open Graph | `og:title`, `og:description`, `og:type`, `og:url`, `og:image`, `og:site_name` |
 | X Card / Twitter Card | `twitter:card`, `twitter:title`, `twitter:description`, `twitter:image` |
 
@@ -187,11 +225,25 @@ import { SeoMeta } from '@/components/seo-meta';
 |------|------|---------|-------------|
 | `title` | `string` | — | Page title. By default it renders as `{title} \| {siteName}`. If omitted, the site name alone is used. |
 | `rawTitle` | `boolean` | `false` | Render `title` exactly as given, with no ` \| {siteName}` suffix. See [Title Modes](#title-modes) below. |
-| `description` | `string` | — | Meta description. Also reused for Open Graph and X Card description tags when those are rendered. |
+| `description` | `string` | — | Meta description, rendered as given. Pass plain text; see [Catalog Descriptions](#catalog-descriptions). Also reused for Open Graph and X Card description tags when those are rendered. |
 | `noIndex` | `boolean` | `false` | Adds `<meta name="robots" content="noindex">`. |
+| `noFollow` | `boolean` | `false` | With `noIndex`, renders `noindex,nofollow` instead. Ignored without `noIndex`. |
 | `siteName` | `string` | `t('common:defaultSiteName')` | Override the site name used in the title suffix and `og:site_name`. |
 | `twitter` | `object` | — | X Card metadata (`cardType`, `image`). The `twitter:` meta tag prefix is part of the Card spec and is still used by X. |
 | `openGraph` | `object` | — | Open Graph metadata (`type`, `url`, `image`) for social sharing. When provided without `twitter`, X Card tags are auto-derived from the Open Graph values. |
+
+### Catalog Descriptions
+
+Product short descriptions are Commerce Cloud markup and can contain HTML. Resolve them to plain text in the loader with `resolveSeoDescription` from `@/utils/seo-description.server`, which keeps the HTML parser out of the client bundle. It takes a value or an ordered list of candidates, returns the first with readable text, strips tags, decodes entities, and truncates to 160 characters.
+
+```tsx
+// loader
+const seoDescription = resolveSeoDescription([product.pageDescription, product.shortDescription, fallback]);
+return { product, seoDescription };
+
+// component
+<SeoMeta title={product.name} description={loaderData.seoDescription} />
+```
 
 ### Title Modes
 
@@ -350,23 +402,24 @@ export default function MyNewPage() {
 | Route | Title | Description | Open Graph / Twitter | noIndex |
 |-------|-------|-------------|----------------------|---------|
 | `/` (Home) | Store name (raw) | Welcome message | Yes | — |
-| `/c/*` or configured category prefix | Category name | Category page/general description | Yes | — |
-| `/p/*` or configured product prefix | Product name | Product page/short description | Yes | — |
+| `/c/*` or configured category prefix | Category name | Page description → description → generated fallback | Yes | — |
+| `/p/*` or configured product prefix | Product name | Page description → short description → generated fallback | Yes | — |
 | Configured `/{content-prefix}/{content|page}/*` | Content or page name | Content description | Yes | — |
 | `/search` | Search query | Result count + query | Yes | — |
 | `/about-us` | About Us | Store mission description | Yes | — |
 | `/login` | Sign In | Sign in prompt | Yes | — |
-| `/cart` | Cart | Cart review prompt | Yes | — |
+| `/cart` | Cart | Cart review prompt | Yes | `noindex,nofollow` (route `meta`; canonical and hreflang dropped) |
 | `/signup` | Sign Up | Account creation prompt | Yes | — |
 | `/checkout` | Checkout | — | No | Yes |
 | `/order-confirmation/:orderNo` | Order Confirmation | — | No | Yes |
 | `/account/*` (all sub-pages) | Page-specific title | — | No | Yes |
+| 403, 404 and 410 error pages | Error title | — | No | `noindex,nofollow` (root `meta`; canonical and hreflang dropped) |
 
-**Note on search and cart indexability:** The template indexes `/search` and `/cart` by default. Some storefronts prefer to add `noIndex` to internal search results (to avoid thin/duplicate content) and to the cart page (session-specific content). Evaluate whether these pages provide value as search landing pages for your store and add noIndex if they do not.
+**Note on search indexability:** The template indexes `/search` by default. Some storefronts add `noIndex` to internal search results to avoid thin or duplicate content. 5xx error pages stay indexable so a temporary outage doesn't deindex the URL.
 
 ### Why Some Pages Use `noIndex`
 
-Pages behind authentication (account, wishlist, orders) and transactional pages (checkout, order confirmation) use `noIndex` because:
+Pages behind authentication (account, wishlist, orders) and transactional pages (cart, checkout, order confirmation) use `noIndex` because:
 
 - **Account pages aren't useful landing pages for search**: Crawlers trying to visit account, wishlist, or order pages will usually be redirected to the login page instead of seeing the actual account content.
 - **Checkout pages are often empty without shopper state**: A crawler visiting checkout without an active basket will usually see an empty or unusable checkout experience, which is not helpful in search results.
@@ -395,3 +448,23 @@ The storefront streams HTML to shoppers, sending the shell as soon as it's ready
 ### Crawlable Load-More Pagination
 
 Category pages (PLPs) use a JavaScript "load more" flow for shoppers, but the full result set stays crawlable through a `?page=N` query parameter. Each paginated request server-renders one result window and emits `<link rel="prev">` and `<link rel="next">` tags so a crawler can traverse the set. The canonical URL of every page in the set stays the base category URL (see [Canonical URLs](#canonical-urls)), so the paginated variants don't compete for ranking.
+
+## SLAS Scope for the SEO Fallback
+
+The URL-mapping fallback on unmatched routes calls Shopper SEO, so the shopper SLAS client needs the `sfcc.shopper-seo` scope. Without it those calls fail with a scope error. The `code:deploy` lifecycle hook warns when the scope is missing (see the `storefront-next-dev` README, "SLAS scope check on deploy").
+
+## Merchant Page Meta Tags
+
+Home, category and existing CMS content pages fetch resolved tags through Shopper SEO. PDP keeps the product API's `pageMetaTags` expansion and existing JSON-LD merge. Tags are available in the initial HTML head. Priority is route defaults, then Page Designer, then page-type tags. Merchant titles render verbatim. Canonical URLs and hreflang retain the existing storefront policy.
+
+For headless requests, `${OriginalRequestURL}` can resolve to the Commerce API URL. Configure locale-specific storefront values for URL tags such as `og:url`, and verify them against the public page; resolved merchant values are rendered verbatim.
+
+`features.pageMetaTags` defaults to `{ enabled: true, timeoutMs: 1500 }`. Disabling it makes no generic metadata requests. Empty results, unavailable metadata and whitespace-only merchant values preserve route defaults. Nonblank values retain their authored whitespace. The shared timeout starts at metadata enrichment and includes waiting for the selected Page Designer page, the mapped lookup and response-body consumption. Late page resolutions do not start new metadata requests; the route retains its original page promise for rendering. One request-scoped signal initiates cancellation of outstanding metadata transports and bodies before deadline fallback. Authentication, refresh and other commerce requests keep their own cancellation ownership; no cancellation completion is awaited. Ordinary deferred page failures stay with the rendered regions rather than rejecting a valid PDP through optional metadata. Requests use the active site and locale and require the backend's Shopper SEO permission (`sfcc.shopper-seo` for shopper-token authentication).
+
+Page Designer requires verified `features.pageMetaTags.pageDesignerContentIds` entries mapping the selected page ID to its backing content ID. Unmapped pages retain page-type/default metadata; the integration does not assume these identifiers are equal. Preview uses the selected page's mapping.
+
+For MRT runtime configuration, override the complete `PUBLIC__app__features__pageMetaTags` JSON object with `enabled`, `timeoutMs` and the verified map. The optional mapping property is absent from defaults, so a direct leaf override for that property is ignored.
+
+Generic JSON-LD documents render separately in the head with the CSP nonce. Merchant document types suppress conflicting generated fallback schemas. On PDP, accepted product-API JSON-LD objects override the matching Page Designer Product entity. Other graph entities, contexts and references are retained; distinct explicit identities stay separate. Legacy product-API arrays remain ignored. Product schema renders through the head only. Malformed tags/documents are ignored. Content-folder listing UI and merchant canonical overrides are not included.
+
+Existing merchant projects must adopt the loader and rendering changes; upgrading the runtime SDK alone does not modify template-owned routes.

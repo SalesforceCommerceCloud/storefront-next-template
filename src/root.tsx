@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { type PropsWithChildren, useEffect, useMemo, useRef } from 'react';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
+import { type PropsWithChildren, Suspense, lazy, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 // React Router
 import {
@@ -28,19 +30,20 @@ import {
     Scripts,
     ScrollRestoration,
     useLocation,
+    useHref,
     useRevalidator,
     useRouteLoaderData,
 } from 'react-router';
 import type { Route } from './+types/root';
-import { routes } from '@/route-paths';
+import { routes, resourceRoutes } from '@/route-paths';
 
 // Third-party libraries
 import { createInstance, type i18n } from 'i18next';
 import { I18nextProvider, useTranslation, initReactI18next } from 'react-i18next';
-import { PageDesignerProvider, type PageUpdateMode } from '@salesforce/storefront-next-runtime/design/react/core';
 import { createStorefrontStylesheetLink } from '@salesforce/storefront-next-runtime/design/react/preload';
 import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 import { dataStoreMiddlewareLazy, sitesMiddlewareLazy } from '@salesforce/storefront-next-runtime/data-store';
+import { shopperConfigurationsLoaderMiddleware } from '@/middlewares/shopper-configurations-loader.server';
 import {
     buildUrl,
     SiteProvider,
@@ -51,10 +54,21 @@ import {
 
 // Middlewares
 import authMiddlewareServer, { getAuth as getAuthServer } from '@/middlewares/auth.server';
-import { getPublicSessionData } from '@/middlewares/auth.utils';
-import createBasketMiddleware, { basketResourceContext, type BasketSnapshot } from '@/middlewares/basket.server';
+import {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    COOKIE_AUTH_RECOVERY_GUARD,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    getAuthRecoveryStage,
+    getPublicSessionData,
+} from '@/middlewares/auth.utils';
+import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
+import createBasketMiddleware, { basketResourceContext } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
+import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
+import { isPreviewActive, getPreviewExpiry } from '@salesforce/storefront-next-runtime/share-preview';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
+import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
 import legacyRoutesMiddlewareClient from '@/middlewares/legacy-routes.client';
 import {
     performanceMetricsMiddlewareClient,
@@ -70,9 +84,8 @@ import { i18nextMiddleware } from '@/middlewares/i18next.server';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import {
     selectedStoreMiddleware,
-    selectedStoreContext,
+    homeStorePromptDismissedContext,
 } from '@/extensions/store-locator/middlewares/selected-store.server';
-import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { correlationMiddleware } from '@/middlewares/correlation.server';
 import { requestOriginMiddleware } from '@/middlewares/request-origin';
@@ -84,16 +97,28 @@ import { siteUrlConfigMiddleware } from '@/middlewares/site-url-config.server';
 import { modeDetectionMiddlewareServer, modeDetectionMiddlewareClient } from '@/middlewares/mode-detection';
 import { maintenanceMiddleware } from '@/middlewares/maintenance.server';
 import { securityHeadersMiddleware } from '@/middlewares/security-headers.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import { getSecurityNonce } from '@salesforce/storefront-next-runtime/security';
 import { useSecurityNonceFromContext } from '@salesforce/storefront-next-runtime/security/react';
 import { errorCacheControlMiddleware } from '@/middlewares/error-cache-control.server';
+import { authPrivacyMiddleware } from '@/middlewares/auth-privacy.server';
 
 // Components
 import { CartMutationToastWatcher } from '@/components/cart/cart-mutation-toast-watcher';
+import TrustedAgentBanner, {
+    AuthFailureObserver,
+    AuthRecoveryCard,
+    AuthRecoveryView,
+} from '@/components/trusted-agent/banner';
+import { getAuthRecovery, getServerAuthRecovery, subscribeAuthRecovery } from '@/lib/auth/recovery';
+import { BasketHandoffWarning } from '@/components/cart/basket-handoff-warning';
 
 // Providers
 import AuthProvider from '@/providers/auth';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 import BasketProvider, { BasketCookieReconciler } from '@/providers/basket';
+import { HybridBasketReconciler } from '@/hooks/use-hybrid-basket-refresh';
 import { ComposeProviders } from '@/providers/compose-providers';
 import { CorrelationProvider } from '@/providers/correlation';
 import { PasskeyRegistrationProvider } from '@/providers/passkey-registration';
@@ -106,15 +131,18 @@ import CimulateAgent, { isCimulateEnabled, resolveShopperAgentConfig } from '@/c
 
 // Hooks
 import { useExecutePendingAction } from '@/hooks/use-execute-pending-action';
-import { usePasskeyRegistration } from '@/hooks/use-passkey-registration';
 import { applyAttribution, useAttribution } from '@/hooks/use-attribution';
+import { useTrackingConsent } from '@/hooks/use-tracking-consent';
+import { useHistoryCacheInvalidation } from '@/hooks/use-history-cache-invalidation';
 
 // Lib/Utils
 import type { PublicSessionData } from '@/lib/api/types';
 import { useCurrency } from '@/lib/currency/use-currency';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
+import { EngagementConsentObserver } from '@/analytics/engagement-consent-observer';
 import { PageViewTracker } from '@/analytics/page-view-tracker';
 import { buildSeoMetaDescriptors } from '@/utils/seo';
+import { PageJsonLdHead } from '@/components/seo-meta/page-json-ld-head';
 
 // Assets
 import favicon from '/favicon.ico';
@@ -123,13 +151,23 @@ import favicon from '/favicon.ico';
 import { primaryFont } from '@/lib/fonts';
 
 // Styles
-import { PageDesignerInit } from '@/page-designer-init';
+import { PageDesignerRoot } from '@/page-designer-init';
 import appStylesHref from '@/theme/index.css?url';
 
 // Extensions
 import { UITargetProviders } from '@/targets/ui-target-providers';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-import StoreLocatorProvider from '@/extensions/store-locator/providers/store-locator';
+import { storeSelectionMiddleware, shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { toPublicShoppingContext, type PublicShoppingContext } from '@/extensions/store-locator/lib/public-selection';
+import StoreLocatorProvider, { type SelectedStoreResolution } from '@/extensions/store-locator/providers/store-locator';
+import { resolveSelectedStore } from '@/extensions/store-locator/lib/resolve-selected-store.server';
+import { STORE_RECOVER_COOKIE } from '@/extensions/store-locator/lib/late-auth-recovery';
+import { getCookieNameWithSiteId, parseAllCookies } from '@/lib/cookie-utils.server';
+import {
+    getContextReadiness,
+    toPublicContextReadiness,
+    type PublicContextReadiness,
+} from '@/lib/auth/context-readiness.server';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 
@@ -137,6 +175,16 @@ import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 // logo implementations (raster, inline-SVG, etc.) can be provided per brand.
 import Logo from '@/components/logo';
 import { SkipLink } from '@/components/skip-link';
+
+const PasskeyRegistrationTrigger = lazy(() => import('@/components/passkey-registration-trigger'));
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+// Only fetched when a page renders degraded, so the common path ships none of the banner.
+const ContextDegradedBanner = lazy(() => import('@/extensions/store-locator/components/context-degraded-banner'));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+const SharePreviewBanner = lazy(() => import('@/components/share-preview-banner'));
+
 export const links: Route.LinksFunction = () => {
     return [
         // Preload critical fonts
@@ -146,11 +194,21 @@ export const links: Route.LinksFunction = () => {
     ];
 };
 
-export const meta: Route.MetaFunction = ({ loaderData }) => {
+/** Error statuses that mean the URL itself should not be indexed. */
+const NOINDEX_ERROR_STATUSES: ReadonlySet<number> = new Set([403, 404, 410]);
+
+export const meta: Route.MetaFunction = ({ loaderData, error }) => {
+    // A missing, forbidden or gone URL must not be indexed or advertise itself as canonical, so these
+    // errors drop the request-derived canonical/hreflang tags. Transient statuses (401, 429) and 5xx keep
+    // the default metadata: a rate limit, expired session or outage shouldn't tell crawlers to deindex the page.
+    if (isRouteErrorResponse(error) && NOINDEX_ERROR_STATUSES.has(error.status)) {
+        return [{ name: 'robots', content: 'noindex,nofollow' }];
+    }
     return loaderData?.seoMeta ?? [];
 };
 
 export const middleware: MiddlewareFunction<Response>[] = [
+    authPrivacyMiddleware,
     correlationMiddleware,
     errorCacheControlMiddleware,
     requestOriginMiddleware,
@@ -158,6 +216,8 @@ export const middleware: MiddlewareFunction<Response>[] = [
     modeDetectionMiddlewareServer,
     appConfigMiddlewareServer,
     securityHeadersMiddleware,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    graphqlGuardMiddleware,
     // Registers the lazy DAL sites loader, then (behind commerce.sitesFromDal) rewrites
     // commerce.sites before siteContextMiddleware reads it. Both must run after appConfig
     // populates the config contexts and before siteContextMiddleware resolves the site.
@@ -165,6 +225,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     sitesConfigMiddleware,
     siteContextMiddleware, // Must run after appConfig, before i18next and currency
     ...dataStoreMiddlewareLazy,
+    shopperConfigurationsLoaderMiddleware, // Fallback source for dataStoreMiddlewareLazy preferences off Managed Runtime
     siteUrlConfigMiddleware, // Must run after siteContextMiddleware (entry key uses site id)
     i18nextMiddleware,
     pageDesignerResolutionMiddleware,
@@ -172,16 +233,21 @@ export const middleware: MiddlewareFunction<Response>[] = [
     // createOrder call (W-23493124). Order-independent — the factory reads the value off the
     // inbound request and closes over it; it depends on no other middleware's context.
     attributionForwardingMiddleware,
-    selectedStoreMiddleware /** @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    selectedStoreMiddleware,
     performanceMetricsMiddlewareServer,
     maintenanceMiddleware,
     authMiddlewareServer,
-    createBasketMiddleware(),
+    sharePreviewMiddleware,
     shopperContextMiddlewareServer,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeSelectionMiddleware,
+    createBasketMiddleware(),
     // Must run after authMiddlewareServer (reads the final session userType). Writes the JS-readable
     // `__sfdc_usertype` hint in its response phase so AuthProvider can restore the header auth state
     // under a cached app shell. Writes only the userType hint — never the httpOnly token cookies.
     userTypeHintMiddleware,
+    wishlistSessionMiddleware,
 ];
 
 export const clientMiddleware: MiddlewareFunction<Record<string, DataStrategyResult>>[] = [
@@ -201,10 +267,10 @@ import { i18nextOnClient } from '@/i18n-client-init';
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/root';
 
-export const loader = ({
+export const loader = async ({
     context,
     request,
-}: Route.LoaderArgs): {
+}: Route.LoaderArgs): Promise<{
     // Public auth data - only non-sensitive fields, safe to serialize
     clientAuth: PublicSessionData;
     // Client-safe view: extractClientConfig strips app.serverExtension before this loader
@@ -218,9 +284,17 @@ export const loader = ({
     locale: Locale;
     site: Site;
     currency: string;
-    selectedStoreInfo: SelectedStoreInfo | null /** @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    shoppingContext: PublicShoppingContext | null;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    selectedStoreResolution: Promise<SelectedStoreResolution>;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    homeStorePromptDismissed: boolean;
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextReadiness: PublicContextReadiness;
     correlationId: string;
-    pageDesignerPageUpdateMode: PageUpdateMode;
+    isSharePreviewActive: boolean;
+    sharePreviewExpiry: number | undefined;
     pageDesignerMode: 'EDIT' | 'PREVIEW' | undefined;
     // Pre-computed in the loader (server-only) so seo.ts stays out of the client bundle
     seoMeta: MetaDescriptor[];
@@ -230,7 +304,8 @@ export const loader = ({
     errorTranslations: Record<string, unknown>;
     // CSP nonce for inline scripts; null when security headers middleware is disabled
     nonce: string | null;
-} => {
+    agentLifecycle?: boolean;
+}> => {
     const session = getAuthServer(context);
 
     const appConfig = getConfig(context);
@@ -240,7 +315,20 @@ export const loader = ({
     const { i18next } = getTranslation(context);
 
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-    const selectedStoreInfo = context.get(selectedStoreContext) ?? null;
+    const selectedStoreResolution = resolveSelectedStore(context).then(({ selectedStoreInfo, error, authError }) => ({
+        selectedStoreInfo,
+        error,
+        authError,
+    }));
+    // One-shot client retry after a late 401: await the read so the auth middleware sees the 401 before the
+    // response head is sent and can refresh. Skipped while a recovery guard is present (further 401s escalate or throw instead of retrying).
+    const cookies = parseAllCookies(request.headers.get('cookie'));
+    // The auth middleware namespaces its guard cookie by site, so read it under the same name.
+    const recoveryStage = getAuthRecoveryStage(cookies[getCookieNameWithSiteId(COOKIE_AUTH_RECOVERY_GUARD, context)]);
+    // The recover flag is namespaced by site too, so a flag set for another site on this host is ignored.
+    if (cookies[getCookieNameWithSiteId(STORE_RECOVER_COOKIE, context)] && recoveryStage === 0)
+        await selectedStoreResolution;
+    const homeStorePromptDismissed = context.get(homeStorePromptDismissedContext) ?? false;
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     // Get resolved site, locale, and currency from site context middleware
@@ -265,20 +353,26 @@ export const loader = ({
     const clientAuth = getPublicSessionData(session);
 
     const requestUrl = new URL(request.url);
+    const agentLifecycle = context.get(trustedAgentContext)?.lifecycleRoute ?? false;
 
-    const seoMeta = buildSeoMetaDescriptors({
-        site,
-        appConfig,
-        // Use the resolved public origin (custom domain on MRT) rather than
-        // requestUrl.origin (lambda-internal hostname on hybrid deployments)
-        // so canonical/hreflang URLs match what the customer is actually browsing.
-        origin: getAppOrigin(context),
-        locale,
-        location: { pathname: requestUrl.pathname, search: requestUrl.search },
-    });
+    const seoMeta = agentLifecycle
+        ? []
+        : buildSeoMetaDescriptors({
+              site,
+              appConfig,
+              // Use the resolved public origin (custom domain on MRT) rather than
+              // requestUrl.origin (lambda-internal hostname on hybrid deployments)
+              // so canonical/hreflang URLs match what the customer is actually browsing.
+              origin: getAppOrigin(context),
+              locale,
+              location: { pathname: requestUrl.pathname, search: requestUrl.search },
+          });
 
     // CSP nonce produced by securityHeadersMiddleware; null when middleware is disabled.
     const nonce = getSecurityNonce(context);
+
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const publicShoppingContext = toPublicShoppingContext(context.get(shoppingContext));
 
     return {
         // Read the precomputed client view from the context — `appConfigMiddlewareServer`
@@ -292,25 +386,46 @@ export const loader = ({
         locale,
         site,
         currency,
-        selectedStoreInfo /** @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        shoppingContext: publicShoppingContext,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        selectedStoreResolution,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        homeStorePromptDismissed,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextReadiness: toPublicContextReadiness(getContextReadiness(context)),
         correlationId,
+        isSharePreviewActive: appConfig.features.sharePreview.enabled && isPreviewActive(request),
+        sharePreviewExpiry: appConfig.features.sharePreview.enabled ? getPreviewExpiry(request) : undefined,
         maintenance,
         clientAuth,
         seoMeta,
         getI18next: () => i18next,
         errorTranslations: (i18next.getResourceBundle(i18next.language, 'routeError') as Record<string, unknown>) ?? {},
-        pageDesignerPageUpdateMode: appConfig.features.livePreview ? 'client' : 'server',
         pageDesignerMode: isDesignModeActive(request) ? 'EDIT' : isPreviewModeActive(request) ? 'PREVIEW' : undefined,
         nonce,
+        ...(agentLifecycle && { agentLifecycle: true }),
     };
 };
 
 // This creates a union type where properties unique to either loader are optional
 // Properties present in both loaders remain required
-type ServerLoaderData = ReturnType<typeof loader>;
+type ServerLoaderData = Awaited<ReturnType<typeof loader>>;
 type LoaderData = ServerLoaderData;
 
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+const LazyCartSlotOwner = lazy(() => import('@/extensions/delivery-slots/components/cart-slot-owner'));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
 export function Layout({ children }: PropsWithChildren) {
+    useEffect(() => {
+        // Remove the value written by older checkout registrations after an upgrade.
+        try {
+            sessionStorage.removeItem('checkoutRegistrationTokens');
+        } catch {
+            // Storage can be unavailable in restricted browser contexts.
+        }
+    }, []);
     const data = useRouteLoaderData<LoaderData>('root');
     // The root loader already strips server-only namespaces (app.serverExtension) from
     // `appConfig` before returning it, so window.__APP_CONFIG__ inherits the same clean
@@ -378,10 +493,35 @@ export function Layout({ children }: PropsWithChildren) {
                 />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <Meta />
+                <PageJsonLdHead nonce={nonce} />
                 <Links />
             </head>
             <body className="antialiased flex flex-col min-h-screen">
-                {children}
+                <AuthProvider
+                    value={data?.clientAuth}
+                    siteId={data?.site?.id}
+                    clientContextTokenEnabled={appConfig?.auth.clientContextTokenEnabled}
+                    siteQueryParameter={appConfig?.siteDetectionConfig?.lookupQuerystring}
+                    siteHeader={appConfig?.siteDetectionConfig?.lookupHeader}
+                    analyticsIdentityUrl={
+                        appConfig && data?.site && data?.locale
+                            ? buildUrl({
+                                  to: resourceRoutes.analyticsIdentity,
+                                  urlConfig: appConfig.url,
+                                  params: {
+                                      siteId: data.site.alias ?? data.site.id,
+                                      localeId: appConfig.localeAliasMap?.[data.locale.id] ?? data.locale.id,
+                                  },
+                              })
+                            : undefined
+                    }>
+                    <TrackingConsentProvider
+                        config={appConfig?.engagement.analytics.trackingConsent}
+                        clientContextTokenEnabled={appConfig?.auth.clientContextTokenEnabled}
+                        siteId={data?.site?.id}>
+                        {children}
+                    </TrackingConsentProvider>
+                </AuthProvider>
                 <AppToaster />
                 <ScrollRestoration nonce={nonce} />
                 <Scripts nonce={nonce} />
@@ -406,6 +546,8 @@ function ErrorPageContent({
     statusDetails,
     goToHomepageLabel,
     allRightsReservedLabel,
+    skipToMainContentLabel,
+    recoveryAction,
 }: {
     status: number | undefined;
     details: string | undefined;
@@ -417,6 +559,8 @@ function ErrorPageContent({
     statusDetails?: string;
     goToHomepageLabel: string;
     allRightsReservedLabel: string;
+    skipToMainContentLabel?: string;
+    recoveryAction?: { action: string; label: string };
 }) {
     return (
         <>
@@ -424,7 +568,7 @@ function ErrorPageContent({
                 root `meta` returns [] without loaderData, so <Meta/> emits no <title> on the
                 error path — set one here to satisfy the document-title a11y rule. */}
             <title>{title}</title>
-            <SkipLink />
+            <SkipLink label={skipToMainContentLabel} />
             {/* Simple Header */}
             <header className="bg-header-background text-header-foreground sticky top-0 z-50">
                 <div className="section-container">
@@ -469,6 +613,14 @@ function ErrorPageContent({
                                 className="inline-block bg-primary px-12 py-3 text-base font-semibold text-primary-foreground no-underline transition-colors hover:bg-primary/90">
                                 {goToHomepageLabel}
                             </a>
+                            {recoveryAction && (
+                                // Keep sign-out usable on an early error before hydration or loader providers.
+                                <form method="post" action={recoveryAction.action} className="mt-4">
+                                    <button type="submit" className="underline underline-offset-4">
+                                        {recoveryAction.label}
+                                    </button>
+                                </form>
+                            )}
                         </div>
 
                         {/* Stack trace (only in dev mode with stack) */}
@@ -491,8 +643,7 @@ function ErrorPageContent({
                                 </pre>
                                 <div className="px-4 py-3 border-t border-border">
                                     <p className="text-xs text-muted-foreground">
-                                        To disable stack traces in production, turn off{' '}
-                                        <code className="text-xs">unstable_devTools</code> in your router config.
+                                        Stack traces are shown in development only.
                                     </p>
                                 </div>
                             </div>
@@ -568,9 +719,27 @@ function TranslatedErrorPageContent({
     );
 }
 
+/**
+ * Renders in place of `App`, so it mounts Page Designer itself. Inside Page Designer, the error page's
+ * plain links (home button, logo) then keep the mode; without it they load a page the frame can't show.
+ */
 export function ErrorBoundary({ error }: { error: unknown }) {
+    const rootData = useRouteLoaderData<typeof loader>('root');
+    return (
+        <PageDesignerRoot mode={rootData?.pageDesignerMode}>
+            <RootErrorContent error={error} />
+        </PageDesignerRoot>
+    );
+}
+
+function RootErrorContent({ error }: { error: unknown }) {
     // All hooks must be called unconditionally before any early returns.
     const rootData = useRouteLoaderData<typeof loader>('root');
+    const authRecovery = useSyncExternalStore(subscribeAuthRecovery, getAuthRecovery, getServerAuthRecovery);
+    const deploymentHomepageUrl = useHref('/');
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const deploymentCartUrl = useHref(routes.cart);
+    const { trackingConsent } = useTrackingConsent();
 
     const language =
         (typeof window !== 'undefined' && i18nextOnClient ? i18nextOnClient.language : undefined) ||
@@ -611,7 +780,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
                   localeId: rootData.appConfig.localeAliasMap?.[rootData.locale.id] ?? rootData.locale.id,
               },
           })
-        : '/';
+        : deploymentHomepageUrl;
 
     // Capture first-touch `dw_attribution` here too (W-23493124). A campaign link that lands
     // directly on a 404/route error renders this ErrorBoundary instead of App, so the App-tree
@@ -619,12 +788,39 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     // is browser-only (never runs during SSR), and `applyAttribution` is fail-open, so it cannot
     // destabilize the error page. ErrorBoundary has no Site/Config providers, so resolve the cookie
     // domain from loader data with the same per-site-over-global precedence `useAttribution` uses;
-    // the DNT decision is read straight from the cookie inside `applyAttribution`.
+    // effective local denial takes precedence, with the raw DNT cookie retained as a fallback.
     const attributionCookieDomain = rootData?.site?.cookies?.domain || rootData?.appConfig?.cookies?.domain;
     useEffect(() => {
-        applyAttribution(attributionCookieDomain);
-    }, [attributionCookieDomain]);
+        if (
+            rootData?.agentLifecycle ||
+            rootData?.clientAuth?.authMode === 'trusted-agent' ||
+            /\/login\/agent(?:\/(authorize|callback|complete))?\/?$/.test(window.location.pathname)
+        )
+            return;
+        applyAttribution(attributionCookieDomain, trackingConsent);
+    }, [attributionCookieDomain, rootData?.agentLifecycle, rootData?.clientAuth?.authMode, trackingConsent]);
 
+    if (
+        authRecovery &&
+        (!authRecovery.contextVersion ||
+            !rootData?.clientAuth?.authContextVersion ||
+            authRecovery.contextVersion === rootData.clientAuth.authContextVersion)
+    ) {
+        return i18nextInstance ? (
+            <I18nextProvider i18n={i18nextInstance}>
+                <AuthRecoveryView destination={authRecovery.url} />
+            </I18nextProvider>
+        ) : (
+            // Without root loader data there are no translations, but the page is still a normal storefront
+            // document, so it must use the same styled card rather than bare elements.
+            <AuthRecoveryCard
+                destination={authRecovery.url}
+                title="Session update required"
+                message="Your session needs authorization or has changed. Continue to review the current context. Your last action will not be resubmitted."
+                continueLabel="Continue"
+            />
+        );
+    }
     // Redirect maintenance errors before rendering.
     if (error && error.toString().includes('MAINTENANCE_ERROR')) {
         return <Navigate to={routes.maintenance} replace />;
@@ -639,9 +835,98 @@ export function ErrorBoundary({ error }: { error: unknown }) {
         details = error.statusText;
     } else if (error instanceof Error) {
         details = error.message;
-        stack = error.stack;
-    } else if (typeof error === 'string') {
+        // Stack traces are development-only. Source maps are emitted for every build, so a
+        // production stack can expose source paths and server internals to shoppers.
+        if (import.meta.env.DEV) {
+            stack = error.stack;
+        }
+    } else if (typeof error === 'string' && import.meta.env.DEV) {
+        // Thrown strings are not sanitized by React Router, so they can carry server internals.
+        // Show them in development only; production falls back to the generic message.
         details = error;
+    }
+
+    // Recovery destinations come from server context, never the failed callback
+    // URL: retry must not exchange an already-consumed token/code or repeat a POST.
+    const failureData = isRouteErrorResponse(error) ? error.data : undefined;
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    if (
+        ['STORE_CART_REVIEW_REQUIRED', 'STORE_CART_STALE', 'STORE_CART_UNVERIFIED', 'STORE_CART_NO_BASKET'].includes(
+            failureData?.code
+        )
+    ) {
+        const translate = (key: string, fallback: string) =>
+            i18nextInstance?.t(key, { ns: 'routeError', defaultValue: fallback }) ?? fallback;
+        const cartUrl = rootData?.site
+            ? buildUrl({
+                  to: routes.cart,
+                  urlConfig: rootData.appConfig.url,
+                  params: {
+                      siteId: rootData.site.alias ?? rootData.site.id,
+                      localeId: rootData.appConfig.localeAliasMap?.[rootData.locale.id] ?? rootData.locale.id,
+                  },
+              })
+            : deploymentCartUrl;
+        return (
+            <ErrorPageContent
+                status={status}
+                details={undefined}
+                stack={undefined}
+                homepageUrl={cartUrl}
+                title={translate('storeCartReview.title', 'Review your cart before checkout')}
+                message={translate(
+                    'storeCartReview.message',
+                    'Some items need attention or could not be verified for your selected store. Return to your cart to review them before paying.'
+                )}
+                goToHomepageLabel={translate('storeCartReview.returnToCart', 'Return to cart')}
+                allRightsReservedLabel={translate('allRightsReserved', 'All rights reserved.')}
+                skipToMainContentLabel={translate('storeCartReview.skipToContent', 'Skip to main content')}
+            />
+        );
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    const recovery = failureData?.recovery;
+    const internalPath = (value: unknown): value is string =>
+        typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !/[\\\r\n]/.test(value);
+    if (recovery && internalPath(recovery.retryUrl) && internalPath(recovery.logoutAction)) {
+        const confirmation = failureData.code === 'STORE_CHANGE_CONFIRMATION_REQUIRED';
+        const translate = (key: string, fallback: string) =>
+            i18nextInstance?.t(key, { ns: 'routeError', defaultValue: fallback }) ?? fallback;
+        return (
+            <ErrorPageContent
+                status={status}
+                details={undefined}
+                stack={undefined}
+                homepageUrl={recovery.retryUrl}
+                title={
+                    confirmation
+                        ? translate('commerceContext.confirmationTitle', 'Store confirmation required')
+                        : translate('commerceContext.unavailableTitle', 'Your shopping session needs attention')
+                }
+                message={
+                    confirmation
+                        ? translate(
+                              'commerceContext.confirmationMessage',
+                              'Your current store and basket are unchanged. A store change needs confirmation before you can continue.'
+                          )
+                        : translate(
+                              'commerceContext.unavailableMessage',
+                              'We couldn’t finish preparing your shopping session. You can retry without signing in again.'
+                          )
+                }
+                secondaryMessage={translate(
+                    'commerceContext.signOutMessage',
+                    'You can sign out to continue as a guest. Signing out clears your current basket.'
+                )}
+                goToHomepageLabel={translate('commerceContext.retry', 'Try again')}
+                recoveryAction={{
+                    action: recovery.logoutAction,
+                    label: translate('commerceContext.signOut', 'Sign out'),
+                }}
+                allRightsReservedLabel={translate('allRightsReserved', 'All rights reserved.')}
+                skipToMainContentLabel="Skip to main content"
+            />
+        );
     }
 
     // Root loader ran — render with active locale translations.
@@ -675,6 +960,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
             message={fallbackContent.message}
             goToHomepageLabel="Go to Homepage"
             allRightsReservedLabel="All rights reserved."
+            skipToMainContentLabel="Skip to main content"
         />
     );
 }
@@ -686,17 +972,25 @@ export default function App({
         getI18next,
         currency: loaderCurrency,
         correlationId,
+        isSharePreviewActive,
+        sharePreviewExpiry,
         pageDesignerMode,
-        pageDesignerPageUpdateMode,
+        agentLifecycle = false,
         site,
         locale,
         // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-        selectedStoreInfo,
+        homeStorePromptDismissed,
+        selectedStoreResolution,
+        shoppingContext: committedShoppingContext,
+        contextReadiness,
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     },
 }: {
     loaderData: LoaderData;
 }) {
+    // Drops the history-cached listings when an ambient change (login, currency, ...) makes them stale.
+    useHistoryCacheInvalidation();
+
     // Currency is always provided by loader (which reads from middleware)
     if (!loaderCurrency) {
         throw new Error('Currency is required but not provided by loader');
@@ -721,11 +1015,7 @@ export default function App({
     // Under a cached shell the loader currency is frozen; restore from the cookie post-hydration.
     // The cookie name is bundled app config (never changes at runtime), so read it straight from
     // appConfig rather than threading it through the loader.
-    const currency = useCurrency(
-        loaderCurrency,
-        site.supportedCurrencies,
-        appConfig.siteContext?.currencyCookieName ?? 'currency'
-    );
+    const currency = useCurrency(loaderCurrency, site.supportedCurrencies, appConfig.siteContext?.currencyCookieName);
 
     // Memoize the providers array to prevent unnecessary remounting of providers on render
     const providers = useMemo(
@@ -737,15 +1027,32 @@ export default function App({
                 // include i18next.language since these infos tend to go together.
                 // site will drive the language/locale and currency
                 [SiteProvider, { site, locale, language: i18next.language, currency }],
-                // siteId resolves the namespaced `__sfdc_usertype` hint cookie so AuthProvider can
-                // restore the header auth state under a cached app shell. Must be the raw site.id
-                // (not the alias) to match the cookie the userType-hint middleware writes.
-                [AuthProvider, { value: clientAuth, siteId: site.id }],
-                [BasketProvider, { snapshot: basketSnapshot }],
+                // Auth and tracking consent live in Layout so errors and identity changes preserve local denial.
                 [CorrelationProvider, { value: correlationId }],
                 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-                [StoreLocatorProvider, { selectedStoreInfo }],
+                [
+                    StoreLocatorProvider,
+                    {
+                        selectedStoreResolution,
+                        contextRevision: committedShoppingContext?.contextRevision,
+                        entryEnabled: appConfig.features.storeEntry?.enabled,
+                        confirmedChangesEnabled: isStoreCartReviewEnabled(appConfig, currency),
+                        preserveContextForPickupChoices:
+                            appConfig.features.localInventory?.enabled === true ||
+                            (appConfig.features.shopperContext.enabled &&
+                                appConfig.features.shopperContext.storeSelectionEnabled === true),
+                        homeStorePromptDismissed,
+                        identity: JSON.stringify([
+                            clientAuth?.userType,
+                            clientAuth?.customerId,
+                            clientAuth?.usid,
+                            locale,
+                            currency,
+                        ]),
+                    },
+                ],
                 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                [BasketProvider, { snapshot: basketSnapshot }],
             ] as const,
         [
             correlationId,
@@ -757,7 +1064,9 @@ export default function App({
             site,
             locale,
             // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-            selectedStoreInfo,
+            homeStorePromptDismissed,
+            selectedStoreResolution,
+            committedShoppingContext,
             // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         ]
     );
@@ -768,7 +1077,12 @@ export default function App({
 
     const shopperAgent = resolveShopperAgentConfig(appConfig);
     const shopperAgentEnabled = isCimulateEnabled(shopperAgent?.enabled);
+    const assisted = clientAuth?.authMode === 'trusted-agent';
     const { pathname } = useLocation();
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const cartOwnerActive = useRef(false);
+    if (pathname.replace(/\/$/, '').endsWith(routes.cart)) cartOwnerActive.current = true;
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     const shopperAgentDisabledByRoute = useMemo(() => {
         const patterns = shopperAgent?.disabledPathPatterns;
         if (!patterns || patterns.length === 0) return false;
@@ -783,33 +1097,65 @@ export default function App({
 
     const innerTree = (
         <UITargetProviders>
-            <AuthActionExecutor />
+            {/* @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS */}
+            {cartOwnerActive.current && (
+                <Suspense fallback={null}>
+                    <LazyCartSlotOwner />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS */}
+            {isSharePreviewActive && (
+                <Suspense fallback={null}>
+                    <SharePreviewBanner expiry={sharePreviewExpiry} />
+                </Suspense>
+            )}
+            {typeof window !== 'undefined' && <EngagementConsentObserver />}
+            <TrustedAgentBanner />
+            {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
+            {contextReadiness?.status === 'degraded' && (
+                <Suspense fallback={null}>
+                    <ContextDegradedBanner />
+                </Suspense>
+            )}
+            {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
+            {(appConfig.features.trustedAgent?.enabled || clientAuth?.authContextVersion) && (
+                <AuthFailureObserver version={clientAuth?.authContextVersion} />
+            )}
+            {!assisted && <AuthActionExecutor />}
             <BasketCookieReconciler />
+            {hybridEnabled && <HybridBasketReconciler />}
             <CartMutationToastWatcher />
-            {passkeyEnabled && <PasskeyRegistrationTrigger />}
+            <BasketHandoffWarning />
+            {passkeyEnabled && !assisted && (
+                <Suspense fallback={null}>
+                    <PasskeyRegistrationTrigger />
+                </Suspense>
+            )}
             {hybridEnabled && <BackNavigationRevalidator />}
-            <PageDesignerProvider
-                clientId="storefront-next"
-                targetOrigin="*"
-                usid={clientAuth?.usid}
-                pageUpdateMode={pageDesignerPageUpdateMode}
-                mode={pageDesignerMode}>
-                <PageDesignerInit />
+            <PageDesignerRoot mode={pageDesignerMode}>
                 <Outlet />
-            </PageDesignerProvider>
-            <TrackingConsentBanner />
-            {typeof window !== 'undefined' && <PageViewTracker />}
-            {typeof window !== 'undefined' && <AttributionCapture />}
+            </PageDesignerRoot>
+            {!assisted && <TrackingConsentBanner />}
+            {!assisted && typeof window !== 'undefined' && <PageViewTracker />}
+            {!assisted && typeof window !== 'undefined' && <AttributionCapture />}
         </UITargetProviders>
     );
 
     return (
-        <ComposeProviders providers={providers}>
-            {passkeyEnabled ? <PasskeyRegistrationProvider>{innerTree}</PasskeyRegistrationProvider> : innerTree}
-            {shopperAgentEnabled && !shopperAgentDisabledByRoute && (
-                <CimulateAgent cimulateConfiguration={shopperAgent} />
+        <ComposeProviders
+            key={`${clientAuth?.authMode ?? 'shopper'}:${clientAuth?.customerId ?? 'guest'}:${clientAuth?.actingAgent?.agentId ?? ''}`}
+            providers={providers}>
+            {agentLifecycle ? (
+                <Outlet />
+            ) : passkeyEnabled ? (
+                <PasskeyRegistrationProvider>{innerTree}</PasskeyRegistrationProvider>
+            ) : (
+                innerTree
             )}
-            {shopperAgentEnabled && shopperAgentDisabledByRoute && (
+            {!agentLifecycle && !assisted && shopperAgentEnabled && (
+                <CimulateAgent cimulateConfiguration={shopperAgent} disabled={shopperAgentDisabledByRoute} />
+            )}
+            {!agentLifecycle && shopperAgentEnabled && shopperAgentDisabledByRoute && (
                 <style>{'.commerce-client-shopper-agent{display:none !important;}'}</style>
             )}
         </ComposeProviders>
@@ -822,11 +1168,6 @@ export default function App({
  */
 function AuthActionExecutor() {
     useExecutePendingAction();
-    return null;
-}
-
-function PasskeyRegistrationTrigger() {
-    usePasskeyRegistration();
     return null;
 }
 

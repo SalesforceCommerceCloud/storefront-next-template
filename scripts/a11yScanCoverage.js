@@ -79,6 +79,8 @@ const SCANNED_ROUTES = {
     '_app._index': 'homepage',
     '_app.c.$': 'plp',
     '_app.p.$': 'pdp',
+    '_app.market': 'grocery-market',
+    '_app.shop.$productId': 'grocery-product',
     '_app.search': 'search',
     '_app.cart': 'cart',
     '_checkout.checkout': 'checkout',
@@ -115,6 +117,8 @@ const ALLOWLIST = {
     '_app.cms.$': 'configuration-gated: requires a content prefix and deployed content fixture',
 
     // Non-visual handlers: return a Response, not a themed page.
+    'analytics-identity': 'non-visual: returns shopper analytics identity as JSON',
+    'robots[.txt]': 'non-visual: returns the robots.txt policy as text/plain, no page chrome',
     '_empty.$': 'non-visual: catch-all that throws a 404 Response, no page chrome',
     '_empty.preview.component': 'non-visual: Page Designer preview harness, 404 unless in preview context',
     '_empty.logout': 'non-visual: server action only, invalidates the session and redirects, no rendered page',
@@ -136,11 +140,17 @@ const ALLOWLIST = {
     '_app.privacy': 'deferred:auto-discovery,vertical-exclusive (luxury) static content page, no Scenario yet',
     '_app.privacy-choices': 'deferred:auto-discovery,vertical-exclusive (luxury) static content page, no Scenario yet',
     '_app.terms': 'deferred:auto-discovery,vertical-exclusive (luxury) static content page, no Scenario yet',
-    '_app.boutiques': 'deferred:auto-discovery,vertical-exclusive (luxury) boutique locator, no Scenario yet',
+    '_app.appointments':
+        'deferred:auto-discovery,vertical-exclusive (luxury) appointment booking page, no Scenario yet',
     '_app.find-your-watch': 'deferred:auto-discovery,vertical-exclusive (luxury) watch-finder page, no Scenario yet',
     '_app.collections._index': 'deferred:auto-discovery,vertical-exclusive (luxury) collections index, no Scenario yet',
     '_app.collections.$collection':
         'deferred:auto-discovery,vertical-exclusive (luxury) collection detail page, no Scenario yet',
+    '_app.buy-it-again': 'deferred:auto-discovery,vertical-exclusive (grocery) auth-gated page, no Scenario yet',
+    '_app.c.recipes': 'redirect-only: forwards /c/recipes to /recipes (scanned as recipes-index)',
+    '_app.recipes._index': 'deferred:auto-discovery,vertical-exclusive (grocery) recipe list page, no Scenario yet',
+    '_app.recipes.$recipeId':
+        'deferred:auto-discovery,vertical-exclusive (grocery) recipe detail page, no Scenario yet',
     '_app.account.overview': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.passkeys': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.store-preferences': 'deferred:auto-discovery,auth-gated, no Scenario yet',
@@ -152,6 +162,21 @@ const ALLOWLIST = {
     '_empty.forgot-password': 'deferred:auto-discovery,no Scenario yet',
     '_empty.reset-password': 'deferred:auto-discovery,token-gated, no Scenario yet',
     '_empty.maintenance': 'deferred:auto-discovery,ops page, no Scenario yet',
+    '_empty.login_.agent': 'deferred:auto-discovery,requires features.trustedAgent enabled, no Scenario yet',
+    '_empty.login_.agent_.authorize': 'loader-only redirect to the SLAS authorize URL, renders no page',
+    '_empty.login_.agent_.callback': 'loader-only redirect after the SLAS callback, renders no page',
+    '_empty.login_.agent_.complete':
+        'deferred:auto-discovery,popup handoff page reachable only after a completed authorization, no Scenario yet',
+    'api.graphql': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.graphiql': 'deferred:auto-discovery,build-gated developer tool, no Scenario yet',
+    'api.v1.sessions': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.login': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.logout': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.otp.request': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.otp.verify': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.passwordless.authorize': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.passwordless.token': 'deferred:auto-discovery,auth-gated, no Scenario yet',
+    'api.v1.sessions.refresh': 'deferred:auto-discovery,auth-gated, no Scenario yet',
 };
 
 // =============================================================================

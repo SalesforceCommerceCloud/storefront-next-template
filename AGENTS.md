@@ -50,6 +50,7 @@ pnpm build                       # Production build
 pnpm preview                     # Preview production build
 pnpm push                        # Deploy to Commerce Cloud Managed Runtime
 pnpm cartridge:generate          # Extract Page Designer metadata
+pnpm graphql:generate            # Regenerate GraphQL operation modules, schema.graphql, resolver types (--check: graphql:check)
 
 # Quality
 pnpm typecheck
@@ -129,7 +130,7 @@ These rules take priority when designing routes, components, and state. Apply th
 2. **Classify every data field per route.** Critical data (SEO, LCP, CLS, HTTP status) is `await`ed in the loader. Non-critical data is returned as an unresolved Promise. Interaction-driven data is fetched via `useFetcher` on user action.
 3. **Never block the loader on non-critical data.** Return the Promise directly — don't `await` recommendations, reviews, or below-the-fold content.
 4. **Export `shouldRevalidate` on routes with URL-driven filtering.** Prevent redundant loader re-execution when only search params change and the loader already handles them on the next navigation.
-5. **No `clientLoader` or `clientAction`.** Only server `loader` and server `action` exports are permitted in route modules.
+5. **No `clientLoader` or `clientAction`.** Only server `loader` and server `action` exports are permitted in route modules. Exceptions: the selected-store route's transport-only `clientAction` must call native `serverAction()` exactly once, return its result unchanged, and map only recognized lost-response errors to an unknown preference outcome. It must never retry/replay writes or move server validation or persistence to the client; redirects, aborts, CSRF failures and unrelated errors retain native behavior. See [Selection workflow](./docs/README-PREFERRED-STORE.md#selection-workflow). The category and search routes additionally export a transport-only `clientLoader` that serves Back/Forward arrivals from the in-memory listing history cache and otherwise calls the server loader; see [Listing History Cache](./docs/README-DATA.md#listing-history-cache).
 
 ### Rendering & Visual Stability
 
@@ -311,9 +312,15 @@ The docs below are where architectural detail lives — consult them for tasks i
 - [docs/README-STATE.md](./docs/README-STATE.md) — State management: server state, URL state, optimistic UI
 - [docs/README-ADAPTER-PATTERN-GUIDE.md](./docs/README-ADAPTER-PATTERN-GUIDE.md) — Adapter pattern for data fetching (Einstein, Active Data, custom)
 - [docs/README-SCAPI.md](./docs/README-SCAPI.md) — SCAPI client overrides and custom APIs
+- [docs/README-GRAPHQL.md](./docs/README-GRAPHQL.md) — Backend for Frontend (BFF) layer: GraphQL at `/api/graphql` and in-process `execute`: concept, getting started, calling it over HTTP and from loaders, defaults and limits, troubleshooting, pre-ship checklist
+- [docs/README-GRAPHQL-CUSTOMIZATION.md](./docs/README-GRAPHQL-CUSTOMIZATION.md) — GraphQL customization how-tos: extending the schema, resolvers, limits, middleware, persisted operations, integrations, removal
+- [docs/README-GRAPHQL-AUTH.md](./docs/README-GRAPHQL-AUTH.md) — Headless session API (`/api/v1/sessions`): SLAS tokens as JSON for non-browser clients, refresh handling
+- [docs/README-GRAPHQL-DEPLOYMENT.md](./docs/README-GRAPHQL-DEPLOYMENT.md) — BFF deployment models: storefront BFF (in-process) vs BFF-only, calling a BFF-only deployment on MRT and Cloudflare, extension key, capabilities
+- [docs/README-GRAPHQL-SECURITY.md](./docs/README-GRAPHQL-SECURITY.md) — GraphQL security map: which protection acts at which stage of a request, which threat each answers, how the limits fit together, and what the defaults leave to you
 - [docs/README-CONFIG.md](./docs/README-CONFIG.md) — Configuration system (including `PUBLIC__` prefix behavior)
 - [docs/README-CONFIG-OPTIONS.md](./docs/README-CONFIG-OPTIONS.md) — Configuration options reference
 - [docs/README-AUTH.md](./docs/README-AUTH.md) — Authentication patterns
+- [docs/README-CCT.md](./docs/README-CCT.md) — CCT guest authentication, integration, and migration
 - [docs/README-COOKIE-DOMAIN.md](./docs/README-COOKIE-DOMAIN.md) — Configurable cookie domains: storefront config (`app.cookies.domain` + per-site), the matching Business Manager setting, verification, rollout
 - [docs/README-EMAIL-VERIFICATION.md](./docs/README-EMAIL-VERIFICATION.md) — Email verification: OTP flows, passwordless registration/login, account details badge, Change Email
 - [docs/README-TURNSTILE.md](./docs/README-TURNSTILE.md) — Cloudflare Turnstile bot protection (BFF verification, two-tier health, fail-open)
@@ -342,4 +349,5 @@ The docs below are where architectural detail lives — consult them for tasks i
 
 **Development:**
 - [docs/README-HYBRID-PROXY.md](./docs/README-HYBRID-PROXY.md) — Hybrid proxy for local development
+- [docs/README-VERCEL.md](./docs/README-VERCEL.md) — Deploying to Vercel: `sfnext vercel init|build|push`, project settings, limitations
 - [src/extensions/README.md](./src/extensions/README.md) — Extensions system (including `@sfdc-extension-*` markers)

@@ -39,10 +39,11 @@ const mockGetAuth = vi.mocked(getAuth);
 const ACTIVE_DATA_HOST = 'https://zzrf-001.dx.commercecloud.salesforce.com';
 const ANALYTICS_URL = `${ACTIVE_DATA_HOST}/on/demandware.store/Sites-${mockAltSiteObject.id}-Site/${mockAltSiteObject.defaultLocale}/__Analytics-Start?dwac=0.123`;
 
-function createArgs(method: string, targetUrl?: string) {
+function createArgs(method: string, targetUrl?: string, cookie?: string) {
     const params = targetUrl ? `?url=${encodeURIComponent(targetUrl)}` : '';
+    const headers: HeadersInit = cookie ? { cookie } : {};
     return {
-        request: new Request(`http://localhost${resourceRoutes.analyticsProxy}${params}`, { method }),
+        request: new Request(`http://localhost${resourceRoutes.analyticsProxy}${params}`, { method, headers }),
         url: new URL(`http://localhost${resourceRoutes.analyticsProxy}${params}`),
         params: {},
         context: new RouterContextProvider(),
@@ -60,6 +61,11 @@ beforeEach(() => {
 });
 
 describe('resource.analytics-proxy', () => {
+    it('suppresses assisted analytics before sending any request or exporting dwsid', async () => {
+        mockGetAuth.mockReturnValue({ authMode: 'trusted-agent', dwsid: 'assisted-session' });
+        expect((await action(createArgs('POST', ANALYTICS_URL))).status).toBe(204);
+        expect(fetch).not.toHaveBeenCalled();
+    });
     it('should return 400 when url parameter is missing', async () => {
         const response = await loader(createArgs('GET'));
         expect(response.status).toBe(400);
@@ -131,6 +137,53 @@ describe('resource.analytics-proxy', () => {
         expect(setCookie).toBe(ecomCookie);
     });
 
+    it('forwards all upstream cookies for CCT sessions', async () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token' } as never);
+        const cookies = [
+            'usid_RefArchGlobal=plaintext; Path=/',
+            'cc-nx-g_RefArchGlobal=legacy; Path=/',
+            'cc-at_RefArchGlobal=legacy; Path=/',
+            'cqcid=analytics-id; Path=/',
+            'dwsid=analytics-session; Path=/',
+        ];
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => cookies });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual(cookies);
+    });
+
+    it('forwards legacy auth and analytics cookies for token sessions', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'guest', dwsid: 'existing-dwsid' } as never);
+        const cookies = [
+            'usid_RefArchGlobal=plaintext; Path=/',
+            'cc-nx-g_RefArchGlobal=legacy; Path=/',
+            'cc-at_RefArchGlobal=legacy; Path=/',
+            'enc_user_id_RefArchGlobal=legacy; Path=/',
+            'id_token_RefArchGlobal=legacy; Path=/',
+            'idp_refresh_token_RefArchGlobal=legacy; Path=/',
+            'dwsid=analytics-session; Path=/',
+        ];
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => cookies });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual(cookies);
+    });
+
+    it('forwards cc-nx for registered sessions', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'registered' } as never);
+        const cookie = 'cc-nx_RefArchGlobal=registered; Path=/';
+        const upstream = new Response(null, { status: 200 });
+        Object.defineProperty(upstream.headers, 'getSetCookie', { value: () => [cookie] });
+        vi.mocked(fetch).mockResolvedValue(upstream);
+
+        const response = await action(createArgs('POST', ANALYTICS_URL));
+        expect(response.headers.getSetCookie()).toEqual([cookie]);
+    });
+
     it('should return no Set-Cookie when ECOM returns none', async () => {
         const mockResponse = new Response(null, { status: 200 });
         Object.defineProperty(mockResponse.headers, 'getSetCookie', {
@@ -160,5 +213,38 @@ describe('resource.analytics-proxy', () => {
         const response = await loader(createArgs('GET', ANALYTICS_URL));
 
         expect(response.status).toBe(502);
+    });
+
+    it('should forward _ttp and ttclid cookies alongside dwsid', async () => {
+        await loader(createArgs('GET', ANALYTICS_URL, 'dwsid=existing-dwsid; _ttp=abc123; ttclid=xyz789'));
+
+        expect(fetch).toHaveBeenCalledWith(
+            ANALYTICS_URL,
+            expect.objectContaining({
+                headers: { Cookie: 'dwsid=existing-dwsid; _ttp=abc123; ttclid=xyz789' },
+            })
+        );
+    });
+
+    it('should forward _ttp without ttclid when only _ttp is present', async () => {
+        await loader(createArgs('GET', ANALYTICS_URL, '_ttp=abc123'));
+
+        expect(fetch).toHaveBeenCalledWith(
+            ANALYTICS_URL,
+            expect.objectContaining({
+                headers: { Cookie: 'dwsid=existing-dwsid; _ttp=abc123' },
+            })
+        );
+    });
+
+    it('should not match _ttp in cookie names like x_ttp (boundary safety)', async () => {
+        await loader(createArgs('GET', ANALYTICS_URL, 'x_ttp=fake; _ttp=real'));
+
+        expect(fetch).toHaveBeenCalledWith(
+            ANALYTICS_URL,
+            expect.objectContaining({
+                headers: { Cookie: 'dwsid=existing-dwsid; _ttp=real' },
+            })
+        );
     });
 });

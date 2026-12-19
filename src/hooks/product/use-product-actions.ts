@@ -14,28 +14,33 @@
  * limitations under the License.
  */
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { useFetcher, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useNavigate } from '@/hooks/use-navigate';
 import { useTranslation } from 'react-i18next';
+import { notifyProductAdded } from '@/hooks/added-to-cart-store';
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { ShopperProducts, ShopperBasketsV2 } from '@/scapi';
 import { useToast } from '@/components/toast';
 import { resourceRoutes } from '@/route-paths';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { usePickup } from '@/extensions/bopis/context/pickup-context';
+import { usePickupInventory } from '@/extensions/bopis/context/pickup-inventory';
 import { getStoreIdForBasketItem } from '@/extensions/bopis/lib/basket-utils';
 import { isSelectedDeliveryOptionValid } from '@/extensions/bopis/lib/product-actions';
 import { getPickupStoreFromMap } from '@/extensions/bopis/lib/store-utils';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 import { useBasket, useBasketUpdater } from '@/providers/basket';
 import { setMiniCartOpen } from '@/hooks/mini-cart-store';
-import { useItemFetcher } from '@/hooks/use-item-fetcher';
+import { registerPendingCartMutation, unregisterPendingCartMutation } from '@/hooks/cart-mutation-toast-store';
+import { useAuth } from '@/providers/auth';
+import { getItemFetcherKey, useItemFetcher } from '@/hooks/use-item-fetcher';
 import { isProductSet, isProductBundle } from '@/lib/product/product-utils';
 import { hasPurchasablePrice } from '@/lib/product/price-utils';
-import {
-    // @sfdc-extension-line SFDC_EXT_BOPIS
-    FULFILLMENT_OPTION_IDS,
-    type SelectedFulfillmentOption,
-} from '@/components/fulfillment/types';
+import { getQuantityRules, isValidQuantity } from '@/lib/product/quantity';
+// @sfdc-extension-line SFDC_EXT_BOPIS
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
+import { type SelectedFulfillmentOption } from '@/components/fulfillment/types';
 import { useAnalytics } from '../use-analytics';
 import {
     getEffectiveStockLevel,
@@ -46,7 +51,10 @@ import {
     hasDeferredAvailability,
     isInStock as isProductInStock,
 } from '@/lib/product/inventory-utils';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { useStoreEntryAdd } from '@/extensions/store-locator/hooks/use-store-entry-add';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 interface ProductSelectionValues {
     product: ShopperProducts.schemas['Product'];
     variant?: ShopperProducts.schemas['Variant'];
@@ -63,6 +71,8 @@ interface UseProductActionsProps {
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     /** Current variant (null/undefined if no variant selected) - optional, defaults to undefined */
     currentVariant?: ShopperProducts.schemas['Variant'] | null | undefined;
+    /** Open the mini-cart after a single-item add. Set false for inline controls that show a toast. */
+    openMiniCartOnAdd?: boolean;
     initialQuantity?: number;
     maxQuantity?: number; // Max quantity allowed (for bonus products, etc.)
     itemId?: string; // Cart item ID for update operations
@@ -85,6 +95,8 @@ interface UseProductActionsProps {
      */
     hydrateVariantInventory?: boolean;
     initialFulfillmentSelection?: SelectedFulfillmentOption;
+    /** Selected product options, retained with the resolved SKU through store selection. */
+    optionItems?: Array<{ optionId: string; optionValueId: string }>;
 }
 
 /**
@@ -131,12 +143,14 @@ export function useProductActions({
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     currentVariant,
     initialQuantity,
+    openMiniCartOnAdd = true,
     maxQuantity,
     itemId,
     skipInventoryValidation = false,
     allowMissingPrice = false,
     hydrateVariantInventory = false,
     initialFulfillmentSelection,
+    optionItems,
 }: UseProductActionsProps) {
     const { t } = useTranslation();
     const location = useLocation();
@@ -144,9 +158,11 @@ export function useProductActions({
     const isProductASet = isProductSet(product);
     const isProductABundle = isProductBundle(product);
 
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const storeEntry = useStoreEntryAdd();
     const [isAddingToOrUpdatingCart, setIsAddingToOrUpdatingCart] = useState(false);
     const hasHandledWishlistResponseRef = useRef(false);
-    const [quantity, setQuantity] = useState(initialQuantity ?? 1);
+    const [quantity, setQuantity] = useState(initialQuantity ?? getQuantityRules(product).min);
     const [fulfillmentSelection, setFulfillmentSelection] = useState<SelectedFulfillmentOption | undefined>(
         initialFulfillmentSelection
     );
@@ -191,9 +207,21 @@ export function useProductActions({
 
     // Toast notifications
     const { addToast } = useToast();
+    const appConfig = useConfig();
+    const addedToCartToastEnabled = appConfig.features?.addedToCartToast?.enabled ?? false;
+    const getProductImageUrl = () =>
+        product.imageGroups?.find((g) => g.viewType === 'small')?.images?.[0]?.link ??
+        product.imageGroups?.[0]?.images?.[0]?.link ??
+        null;
     // @sfdc-extension-line SFDC_EXT_BOPIS
     const { t: tBopis } = useTranslation('extBopis');
-    const cartFetcher = useItemFetcher({ itemId, componentName: 'product-cart-actions' });
+    const cartAction = { itemId };
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    cartAction.itemId ??= storeEntry.owner;
+    const cartFetcherKey = getItemFetcherKey(cartAction.itemId, 'product-cart-actions');
+    const cartFetcher = useItemFetcher({ itemId: cartAction.itemId, componentName: 'product-cart-actions' });
+    const resumedAddRef = useRef(false);
+    const authContextVersion = useAuth()?.authContextVersion;
     const multipleItemsFetcher = useFetcher();
     const bundleFetcher = useItemFetcher({ itemId, componentName: 'product-bundle-actions' });
     const wishlistFetcher = useFetcher();
@@ -201,6 +229,8 @@ export function useProductActions({
 
     // @sfdc-extension-line SFDC_EXT_BOPIS
     const productId = currentVariant?.productId || product.id;
+    // @sfdc-extension-line SFDC_EXT_BOPIS
+    const streamedInventory = usePickupInventory(currentVariant?.productId ?? product.id);
 
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     // Get pickup store for this basket item (if in edit mode with itemId)
@@ -239,7 +269,9 @@ export function useProductActions({
     // delivery quantity and per-store pickup, fetch its authoritative availability on demand. This
     // only runs when `hydrateVariantInventory` is set (footwear PDP); every other surface either
     // navigates or hydrates the variant itself, so it stays inert (no extra request) there.
+    const contextDegraded = useContextDegraded(product);
     const needsVariantHydration =
+        !contextDegraded &&
         hydrateVariantInventory &&
         currentVariant != null &&
         currentVariant.productId !== product.id &&
@@ -261,6 +293,13 @@ export function useProductActions({
     useEffect(() => {
         if (
             needsVariantHydration &&
+            // @sfdc-extension-block-start SFDC_EXT_BOPIS
+            !(
+                streamedInventory.active &&
+                streamedInventory.isInitialSelection &&
+                (streamedInventory.status === 'pending' || streamedInventory.product)
+            ) &&
+            // @sfdc-extension-block-end SFDC_EXT_BOPIS
             variantInventoryFetcher.state === 'idle' &&
             !variantInventoryFetcher.errors &&
             variantInventoryFetcher.data?.id !== currentVariant?.productId
@@ -276,6 +315,14 @@ export function useProductActions({
         variantInventoryFetcher.data?.id,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         storeInventoryId,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        streamedInventory.status,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        streamedInventory.product,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        streamedInventory.active,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        streamedInventory.isInitialSelection,
     ]);
 
     // The fetched product IS the selected SKU, so its `inventory` (site) and `inventories`
@@ -293,8 +340,13 @@ export function useProductActions({
     // back to the variant summary's own `orderable` flag for delivery and blocks pickup, since store
     // inventory couldn't be confirmed. The cart-item-add server action stays the authoritative check.
     const variantHydrationFailed = needsVariantHydration && variantInventoryFetcher.errors != null;
-    const isVariantInventoryLoading = needsVariantHydration && hydratedSkuProduct == null && !variantHydrationFailed;
-    const inventoryProduct = hydratedSkuProduct ?? product;
+    const hydratedProduct = { value: hydratedSkuProduct };
+    // @sfdc-extension-block-start SFDC_EXT_BOPIS
+    if (!hydratedProduct.value && streamedInventory.product)
+        hydratedProduct.value = { ...product, ...streamedInventory.product };
+    // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    const isVariantInventoryLoading = needsVariantHydration && hydratedProduct.value == null && !variantHydrationFailed;
+    const inventoryProduct = hydratedProduct.value ?? product;
 
     // Inventory and stock calculations - considers delivery option, store/site inventory, and variant
     const actualStockLevel = useMemo(() => {
@@ -345,7 +397,8 @@ export function useProductActions({
         [product.variants?.length, currentVariant]
     );
 
-    const isOutOfStock = !isInStock && !isAwaitingVariantSelection;
+    // Degraded context means inventory is unknown, which is not the same as out of stock.
+    const isOutOfStock = !contextDegraded && !isInStock && !isAwaitingVariantSelection;
 
     // Check if product is a master or variant product (has variation attributes like size, color)
     const isMasterOrVariantProduct = product?.type?.master === true || product?.type?.variant === true;
@@ -421,13 +474,15 @@ export function useProductActions({
 
     // Can add to cart validation - defaults to false, only true when explicitly allowed
     const canAddToCart = useMemo(() => {
+        // Purchase stays unavailable until store context is verified; the server enforces this independently.
+        if (contextDegraded) return false;
         // A product with no price for the active currency cannot be purchased (an explicit 0 can).
         if (!hasPrice) return false;
 
         // Skip inventory/orderable validation if requested (for wishlist use case)
         // For wishlist, check quantity > 0 and variant selection (if needed), but ignore stock levels
         if (skipInventoryValidation) {
-            if (quantity <= 0) return false;
+            if (!isValidQuantity(quantity, getQuantityRules(product, maxQuantity))) return false;
 
             // Master/variant products still need a variant selected
             if (isMasterOrVariantProduct && !currentVariant) return false;
@@ -439,12 +494,25 @@ export function useProductActions({
         // client-side selection). Prevents validating quantity/orderability against the master's
         // inventory in the gap between selecting a SKU and its inventory arriving.
         if (isVariantInventoryLoading) return false;
+        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+        if (
+            isPickupSelected &&
+            streamedInventory.active &&
+            !(
+                currentVariant && currentVariant.productId !== inventoryProduct.id
+                    ? (currentVariant as unknown as { inventories?: ShopperProducts.schemas['Inventory'][] })
+                          .inventories
+                    : inventoryProduct.inventories
+            )?.some((record) => record.id === storeInventoryId)
+        )
+            return false;
+        // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
         // Quantity must be valid
         // For bonus products with maxQuantity, use that instead of actualStockLevel
         const maxAllowed = maxQuantity !== undefined ? maxQuantity : actualStockLevel;
         // actualStockLevel is always a number (defaults to 0 if no inventory)
-        const hasValidQuantity = quantity > 0 && maxAllowed >= 0 && quantity <= maxAllowed;
+        const hasValidQuantity = isValidQuantity(quantity, getQuantityRules(product, maxAllowed));
 
         if (!hasValidQuantity) return false;
 
@@ -476,7 +544,7 @@ export function useProductActions({
                 //     site/store inventory. (The pending window is already handled by the
                 //     `isVariantInventoryLoading` guard above.)
                 const productIsResolvedSku = product.id === currentVariant.productId;
-                if (productIsResolvedSku || hydratedSkuProduct != null) {
+                if (productIsResolvedSku || hydratedProduct.value != null) {
                     return effectiveInventory?.orderable === true;
                 }
 
@@ -518,6 +586,7 @@ export function useProductActions({
         // Default: not allowed
         return false;
     }, [
+        contextDegraded,
         hasPrice,
         quantity,
         maxQuantity,
@@ -530,8 +599,14 @@ export function useProductActions({
         isProductABundle,
         skipInventoryValidation,
         isVariantInventoryLoading,
-        hydratedSkuProduct,
-        product.id,
+        hydratedProduct.value,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        streamedInventory.active,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        storeInventoryId,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        inventoryProduct,
+        product,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         isPickupSelected,
     ]);
@@ -542,6 +617,7 @@ export function useProductActions({
             // Prevent toast fatigue
             return;
         }
+        if (resumedAddRef.current) return;
         if (cartFetcher.data?.success && cartFetcher.data.basket) {
             const basketData = cartFetcher.data?.basket as unknown as ShopperBasketsV2.schemas['Basket'];
             // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
@@ -552,7 +628,16 @@ export function useProductActions({
             setIsAddingToOrUpdatingCart(false);
             // Only open mini cart for add to cart action, not edit cart
             if (!itemId) {
-                setMiniCartOpen(true);
+                if (addedToCartToastEnabled) {
+                    notifyProductAdded({
+                        name: product.name || t('common:product'),
+                        imageUrl: getProductImageUrl(),
+                    });
+                } else if (openMiniCartOnAdd) {
+                    setMiniCartOpen(true);
+                } else {
+                    addToast(t('product:addedToCart', { productName: product.name || t('common:product') }), 'success');
+                }
             }
         } else if (cartFetcher.data?.success === false) {
             // Show error toast for both add and edit mode
@@ -564,7 +649,7 @@ export function useProductActions({
         }
         //As addToast, setIsAddingToOrUpdatingCart are unlikely to change, we don't need to include them in the dependency array
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [isAddingToOrUpdatingCart, cartFetcher.data, product.name, itemId]);
+    }, [isAddingToOrUpdatingCart, cartFetcher.data, product.name, itemId, openMiniCartOnAdd]);
 
     useEffect(() => {
         if (!isAddingToOrUpdatingCart) {
@@ -578,7 +663,14 @@ export function useProductActions({
             // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
             updateBasket(basketData);
             setIsAddingToOrUpdatingCart(false);
-            setMiniCartOpen(true);
+            if (addedToCartToastEnabled) {
+                notifyProductAdded({
+                    name: product.name || t('common:product'),
+                    imageUrl: getProductImageUrl(),
+                });
+            } else {
+                setMiniCartOpen(true);
+            }
         } else if (multipleItemsFetcher.data?.success === false) {
             addToast(t('product:failedToAddItemsToCart', { error: multipleItemsFetcher.data.error?.message }), 'error');
             setIsAddingToOrUpdatingCart(false);
@@ -599,7 +691,14 @@ export function useProductActions({
             // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
             updateBasket(basketData);
             setIsAddingToOrUpdatingCart(false);
-            setMiniCartOpen(true);
+            if (addedToCartToastEnabled) {
+                notifyProductAdded({
+                    name: product.name || t('common:product'),
+                    imageUrl: getProductImageUrl(),
+                });
+            } else {
+                setMiniCartOpen(true);
+            }
         } else if (bundleFetcher.data?.success === false) {
             addToast(t('product:failedToAddBundleToCart', { error: bundleFetcher.data.error?.message }), 'error');
             setIsAddingToOrUpdatingCart(false);
@@ -672,6 +771,46 @@ export function useProductActions({
         // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, [wishlistFetcher.data, wishlistFetcher.state, product.name, location.pathname, location.search]);
 
+    const reportAddFailure = useCallback(() => {
+        setIsAddingToOrUpdatingCart(false);
+        addToast(t('product:failedToAddProductToCart'), 'error');
+    }, [addToast, t]);
+
+    // Both an immediate add and a confirmed captured intent use the same native submission/error path.
+    const submitProductAdd = useCallback(
+        async (productItem: Record<string, unknown>, onComplete?: (success: boolean) => void) => {
+            resumedAddRef.current = Boolean(onComplete);
+            if (onComplete)
+                registerPendingCartMutation(cartFetcherKey, 'resumed-add', {
+                    previousData: cartFetcher.data,
+                    authContextVersion,
+                    onComplete: (success) => {
+                        setIsAddingToOrUpdatingCart(false);
+                        onComplete(success);
+                    },
+                });
+            setIsAddingToOrUpdatingCart(true);
+            try {
+                await cartFetcher.submit(
+                    { productItem: JSON.stringify(productItem) },
+                    {
+                        method: 'POST',
+                        action: resourceRoutes.cartItemAdd,
+                    }
+                );
+                if (!onComplete)
+                    void analytics.trackCartItemAdd({
+                        cartItems: [productItem as ShopperBasketsV2.schemas['ProductItem']],
+                    });
+            } catch {
+                if (onComplete) unregisterPendingCartMutation(cartFetcherKey);
+                reportAddFailure();
+                onComplete?.(false);
+            }
+        },
+        [cartFetcher, cartFetcherKey, authContextVersion, analytics, reportAddFailure]
+    );
+
     // Handle adding to cart
     const handleAddToCart = useCallback(async () => {
         if (isAddingToOrUpdatingCart || !canAddToCart) {
@@ -683,13 +822,40 @@ export function useProductActions({
         const itemProductId = getProductId(productToAdd);
         const price = productToAdd?.price;
 
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        if (!itemProductId || !Number.isInteger(quantity) || quantity <= 0) return;
+        let deferred = false;
+        const resumedAdd = new Promise<boolean>((resolve) => {
+            deferred = storeEntry.intercept(
+                { productId: itemProductId, quantity, optionItems },
+                (intent, selection) => {
+                    void submitProductAdd(
+                        {
+                            ...intent,
+                            storeId: selection.fulfillmentMode === 'pickup' ? selection.id : null,
+                            inventoryId: selection.fulfillmentMode === 'pickup' ? selection.inventoryId : null,
+                        },
+                        resolve
+                    );
+                },
+                () => {
+                    reportAddFailure();
+                    resolve(false);
+                },
+                () => resolve(false)
+            );
+            if (!deferred) resolve(false);
+        });
+        if (deferred) return resumedAdd;
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         // Pickup is stored by product.id (master) in DeliveryOptions; for variants, lookup by variant id may miss.
         const selectedPickupMetadata =
             fulfillmentSelection?.optionId === FULFILLMENT_OPTION_IDS.PICKUP
                 ? fulfillmentSelection.metadata
                 : undefined;
-        const pickupInfo = fulfillmentSelection
+        let pickupInfo = fulfillmentSelection
             ? selectedPickupMetadata &&
               typeof selectedPickupMetadata.storeId === 'string' &&
               typeof selectedPickupMetadata.inventoryId === 'string'
@@ -697,7 +863,18 @@ export function useProductActions({
                 : undefined
             : (pickupContext?.pickupBasketItems?.get(itemProductId ?? '') ??
               (product.id !== itemProductId ? pickupContext?.pickupBasketItems?.get(product.id) : undefined));
-        if (fulfillmentSelection?.optionId === FULFILLMENT_OPTION_IDS.PICKUP && !pickupInfo) {
+        let isPickupSelection = fulfillmentSelection?.optionId === FULFILLMENT_OPTION_IDS.PICKUP;
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        const committedStore = storeEntry.getSelection();
+        if (committedStore?.fulfillmentMode) {
+            isPickupSelection = committedStore.fulfillmentMode === 'pickup';
+            pickupInfo =
+                isPickupSelection && committedStore.inventoryId
+                    ? { storeId: committedStore.id, inventoryId: committedStore.inventoryId }
+                    : undefined;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        if (isPickupSelection && !pickupInfo) {
             addToast(tBopis('cart.pickupStoreInfo.missingStoreIdOrInventoryIdError'), 'error');
             return;
         }
@@ -716,51 +893,33 @@ export function useProductActions({
             return;
         }
 
-        setIsAddingToOrUpdatingCart(true);
-
-        try {
-            // @sfdc-extension-line SFDC_EXT_BOPIS
-            const inventoryId = pickupInfo?.inventoryId ?? null;
-
-            const productItem = {
-                productId: itemProductId,
-                quantity,
-                price,
-                // @sfdc-extension-block-start SFDC_EXT_BOPIS
-                inventoryId,
-                storeId,
-                // @sfdc-extension-block-end SFDC_EXT_BOPIS
-            };
-
-            // Use server action to add item to cart
-            await cartFetcher.submit(
-                { productItem: JSON.stringify(productItem) },
-                {
-                    method: 'POST',
-                    action: resourceRoutes.cartItemAdd,
-                }
-            );
-
-            // Track cart item add
-            void analytics.trackCartItemAdd({
-                cartItems: [productItem as ShopperBasketsV2.schemas['ProductItem']],
-            });
-        } catch {
-            setIsAddingToOrUpdatingCart(false);
-            addToast(t('product:failedToAddProductToCart'), 'error');
-        }
+        // @sfdc-extension-line SFDC_EXT_BOPIS
+        const inventoryId = pickupInfo?.inventoryId ?? null;
+        await submitProductAdd({
+            productId: itemProductId,
+            quantity,
+            optionItems,
+            price,
+            // @sfdc-extension-block-start SFDC_EXT_BOPIS
+            inventoryId,
+            storeId,
+            // @sfdc-extension-block-end SFDC_EXT_BOPIS
+        });
     }, [
         product,
+        submitProductAdd,
         quantity,
+        optionItems,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        storeEntry,
+        reportAddFailure,
         isMasterOrVariantProduct,
         currentVariant,
         isAddingToOrUpdatingCart,
         canAddToCart,
-        cartFetcher,
         addToast,
         // @sfdc-extension-line SFDC_EXT_BOPIS
         tBopis,
-        analytics,
         t,
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         basket,

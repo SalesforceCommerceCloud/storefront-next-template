@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, expect, it } from 'vitest';
-import { BASKET_COOKIE_NAME, parseBasketCookie } from './cookie';
+import { BASKET_COOKIE_NAME, parseBasketCookie, validateBasketSnapshot } from './cookie';
 
 const snapshot = { basketId: 'basket-123', totalItemCount: 4, uniqueProductCount: 2, lastModified: '' };
 
@@ -89,13 +89,14 @@ describe('parseBasketCookie', () => {
         expect(parseBasketCookie(withCookie(btoa(JSON.stringify(empty))))).toEqual(empty);
     });
 
-    it('returns null when counts are negative or fractional', () => {
-        // The writer (`defaultCreateSnapshot`) only emits non-negative integers. A negative or fractional
-        // count means tampering or a writer bug — surface either as `-5 items` / `1.5 items` would be a
-        // visible UI defect, so the validator rejects them.
+    it('rejects negative sums and non-integer product counts', () => {
+        // Native measured quantities may produce a fractional sum, while distinct product lines are integer counts.
         expect(parseBasketCookie(withCookie(btoa(JSON.stringify({ ...snapshot, totalItemCount: -1 }))))).toBeNull();
         expect(parseBasketCookie(withCookie(btoa(JSON.stringify({ ...snapshot, uniqueProductCount: -1 }))))).toBeNull();
-        expect(parseBasketCookie(withCookie(btoa(JSON.stringify({ ...snapshot, totalItemCount: 1.5 }))))).toBeNull();
+        expect(parseBasketCookie(withCookie(btoa(JSON.stringify({ ...snapshot, totalItemCount: 1.5 }))))).toEqual({
+            ...snapshot,
+            totalItemCount: 1.5,
+        });
         expect(
             parseBasketCookie(withCookie(btoa(JSON.stringify({ ...snapshot, uniqueProductCount: 0.1 }))))
         ).toBeNull();
@@ -222,4 +223,10 @@ describe('parseBasketCookie', () => {
             expect(parseBasketCookie(`${BASKET_COOKIE_NAME}=%C3%28`)).toBeNull();
         });
     });
+});
+
+it('normalizes floating-point accumulation in a fractional quantity snapshot', () => {
+    expect(
+        validateBasketSnapshot({ basketId: 'b1', totalItemCount: 0.1 + 0.2, uniqueProductCount: 2 })?.totalItemCount
+    ).toBe(0.3);
 });

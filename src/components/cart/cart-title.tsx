@@ -18,10 +18,12 @@ import type { ShopperBasketsV2 } from '@/scapi';
 import { Truck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Typography } from '@/components/typography';
+import { countCartItems } from '@/lib/product/cart-item-presentation';
 
 interface CartTitleProps {
     basket: ShopperBasketsV2.schemas['Basket'];
     deliveryCount: number;
+    totalCount?: number;
 }
 
 function formatShippingAddress(address: ShopperBasketsV2.schemas['OrderAddress']): string | null {
@@ -29,9 +31,13 @@ function formatShippingAddress(address: ShopperBasketsV2.schemas['OrderAddress']
     return parts.length > 0 ? parts.join(', ') : null;
 }
 
-export default function CartTitle({ basket, deliveryCount }: CartTitleProps): ReactElement {
+export default function CartTitle({
+    basket,
+    deliveryCount,
+    totalCount: suppliedTotalCount,
+}: CartTitleProps): ReactElement {
     const { t } = useTranslation('cart');
-    const totalCount = basket?.productItems?.reduce((acc, item) => acc + (item.quantity ?? 1), 0) ?? 0;
+    const totalCount = suppliedTotalCount ?? countCartItems(basket?.productItems);
     const shippingAddress = basket?.shipments?.[0]?.shippingAddress;
     const formattedAddress = shippingAddress ? formatShippingAddress(shippingAddress) : null;
 

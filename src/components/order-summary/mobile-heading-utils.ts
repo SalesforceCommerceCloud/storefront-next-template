@@ -35,7 +35,12 @@ export function getOrderSummaryItemCount(basket: OrderSummaryBasket): number {
     return basket?.productItems?.reduce((acc, item) => acc + (item.quantity ?? 1), 0) || 0;
 }
 
-export function getOrderSummaryMobileHeading(t: CartTranslate, basket: OrderSummaryBasket, isEstimate = true): string {
+export function getOrderSummaryMobileHeading(
+    t: CartTranslate,
+    basket: OrderSummaryBasket,
+    isEstimate = true,
+    itemCount = getOrderSummaryItemCount(basket)
+): string {
     const key = isEstimate ? 'summary.mobileHeading' : 'summary.mobileHeadingTotal';
-    return t(key, { count: getOrderSummaryItemCount(basket) });
+    return t(key, { count: itemCount });
 }

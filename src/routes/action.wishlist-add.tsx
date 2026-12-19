@@ -16,27 +16,31 @@
 import type { Route } from './+types/action.wishlist-add';
 import { type ShopperCustomers } from '@/scapi';
 import { data } from 'react-router';
-import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { getOrCreateWishlist, getWishlist, type WishlistActionResponse } from '@/lib/api/wishlist.server';
-import { createActionError } from '@/lib/action-error-helpers.server';
+import {
+    getOrCreateWishlist,
+    getWishlist,
+    getWishlistCustomerId,
+    hasStaleWishlistSession,
+    type WishlistActionResponse,
+} from '@/lib/api/wishlist.server';
+import { createActionError, httpStatusForErrorCode } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
+import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getLogger } from '@/lib/logger.server';
 
 type CustomerProductList = ShopperCustomers.schemas['CustomerProductList'];
 type CustomerProductListItem = ShopperCustomers.schemas['CustomerProductListItem'];
 
 /**
- * Add a product to the customer's wishlist. Works for both guest (gcid) and
- * registered (rcid) sessions — SCAPI's product-list endpoints accept either
- * shopper token type, so the only requirement is a valid customerId on the session.
+ * Add a product to the current guest or registered shopper's wishlist.
  */
 async function addToWishlist(
     context: Route.ActionArgs['context'],
     productId: string
 ): Promise<WishlistActionResponse & { productList?: CustomerProductList }> {
-    const session = getAuth(context);
-    if (!session.customerId) {
+    const customerId = getWishlistCustomerId(context);
+    if (!customerId) {
         return {
             success: false,
             error: createActionError({ code: ErrorCode.NOT_AUTHENTICATED, message: 'Session expired' }),
@@ -44,7 +48,6 @@ async function addToWishlist(
     }
 
     try {
-        const customerId = session.customerId;
         const clients = createApiClients(context);
 
         // Get or create the wishlist
@@ -97,7 +100,10 @@ async function addToWishlist(
             alreadyInWishlist: false,
         };
     } catch (error) {
-        return { success: false, error: createActionError({ error }) };
+        return {
+            success: false,
+            error: createActionError({ error: error instanceof NormalizedApiError ? error.cause : error }),
+        };
     }
 }
 
@@ -125,6 +131,17 @@ export async function action({
     }
 
     try {
+        if (await hasStaleWishlistSession(request, context)) {
+            return data(
+                {
+                    success: false,
+                    sessionChanged: true,
+                    error: createActionError({ code: ErrorCode.CONFLICT, message: 'Wishlist session changed' }),
+                },
+                { status: 409 }
+            );
+        }
+
         const formData = await request.formData();
         const rawProductId = formData.get('productId');
         const productId = typeof rawProductId === 'string' ? rawProductId.trim() : '';
@@ -162,7 +179,7 @@ export async function action({
         }
 
         logger.warn('WishlistAdd: operation returned failure', { productId, error: result.error });
-        return data(result, { status: 500 });
+        return data(result, { status: httpStatusForErrorCode(result.error?.code ?? ErrorCode.UNKNOWN) });
     } catch (error) {
         logger.error('WishlistAdd: failed', { error });
         return data({ success: false, error: createActionError({ error }) }, { status: 500 });

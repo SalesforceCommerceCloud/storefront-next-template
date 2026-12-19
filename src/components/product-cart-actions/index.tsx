@@ -211,7 +211,7 @@ export default function ProductCartActions({
             if (isEditMode) {
                 await handleUpdateCart();
             } else {
-                await addToCartWithAddons({
+                const result = await addToCartWithAddons({
                     product,
                     currentVariant,
                     quantity,
@@ -219,6 +219,7 @@ export default function ProductCartActions({
                     handleAddToCart,
                     handleProductSetAddToCart,
                 });
+                if (result === false) return;
             }
             // Call success callback after API completes
             onCartSuccess?.();
@@ -309,6 +310,7 @@ export default function ProductCartActions({
                                     </div>
                                 }>
                                 <ConnectedInlineAddToCart
+                                    product={product}
                                     productId={currentProductId}
                                     storeId={selectedPickupStoreId}
                                     stockLevel={stockLevel}
@@ -323,6 +325,7 @@ export default function ProductCartActions({
                     ) : showInlineQuantity && !isEditMode ? (
                         <div className="flex items-stretch gap-3" data-slot="qty-add-row">
                             <ProductQuantityPicker
+                                product={product}
                                 value={quantity.toString()}
                                 onChange={setQuantity}
                                 stockLevel={stockLevel}

@@ -79,12 +79,20 @@ export function TurnstileWidget({
     const errorResetCountRef = useRef<number>(0);
     const MAX_ERROR_RETRIES = 3;
 
+    // Callers routinely pass inline arrow functions. Reading them through a ref keeps the render effect below from
+    // tearing down and restarting the challenge (cancelling the in-flight request) on every parent re-render.
+    const callbacksRef = useRef({ onSuccess, onError, onExpire, onTimeout, onBypass, onRetryExhausted });
+    useEffect(() => {
+        callbacksRef.current = { onSuccess, onError, onExpire, onTimeout, onBypass, onRetryExhausted };
+    });
+
     const triggerBypass = useCallback(() => {
-        if (!hasBypassedRef.current && onBypass) {
+        const { onBypass: bypass } = callbacksRef.current;
+        if (!hasBypassedRef.current && bypass) {
             hasBypassedRef.current = true;
-            onBypass();
+            bypass();
         }
-    }, [onBypass]);
+    }, []);
 
     // Expose a reset function so the parent can request a fresh token
     useEffect(() => {
@@ -147,7 +155,7 @@ export function TurnstileWidget({
                     callback: (token: string) => {
                         errorResetCountRef.current = 0;
                         hasRetryExhaustedRef.current = false;
-                        onSuccess(token);
+                        callbacksRef.current.onSuccess(token);
                     },
                     'error-callback': (errorCode: string) => {
                         const family = classifyTurnstileErrorCode(errorCode);
@@ -156,9 +164,7 @@ export function TurnstileWidget({
                             console.warn('[Turnstile] Challenge error', { errorCode, family });
                             hasLoggedErrorRef.current = true;
                         }
-                        if (onError) {
-                            onError(errorCode, family);
-                        }
+                        callbacksRef.current.onError?.(errorCode, family);
                         // Infrastructure failures: bypass the form so the shopper isn't stuck.
                         if (family === TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE) {
                             triggerBypass();
@@ -174,23 +180,20 @@ export function TurnstileWidget({
                         // Retry cap reached without producing a token. Notify the parent so
                         // the form can surface a verification-error message instead of waiting
                         // forever for a token that will never come.
-                        if (!hasRetryExhaustedRef.current && onRetryExhausted) {
+                        const { onRetryExhausted: retryExhausted } = callbacksRef.current;
+                        if (!hasRetryExhaustedRef.current && retryExhausted) {
                             hasRetryExhaustedRef.current = true;
-                            onRetryExhausted(errorCode, family);
+                            retryExhausted(errorCode, family);
                         }
                     },
                     'expired-callback': () => {
-                        if (onExpire) {
-                            onExpire();
-                        }
+                        callbacksRef.current.onExpire?.();
                     },
                     'timeout-callback': () => {
                         // Interactive challenge was not solved in time. With refresh-timeout
                         // 'auto' the widget will reset itself; we just notify the parent so
                         // it can show a transient "verification refreshed" hint.
-                        if (onTimeout) {
-                            onTimeout();
-                        }
+                        callbacksRef.current.onTimeout?.();
                     },
                     // Cloudflare auto-resets the widget on its documented schedule when the
                     // interactive challenge times out. Replaces our previous manual 120s timer.
@@ -206,10 +209,8 @@ export function TurnstileWidget({
                     console.warn('[Turnstile] Failed to initialize:', error);
                     hasLoggedErrorRef.current = true;
                 }
-                if (onError) {
-                    const message = error instanceof Error ? error.message : String(error);
-                    onError(`init-error: ${message}`, TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
-                }
+                const message = error instanceof Error ? error.message : String(error);
+                callbacksRef.current.onError?.(`init-error: ${message}`, TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
                 triggerBypass();
             }
         };
@@ -241,9 +242,7 @@ export function TurnstileWidget({
                             console.warn('[Turnstile] Script load timeout');
                             hasLoggedErrorRef.current = true;
                         }
-                        if (onError) {
-                            onError('script-load-timeout', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
-                        }
+                        callbacksRef.current.onError?.('script-load-timeout', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
                         triggerBypass();
                     }
                 }, 5000);
@@ -266,9 +265,7 @@ export function TurnstileWidget({
                         console.warn('[Turnstile] Failed to load script');
                         hasLoggedErrorRef.current = true;
                     }
-                    if (onError) {
-                        onError('script-load-failed', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
-                    }
+                    callbacksRef.current.onError?.('script-load-failed', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
                     triggerBypass();
                 };
 
@@ -303,9 +300,7 @@ export function TurnstileWidget({
                             console.warn('[Turnstile] Script load timeout');
                             hasLoggedErrorRef.current = true;
                         }
-                        if (onError) {
-                            onError('script-load-timeout', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
-                        }
+                        callbacksRef.current.onError?.('script-load-timeout', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);
                         triggerBypass();
                     }
                 }, 5000);
@@ -328,7 +323,7 @@ export function TurnstileWidget({
                 widgetIdRef.current = null;
             }
         };
-    }, [enabled, siteKey, onSuccess, onError, onExpire, onTimeout, onRetryExhausted, mode, triggerBypass]);
+    }, [enabled, siteKey, mode, triggerBypass]);
 
     if (!enabled || !siteKey) {
         return null;

@@ -14,9 +14,19 @@
  * limitations under the License.
  */
 
-import { renderHook, act } from '@testing-library/react';
+import {
+    renderHook,
+    act,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    waitFor,
+} from '@testing-library/react';
 import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
-import { mockAltSiteObject } from '@/test-utils/config';
+import {
+    mockAltLocale,
+    mockAltSiteObject,
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    mockConfig,
+} from '@/test-utils/config';
 // oxlint-disable-next-line import/no-namespace -- vi.spyOn requires namespace import
 import * as ReactRouter from 'react-router';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -37,6 +47,11 @@ import { createMockBasketWithPickupItems } from '@/extensions/bopis/tests/__mock
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 import { standardProd } from '@/components/__mocks__/standard-product-2';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { useConfig } from '@salesforce/storefront-next-runtime/config';
+import { StoreLocatorContext } from '@/extensions/store-locator/providers/context';
+import { createStoreLocatorStore } from '@/extensions/store-locator/stores/store-locator-store';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 // Mock useFetcher function
 const mockUseFetcher = vi.fn(() => ({
@@ -82,7 +97,8 @@ vi.mock('@/components/toast', () => ({
     }),
 }));
 
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcher: ({ componentName }: { componentName?: string } = {}) =>
         componentName === 'product-bundle-actions' ? bundleItemFetcher : cartItemFetcher,
 }));
@@ -108,6 +124,7 @@ vi.mock('@/hooks/use-scapi-fetcher', () => ({
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
     useConfig: vi.fn(() => ({
+        features: {},
         engagement: {
             adapters: {
                 einstein: { enabled: true },
@@ -122,6 +139,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
         ...actual,
         useSite: vi.fn(() => ({
             site: { id: mockAltSiteObject.id, defaultLocale: mockAltSiteObject.defaultLocale },
+            locale: mockAltLocale,
             language: mockAltSiteObject.defaultLocale,
             currency: mockAltSiteObject.defaultCurrency,
         })),
@@ -931,6 +949,39 @@ describe('useProductActions', () => {
         });
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('settles a product add without submitting when the shopper closes store selection', async () => {
+        const store = createStoreLocatorStore();
+        await vi.mocked(useConfig).withImplementation(
+            () => ({
+                ...mockConfig,
+                features: { ...mockConfig.features, storeEntry: { enabled: true, fulfillmentModes: ['pickup'] } },
+            }),
+            async () => {
+                const { result } = renderHook(() => useProductActions({ product: createStandardProduct() }), {
+                    wrapper: ({ children }) =>
+                        wrapper({
+                            basket: mockBasket,
+                            children: (
+                                <StoreLocatorContext.Provider value={store}>{children}</StoreLocatorContext.Provider>
+                            ),
+                        }),
+                });
+                let resultPromise: ReturnType<typeof result.current.handleAddToCart> | undefined;
+                act(() => {
+                    resultPromise = result.current.handleAddToCart();
+                });
+
+                await waitFor(() => expect(store.getState().isOpen).toBe(true));
+                act(() => store.getState().close());
+                await expect(resultPromise).resolves.toBe(false);
+                expect(cartItemFetcher.submit).not.toHaveBeenCalled();
+                expect(mockAddToast).not.toHaveBeenCalled();
+            }
+        );
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     describe('opens the mini-cart flyout on a successful add', () => {
         // The open-flyout side effect fires from the success effects once the item fetcher settles with a basket
         // payload. Drive it by flipping the controllable stub's `.data` to a settled response and rerendering, the same
@@ -956,6 +1007,20 @@ describe('useProductActions', () => {
             });
 
             expect(mockSetMiniCartOpen).toHaveBeenCalledWith(true);
+        });
+
+        test('shows a success toast instead of opening the flyout for inline first-add controls', async () => {
+            const { result, rerender } = renderHook(
+                () => useProductActions({ product: createStandardProduct(), openMiniCartOnAdd: false }),
+                { wrapper: ({ children }) => wrapper({ children, basket: mockBasket }) }
+            );
+            await act(async () => {
+                await result.current.handleAddToCart();
+            });
+            cartItemFetcher.data = settledAddResponse;
+            act(() => rerender());
+            expect(mockSetMiniCartOpen).not.toHaveBeenCalled();
+            expect(mockAddToast).toHaveBeenCalledWith(expect.any(String), 'success');
         });
 
         test('does not open the flyout in edit mode (itemId present)', async () => {
@@ -2912,4 +2977,14 @@ describe('useProductActions', () => {
         });
     });
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    test('defaults to the native minimum and blocks an off-step weight before adding', () => {
+        const product = { ...createStandardProduct(), unit: 'kg', minOrderQuantity: 0.1, stepQuantity: 0.1 };
+        const { result } = renderHook(() => useProductActions({ product }), { wrapper });
+        expect(result.current.quantity).toBe(0.1);
+        expect(result.current.canAddToCart).toBe(true);
+        act(() => result.current.setQuantity(0.55));
+        expect(result.current.canAddToCart).toBe(false);
+        act(() => result.current.setQuantity(0.5));
+        expect(result.current.canAddToCart).toBe(true);
+    });
 });

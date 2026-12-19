@@ -23,9 +23,10 @@
  * - User context handling
  * - Error handling
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, act } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, MemoryRouter } from 'react-router';
 import { PageViewTracker } from './page-view-tracker';
 import type { SessionData } from '@/lib/api/types';
 import { mockSiteObject } from '@/test-utils/config';
@@ -35,6 +36,7 @@ import { getAllAdapters, buildConsentPreferences } from '@/lib/adapters';
 import { initializeEngagementAdapters } from '@/lib/adapters/engagement/register';
 import { ensureAdaptersInitialized } from '@/lib/adapters/engagement/initialize';
 import { TrackingConsent } from '@/types/tracking-consent';
+import { beginAnalyticsConsentUpdate, finishAnalyticsConsentUpdate } from '@/lib/analytics-consent';
 import { resourceRoutes } from '@/route-paths';
 
 const mockLogger = vi.hoisted(() => ({
@@ -49,6 +51,7 @@ vi.mock('@/lib/logger', () => ({
 
 // Mock dependencies
 const mockUseAuth = vi.fn();
+const mockUseAnalyticsIdentity = vi.fn();
 const mockUseConfig = vi.fn();
 const mockUseTrackingConsent = vi.fn();
 const mockUseSite = vi.fn();
@@ -58,6 +61,7 @@ const mockUseTranslation = vi.fn();
 
 vi.mock('@/providers/auth', () => ({
     useAuth: () => mockUseAuth(),
+    useAnalyticsIdentity: () => mockUseAnalyticsIdentity(),
 }));
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
@@ -137,12 +141,16 @@ describe('PageViewTracker', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockUseAnalyticsIdentity.mockReset();
+        document.cookie = 'currency=; Max-Age=0; path=/';
+        document.cookie = 'currency.v2=; Max-Age=0; path=/';
 
         // Setup default mocks - auth must be defined for tracking to occur
         mockUseAuth.mockReturnValue(defaultGuestAuth);
         mockUseConfig.mockReturnValue(defaultConfig);
         mockUseSite.mockReturnValue({
-            site: { id: mockSiteObject.id },
+            site: { id: mockSiteObject.id, supportedCurrencies: ['USD', 'EUR', 'GBP'] },
+            locale: { id: mockSiteObject.defaultLocale },
             language: mockSiteObject.defaultLocale,
             currency: mockSiteObject.defaultCurrency,
         });
@@ -154,6 +162,7 @@ describe('PageViewTracker', () => {
             isTrackingConsentEnabled: true,
             shouldShowBanner: false,
             setTrackingConsent: vi.fn(),
+            createConsentGuard: () => () => true,
             defaultTrackingConsent: TrackingConsent.Declined,
         });
 
@@ -173,6 +182,174 @@ describe('PageViewTracker', () => {
             value: globalThis,
             writable: true,
         });
+    });
+
+    it('uses the resolved shopper identity for the first page view', async () => {
+        mockUseAnalyticsIdentity.mockReturnValue(() =>
+            Promise.resolve({
+                userType: 'guest',
+                usid: 'verified',
+                customerId: 'derived',
+            })
+        );
+        const router = createMemoryRouter([{ path: '*', element: <PageViewTracker /> }], {
+            initialEntries: ['/test-page'],
+        });
+        render(<RouterProvider router={router} />);
+        await waitFor(() =>
+            expect(createEvent).toHaveBeenCalledWith(
+                'view_page',
+                expect.objectContaining({
+                    payload: expect.objectContaining({ usid: 'verified', customerId: 'derived' }),
+                })
+            )
+        );
+    });
+
+    it('does not start a second page view while slow identity resolution is pending', async () => {
+        let finish!: (identity: { userType: 'guest'; usid: string }) => void;
+        const pending = new Promise<{ userType: 'guest'; usid: string }>((resolve) => {
+            finish = resolve;
+        });
+        const resolveIdentity = vi.fn(() => pending);
+        mockUseAnalyticsIdentity.mockReturnValue(resolveIdentity);
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+        const { rerender } = render(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        now.mockReturnValue(2600);
+        mockUseAuth.mockReturnValue({ userType: 'guest', usid: 'verified' });
+        rerender(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        expect(mockUseAnalyticsIdentity).toHaveBeenCalledTimes(2);
+        expect(resolveIdentity).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            finish({ userType: 'guest', usid: 'verified' });
+            await pending;
+        });
+        await waitFor(() => expect(sendViewPageEvent).toHaveBeenCalled());
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(sendViewPageEvent).toHaveBeenCalledTimes(1);
+        now.mockRestore();
+    });
+
+    it('does not send a page view for the previous shopper after a session change', async () => {
+        mockUseConfig.mockReturnValue({ ...defaultConfig, auth: { clientContextTokenEnabled: true } });
+        mockUseTrackingConsent.mockReturnValue({
+            isTrackingConsentEnabled: false,
+            createConsentGuard: () => () => true,
+        });
+        mockUseAnalyticsIdentity.mockReturnValue(() => Promise.resolve({ userType: 'guest', usid: 'old-usid' }));
+        let finish!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValue(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            })
+        );
+        render(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        document.cookie = `__sfdc_wishlist_session_${mockSiteObject.id}=new-shopper; path=/`;
+        await act(async () => {
+            finish();
+            await Promise.resolve();
+        });
+        expect(sendViewPageEvent).not.toHaveBeenCalled();
+        document.cookie = `__sfdc_wishlist_session_${mockSiteObject.id}=; max-age=0; path=/`;
+    });
+
+    it('allows retry after consent is withdrawn while the page view is initializing', async () => {
+        document.cookie = 'dw_dnt=0; path=/';
+        mockUseConfig.mockReturnValue({ ...defaultConfig, auth: { clientContextTokenEnabled: true } });
+        mockUseAnalyticsIdentity.mockReturnValue(() =>
+            Promise.resolve({ userType: 'guest', usid: 'verified', trackingConsent: TrackingConsent.Accepted })
+        );
+        let finish!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            })
+        );
+        const { rerender } = render(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        await waitFor(() => expect(finish).toBeTypeOf('function'));
+        document.cookie = 'dw_dnt=1; path=/';
+        await act(async () => {
+            finish();
+            await Promise.resolve();
+        });
+        expect(sendViewPageEvent).not.toHaveBeenCalled();
+        document.cookie = 'dw_dnt=0; path=/';
+        mockUseAuth.mockReturnValue({ userType: 'guest', usid: 'verified' });
+        rerender(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        await waitFor(() => expect(sendViewPageEvent).toHaveBeenCalledTimes(1));
+        document.cookie = 'dw_dnt=; max-age=0; path=/';
+    });
+
+    it('does not send a CCT page view when the verified session declines tracking', async () => {
+        mockUseConfig.mockReturnValue({ ...defaultConfig, auth: { clientContextTokenEnabled: true } });
+        mockUseAnalyticsIdentity.mockReturnValue(() =>
+            Promise.resolve({
+                userType: 'guest',
+                usid: 'verified',
+                customerId: 'derived',
+                trackingConsent: TrackingConsent.Declined,
+            })
+        );
+        const router = createMemoryRouter([{ path: '*', element: <PageViewTracker /> }], {
+            initialEntries: ['/test-page'],
+        });
+        render(<RouterProvider router={router} />);
+        await waitFor(() => expect(mockUseAnalyticsIdentity).toHaveBeenCalled());
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(sendViewPageEvent).not.toHaveBeenCalled();
+    });
+
+    it('does not send an in-flight page view after decline is selected', async () => {
+        mockUseConfig.mockReturnValue({ ...defaultConfig, auth: { clientContextTokenEnabled: true } });
+        mockUseAnalyticsIdentity.mockReturnValue(() =>
+            Promise.resolve({ userType: 'guest', usid: 'verified', trackingConsent: TrackingConsent.Accepted })
+        );
+        let complete!: () => void;
+        vi.mocked(ensureAdaptersInitialized).mockReturnValue(
+            new Promise<void>((resolve) => {
+                complete = resolve;
+            })
+        );
+        render(
+            <MemoryRouter initialEntries={['/test-page']}>
+                <PageViewTracker />
+            </MemoryRouter>
+        );
+        await waitFor(() => expect(complete).toBeTypeOf('function'));
+        const revision = beginAnalyticsConsentUpdate(TrackingConsent.Declined);
+        await act(async () => {
+            complete();
+            await Promise.resolve();
+        });
+        expect(sendViewPageEvent).not.toHaveBeenCalled();
+        document.cookie = 'dw_dnt=1; path=/';
+        finishAnalyticsConsentUpdate(revision, TrackingConsent.Declined);
+        document.cookie = 'dw_dnt=; max-age=0; path=/';
     });
 
     afterEach(() => {
@@ -268,11 +445,53 @@ describe('PageViewTracker', () => {
         callNumber?: number
     ) => {
         if (callNumber) {
-            expect(createEvent).toHaveBeenNthCalledWith(callNumber, 'view_page', { path, payload });
+            expect(createEvent).toHaveBeenNthCalledWith(callNumber, 'view_page', {
+                path,
+                payload,
+                currency: mockSiteObject.defaultCurrency,
+            });
         } else {
-            expect(createEvent).toHaveBeenCalledWith('view_page', { path, payload });
+            expect(createEvent).toHaveBeenCalledWith('view_page', {
+                path,
+                payload,
+                currency: mockSiteObject.defaultCurrency,
+            });
         }
     };
+
+    describe('event currency', () => {
+        it.each(['currency', 'currency.v2'])('reads %s after adapter initialization', async (cookieName) => {
+            mockUseConfig.mockReturnValue({ ...defaultConfig, siteContext: { currencyCookieName: cookieName } });
+            let initialize!: () => void;
+            vi.mocked(ensureAdaptersInitialized).mockReturnValueOnce(
+                new Promise<void>((resolve) => {
+                    initialize = resolve;
+                })
+            );
+            document.cookie = `${cookieName}=${encodeURIComponent(btoa(JSON.stringify('EUR')))}; path=/`;
+            renderPageViewTracker();
+            await waitFor(() => expect(ensureAdaptersInitialized).toHaveBeenCalled());
+            document.cookie = `${cookieName}=${encodeURIComponent(btoa(JSON.stringify('GBP')))}; path=/`;
+            initialize();
+            await waitFor(() =>
+                expect(createEvent).toHaveBeenCalledWith('view_page', expect.objectContaining({ currency: 'GBP' }))
+            );
+        });
+
+        it.each([
+            'bad',
+            encodeURIComponent(btoa(JSON.stringify('JPY'))),
+        ])('falls back for unusable currency %s', async (value) => {
+            document.cookie = `currency=${value}; path=/`;
+            renderPageViewTracker();
+            await waitFor(() =>
+                expect(createEvent).toHaveBeenCalledWith(
+                    'view_page',
+                    expect.objectContaining({ currency: mockSiteObject.defaultCurrency })
+                )
+            );
+        });
+    });
 
     describe('Basic tracking', () => {
         it('should wait for auth to be defined before tracking', async () => {
@@ -489,6 +708,90 @@ describe('PageViewTracker', () => {
         });
     });
 
+    // One `view_page` per distinct URL (path + query + hash) the shopper lands on. Adapters
+    // (GA4/GTM, TikTok, Data 360) rely on this to emit exactly one page view per navigation.
+    describe('SPA navigation contract', () => {
+        const trackedPaths = () =>
+            vi.mocked(createEvent).mock.calls.map(([, data]) => (data as { path?: string }).path);
+
+        it('emits once on initial load under StrictMode', async () => {
+            const router = createMemoryRouter([{ path: '*', element: <PageViewTracker /> }], {
+                initialEntries: ['/'],
+            });
+            render(
+                <StrictMode>
+                    <RouterProvider router={router} />
+                </StrictMode>
+            );
+
+            await waitForTracking(1);
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('emits once per push, query, hash, back, and forward navigation', async () => {
+            const { router } = renderPageViewTracker('/');
+            await waitForTracking(1);
+
+            const steps: Array<string | number> = ['/a', '/a?color=red', '/a?color=red#reviews', -1, -1, 1];
+            for (const [index, to] of steps.entries()) {
+                await act(async () => {
+                    await (typeof to === 'number' ? router.navigate(to) : router.navigate(to));
+                });
+                await waitForTracking(index + 2);
+            }
+
+            expect(trackedPaths()).toEqual([
+                '/',
+                '/a',
+                '/a?color=red',
+                '/a?color=red#reviews',
+                '/a?color=red',
+                '/a',
+                '/a?color=red',
+            ]);
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(7);
+        });
+
+        it('does not emit again when navigating to the current URL', async () => {
+            const { router } = renderPageViewTracker('/a?color=red');
+            await waitForTracking(1);
+
+            await act(async () => {
+                await router.navigate('/a?color=red');
+            });
+            await waitForAsyncTracking();
+
+            expect(sendViewPageEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('skips blocklisted routes and emits on return once the reset duration has passed', async () => {
+            const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+            mockUseConfig.mockReturnValue({
+                ...defaultConfig,
+                engagement: {
+                    analytics: { ...defaultConfig.engagement.analytics, pageViewsBlocklist: ['/product'] },
+                },
+            });
+            const { router } = renderPageViewTracker('/');
+            await waitForTracking(1);
+
+            await act(async () => {
+                await router.navigate('/product/123');
+            });
+            await waitForAsyncTracking();
+            expect(trackedPaths()).toEqual(['/']);
+
+            now.mockReturnValue(10_000 + defaultConfig.engagement.analytics.pageViewsResetDuration);
+            await act(async () => {
+                await router.navigate(-1);
+            });
+            await waitForTracking(2);
+
+            expect(trackedPaths()).toEqual(['/', '/']);
+            now.mockRestore();
+        });
+    });
+
     describe('Error handling', () => {
         it('should skip tracking when analytics initialization fails', async () => {
             vi.mocked(getEventMediator).mockReturnValue(undefined);
@@ -604,6 +907,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue([]);
@@ -621,6 +925,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: true,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
             vi.mocked(buildConsentPreferences).mockReturnValue(undefined);
@@ -638,6 +943,7 @@ describe('PageViewTracker', () => {
                 isTrackingConsentEnabled: true,
                 shouldShowBanner: false,
                 setTrackingConsent: vi.fn(),
+                createConsentGuard: () => () => true,
                 defaultTrackingConsent: TrackingConsent.Declined,
             });
 
@@ -662,9 +968,14 @@ describe('PageViewTracker', () => {
     });
 
     describe('Dynamic site/locale', () => {
-        it('should pass correct siteInfo for a different site and locale', async () => {
-            mockUseSite.mockReturnValue({ site: { id: 'SiteGenesis' }, language: 'fr-FR', currency: 'USD' });
-            mockUseTranslation.mockReturnValue({ i18n: { language: 'fr-FR' } });
+        it('uses the resolved commerce locale when the translation language differs', async () => {
+            mockUseSite.mockReturnValue({
+                site: { id: 'SiteGenesis' },
+                locale: { id: 'fr-FR' },
+                language: 'en-US',
+                currency: 'USD',
+            });
+            mockUseTranslation.mockReturnValue({ i18n: { language: 'en-US' } });
 
             renderPageViewTracker('/test-page');
 
@@ -684,6 +995,7 @@ describe('PageViewTracker', () => {
         it('should not track when useSite returns undefined site', async () => {
             mockUseSite.mockReturnValue({
                 site: undefined,
+                locale: { id: mockSiteObject.defaultLocale },
                 language: mockSiteObject.defaultLocale,
                 currency: mockSiteObject.defaultCurrency,
             });

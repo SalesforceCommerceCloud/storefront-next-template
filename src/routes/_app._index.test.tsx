@@ -15,6 +15,7 @@
  */
 
 import { render, screen, waitFor } from '@testing-library/react';
+import { getPageMetaTags } from '@/lib/api/shopper-seo.server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperExperience, ShopperProducts, ShopperSearch } from '@/scapi';
@@ -91,6 +92,15 @@ const createMockPage = (regions: any[] = []): ShopperExperience.schemas['Page'] 
     }) as ShopperExperience.schemas['Page'];
 
 // Mock the Region component to render the `errorElement` as fallback
+vi.mock('@/lib/api/shopper-seo.server', () => ({
+    getPageMetaTags: vi.fn(() =>
+        Promise.resolve({
+            status: 'success',
+            result: { scope: 'home', locale: 'en-GB', data: [{ id: 'title', type: 'title', value: 'Shopper SEO' }] },
+        })
+    ),
+}));
+
 vi.mock('@/components/region', () => ({
     Region: ({ errorElement }: any) => <>{errorElement}</>,
 }));
@@ -251,9 +261,6 @@ const renderComponent = (loaderDataOverrides?: Partial<HomePageData>) => {
         },
         searchResult: Promise.resolve(mockSearchResult),
         categories: Promise.resolve(mockCategories),
-
-        pageUrl: 'http://localhost/',
-        ogImageUrl: 'http://localhost/__ASSET_MOCK__',
     };
     const data = { ...defaultData, ...loaderDataOverrides };
     return render(<HomePage loaderData={data} />);
@@ -478,6 +485,9 @@ describe('HomePage', () => {
 
                 // Assert - Return value contains all expected promises
                 expect(result.page).toBe(mockPageWithData);
+                expect(getPageMetaTags).toHaveBeenCalledWith(expect.anything(), { scope: 'home' });
+                expect(result.pageSeo?.primarySource).toBe('generic');
+                expect(result.pageSeo?.meta).toContainEqual({ title: 'Shopper SEO' });
                 expect(result.searchResult).toBeInstanceOf(Promise);
                 expect(result.categories).toBeInstanceOf(Promise);
             });

@@ -13,81 +13,59 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { ConfigProvider, useConfig } from '@salesforce/storefront-next-runtime/config';
+import { useEffect, type ReactElement, type ReactNode } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect } from 'storybook/test';
 import { waitForStorybookReady } from '@storybook/test-utils';
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { action } from 'storybook/actions';
 import RefineInventory from '../index';
 import { useStoreLocator } from '@/extensions/store-locator/providers/store-locator';
+import { ActionLogger, type ActionLoggerLog } from '../../../../../../.storybook/decorators';
 
-function ActionLogger({ children }: { children: ReactNode }): ReactElement {
-    const containerRef = useRef<HTMLDivElement | null>(null);
+const actionLoggerProps = {
+    clickSelector: 'a, button, [role="button"], span[class*="underline"]',
+    changeSelector: 'input[type="checkbox"]',
+    onClick: (element: HTMLElement, event: MouseEvent, log: ActionLoggerLog) => {
+        if (element instanceof HTMLAnchorElement) {
+            event.preventDefault();
+            log('interaction', {
+                type: 'click',
+                element: 'link',
+                href: element.getAttribute('href'),
+                label: element.textContent?.trim(),
+            });
+            return;
+        }
 
-    useEffect(() => {
-        const root = containerRef.current;
-        if (!root) return;
-
-        const logClick = action('interaction');
-        const logCheckboxChange = action('checkbox-change');
-        const logStoreSelection = action('store-selection');
-
-        const handleClick = (event: MouseEvent) => {
-            const target = event.target as HTMLElement | null;
-            if (!target || !root.contains(target)) return;
-
-            // Prevent navigation on links
-            const link = target.closest('a');
-            if (link) {
-                event.preventDefault();
-                const href = link.getAttribute('href');
-                logClick({ type: 'click', element: 'link', href, label: link.textContent?.trim() });
-                return;
-            }
-
-            // Log button clicks (store name link)
-            const button = target.closest('button, [role="button"], span[class*="underline"]');
-            if (button) {
-                const label =
-                    button.textContent?.trim() || button.getAttribute('aria-label') || button.tagName.toLowerCase();
-                if (label.toLowerCase().includes('store') || label.toLowerCase().includes('select')) {
-                    logStoreSelection({ label });
-                } else {
-                    logClick({ type: 'click', element: button.tagName.toLowerCase(), label });
-                }
-            }
-        };
-
-        const handleChange = (event: Event) => {
-            const target = event.target as HTMLElement | null;
-            if (!target || !root.contains(target)) return;
-
-            const checkbox = target.closest('input[type="checkbox"]');
-            if (checkbox instanceof HTMLInputElement) {
-                logCheckboxChange({ checked: checkbox.checked, id: checkbox.id });
-            }
-        };
-
-        root.addEventListener('click', handleClick, true);
-        root.addEventListener('change', handleChange, true);
-
-        return () => {
-            root.removeEventListener('click', handleClick, true);
-            root.removeEventListener('change', handleChange, true);
-        };
-    }, []);
-
-    return <div ref={containerRef}>{children}</div>;
-}
+        const label =
+            element.textContent?.trim() || element.getAttribute('aria-label') || element.tagName.toLowerCase();
+        log(
+            label.toLowerCase().includes('store') || label.toLowerCase().includes('select')
+                ? 'store-selection'
+                : 'interaction',
+            label.toLowerCase().includes('store') || label.toLowerCase().includes('select')
+                ? { label }
+                : { type: 'click', element: element.tagName.toLowerCase(), label }
+        );
+    },
+    onChange: (element: HTMLElement, _event: Event, log: ActionLoggerLog) => {
+        if (element instanceof HTMLInputElement) {
+            log('checkbox-change', { checked: element.checked, id: element.id });
+        }
+    },
+};
 
 function StoreSetter({
     children,
     storeId,
     inventoryId,
+    storeName = 'Downtown Store',
 }: {
     children: ReactNode;
     storeId?: string;
     inventoryId?: string;
+    storeName?: string;
 }): ReactElement {
     const setSelectedStoreInfo = useStoreLocator((s) => s.setSelectedStoreInfo);
     const store = useStoreLocator((s) => s.selectedStoreInfo);
@@ -95,9 +73,9 @@ function StoreSetter({
     // Set store in useEffect - this will trigger a re-render of children
     useEffect(() => {
         if (storeId && inventoryId && (!store || store.inventoryId !== inventoryId)) {
-            setSelectedStoreInfo({ id: storeId, inventoryId, name: 'Downtown Store' });
+            setSelectedStoreInfo({ id: storeId, inventoryId, name: storeName });
         }
-    }, [storeId, inventoryId, setSelectedStoreInfo, store]);
+    }, [storeId, inventoryId, setSelectedStoreInfo, store, storeName]);
 
     return <>{children}</>;
 }
@@ -143,7 +121,7 @@ This component is used in category pages to filter products by store availabilit
     },
     decorators: [
         (Story: React.ComponentType) => (
-            <ActionLogger>
+            <ActionLogger {...actionLoggerProps}>
                 <Story />
             </ActionLogger>
         ),
@@ -238,7 +216,7 @@ export const FilterChecked: Story = {
     decorators: [
         (Story: React.ComponentType) => (
             <StoreSetter storeId="store-1" inventoryId="inventory-1">
-                <ActionLogger>
+                <ActionLogger {...actionLoggerProps}>
                     <Story />
                 </ActionLogger>
             </StoreSetter>
@@ -349,5 +327,40 @@ The component provides a clean layout for desktop screens.
         // Wait for and verify accordion is rendered
         const accordion = canvasElement.querySelector('[data-testid="sf-store-inventory-filter"]');
         await expect(accordion).toBeInTheDocument();
+    },
+};
+
+function LocalConfig({ children }: { children: ReactNode }) {
+    const config = useConfig();
+    return (
+        <ConfigProvider
+            config={{
+                ...config,
+                features: { ...config.features, localInventory: { enabled: true, nativeSearchVerified: false } },
+            }}>
+            {children}
+        </ConfigProvider>
+    );
+}
+
+export const LocalUnavailableProducts: Story = {
+    tags: ['local-availability'],
+    decorators: [
+        (Story) => (
+            <LocalConfig>
+                <StoreSetter
+                    storeId="A"
+                    inventoryId="list-A"
+                    storeName="Magasin de préparation de Saint-Germain-en-Laye — Londres / London">
+                    <Story />
+                </StoreSetter>
+            </LocalConfig>
+        ),
+    ],
+    args: { isFilterSelected: () => false, hasActiveFilter: () => false, toggleFilter: () => {} },
+    play: async ({ canvas, canvasElement }) => {
+        await waitForStorybookReady(canvasElement);
+        await expect(canvas.queryByRole('checkbox', { name: 'Show unavailable products' })).not.toBeInTheDocument();
+        await expect(canvas.queryByRole('alert')).not.toBeInTheDocument();
     },
 };

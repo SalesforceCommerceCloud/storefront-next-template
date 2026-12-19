@@ -18,6 +18,7 @@ import { type ReactElement } from 'react';
 import type { ShopperProducts } from '@/scapi';
 import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 import type { TFunction } from 'i18next';
 
 // oxlint-disable-next-line react/only-export-components -- oxlint flags the co-exported Page Designer metadata class; eslint-plugin-react-refresh does not
@@ -175,6 +176,8 @@ export default function InventoryMessage({
     getInventoryStatus: customGetInventoryStatus,
 }: InventoryMessageProps): ReactElement {
     const { t } = useTranslation('product');
+    // Store-dependent inventory was not loaded: say so rather than reporting stock, or lack of it.
+    const contextDegraded = useContextDegraded(product);
     const inventory = currentVariant?.inventory || product.inventory;
     const stockLevel = inventory?.ats;
 
@@ -203,9 +206,10 @@ export default function InventoryMessage({
         }
     }
 
+    if (contextDegraded) status = InventoryStatus.UNKNOWN;
     const statusInfo = getInventoryMessage(status, t, stockLevel);
     const isUnknown = status === InventoryStatus.UNKNOWN;
-    const hideContent = isUnknown && !showUnknownStatus;
+    const hideContent = isUnknown && !showUnknownStatus && !contextDegraded;
 
     // The wrapper is a persistent live region: role="status" (aria-live="polite") stays in the
     // accessibility tree at all times, so the FIRST stock message after variant selection is

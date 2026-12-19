@@ -24,9 +24,8 @@ import { getLogger } from '@/lib/logger.server';
 /**
  * Server action to update tracking consent (DNT - Do Not Track) preference.
  *
- * This action refreshes the SLAS access token with the new tracking consent value,
- * which embeds the DNT preference in the token. The auth middleware then sets
- * the updated cookies via Set-Cookie headers.
+ * Token sessions refresh their SLAS access token to update its DNT claim.
+ * Client context sessions persist consent locally for subsequent SCAPI requests.
  *
  * Note: This MUST be a server action (not clientAction) because:
  * 1. We need access to the refresh token from server-side auth context
@@ -36,6 +35,9 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
     const logger = getLogger(context);
     const formData = await request.formData();
     const trackingConsentValue = formData.get('trackingConsent');
+    // Optional opaque receipt correlation; this does not order writes or confer authority.
+    const intent = formData.get('consentIntent');
+    const receipt = typeof intent === 'string' ? { consentIntent: intent } : {};
 
     logger.debug('UpdateTrackingConsent: starting', { trackingConsentValue });
 
@@ -44,6 +46,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
         logger.warn('UpdateTrackingConsent: feature not enabled');
         return Response.json(
             {
+                ...receipt,
                 success: false,
                 error: createActionError({
                     code: ErrorCode.INVALID_INPUT,
@@ -62,6 +65,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
         });
         return Response.json(
             {
+                ...receipt,
                 success: false,
                 error: createActionError({
                     code: ErrorCode.INVALID_INPUT,
@@ -76,11 +80,13 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
 
     // Get current auth to retrieve refresh token
     const currentAuth = getAuth(context);
+    if (currentAuth.authMode === 'trusted-agent')
+        return Response.json({ ...receipt, success: true, trackingConsent: TrackingConsent.Declined });
     const refreshToken = currentAuth.refreshToken;
 
     const userType: 'guest' | 'registered' = currentAuth.userType || 'guest';
 
-    if (refreshToken) {
+    if (refreshToken && currentAuth.authMode !== 'client-context-token') {
         logger.debug('UpdateTrackingConsent: refreshing token with consent', {
             trackingConsent,
             userType,
@@ -95,7 +101,7 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
                 trackingConsent,
             });
             // Update the auth context with the new token response
-            updateAuth(context, tokenResponse);
+            updateAuth(context, tokenResponse, { isRefresh: true });
         } catch (error) {
             logger.warn('UpdateTrackingConsent: token refresh failed, updating session only', { error });
         }
@@ -107,12 +113,10 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
             trackingConsent,
         }));
     } else {
-        logger.debug('UpdateTrackingConsent: no refresh token, updating session only', {
+        logger.debug('UpdateTrackingConsent: updating consent in session only', {
             trackingConsent,
         });
-        // No refresh token (e.g., environments using client_credentials grant without refresh).
-        // Skip token refresh and just update tracking consent in the session cookies.
-        // The auth middleware will persist the tracking consent cookie in the response.
+        // CCT sends consent on each SCAPI request; tokenless sessions have nothing to refresh.
         updateAuth(context, (session) => ({
             ...session,
             trackingConsent,
@@ -120,5 +124,5 @@ export const action = async ({ request, context }: Route.ActionArgs) => {
     }
 
     logger.info('UpdateTrackingConsent: succeeded', { trackingConsent });
-    return Response.json({ success: true, trackingConsent });
+    return Response.json({ ...receipt, success: true, trackingConsent });
 };

@@ -116,6 +116,7 @@ vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
     useStoreLocator: vi.fn((selector: (s: unknown) => unknown) => {
         const state = {
             open: mockOpenStoreLocator,
+            openChooser: mockOpenStoreLocator,
             setSelectedStoreInfo: mockSetSelectedStoreInfoRaw,
             selectedStoreInfo: null,
             isOpen: false,
@@ -133,6 +134,30 @@ describe('CheckoutPickup', () => {
         mockSetSelectedStoreInfoRaw.mockClear();
         mockChangeStore.mockClear();
     });
+    test.each([
+        { priceAfterItemDiscount: 18, expected: '$9.00' },
+        { priceAfterItemDiscount: 0, expected: '$0.00' },
+    ])('keeps the native $expected unit amount after catalog enrichment', ({ priceAfterItemDiscount, expected }) => {
+        const catalogProduct = { ...defaultProduct, id: 'PID1', c_priceOnRequest: true };
+        const cart = {
+            ...baseCart,
+            productItems: [{ ...baseCart.productItems[0], basePrice: 10, price: 20, priceAfterItemDiscount }],
+        };
+        const { container } = render(
+            <CheckoutPickup
+                cart={cart as ShopperBasketsV2.schemas['Basket']}
+                productsByItemId={{ 'item-1': catalogProduct }}
+                isEditing={true}
+                onEdit={() => {}}
+                onContinue={() => {}}
+                continueButtonLabel="Continue"
+            />,
+            { wrapper }
+        );
+        expect(screen.getByText(expected)).toBeInTheDocument();
+        expect(container.querySelector('[data-slot="price-on-request"]')).toBeNull();
+    });
+
     test('renders store and address in summary mode', () => {
         render(
             <CheckoutPickup
@@ -198,6 +223,36 @@ describe('CheckoutPickup', () => {
         expect(screen.getByText('storePickup.changePickupLocation')).toBeInTheDocument();
     });
 
+    test.each([
+        false,
+        true,
+    ])('uses confirmed-switch opt-in (%s) while preserving checkout editing', (confirmedChangesEnabled) => {
+        const config = {
+            ...mockConfig,
+            features: {
+                ...mockConfig.features,
+                shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+            },
+        };
+        render(
+            <ConfigProvider config={config}>
+                <CheckoutPickup
+                    cart={baseCart as any}
+                    productsByItemId={productsByItemId}
+                    isEditing
+                    onEdit={() => {}}
+                    onContinue={() => {}}
+                    continueButtonLabel="Continue"
+                />
+            </ConfigProvider>,
+            { wrapper }
+        );
+        const change = screen.getByRole('button', { name: 'storePickup.changePickupLocation' });
+        if (confirmedChangesEnabled) expect(change).toBeDisabled();
+        else expect(change).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    });
+
     test('does not render Change Pickup Location link in summary mode', () => {
         render(
             <CheckoutPickup
@@ -227,7 +282,13 @@ describe('CheckoutPickup', () => {
         );
         const changeLink = screen.getByText('storePickup.changePickupLocation');
         await userEvent.click(changeLink);
-        expect(mockSetSelectedStoreInfoRaw).toHaveBeenCalledWith(defaultStore);
+        expect(mockSetSelectedStoreInfoRaw).not.toHaveBeenCalled();
+        expect(mockOpenStoreLocator).toHaveBeenCalledWith(
+            expect.objectContaining({
+                selectedStoreInfo: defaultStore,
+                owner: expect.any(String),
+            })
+        );
         expect(mockOpenStoreLocator).toHaveBeenCalled();
     });
 

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { test } from 'vitest';
+import { test, vi, type MockInstance } from 'vitest';
 import { deepMerge } from '@/test-utils/deep-merge';
 import type { Config } from '@/types/config';
 import {
@@ -22,6 +22,7 @@ import {
     isDisTransformed,
     isDynamicImageSource,
     replaceImageFormat,
+    resetUnresolvedRealmWarnings,
     resolveDynamicImageAttributes,
     toDisBaseUrl,
     toDisImageUrl,
@@ -1142,6 +1143,133 @@ describe('getResponsivePictureAttributes()', () => {
                 expect(source.srcSet).not.toContain('q=');
             });
         });
+    });
+});
+
+/** Loads `dynamic-image` against a theme that declares exactly `themeBreakpoints` (`--breakpoint-*` values). */
+async function loadWithTheme(themeBreakpoints: Record<string, string>) {
+    vi.resetModules();
+    vi.doMock('virtual:storefront-next/theme-breakpoints', () => ({ default: themeBreakpoints }));
+    return import('./dynamic-image');
+}
+
+describe('getAttributes() theme breakpoints', () => {
+    afterEach(() => {
+        vi.doUnmock('virtual:storefront-next/theme-breakpoints');
+        vi.resetModules();
+    });
+
+    test('px breakpoints drive `<source>` media and preload `<link>` media', async () => {
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({
+            sm: '320px',
+            md: '768px',
+            lg: '960px',
+            xl: '1200px',
+            '2xl': '1536px',
+        });
+
+        const { sources, links } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: ['100vw', 360],
+        });
+
+        expect(sources.map(({ media, sizes }) => ({ media, sizes }))).toEqual([
+            { media: '(min-width: 320px)', sizes: '360px' },
+            { media: '', sizes: '100vw' },
+        ]);
+        expect(links.map(({ media, sizes }) => ({ media, sizes }))).toEqual([
+            { media: '(max-width: 319px)', sizes: '100vw' },
+            { media: '(min-width: 320px)', sizes: '360px' },
+        ]);
+    });
+
+    test('rem breakpoints are converted at 16px per rem', async () => {
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({ sm: '20rem', md: '48rem' });
+
+        const { sources } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: ['100vw', 360],
+        });
+
+        expect(sources.map(({ media }) => media)).toEqual(['(min-width: 320px)', '']);
+    });
+
+    test.each([
+        ['em', { sm: '20em', md: '48em' }],
+        ['rem', { sm: '20rem', md: '48rem' }],
+        ['mixed em/rem', { sm: '20em', md: '48rem' }],
+    ])('vw widths resolve to the same pixels for %s breakpoints as for px', async (_unit, theme) => {
+        const widths = ['50vw', '50vw', 400];
+        const px = await loadWithTheme({ sm: '320px', md: '768px' });
+        const expected = px.getResponsivePictureAttributes({ src: disImageURL.withOptionalParams, widths });
+
+        const other = await loadWithTheme(theme);
+        const actual = other.getResponsivePictureAttributes({ src: disImageURL.withOptionalParams, widths });
+
+        expect(actual.sources.map(({ srcSet }) => srcSet)).toEqual(expected.sources.map(({ srcSet }) => srcSet));
+    });
+
+    test('em breakpoints stay em in `<source>` and preload `<link>` media', async () => {
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({ sm: '20em', md: '48em' });
+
+        const { sources, links } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: ['100vw', 360, 720],
+        });
+
+        expect(sources.map(({ media }) => media)).toEqual(['(min-width: 48em)', '(min-width: 20em)', '']);
+        expect(links.map(({ media }) => media)).toEqual([
+            '(max-width: 19.99em)',
+            '(min-width: 20em) and (max-width: 47.99em)',
+            '(min-width: 48em)',
+        ]);
+    });
+
+    test('breakpoint names defined by the theme (not just Tailwind defaults) are usable as width keys', async () => {
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({
+            tablet: '640px',
+            desktop: '1024px',
+        });
+
+        const { sources } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: { base: 320, tablet: 640, desktop: 960 },
+        });
+
+        expect(sources.map(({ media, sizes }) => ({ media, sizes }))).toEqual([
+            { media: '(min-width: 1024px)', sizes: '960px' },
+            { media: '(min-width: 640px)', sizes: '640px' },
+            { media: '', sizes: '320px' },
+        ]);
+    });
+
+    test('width keys the theme does not define are ignored, with a development warning', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({ md: '48rem' });
+
+        const { sources } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: { base: 100, tablet: 300 },
+        });
+
+        expect(sources.map(({ media }) => media)).toEqual(['']);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Breakpoint "tablet" is not defined by the theme'));
+        warn.mockRestore();
+    });
+
+    test('breakpoints mixing em with px or rem are ordered by their width', async () => {
+        const { getResponsivePictureAttributes: getAttributes } = await loadWithTheme({
+            sm: '40rem',
+            md: '48rem',
+            lg: '64em',
+        });
+
+        const { sources } = getAttributes({
+            src: disImageURL.withOptionalParams,
+            widths: { base: 100, sm: 200, lg: 400 },
+        });
+
+        expect(sources.map(({ media }) => media)).toEqual(['(min-width: 64em)', '(min-width: 640px)', '']);
     });
 });
 
@@ -2277,5 +2405,76 @@ describe('isDisTransformed edge cases', () => {
             },
         });
         expect(isDisTransformed(url, config)).toBe(true);
+    });
+});
+
+describe('unresolved DIS realm warning', () => {
+    const staticPath = '/on/demandware.static/-/Sites-catalog/default/image.jpg';
+
+    let mockWarn: MockInstance;
+    beforeEach(() => {
+        resetUnresolvedRealmWarnings();
+        mockWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        mockWarn.mockRestore();
+    });
+
+    test('warns once with the host and remediation when no realm resolves for a vanity host', () => {
+        const src = `https://unresolved-a.example.com${staticPath}`;
+        expect(toDisImageUrl({ src, config: mockConfig })).toBeUndefined();
+        expect(toDisBaseUrl({ src: `${src}?sw=10`, config: mockConfig })).toContain('unresolved-a.example.com');
+        expect(mockWarn).toHaveBeenCalledTimes(1);
+        const logged = JSON.stringify(mockWarn.mock.calls[0]);
+        // Host is a structured field; the message text is constant.
+        expect(JSON.parse(mockWarn.mock.calls[0][1] as string)).toEqual({ host: 'unresolved-a.example.com' });
+        expect(logged).toContain('realmHostMappings');
+        expect(logged).not.toContain('sw=10');
+    });
+
+    test('stays quiet when the realm resolves from realmHostMappings', () => {
+        const config = deepMerge(mockConfig, {
+            images: { realmHostMappings: [{ hostSuffix: 'resolved-b.example.com', realm: 'prod_001' }] },
+        });
+        expect(toDisImageUrl({ src: `https://resolved-b.example.com${staticPath}`, config })).toBeDefined();
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when the realm resolves from a built-in SFCC host', () => {
+        toDisImageUrl({ src: `https://demo-001.dx.commercecloud.salesforce.com${staticPath}`, config: mockConfig });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when DIS is disabled', () => {
+        const config = deepMerge(mockConfig, { images: { enableDis: false } });
+        toDisImageUrl({ src: `https://disabled-c.example.com${staticPath}`, config });
+        toImageUrl({ src: `https://disabled-c.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet for third-party images that are not Commerce Cloud static assets', () => {
+        toDisImageUrl({ src: 'https://cdn-d.example.com/photos/hero.jpg', config: mockConfig });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet via toDisBaseUrl when DIS is disabled', () => {
+        const config = deepMerge(mockConfig, { images: { enableDis: false } });
+        toDisBaseUrl({ src: `https://disabled-e.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet when no DIS host is configured', () => {
+        const config = deepMerge(mockConfig, { images: { host: '' } });
+        toDisImageUrl({ src: `https://nohost-f.example.com${staticPath}`, config });
+        expect(mockWarn).not.toHaveBeenCalled();
+    });
+
+    test('caps distinct warned hosts and logs a single suppression notice', () => {
+        for (let i = 0; i < 55; i++) {
+            toDisImageUrl({ src: `https://cap-${i}.example.com${staticPath}`, config: mockConfig });
+        }
+        // 50 host warnings + 1 suppression notice
+        expect(mockWarn).toHaveBeenCalledTimes(51);
+        expect(mockWarn.mock.calls[50][0]).toContain('suppressed');
     });
 });

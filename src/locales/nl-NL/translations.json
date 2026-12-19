@@ -48,6 +48,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Productaanbevelingen"
+        },
+        "contentCarousel": {
+            "label": "Inhoudscarrousel",
+            "emptyLabel": "Inhoudscarrousel",
+            "play": "Diavoorstelling afspelen",
+            "pause": "Diavoorstelling pauzeren",
+            "position": "Item {{current}} van {{count}}"
         }
     },
     "search": {
@@ -91,6 +98,7 @@
         "title": "Artikel in winkelwagen bewerken",
         "quickAddTitle": "Snel toevoegen",
         "loadError": "Laden van productgegevens is mislukt. Probeer het opnieuw.",
+        "degradedLoadError": "Productgegevens zijn momenteel niet beschikbaar.",
         "retry": "Opnieuw proberen",
         "loadingProduct": "Laden..."
     },
@@ -327,6 +335,10 @@
         "insufficientStock": "Onvoldoende voorraad beschikbaar"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Dit vind je misschien ook leuk"
+        },
+        "handoffWarning": "Je bent ingelogd, maar we konden de overdracht van je winkelwagen niet bevestigen. Controleer je winkelwagen voordat je afrekent.",
         "title": "Winkelwagen",
         "delivery": {
             "heading": "Levering - {{deliveryCount}} van {{totalCount}} artikelen",
@@ -1404,6 +1416,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Er is iets misgegaan",
+        "defaultDescription": "Er is een fout opgetreden",
+        "goToHomepage": "Ga naar de startpagina"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1628,5 +1645,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "We konden je assistentsessie niet starten. Probeer het opnieuw.",
+        "headerText": "Winkelassistent",
+        "disclaimerMarkdown": "Door AI gegenereerde antwoorden kunnen onjuist zijn. Controleer belangrijke gegevens."
     }
 }

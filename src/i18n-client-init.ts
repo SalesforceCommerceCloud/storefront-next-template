@@ -57,7 +57,7 @@ export const i18nextOnClient: i18n | undefined =
         : undefined;
 
 /**
- * Resolves once the active language's translations are loaded into
+ * Resolves once initialization and the active language catalog are loaded into
  * `i18nextOnClient` (or after {@link I18N_READY_TIMEOUT_MS} as a safety net).
  * Always resolves — never rejects — so a locale load error still lets hydration
  * proceed.
@@ -74,7 +74,8 @@ export function whenI18nReady(): Promise<void> {
     if (!instance) return Promise.resolve();
 
     const loaded = instance.hasResourceBundle(instance.language, 'common');
-    if (loaded) return Promise.resolve();
+    const initializing = !instance.isInitialized || instance.isInitializing;
+    if (!initializing && loaded) return Promise.resolve();
 
     return new Promise<void>((resolve) => {
         let settled = false;
@@ -82,13 +83,20 @@ export function whenI18nReady(): Promise<void> {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            instance.off('initialized', loadNamespaces);
             resolve();
         };
 
+        const loadNamespaces = () => {
+            if (settled) return;
+            instance.off('initialized', loadNamespaces);
+            void instance.loadNamespaces('common', finish);
+        };
         const timer = setTimeout(finish, I18N_READY_TIMEOUT_MS);
 
         // loadNamespaces triggers the dynamic-import backend for the active
         // language; its callback fires once the bundle is added to the store.
-        void instance.loadNamespaces('common', finish);
+        if (!initializing) loadNamespaces();
+        else instance.on('initialized', loadNamespaces);
     });
 }

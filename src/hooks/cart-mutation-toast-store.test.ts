@@ -42,6 +42,28 @@ describe('cart-mutation-toast-store', () => {
         expect(result.current).toEqual([{ key: 'item-1-mini-cart-item', kind: 'quantity-update' }]);
     });
 
+    test('retains the response and shopper binding for a resumed add handoff', () => {
+        const { result } = renderHook(useMiniCartPendingMutations);
+        const previousData = { success: true, basket: { basketId: 'previous' } };
+        act(() =>
+            registerPendingCartMutation('item-1-mini-cart-item', 'resumed-add', {
+                previousData,
+                authContextVersion: 'shopper-v1',
+            })
+        );
+        expect(result.current).toEqual([
+            { key: 'item-1-mini-cart-item', kind: 'resumed-add', previousData, authContextVersion: 'shopper-v1' },
+        ]);
+        const snapshot = result.current;
+        act(() =>
+            registerPendingCartMutation('item-1-mini-cart-item', 'resumed-add', {
+                previousData,
+                authContextVersion: 'shopper-v1',
+            })
+        );
+        expect(result.current).toBe(snapshot);
+    });
+
     test('tracks multiple keys independently', () => {
         const { result } = renderHook(() => useMiniCartPendingMutations());
 

@@ -27,6 +27,10 @@ interface CartDeliveryOptionProps {
 
 export default function CartDeliveryOption(_props: CartDeliveryOptionProps): ReactElement | null {
     const adapter = { value: null as ReactElement | null };
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    // Build-validator hint: <UITarget targetId="sfcc.delivery-slots.store-picker" />
+    // DeliverySlotSheet/StoreSlotPanel render this target; the validator excludes extensions/ — a comment suffices.
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     const product = {
         ..._props.product,

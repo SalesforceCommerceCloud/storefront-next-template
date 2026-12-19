@@ -34,6 +34,10 @@ import generatedExtensionConfig from './src/extensions/config/index';
 // the AST validator forbids process.env, so server-only secrets must be read from process.env
 // in a route handler.
 import generatedServerExtensionConfig from './src/extensions/config/server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// The GraphQL endpoint paths, so the prefix exclusion below cannot drift from the routes themselves.
+import graphqlRoutes from './src/extensions/graphql-transport-http/lib/routes';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 export const protectedConfigPaths = [
     'app__engagement__adapters__einstein',
@@ -44,6 +48,12 @@ export const protectedConfigPaths = [
     'app__url__prefix',
     'app__url__excludeRoutes',
     'app__url__seoRoutes',
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    // Access policy of the HTTP GraphQL endpoint and its explorer: set it in this file, never through an environment
+    // variable.
+    'app__security__graphql__allowCookieSessions',
+    'app__security__graphql__allowGraphiql',
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 ];
 
 /**
@@ -111,10 +121,14 @@ export default defineConfig<Config>(
                 },
                 home: {
                     featuredProductsCount: 12,
+                    promotionIdsByCurrency: {},
                 },
                 cart: {
                     quantityUpdateDebounce: 750,
                     enableRemoveConfirmation: true,
+                    allowMixedFulfillment: true,
+                    enableSubstitutions: false,
+                    nativeCrossProductReplacementVerified: false,
                     maxQuantityPerItem: 999,
                     enableSaveForLater: false,
                     removeAction: '/action/cart-item-remove',
@@ -136,6 +150,9 @@ export default defineConfig<Config>(
                     cdnUrl: 'https://prd.cmp.cdn.commercecloud.salesforce.com',
                     forwardedHost: '',
                 },
+                orderDetail: {
+                    allowReorders: false,
+                },
             },
             // Commerce Cloud API integration
             // See CONFIG-OPTIONS.md#commerce for detailed documentation
@@ -146,13 +163,13 @@ export default defineConfig<Config>(
                     organizationId: '',
                     shortCode: '',
                     // Optional API settings
-                    proxy: '/mobify/proxy/api',
                     // OAuth2 redirect_uri sent to SLAS — must match what's registered in SLAS Admin.
                     // Not a storefront route; token exchange happens server-side with redirect: 'manual'.
                     callback: '/callback',
-                    privateKeyEnabled: false,
+                    notifyClientId: 'cdaa0bde-f866-4bf9-941a-e0fe5076db42',
                     registeredRefreshTokenExpirySeconds: undefined,
                     guestRefreshTokenExpirySeconds: undefined,
+                    guestSessionExpirySeconds: undefined,
                 },
                 // Site context configuration
                 // Each site can have its own locale, currency, and detection settings
@@ -235,6 +252,10 @@ export default defineConfig<Config>(
                 // the DAL entry is missing, unavailable, or yields no usable sites.
                 // Override via PUBLIC__app__commerce__sitesFromDal=false.
                 sitesFromDal: true,
+                // Enable pickup/BOPIS detection for currency-suffixed shipping method IDs
+                // (e.g., `005-usd`, `005-gbp`). Off by default for backward compatibility.
+                // Override via PUBLIC__app__commerce__perCurrencyShippingMethodIds=true.
+                perCurrencyShippingMethodIds: false,
                 // Shopper Agent (Commerce Client messaging widget) — preferred config path.
                 // Empty-value block is REQUIRED (not just an aesthetic default): the SDK's
                 // mergeEnvConfig only merges PUBLIC__ env-var overrides whose config path
@@ -243,12 +264,30 @@ export default defineConfig<Config>(
                 // "Config path does not exist in config.server.ts" warning and merchants
                 // see the widget disabled. Override via PUBLIC__app__commerce__shopperAgent
                 // (single JSON string; see src/components/cimulate/README.md). When set, it
-                // takes precedence over the legacy top-level `cimulateAgent`.
+                // takes precedence over the legacy top-level `cimulateAgent`. Display settings
+                // (mode, panel width, logo) and labels left unset fall back to SHOPPER_AGENT_DEFAULTS
+                // in src/components/cimulate/cimulate.utils.ts and the shopperAgent translations;
+                // the agent is enabled once the connection fields below are set. Keep every
+                // key below (even empty) so per-key overrides such as
+                // PUBLIC__app__commerce__shopperAgent__enabled=false still apply.
                 shopperAgent: {
                     enabled: '',
                     commerceClientScriptSourceUrl: '',
+                    commerceClientImageSourceUrls: [],
                     scrt2Url: '',
                     salesforceOrgId: '',
+                    esDeveloperName: '',
+                },
+                // Inline PDP Embedded Agent (`<inline-agent-widget>` custom element).
+                // Empty-value block is REQUIRED for the same reason as `shopperAgent`
+                // above — mergeEnvConfig drops PUBLIC__app__commerce__embeddedAgent
+                // overrides whose config path is absent from baseConfig.
+                // Override via PUBLIC__app__commerce__embeddedAgent (single JSON string;
+                // see src/components/embedded-agent/README.md).
+                embeddedAgent: {
+                    enabled: '',
+                    scrt2Url: '',
+                    orgId: '',
                     esDeveloperName: '',
                 },
             },
@@ -271,6 +310,11 @@ export default defineConfig<Config>(
             seoFallback: {
                 sites: {},
             },
+            // Crawler policy served at /robots.txt. Set PUBLIC__app__robots__allowCrawlers=false on
+            // every non-production environment. See CONFIG-OPTIONS.md#robots
+            robots: {
+                allowCrawlers: true,
+            },
             // Hybrid mode configuration
             // See CONFIG-OPTIONS.md#hybrid for detailed documentation
             hybrid: {
@@ -280,11 +324,25 @@ export default defineConfig<Config>(
             // Authentication configuration shared across all auth features
             // See CONFIG-OPTIONS.md#auth for detailed documentation
             auth: {
+                clientContextTokenEnabled: false,
                 otpLength: 6,
             },
             // Feature flags for enabling/disabling functionality
             // See CONFIG-OPTIONS.md#features for detailed documentation
             features: {
+                storeAvailability: { enabled: false },
+                trustedAgent: {
+                    enabled: false,
+                    clientId: '',
+                    callbackUri: '/login/agent/callback',
+                    turnstile: {
+                        enabled: true,
+                    },
+                },
+                pageMetaTags: {
+                    enabled: true,
+                    timeoutMs: 1500,
+                },
                 passkey: {
                     enabled: false,
                     mode: 'email',
@@ -292,16 +350,16 @@ export default defineConfig<Config>(
                 },
                 passwordlessLogin: {
                     enabled: false,
-                    mode: 'email',
+                    mode: 'callback',
                     callbackUri: '/passwordless-login-callback',
                     landingUri: '/login',
                 },
                 otpRequest: {
-                    mode: 'email',
+                    mode: 'callback',
                     callbackUri: '',
                 },
                 resetPassword: {
-                    mode: 'email',
+                    mode: 'callback',
                     callbackUri: '/reset-password-callback',
                     landingUri: '/reset-password',
                 },
@@ -315,14 +373,70 @@ export default defineConfig<Config>(
                     providers: ['Twitter', 'Facebook', 'LinkedIn', 'Email'],
                 },
                 guestCheckout: true,
+                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                storeEntry: {
+                    enabled: false,
+                    // Implement the server-side city-search provider before enabling this control.
+                    citySearchEnabled: false,
+                    policy: 'soft',
+                    fulfillmentModes: ['pickup', 'delivery'],
+                },
+                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                localInventory: { enabled: false, inventoryListsBySite: {}, nativeSearchVerified: false },
+                deliveryProgress: { enabled: false },
                 shopperContext: {
                     enabled: false,
+                    storeSelectionEnabled: false,
+                    storeSelection: {
+                        qualifierKeys: ['store'],
+                        // Server-side restore validation only; explicit selections and native repair stay fresh.
+                        storeValidationTtlSeconds: 30,
+                        // Populate per-site trusted assignments before enabling store qualification.
+                        storesBySite: {},
+                        // Keep mappings during a controlled native cleanup; see README-STORE-SELECTION.md.
+                        cleanup: false,
+                    },
                 },
                 googleCloudAPI: {
                     apiKey: '',
                 },
+                sharePreview: {
+                    enabled: true,
+                },
                 mrtBasedPageDesignerResolution: false,
-                livePreview: false,
+                /**
+                 * @env PUBLIC__app__features__appointment__enabled - Optional. Default `false`.
+                 *   Enables the appointment booking UI and resource routes.
+                 *   Example: `PUBLIC__app__features__appointment__enabled=true`.
+                 * @env PUBLIC__app__features__appointment__provider - Optional. Default `'scapi'`.
+                 *   `'scapi'` uses the CAP Custom SCAPI; `'bff'` routes storefront Node → Core org
+                 *   directly via OAuth 2.0 client-credentials (for dev/POC).
+                 *   Example: `PUBLIC__app__features__appointment__provider=bff`.
+                 * @env PUBLIC__app__features__appointment__advanceNoticeMinutes - Optional. Default `120`.
+                 *   Minimum advance notice in minutes before a slot can be booked. Slots starting
+                 *   sooner than this are hidden in the calendar. Set in BM via site preference
+                 *   `sfnextAppointmentAdvanceNoticeMinutes` (CAP impex provisions this preference).
+                 *   Example: `PUBLIC__app__features__appointment__advanceNoticeMinutes=60`.
+                 */
+                // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+                appointment: {
+                    enabled: process.env.PUBLIC__app__features__appointment__enabled === 'true',
+                    provider: process.env.PUBLIC__app__features__appointment__provider === 'bff' ? 'bff' : 'scapi',
+                    advanceNoticeMinutes: Math.max(
+                        0,
+                        Number(process.env.PUBLIC__app__features__appointment__advanceNoticeMinutes ?? 120) || 120
+                    ),
+                },
+                // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+                newArrivalsCategory: 'newarrivals',
+                // TODO: finalize flag name before release
+                tabBar: {
+                    enabled: false,
+                },
+                // TODO: finalize flag name before release
+                addedToCartToast: {
+                    enabled: false,
+                },
             },
             // Guest Order Lookup configuration
             // Allows guests to look up past orders using order number + email + access-code verification.
@@ -333,6 +447,7 @@ export default defineConfig<Config>(
                 cooldownSeconds: 60,
                 allowedFields: [
                     'orderNo',
+                    'currency',
                     'creationDate',
                     'status',
                     'orderTotal',
@@ -350,6 +465,12 @@ export default defineConfig<Config>(
                     'productItems.quantity',
                     'productItems.price',
                     'productItems.priceAfterItemDiscount',
+                    'productItems.priceAfterOrderDiscount',
+                    // Preserve repeat intent and promotional classification after guest redaction.
+                    // Option free text stays excluded unless the merchant explicitly allows it.
+                    'productItems.optionItems.optionId',
+                    'productItems.optionItems.optionValueId',
+                    'productItems.bonusProductLineItem',
                     'productItems.priceAdjustments',
                     'productItems.bonusDiscountLineItemId',
                     'productItems.bundledProducts',
@@ -384,6 +505,46 @@ export default defineConfig<Config>(
                     failOpen: false,
                 },
             },
+            // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+            // Salesforce Scheduler (Core org) appointment booking. Non-secret values only — the
+            // OAuth consumer secret is read from SCHEDULER_CLIENT_SECRET in server code, never here.
+            // Disabled by default; set PUBLIC__app__scheduler__enabled=true plus the IDs below to
+            // turn it on. See docs/README-CONFIG.md and src/lib/scheduler/.
+            scheduler: {
+                enabled: process.env.PUBLIC__app__scheduler__enabled === 'true',
+                myDomain: process.env.PUBLIC__app__scheduler__myDomain ?? '',
+                clientId: process.env.PUBLIC__app__scheduler__clientId ?? '',
+                apiVersion: process.env.PUBLIC__app__scheduler__apiVersion ?? 'v64.0',
+                territoryId: process.env.PUBLIC__app__scheduler__territoryId ?? '',
+                workTypeGroupId: process.env.PUBLIC__app__scheduler__workTypeGroupId ?? '',
+                parentRecordId: process.env.PUBLIC__app__scheduler__parentRecordId ?? '',
+                schedulingPolicyId: process.env.PUBLIC__app__scheduler__schedulingPolicyId || undefined,
+                /**
+                 * @env PUBLIC__app__scheduler__siteId - Optional. Scopes `getServiceTerritories()` to
+                 *   territories with this `SN_SiteId__c` value. When absent, all active territories
+                 *   in the Core org are returned (zero-provisioning path).
+                 *   Example: `PUBLIC__app__scheduler__siteId=Fashion`
+                 */
+                siteId: process.env.PUBLIC__app__scheduler__siteId || undefined,
+            },
+            // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+            // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+            deliverySlots: {
+                enabled: process.env.PUBLIC__app__deliverySlots__enabled === 'true',
+                provider: (process.env.PUBLIC__app__deliverySlots__provider as 'bff' | 'scapi' | undefined) ?? 'bff',
+                standardWorkTypeGroupName:
+                    process.env.PUBLIC__app__deliverySlots__standardWorkTypeGroupName ?? 'Standard Home Delivery',
+                premiumWorkTypeGroupName:
+                    process.env.PUBLIC__app__deliverySlots__premiumWorkTypeGroupName ?? 'Premium Home Delivery',
+                horizonDays: Number(process.env.PUBLIC__app__deliverySlots__horizonDays ?? '14') || 14,
+                holdDurationMinutes: Number(process.env.PUBLIC__app__deliverySlots__holdDurationMinutes ?? '30') || 30,
+                countdownThresholdMinutes:
+                    Number(process.env.PUBLIC__app__deliverySlots__countdownThresholdMinutes ?? '5') || 5,
+                maxBookingsPerCustomer:
+                    Number(process.env.PUBLIC__app__deliverySlots__maxBookingsPerCustomer ?? '2') || 2,
+                mode: (process.env.PUBLIC__app__deliverySlots__mode ?? 'address') as 'address' | 'store',
+            },
+            // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
             // Internationalization configuration
             // See CONFIG-OPTIONS.md#i18n for detailed documentation
             // When updating these i18n properties, please also check that the middleware configurations are in sync
@@ -419,7 +580,7 @@ export default defineConfig<Config>(
                     defaultProductTileImgAspectRatio: 1,
                 },
                 inventory: { lowStockThreshold: 5 },
-                carousel: { defaultItemCount: 4 },
+                carousel: { defaultItemCount: 5 },
                 badges: [
                     { propertyName: 'c_isNew', label: 'New', color: 'green', priority: 1 },
                     { propertyName: 'c_isSale', label: 'Sale', color: 'orange', priority: 2 },
@@ -484,7 +645,19 @@ export default defineConfig<Config>(
                 fallbackFormat: 'jpg',
                 host: DIS_DEFAULT_HOST,
                 enableDis: true,
-                realmHostMappings: [],
+                /**
+                 * @env PUBLIC__app__images__realmHostMappings - Optional. JSON array mapping
+                 *   non-standard hostnames (e.g. MRT staging URLs) to DIS realms when the realm
+                 *   cannot be auto-derived from the hostname.
+                 *   Example: `[{"hostSuffix":"my-env.exp-delivery-soak.com","realm":"ZZRF_001"}]`
+                 */
+                realmHostMappings: (() => {
+                    try {
+                        return JSON.parse(process.env.PUBLIC__app__images__realmHostMappings ?? '[]');
+                    } catch {
+                        return [];
+                    }
+                })(),
             },
             // Search-specific settings
             // See CONFIG-OPTIONS.md#search for detailed documentation
@@ -506,6 +679,10 @@ export default defineConfig<Config>(
                         tile: 'medium',
                         swatch: 'swatch',
                     },
+                    // Opt-in SCAPI payload expansions for listing searches. Off by default because no
+                    // out-of-the-box tile reads them; see README-CONFIG-OPTIONS.md (search.products.perPricebook).
+                    perPricebook: false,
+                    pageMetaTags: false,
                 },
             },
             // Performance optimization settings
@@ -575,6 +752,8 @@ export default defineConfig<Config>(
                             wishlist_viewed: true,
                             wishlist_item_merged: true,
                             wishlist_merged: true,
+                            // NOTE: order_placed is disabled while its impact on Einstein reports and dashboards is being evaluated.
+                            order_placed: false,
                         },
                     },
                     data360: {
@@ -607,6 +786,7 @@ export default defineConfig<Config>(
                             wishlist_viewed: false,
                             wishlist_item_merged: false,
                             wishlist_merged: false,
+                            order_placed: false,
                         },
                     },
                     activeData: {
@@ -634,6 +814,33 @@ export default defineConfig<Config>(
                             wishlist_viewed: false,
                             wishlist_item_merged: false,
                             wishlist_merged: false,
+                            order_placed: false,
+                        },
+                    },
+                    tiktokAds: {
+                        enabled: false,
+                        pixelId: '',
+                        consentCategory: 'marketing',
+                        eventToggles: {
+                            view_page: true,
+                            view_product: true,
+                            view_search: false,
+                            view_category: false,
+                            view_recommender: false,
+                            click_product_in_category: false,
+                            click_product_in_search: false,
+                            click_product_in_recommender: false,
+                            cart_item_add: true,
+                            checkout_start: true,
+                            checkout_step: false,
+                            view_search_suggestion: false,
+                            click_search_suggestion: false,
+                            wishlist_item_added: false,
+                            wishlist_item_removed: false,
+                            wishlist_viewed: false,
+                            wishlist_item_merged: false,
+                            wishlist_merged: false,
+                            order_placed: false,
                         },
                     },
                 },
@@ -651,6 +858,8 @@ export default defineConfig<Config>(
                     // We omit /search, /c, /p, /category, /product, and /checkout because they are tracked with
                     // different events (viewSearch, viewCategory, viewProduct, and beginCheckout) triggered
                     // on the search, category, product, and checkout pages respectively
+                    // Default SEO routes /c and /p need the same exclusion as /category and /product.
+                    // Einstein uses specialized events only; Data 360 adds its Page View in the adapter.
                     pageViewsBlocklist: [
                         '/action',
                         '/oauth2',
@@ -676,6 +885,7 @@ export default defineConfig<Config>(
             cimulateAgent: {
                 enabled: '',
                 commerceClientScriptSourceUrl: '',
+                commerceClientImageSourceUrls: [],
                 scrt2Url: '',
                 salesforceOrgId: '',
                 esDeveloperName: '',
@@ -695,7 +905,17 @@ export default defineConfig<Config>(
             serverExtension: generatedServerExtensionConfig,
             url: {
                 prefix: '/:siteId/:localeId',
-                excludeRoutes: ['/resource/**', '/action/**'],
+                excludeRoutes: [
+                    '/resource/**',
+                    '/action/**',
+                    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    // The GraphQL and the headless session endpoints are served at one path for all sites; clients
+                    // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
+                    ...Object.values(graphqlRoutes).map((route) => `${route}/**`),
+                    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    // robots.txt is crawled at the origin root, not under /:siteId/:localeId.
+                    '/robots.txt',
+                ],
             },
             security: {
                 turnstile: {

@@ -222,6 +222,24 @@ describe('guestOrderLookup', () => {
         });
     });
 
+    it('omits all OMS expansion when reading the original verified guest order', async () => {
+        vi.mocked(mockShopperOrders.guestOrderLookup).mockResolvedValue({
+            response: new Response(null, { status: 200 }),
+            data: mockOrder,
+        });
+        await guestOrderLookup({
+            orderNo: 'ORDER-123',
+            email: 'customer@example.com',
+            accessCode: '123456',
+            context: mockContext,
+            includeOms: false,
+        });
+        expect(mockShopperOrders.guestOrderLookup).toHaveBeenCalledWith({
+            params: { path: { orderNo: 'ORDER-123' } },
+            body: { email: 'customer@example.com', orderViewCode: '123456' },
+        });
+    });
+
     it('maps 403 response to INVALID_CODE', async () => {
         const headers = new Headers({ 'x-request-id': 'req-forbidden' });
         vi.mocked(mockShopperOrders.guestOrderLookup).mockResolvedValue({

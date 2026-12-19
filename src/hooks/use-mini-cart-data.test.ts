@@ -20,8 +20,28 @@ import { useMiniCartData, useMiniCartDataLoader } from './use-mini-cart-data';
 import { isMiniCartPanelMounted } from './mini-cart-store';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
 import { findImageGroupBy } from '@/lib/product/image-groups-utils';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isFreshMiniCartReview,
+    type MiniCartReviewPrefetch,
+} from '@/extensions/store-locator/lib/mini-cart-review-prefetch';
+const reviewPolicy = vi.hoisted(() => ({ enabled: false, scope: 'scope-A' }));
+vi.mock('@/extensions/store-locator/hooks/use-mini-cart-review-prefetch', () => ({
+    useMiniCartReviewPrefetch: () => ({
+        ...reviewPolicy,
+        isFresh: (entry?: MiniCartReviewPrefetch) =>
+            reviewPolicy.enabled && isFreshMiniCartReview(entry, reviewPolicy.scope),
+    }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+vi.mock('@salesforce/storefront-next-runtime/site-context', () => ({
+    useSite: () => ({ site: { id: 'site' }, locale: { id: 'en-US' }, currency: 'USD' }),
+}));
 
 type FetcherData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeCartReviewPrefetch?: MiniCartReviewPrefetch;
     basket: ShopperBasketsV2.schemas['Basket'] | null;
     productsById: Record<string, ShopperProducts.schemas['Product']>;
 } | null;
@@ -36,6 +56,7 @@ const mockFetcher = {
 vi.mock('react-router', () => ({
     href: (path: string) => path,
     useFetcher: vi.fn(() => mockFetcher),
+    useFormAction: () => '.',
 }));
 
 // Mock image group utility
@@ -122,6 +143,8 @@ describe('useMiniCartData', () => {
     };
 
     beforeEach(() => {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        reviewPolicy.enabled = false;
         vi.clearAllMocks();
         mockFetcher.state = 'idle';
         mockFetcher.data = null;
@@ -137,6 +160,20 @@ describe('useMiniCartData', () => {
     });
 
     describe('panel-visibility flag', () => {
+        it('marks a cached older basket stale before the fetcher enters its loading state', () => {
+            const cached = {
+                basketId: 'basket-123',
+                lastModified: '2026-12-07T10:00:00Z',
+                productItems: [{ itemId: 'item-1', productId: 'product-1', quantity: 1 }],
+            };
+            mockFetcher.data = { basket: cached, productsById: {} };
+            mockCurrentBasket = { ...cached, lastModified: '2026-12-07T10:00:01Z' };
+            const { result } = renderHook(useMiniCartData);
+            expect(mockFetcher.state).toBe('idle');
+            expect(result.current.isStale).toBe(true);
+            expect(mockFetcher.load).toHaveBeenCalledTimes(1);
+        });
+
         it('marks the panel mounted while the hook is rendered and unmounted on cleanup', () => {
             // The flag is the open cart sheet's visibility — only the open panel mounts this hook. The
             // basket-products shouldRevalidate reads it to suppress post-action revalidation while closed.
@@ -168,6 +205,8 @@ describe('useMiniCartData', () => {
 
     describe('when no basketId is in the snapshot', () => {
         beforeEach(() => {
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            reviewPolicy.enabled = false;
             mockSnapshot.basketId = undefined;
         });
 
@@ -192,6 +231,8 @@ describe('useMiniCartData', () => {
 
     describe('when the snapshot reports an empty basket', () => {
         beforeEach(() => {
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            reviewPolicy.enabled = false;
             mockSnapshot.basketId = 'basket-123';
             mockSnapshot.totalItemCount = 0;
         });
@@ -640,6 +681,8 @@ describe('useMiniCartData', () => {
 
 describe('useMiniCartDataLoader', () => {
     beforeEach(() => {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        reviewPolicy.enabled = false;
         mockFetcher.state = 'idle';
         mockFetcher.data = null;
         mockFetcher.load.mockReset();
@@ -828,3 +871,102 @@ describe('useMiniCartDataLoader', () => {
         expect(result.current).toBe(first);
     });
 });
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+describe('mini-cart stock prefetch', () => {
+    const basket = {
+        basketId: 'basket-123',
+        lastModified: 'now',
+        productItems: [{ itemId: 'line', productId: 'product', quantity: 1 }],
+    };
+    const seed = (scope = 'scope-A', age = 0): MiniCartReviewPrefetch => ({
+        scope,
+        issuedAt: Date.now() - age,
+        response: { success: false, code: 'STORE_CART_UNVERIFIED' },
+    });
+    beforeEach(() => {
+        reviewPolicy.enabled = true;
+        reviewPolicy.scope = 'scope-A';
+        mockSnapshot.basketId = basket.basketId;
+        mockSnapshot.totalItemCount = 1;
+        mockSnapshot.uniqueProductCount = 1;
+        mockCurrentBasket = basket;
+        mockFetcher.state = 'idle';
+        mockFetcher.data = { basket, productsById: {} };
+        mockFetcher.load.mockReset();
+    });
+    afterEach(() => {
+        reviewPolicy.enabled = false;
+    });
+    it.each([
+        ['expired', () => seed('scope-A', 6000)],
+        ['another scope', () => seed('scope-B')],
+        ['absent', () => undefined],
+    ])('hover reuses enrichment with %s assessment; review refresh belongs to the open panel', (_, entry) => {
+        mockFetcher.data = { basket, productsById: {}, storeCartReviewPrefetch: entry() };
+        const { result } = renderHook(useMiniCartDataLoader);
+        act(() => result.current());
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+    });
+    it('reuses the completed hover response on opening', () => {
+        const entry = seed();
+        mockFetcher.data = { basket, productsById: {}, storeCartReviewPrefetch: entry };
+        const hover = renderHook(useMiniCartDataLoader);
+        act(() => hover.result.current());
+        const panel = renderHook(useMiniCartData);
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+        expect(panel.result.current.storeCartReview).toBe(entry.response);
+        expect(panel.result.current.storeCartReviewLoading).toBe(false);
+    });
+    it('rejects an expired review on reopening without reloading unchanged basket enrichment', () => {
+        const entry = seed();
+        mockFetcher.data = { basket, productsById: {}, storeCartReviewPrefetch: entry };
+        const panel = renderHook(useMiniCartData);
+        expect(panel.result.current.storeCartReview).toBe(entry.response);
+        panel.unmount();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(entry.issuedAt + 6000);
+        try {
+            const reopened = renderHook(useMiniCartData);
+            expect(reopened.result.current.storeCartReview).toBeUndefined();
+            expect(mockFetcher.load).not.toHaveBeenCalled();
+        } finally {
+            clock.mockRestore();
+        }
+    });
+    it('joins an in-flight hover and accepts its eventual assessment without another request', () => {
+        mockFetcher.state = 'loading';
+        const { result, rerender } = renderHook(useMiniCartData);
+        expect(result.current.storeCartReviewLoading).toBe(true);
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+        const entry = seed();
+        mockFetcher.data = { basket, productsById: {}, storeCartReviewPrefetch: entry };
+        mockFetcher.state = 'idle';
+        rerender();
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+        expect(result.current.storeCartReview).toBe(entry.response);
+    });
+    it('leaves missing assessment refresh to the review provider without reloading enrichment', () => {
+        const { rerender } = renderHook(useMiniCartData);
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+        rerender();
+        rerender();
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+    });
+    it('rejects an old-scope response and refreshes after a shopper/store scope change', () => {
+        mockFetcher.data = { basket, productsById: {}, storeCartReviewPrefetch: seed() };
+        const { result, rerender } = renderHook(useMiniCartData);
+        reviewPolicy.scope = 'scope-B';
+        rerender();
+        expect(result.current.storeCartReview).toBeUndefined();
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+    });
+    it('does not look up an empty basket even when stock is stale', () => {
+        mockSnapshot.totalItemCount = 0;
+        mockFetcher.data = { basket: { basketId: basket.basketId }, productsById: {} };
+        const hover = renderHook(useMiniCartDataLoader);
+        act(() => hover.result.current());
+        renderHook(useMiniCartData);
+        expect(mockFetcher.load).not.toHaveBeenCalled();
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR

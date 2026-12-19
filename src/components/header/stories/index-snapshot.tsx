@@ -16,6 +16,16 @@
 import { vi, expect, test, describe, afterEach } from 'vitest';
 import type { ReactNode } from 'react';
 
+const mockNavigationRoot = {
+    id: 'root',
+    categories: [
+        { id: 'offers', name: 'Offers', slug: 'offers', c_showInMenu: true },
+        { id: 'fruit-veg', name: 'Fruit & Veg', slug: 'fruit-veg', c_showInMenu: true },
+        { id: 'bakery', name: 'Bakery', slug: 'bakery', c_showInMenu: true },
+        { id: 'recipes', name: 'Recipes', slug: 'recipes', c_showInMenu: true },
+    ],
+};
+
 type MockFormProps = React.PropsWithChildren<Record<string, unknown>>;
 type MockLinkProps = React.PropsWithChildren<{ to?: string; href?: string; [key: string]: unknown }>;
 
@@ -27,14 +37,21 @@ const fetcherMock = {
     Form: (props: MockFormProps) => <form {...props}>{props.children}</form>,
 };
 
-vi.mock('react-router', () => ({
+vi.mock('react-router', async () => ({
+    // Real context so hooks that read router state (useContextDegraded) work without a data router.
+    UNSAFE_DataRouterStateContext: (await vi.importActual<typeof import('react-router')>('react-router'))
+        .UNSAFE_DataRouterStateContext,
+    UNSAFE_DataRouterContext: (await import('react')).createContext({}),
     href: (path: string) => path,
     createContext: vi.fn().mockImplementation(() => ({})),
     createCookie: vi.fn().mockImplementation((name) => ({ name, parse: vi.fn(), serialize: vi.fn() })),
     useFetcher: () => fetcherMock,
+    useFormAction: () => '.',
     useFetchers: () => [],
     useMatches: () => [{ id: 'root', pathname: '/', params: {}, handle: {} }],
 
+    // Navigation categories for verticals whose header reads the `_app` layout data (grocery department bar).
+    useRouteLoaderData: (routeId: string) => (routeId === 'routes/_app' ? { root: mockNavigationRoot } : undefined),
     useNavigate: () => () => {},
     useLocation: () => ({ pathname: '/', search: '', hash: '', state: null, key: 'test' }),
     useNavigation: () => ({
@@ -49,8 +66,6 @@ vi.mock('react-router', () => ({
         navigate: vi.fn(),
         state: { location: { pathname: '/', search: '', hash: '', state: null } },
     })),
-    Await: ({ children }: { resolve: Promise<unknown>; children: (data: unknown) => ReactNode }) =>
-        children([]),
     Link: (props: MockLinkProps) => {
         const { to, href, children, ...rest } = props ?? {};
         return (
@@ -59,10 +74,18 @@ vi.mock('react-router', () => ({
             </a>
         );
     },
-    // Synthesize Await's resolved value so the snapshot captures the
-    // empty-state baseline instead of the suspended fallback.
-    Await: ({ children }: { resolve: Promise<unknown>; children: (data: unknown) => ReactNode }) =>
-        children([]),
+    NavLink: (props: MockLinkProps) => {
+        const { to, href, children, end: _end, caseSensitive: _caseSensitive, ...rest } = props ?? {};
+        return (
+            <a href={to ?? href} {...rest}>
+                {children}
+            </a>
+        );
+    },
+    // Synthesize Await's resolved value so the snapshot captures the settled state instead of the suspended
+    // fallback. A plain-object `resolve` (the mocked navigation root) passes through; real promises resolve to [].
+    Await: ({ resolve, children }: { resolve: unknown; children: (data: unknown) => ReactNode }) =>
+        children(resolve && typeof (resolve as Promise<unknown>).then !== 'function' ? resolve : []),
 }));
 vi.mock('@/components/toast', () => ({
     useToast: () => ({
@@ -70,10 +93,17 @@ vi.mock('@/components/toast', () => ({
     }),
 }));
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    SelectedStoreBoundary: ({ children }: { children: () => ReactNode }) => children(),
     useStoreLocator: (selector: (store: unknown) => unknown) => {
         const mockStore = {
             selectedStoreInfo: null,
             setSelectedStoreInfo: vi.fn(),
+            homeStorePromptDismissed: false,
+            setHomeStorePromptDismissed: vi.fn(),
+            isOpen: false,
+            open: vi.fn(),
+            openSelectedStore: vi.fn(),
+            config: { radiusUnit: 'km' },
         };
         return selector(mockStore);
     },
@@ -93,6 +123,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
                 ],
                 supportedCurrencies: mockSiteObject.supportedCurrencies,
             },
+            locale: mockLocale,
             language: mockSiteObject.defaultLocale,
             currency: mockSiteObject.defaultCurrency,
         })),
@@ -104,7 +135,7 @@ import { composeStories } from '@storybook/react-vite';
 import * as HeaderStories from './index.stories';
 import { render, cleanup } from '@testing-library/react';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
-import { mockConfig, mockSiteObject } from '@/test-utils/config';
+import { mockConfig, mockLocale, mockSiteObject } from '@/test-utils/config';
 
 const composed = composeStories(HeaderStories);
 

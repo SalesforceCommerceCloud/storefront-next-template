@@ -12,15 +12,18 @@
  */
 
 import type { PropsWithChildren } from 'react';
+import { useRouteLoaderData } from 'react-router';
 import AuthProvider from '../src/providers/auth';
+import { TrackingConsentProvider } from '../src/providers/tracking-consent';
 import BasketProvider from '../src/providers/basket';
 import CheckoutOneClickProvider from '../src/components/checkout/utils/checkout-context';
 import ProductViewProvider from '../src/providers/product-view';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import StoreLocatorProvider from '../src/extensions/store-locator/providers/store-locator';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
 import { mockConfig } from '../src/test-utils/config';
-import type { SessionData } from '../src/lib/api/types';
+import type { PublicSessionData, SessionData } from '../src/lib/api/types';
 import type { ShopperBasketsV2, ShopperProducts } from '@salesforce/storefront-next-runtime/scapi';
 import { I18nextProvider } from 'react-i18next';
 import i18next from 'i18next';
@@ -107,9 +110,16 @@ export const StorybookI18nextProvider = ({ children }: PropsWithChildren) => (
 /**
  * Storybook AuthProvider wrapper with mock session data
  */
-export const StorybookAuthProvider = ({ children }: PropsWithChildren) => (
-    <AuthProvider value={mockSessionData}>{children}</AuthProvider>
-);
+export const StorybookAuthProvider = ({ children }: PropsWithChildren) => {
+    const session = useRouteLoaderData<PublicSessionData>('__storybook_consent__') ?? mockSessionData;
+    return (
+        <AuthProvider value={session}>
+            <TrackingConsentProvider config={mockConfig.engagement.analytics.trackingConsent}>
+                {children}
+            </TrackingConsentProvider>
+        </AuthProvider>
+    );
+};
 
 /**
  * Storybook BasketProvider wrapper with mock basket data
@@ -122,9 +132,12 @@ export const StorybookBasketProvider = ({ children }: PropsWithChildren) => (
  * Storybook StoreLocatorProvider wrapper
  * StoreLocatorProvider doesn't require any props - it initializes its own store from cookies
  */
-export const StorybookStoreLocatorProvider = ({ children }: PropsWithChildren) => (
-    <StoreLocatorProvider>{children}</StoreLocatorProvider>
-);
+export const StorybookStoreLocatorProvider = ({ children }: PropsWithChildren) => {
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    return <StoreLocatorProvider>{children}</StoreLocatorProvider>;
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    return <>{children}</>;
+};
 
 /**
  * Storybook CheckoutProvider wrapper with mock customer profile

@@ -23,8 +23,8 @@ import {
     basketWithMultipleItems,
     inBasketMultipleItemDetails,
 } from '@/components/__mocks__/basket-with-multiple-items';
-import OrderSummary from '../index';
-import { OrderSummaryMobileAccordion } from '../mobile-heading';
+import OrderSummary from '@/components/order-summary';
+import { OrderSummaryMobileAccordion } from '@/components/order-summary/mobile-heading';
 
 const mockSite = mockSiteObject;
 const mockProductMap: Record<string, ShopperProducts.schemas['Product']> = {};
@@ -112,7 +112,7 @@ export const Default: Story = {
             button.textContent?.toLowerCase().includes('estimated total')
         );
         await expect(trigger).toBeInTheDocument();
-        await expect(trigger?.textContent).toMatch(/\d+\s+items?/i);
+        await expect(trigger?.textContent).toMatch(/\d+\s+(?:items?|product lines?)/i);
         await expect(trigger).toHaveAttribute('aria-expanded', String(Boolean(args.defaultExpanded)));
     },
 };

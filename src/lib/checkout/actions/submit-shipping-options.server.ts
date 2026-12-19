@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
+import { getCheckoutShippingMethodOptions } from '@/lib/checkout/shipping-methods.server';
+import { getCheckoutDeliveryShipment, getActiveDeliveryShipments } from '@/lib/cart/shipments';
 import type { ActionFunctionArgs } from 'react-router';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { createShippingOptionsSchema, parseShippingOptionsFromFormData } from '@/lib/checkout/schemas';
@@ -23,6 +26,7 @@ import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 // @sfdc-extension-line SFDC_EXT_MULTISHIP
 import { handleMultiShipShippingOptions } from '@/extensions/multiship/lib/actions/checkout-submit-multi-options.server';
 import { getLogger } from '@/lib/logger.server';
+import { stableHash } from '@/lib/stable-hash.server';
 import { ACTION_HOOK_IDS, runHookSafe } from '@/targets/action-hook.server';
 import type { ShopperBasketsV2 } from '@/scapi';
 
@@ -108,20 +112,68 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
     // Use validated data
     const { shippingMethodId } = result.data;
 
+    const deliveryShipment = getCheckoutDeliveryShipment(basket);
+    if (!deliveryShipment)
+        return Response.json(
+            {
+                success: false,
+                error: createActionError({
+                    code: ErrorCode.CONFLICT,
+                    message: t('checkout:shippingAddress.chooseDeliveryDestination'),
+                }),
+                step: 'shippingOptions',
+            },
+            { status: 409 }
+        );
+    const actor = basket.customerInfo?.customerId ? stableHash(basket.customerInfo.customerId) : null;
     let finalBasket;
+    const updatedShipmentIds: string[] = [];
+    let targetShipmentCount = 0;
     try {
         const clients = createApiClients(context);
-        const { data: updatedBasket } = await clients.shopperBasketsV2.updateShippingMethodForShipment({
-            params: {
-                path: {
-                    basketId: basket?.basketId ?? '',
-                    shipmentId: 'me',
-                },
-            },
-            body: {
-                id: shippingMethodId,
-            },
-        });
+        const methodOptions = getCheckoutShippingMethodOptions(context, basket.currency);
+        const activeGroups = getActiveDeliveryShipments(basket);
+        const deliveryGroups = activeGroups.length ? activeGroups : [deliveryShipment];
+        targetShipmentCount = deliveryGroups.length;
+        {
+            const results = await Promise.all(
+                deliveryGroups.map((group) =>
+                    clients.shopperBasketsV2.getShippingMethodsForShipment({
+                        params: { path: { basketId: basket.basketId ?? '', shipmentId: group.shipmentId } },
+                    })
+                )
+            );
+            if (
+                results.some(
+                    ({ data }, index) =>
+                        !data.applicableShippingMethods?.some(
+                            (method) =>
+                                method.id === shippingMethodId &&
+                                isShippingMethodForShipment(method, deliveryGroups[index], methodOptions)
+                        )
+                )
+            )
+                return Response.json(
+                    {
+                        success: false,
+                        error: createActionError({
+                            code: ErrorCode.CONFLICT,
+                            message: t('checkout:shippingOptions.selectRequired'),
+                        }),
+                        step: 'shippingOptions',
+                    },
+                    { status: 409 }
+                );
+        }
+        let updatedBasket = basket;
+        for (const group of deliveryGroups) {
+            const { data } = await clients.shopperBasketsV2.updateShippingMethodForShipment({
+                params: { path: { basketId: basket.basketId ?? '', shipmentId: group.shipmentId } },
+                body: { id: shippingMethodId },
+            });
+            updatedBasket = data;
+            updatedShipmentIds.push(group.shipmentId);
+        }
 
         // Update local basket state with API response
         // Check if critical data is preserved in the Commerce API response
@@ -140,7 +192,17 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
             updateBasketResource(context, updatedBasket);
         }
     } catch (error) {
-        logger.error('SubmitShippingOptions: failed', { error });
+        logger.error('SubmitShippingOptions: failed', {
+            action: 'basket.shipping-method.update',
+            actor,
+            outcome: 'failure',
+            timestamp: new Date().toISOString(),
+            error,
+            basketId: basket.basketId,
+            targetShipmentCount,
+            updatedShipmentIds,
+            completedCount: updatedShipmentIds.length,
+        });
         return Response.json(
             {
                 success: false,
@@ -160,7 +222,16 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
     });
     if (hookResult.errorResponse) return hookResult.errorResponse;
 
-    logger.info('SubmitShippingOptions: succeeded', { basketId: basket.basketId, shippingMethodId });
+    logger.info('SubmitShippingOptions: succeeded', {
+        action: 'basket.shipping-method.update',
+        actor,
+        outcome: 'success',
+        timestamp: new Date().toISOString(),
+        basketId: basket.basketId,
+        shippingMethodId,
+        updatedShipmentIds,
+        completedCount: updatedShipmentIds.length,
+    });
 
     // Return success data with updated basket for client-side state update
     return Response.json({

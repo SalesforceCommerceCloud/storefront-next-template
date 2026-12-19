@@ -20,6 +20,14 @@ import { getAuth } from '@/middlewares/auth.server';
 import { updateShopperContext } from '@/lib/shopper-context/server-utils.server';
 import { createFormDataRequest } from '@/test-utils/request-helpers';
 import { expectStatus } from '@/lib/test-utils';
+import { ApiError } from '@/scapi';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getLogger } from '@/lib/logger.server';
+
+vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
+    ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
+    getConfig: vi.fn(),
+}));
 
 vi.mock('@/middlewares/auth.server');
 vi.mock('@/lib/shopper-context/server-utils.server', async (importOriginal) => {
@@ -55,12 +63,51 @@ function createArgs(qualifiers: string | undefined): ActionFunctionArgs {
 describe('action.update-shopper-context', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(getConfig).mockReturnValue({ features: { shopperContext: { enabled: true } } } as ReturnType<
+            typeof getConfig
+        >);
         mockGetAuth.mockReturnValue({ usid: 'test-usid' } as never);
         mockUpdateShopperContext.mockResolvedValue({ setCookieHeaders: [] });
     });
 
     afterEach(() => {
         vi.clearAllMocks();
+    });
+
+    test('does not expose the CCT guest USID when the context update fails', async () => {
+        mockGetAuth.mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'private-usid',
+        } as never);
+        mockUpdateShopperContext.mockRejectedValue(new Error('SCAPI request /shopper-context/private-usid failed'));
+        const response = await action(createArgs('{"src":"email"}'));
+        expectStatus(response, 500);
+        expect(JSON.stringify(response.data)).not.toContain('private-usid');
+        const logger = vi.mocked(getLogger).mock.results.at(-1)?.value;
+        expect(logger?.error).toHaveBeenCalledWith('UpdateShopperContext: failed');
+    });
+
+    test('returns an explicit error for a CCT authorization failure', async () => {
+        mockGetAuth.mockReturnValue({
+            authMode: 'client-context-token',
+            userType: 'guest',
+            usid: 'private-usid',
+        } as never);
+        const cause = new ApiError({
+            status: 403,
+            statusText: 'Forbidden',
+            headers: new Headers(),
+            body: {} as any,
+            rawBody: '',
+            url: '/shopper-context/private-usid',
+            method: 'PUT',
+        });
+        mockUpdateShopperContext.mockRejectedValue(new Error('context update failed', { cause }));
+        const response = await action(createArgs('{"src":"email"}'));
+        expectStatus(response, 403);
+        expect(response.data.error?.code).toBe('NOT_AUTHORIZED');
+        expect(JSON.stringify(response.data)).not.toContain('private-usid');
     });
 
     describe('when qualifiers payload is invalid or empty', () => {
@@ -206,6 +253,30 @@ describe('action.update-shopper-context', () => {
     });
 
     describe('when request is unauthorized or uses wrong method', () => {
+        test('logs a disabled-feature rejection without reading or updating qualifiers', async () => {
+            vi.mocked(getConfig).mockReturnValue({ features: { shopperContext: { enabled: false } } } as ReturnType<
+                typeof getConfig
+            >);
+            mockGetAuth.mockReturnValue({ customerId: 'customer-123', usid: 'private-usid' } as never);
+            const args = createArgs('{"src":"private-qualifier"}');
+            const res = await action(args);
+            expectStatus(res, 403);
+            expect(res.data).toEqual({ success: false, message: 'Shopper context is disabled.' });
+            expect(mockUpdateShopperContext).not.toHaveBeenCalled();
+            const logger = vi.mocked(getLogger).mock.results.at(-1)?.value;
+            expect(logger.warn).toHaveBeenCalledWith('UpdateShopperContext: update denied', {
+                actor: 'customer-123',
+                action: 'update_shopper_context',
+                target: 'shopper_context',
+                timestamp: expect.any(String),
+                outcome: 'denied',
+                reason: 'feature_disabled',
+                method: 'PUT',
+            });
+            expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('private-');
+            expect(args.request.bodyUsed).toBe(false);
+        });
+
         test('returns 401 when user session has no USID', async () => {
             mockGetAuth.mockReturnValue({ usid: undefined } as never);
             const res = await action(createArgs('{"src":"email"}'));

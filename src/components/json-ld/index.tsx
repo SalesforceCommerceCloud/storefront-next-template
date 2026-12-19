@@ -15,6 +15,7 @@
  */
 import { type ReactElement } from 'react';
 import { createLogger } from '@/lib/logger';
+import { isJsonLdDocument, serializeJsonLdDocument, type JsonLdDocument } from '@/lib/seo/page-meta-tags';
 
 const logger = createLogger();
 
@@ -32,7 +33,7 @@ function devError(...args: unknown[]): void {
  */
 export interface JsonLdProps {
     /** The JSON-LD structured data object to inject into the page */
-    data: Record<string, unknown>;
+    data: JsonLdDocument;
     /** Optional unique identifier for the script tag (useful when multiple JSON-LD scripts are on the same page) */
     id?: string;
     /**
@@ -56,8 +57,7 @@ export interface JsonLdProps {
  * structured data in the HTML response.
  *
  * **Important Notes:**
- * - The component renders in the page body (not in `<head>`), which is acceptable
- *   for JSON-LD as it works in both locations
+ * - The component renders where it is placed, in the document head or page body
  * - The data object will be stringified as JSON, so ensure it's a valid JSON-serializable object
  * - For best SEO results, ensure the data follows schema.org specifications
  *
@@ -69,10 +69,10 @@ export interface JsonLdProps {
  *
  */
 export function JsonLd({ data, id, nonce }: JsonLdProps): ReactElement | null {
-    // Validate data is an object (not null, undefined, or primitive)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    // Reject primitives, null, and arrays containing non-object nodes.
+    if (!isJsonLdDocument(data)) {
         devError(
-            '[JsonLd] Invalid data provided. Expected a plain object, but received:',
+            '[JsonLd] Invalid data provided. Expected an object or array of objects, but received:',
             typeof data === 'object' ? (Array.isArray(data) ? 'array' : 'null') : typeof data
         );
         return null;
@@ -80,7 +80,7 @@ export function JsonLd({ data, id, nonce }: JsonLdProps): ReactElement | null {
 
     let jsonString: string;
     try {
-        jsonString = JSON.stringify(data);
+        jsonString = serializeJsonLdDocument(data);
     } catch (error) {
         devError('[JsonLd] Failed to stringify data:', error);
         return null;

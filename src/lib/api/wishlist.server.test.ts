@@ -24,6 +24,9 @@ import {
     captureGuestWishlistSnapshot,
     getOrCreateWishlist,
     getWishlist,
+    getWishlistCustomerId,
+    getWishlistSessionKey,
+    hasStaleWishlistSession,
     loadWishlistPageData,
     mergeWishlist,
     type GuestWishlistSnapshot,
@@ -37,10 +40,14 @@ const mockDeleteCustomerProductList = vi.fn();
 const mockLoggerError = vi.fn();
 const mockLoggerWarn = vi.fn();
 const mockLoggerInfo = vi.fn();
+const mockLoggerDebug = vi.fn();
 const mockGetAuth = vi.fn();
+const mockNormalizeUUID = vi.fn(() => 'normalized-usid');
+const mockCreateSessionKey = vi.fn(() => Promise.resolve('opaque-key'));
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(() => ({
+        auth: { normalizeUUID: mockNormalizeUUID, createSessionKey: mockCreateSessionKey },
         shopperCustomers: {
             getCustomerProductList: mockGetCustomerProductList,
             getCustomerProductLists: mockGetCustomerProductLists,
@@ -56,7 +63,7 @@ vi.mock('@/lib/logger.server', () => ({
         error: mockLoggerError,
         warn: mockLoggerWarn,
         info: mockLoggerInfo,
-        debug: vi.fn(),
+        debug: mockLoggerDebug,
     })),
 }));
 
@@ -78,12 +85,65 @@ const usableSession = {
     accessTokenExpiry: Date.now() + 60_000,
 };
 
+describe('getWishlistCustomerId', () => {
+    beforeEach(() => vi.clearAllMocks());
+    test('uses the verified USID for a CCT guest even when stale customer data exists', () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token', usid: 'verified-usid', customerId: 'stale' });
+        expect(getWishlistCustomerId({} as never)).toBe('normalized-usid');
+        expect(mockNormalizeUUID).toHaveBeenCalledWith('verified-usid');
+        expect(mockLoggerDebug).toHaveBeenCalledWith('[CCT] wishlist: derived customer ID', {
+            customerId: 'normalized-usid',
+        });
+    });
+    test('keeps the token-backed customer ID without normalizing', () => {
+        mockGetAuth.mockReturnValue(usableSession);
+        expect(getWishlistCustomerId({} as never)).toBe('cust-1');
+        expect(mockNormalizeUUID).not.toHaveBeenCalled();
+        expect(mockLoggerDebug).not.toHaveBeenCalled();
+    });
+    test('does not fall back to a stale customer ID when a CCT USID is missing', () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token', customerId: 'stale' });
+        expect(getWishlistCustomerId({} as never)).toBeUndefined();
+    });
+});
+
+describe('wishlist session key', () => {
+    beforeEach(() => vi.clearAllMocks());
+    test('derives an opaque key from the verified USID, not a stale customer ID', async () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token', usid: 'verified-usid', customerId: 'stale' });
+        expect(await getWishlistSessionKey({} as never)).toBe('opaque-key');
+        expect(mockCreateSessionKey).toHaveBeenCalledWith(JSON.stringify(['client-context-token', 'verified-usid']));
+    });
+    test('uses the registered identity for token-backed shoppers', async () => {
+        mockGetAuth.mockReturnValue({ ...usableSession, userType: 'registered', customerId: 'registered-id' });
+        expect(await getWishlistSessionKey({} as never)).toBe('opaque-key');
+        expect(mockCreateSessionKey).toHaveBeenCalledWith(JSON.stringify(['registered', 'registered-id']));
+    });
+    test('checks a supplied key without trusting it as the SCAPI customer ID', async () => {
+        mockGetAuth.mockReturnValue({ authMode: 'client-context-token', usid: 'verified-usid' });
+        expect(
+            await hasStaleWishlistSession(
+                new Request('https://example.com', { headers: { 'X-Wishlist-Session': 'opaque-key' } }),
+                {} as never
+            )
+        ).toBe(false);
+        expect(
+            await hasStaleWishlistSession(
+                new Request('https://example.com', { headers: { 'X-Wishlist-Session': 'different' } }),
+                {} as never
+            )
+        ).toBe(true);
+        expect(mockNormalizeUUID).not.toHaveBeenCalled();
+    });
+});
+
 describe('getWishlist — list-search branch (no listId)', () => {
     const mockContext = {} as any;
 
     beforeEach(() => {
         vi.clearAllMocks();
         mockLoggerError.mockClear();
+        mockGetAuth.mockReturnValue(usableSession);
     });
 
     test('returns the wish_list product list when present', async () => {
@@ -150,6 +210,7 @@ describe('getWishlist — listId-direct branch', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockLoggerError.mockClear();
+        mockGetAuth.mockReturnValue(usableSession);
     });
 
     test('returns the wishlist when fetched directly by listId', async () => {
@@ -304,6 +365,22 @@ describe('captureGuestWishlistSnapshot', () => {
         vi.clearAllMocks();
     });
 
+    test('captures a CCT guest wishlist before login', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified-usid' });
+        const items = [{ productId: 'sku-1', id: 'item-1' }];
+        mockGetCustomerProductLists.mockResolvedValue({
+            data: { data: [{ id: 'list-g', type: 'wish_list', customerProductListItems: items }] },
+        });
+        expect(await captureGuestWishlistSnapshot(mockContext)).toEqual({
+            guestCustomerId: 'normalized-usid',
+            guestListId: 'list-g',
+            items,
+        });
+        expect(mockGetCustomerProductLists).toHaveBeenCalledWith(
+            expect.objectContaining({ params: { path: { customerId: 'normalized-usid' } } })
+        );
+    });
+
     test('returns null when session has no usable token', async () => {
         mockGetAuth.mockReturnValue({ userType: 'guest', customerId: 'guest-1' });
 
@@ -396,6 +473,27 @@ describe('mergeWishlist', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    test('merges a captured CCT guest wishlist using the registered customer ID', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified-usid' });
+        mockGetCustomerProductLists.mockResolvedValueOnce({
+            data: { data: [{ id: 'list-g', type: 'wish_list', customerProductListItems: [{ productId: 'sku-1' }] }] },
+        });
+        const captured = await captureGuestWishlistSnapshot(mockContext);
+        expect(captured?.guestCustomerId).toBe('normalized-usid');
+        mockGetAuth.mockReturnValue(registeredSession);
+        mockRegisteredList();
+        mockCreateCustomerProductListItem.mockResolvedValue({});
+        if (!captured) throw new Error('Expected a guest wishlist snapshot');
+        const result = await mergeWishlist(mockContext, captured);
+        expect(result.merged).toBe(1);
+        expect(mockCreateCustomerProductListItem).toHaveBeenCalledWith(
+            expect.objectContaining({
+                params: { path: { customerId: 'reg-1', listId: 'list-r' } },
+                body: expect.objectContaining({ productId: 'sku-1' }),
+            })
+        );
     });
 
     test('skips when called without a registered session', async () => {

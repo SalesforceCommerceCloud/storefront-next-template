@@ -71,6 +71,12 @@ describe('RemoveItemButtonWithConfirmation', () => {
         mockUpdateBasket.mockClear();
     });
 
+    test('names a shortage removal with its product context', () => {
+        render(<RemoveItemButtonWithConfirmation itemId="item-1" productName="Ciabatta rolls" />, {
+            wrapper: ({ children }) => <ConfigProvider config={mockConfig}>{children}</ConfigProvider>,
+        });
+        expect(screen.getByRole('button', { name: 'Remove Ciabatta rolls' })).toBeInTheDocument();
+    });
     test('renders remove button with correct text and attributes', () => {
         render(
             <ConfigProvider config={mockConfig}>

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { RouterContextProvider, type ActionFunctionArgs, type LoaderFunctionArgs } from 'react-router';
 import { authorizeIDP, loginIDPUser, handleSocialLoginLanding } from './social-login.server';
 import { getAuth, updateAuth } from '@/middlewares/auth.server';
 import { isTrackingConsentEnabled } from '@/middlewares/auth.utils';
@@ -22,6 +22,8 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { mergeBasket } from '@/lib/api/basket.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { TrackingConsent } from '@/types/tracking-consent';
+import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 
 const { t } = getTranslation();
 
@@ -30,6 +32,14 @@ const mockAuthSocial = {
     getAuthorizationUrl: vi.fn(),
     exchangeCode: vi.fn(),
 };
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+vi.mock('@/extensions/store-locator/lib/store-selection.server', () => ({
+    assertStoreSelectionLoginSession: vi.fn(),
+    prepareStoreSelectionForLogin: vi.fn(() => Promise.resolve(false)),
+    reconcileStoreAfterAuthentication: vi.fn(() => Promise.resolve()),
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(() => ({
@@ -40,25 +50,25 @@ vi.mock('@/lib/api-clients.server', () => ({
 }));
 
 vi.mock('@/middlewares/auth.server', () => ({
-    getAuth: vi.fn(() => ({ usid: 'session-usid', codeVerifier: 'stored-code-verifier' })),
+    getAuth: vi.fn(() => ({ usid: 'session-usid', codeVerifier: 'stored-code-verifier', userType: 'registered' })),
     updateAuth: vi.fn(),
 }));
 
-vi.mock('@/middlewares/auth.utils', () => ({
+vi.mock('@/middlewares/auth.utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/middlewares/auth.utils')>()),
     isTrackingConsentEnabled: vi.fn(() => false),
 }));
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
     getConfig: vi.fn(() => ({
         commerce: {
-            api: {
-                privateKeyEnabled: false,
-            },
+            api: {},
         },
     })),
 }));
 
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/utils')>()),
     getErrorMessage: vi.fn((err?: any) => (err && err.message) || 'An error occurred'),
     getBasePath: vi.fn(() => ''),
     isAbsoluteURL: vi.fn((url: string) => url.startsWith('http')),
@@ -92,7 +102,7 @@ function getMockAuthResponse(tokenResponse: Record<string, unknown>, dwsid?: str
 }
 
 describe('Social Login', () => {
-    const mockContext = {} as unknown as ActionFunctionArgs['context'];
+    const mockContext = new RouterContextProvider() as unknown as ActionFunctionArgs['context'];
     const auth = {
         getAuth: vi.mocked(getAuth),
         updateAuth: vi.mocked(updateAuth),
@@ -106,7 +116,7 @@ describe('Social Login', () => {
         mockAuthSocial.exchangeCode.mockReset();
         // default config
         cfg.getConfig.mockReturnValue({
-            commerce: { api: { privateKeyEnabled: false, callback: '/callback' } },
+            commerce: { api: { callback: '/callback' } },
         } as any);
         // default auth session
         auth.getAuth.mockReturnValue({ usid: 'session-usid', codeVerifier: 'stored-code-verifier' } as any);
@@ -152,9 +162,9 @@ describe('Social Login', () => {
             expect(mockAuthSocial.getAuthorizationUrl).not.toHaveBeenCalled();
         });
 
-        it('passes explicit redirectURI and privateClient=true when configured', async () => {
+        it('passes an explicit redirectURI to the SDK', async () => {
             cfg.getConfig.mockReturnValue({
-                commerce: { api: { privateKeyEnabled: true, callback: '/callback' } },
+                commerce: { api: { callback: '/callback' } },
             } as any);
             mockAuthSocial.getAuthorizationUrl.mockResolvedValue({ url: 'x', codeVerifier: 'y' });
 
@@ -212,9 +222,9 @@ describe('Social Login', () => {
             expect(result).toEqual({ success: true });
         });
 
-        it('includes clientSecret when privateKeyEnabled=true', async () => {
+        it('delegates code exchange to the SDK when a SLAS secret is configured', async () => {
             cfg.getConfig.mockReturnValue({
-                commerce: { api: { privateKeyEnabled: true, callback: '/callback' } },
+                commerce: { api: { callback: '/callback' } },
             } as any);
             (process as any).env.COMMERCE_API_SLAS_SECRET = 'super-secret';
             mockAuthSocial.exchangeCode.mockResolvedValue(getMockAuthResponse({ accessToken: 'at' }));
@@ -355,7 +365,8 @@ vi.mock('@/lib/api/basket.server', () => ({
     mergeBasket: vi.fn(),
 }));
 
-vi.mock('@/lib/api/wishlist.server', () => ({
+vi.mock('@/lib/api/wishlist.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/api/wishlist.server')>()),
     captureGuestWishlistSnapshot: vi.fn().mockResolvedValue(null),
     mergeWishlist: vi.fn().mockResolvedValue({
         merged: 0,
@@ -365,7 +376,6 @@ vi.mock('@/lib/api/wishlist.server', () => ({
         skippedProductIds: [],
         failedProductIds: [],
     }),
-    appendWishlistMergeFlag: vi.fn((_context: any, url: string) => ({ url, setCookie: '' })),
 }));
 
 const mockMergeBasket = vi.mocked(mergeBasket);
@@ -386,7 +396,6 @@ describe('handleSocialLoginCallback', () => {
         mockGetConfig.mockReturnValue({
             commerce: {
                 api: {
-                    privateKeyEnabled: false,
                     callback: '/callback',
                 },
             },
@@ -401,6 +410,111 @@ describe('handleSocialLoginCallback', () => {
     });
 
     describe('Successful Login Flow', () => {
+        it.each([
+            'https://shop.example:443/social-callback',
+            'https://SHOP.example:443/social-callback?channel=web%20shop',
+        ])('preserves configured callback serialization for token exchange: %s', async (callbackUri) => {
+            const config = mockGetConfig();
+            mockGetConfig.mockReturnValue({
+                ...config,
+                features: { ...config.features, socialLogin: { ...config.features.socialLogin, callbackUri } },
+            });
+            mockMergeBasket.mockResolvedValue(undefined as any);
+            await handleSocialLoginLanding({
+                request: new Request('https://shop.example/social-callback?code=test-code'),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as any);
+            expect(mockAuthSocial.exchangeCode).toHaveBeenCalledWith(
+                expect.objectContaining({ redirectUri: callbackUri })
+            );
+        });
+
+        it.each([
+            ['https://evil.example/phish', '/'],
+            ['//attacker.example/phish', '/'],
+            ['/\\attacker.example/phish', '/'],
+            ['javascript:alert(1)', '/'],
+            ['%2F%2Fevil.example', '/'],
+            ['%252F%252Fevil.example', '/'],
+            ['/.//evil.example', '/'],
+            ['/bad%escape', '/bad%escape'],
+            ['/caf%E9', '/caf%E9'],
+            ['/c/50%-off?storeId=x', '/c/50%-off?storeId=x'],
+            ['/cart', '/cart'],
+            ['/cart?coupon=20%25#summary', '/cart?coupon=20%25#summary'],
+            ['/%2F%2Fevil.example', '/%2F%2Fevil.example'],
+        ])('validates social callback return %j', async (target, expected) => {
+            mockMergeBasket.mockResolvedValue(undefined as any);
+            const result = await handleSocialLoginLanding({
+                request: new Request(
+                    `https://storefront.example/social-callback?${new URLSearchParams({
+                        code: 'test-code',
+                        redirectUrl: target,
+                    }).toString()}`
+                ),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as any);
+            expect(mockAuthSocial.exchangeCode).toHaveBeenCalledOnce();
+            expect(result.status).toBe(302);
+            expect(result.headers.get('Location')).toBe(expected);
+            expect(new URL(result.headers.get('Location') ?? '', 'https://storefront.example').origin).toBe(
+                'https://storefront.example'
+            );
+        });
+        it.each([
+            'https://evil.example/phish',
+            '/cart',
+        ])('keeps wishlist merge redirects safe for %j', async (target) => {
+            mockMergeBasket.mockResolvedValue(undefined as any);
+            vi.mocked(captureGuestWishlistSnapshot).mockResolvedValueOnce({} as any);
+            vi.mocked(mergeWishlist).mockResolvedValueOnce({ merged: 1, failed: 0 } as any);
+            const result = await handleSocialLoginLanding({
+                request: new Request(
+                    `https://storefront.example/social-callback?${new URLSearchParams({
+                        code: 'test-code',
+                        redirectUrl: target,
+                    }).toString()}`
+                ),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as any);
+            expect(result.status).toBe(302);
+            expect(result.headers.get('Location')).toBe(
+                target.startsWith('/cart') ? '/cart?wishlistMerge=success' : '/?wishlistMerge=success'
+            );
+            expect(new URL(result.headers.get('Location') ?? '', 'https://storefront.example').origin).toBe(
+                'https://storefront.example'
+            );
+        });
+
+        it.each([
+            ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
+            ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
+        ] as const)('throws a %s route response instead of displaying JSON after the IdP redirect', async (code, status) => {
+            mockMergeBasket.mockRejectedValueOnce(new CommerceContextError(code, status));
+            const completion = handleSocialLoginLanding({
+                request: new Request('http://localhost/social-callback?code=consumed-code'),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as unknown as LoaderFunctionArgs);
+            await expect(completion).rejects.toBeInstanceOf(Response);
+            const failure = await completion.catch((error: unknown) => error);
+            if (!(failure instanceof Response)) throw new Error('Expected thrown route response');
+            expect(failure.status).toBe(status);
+            let retryUrl = '/login';
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            if (code === 'STORE_CHANGE_CONFIRMATION_REQUIRED')
+                retryUrl = '/resource/store-change-status?format=document';
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+            expect(await failure.json()).toMatchObject({
+                code,
+                recovery: { retryUrl, logoutAction: '/logout' },
+            });
+            expect(mockAuthSocial.exchangeCode).toHaveBeenCalledOnce();
+        });
+
         it('should handle successful login with code and usid', async () => {
             mockMergeBasket.mockResolvedValue({
                 basketId: 'merged-basket-123',
@@ -484,9 +598,7 @@ describe('handleSocialLoginCallback', () => {
         it('should use config callbackUri for redirectURI construction', async () => {
             mockGetConfig.mockReturnValue({
                 commerce: {
-                    api: {
-                        privateKeyEnabled: false,
-                    },
+                    api: {},
                 },
                 features: {
                     socialLogin: {

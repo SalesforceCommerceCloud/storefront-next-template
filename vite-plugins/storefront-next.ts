@@ -13,7 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import storefrontNextSdk from '@salesforce/storefront-next-dev';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { graphqlOperationsConfig } from './graphql-operations';
+
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * Storefront Next core plugin: extension transforms, target system, and the
@@ -34,5 +43,7 @@ export function storefrontNext() {
             registryPath: 'src/lib/page-designer/static-registry.ts',
             preloadManifest: true,
         },
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        graphql: graphqlOperationsConfig(projectRoot),
     });
 }

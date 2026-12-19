@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Tuotesuositukset"
+        },
+        "contentCarousel": {
+            "label": "Sisältökaruselli",
+            "emptyLabel": "Sisältökaruselli",
+            "play": "Toista diaesitys",
+            "pause": "Keskeytä diaesitys",
+            "position": "Kohde {{current}}/{{count}}"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "Muokkaa ostoskorin tuotetta",
         "quickAddTitle": "Pikalisäys",
         "loadError": "Tuotetietojen lataaminen epäonnistui. Yritä uudelleen.",
+        "degradedLoadError": "Tuotetiedot eivät ole tällä hetkellä saatavilla.",
         "retry": "Yritä uudelleen",
         "loadingProduct": "Ladataan..."
     },
@@ -329,6 +337,10 @@
         "insufficientStock": "Varastossa ei ole riittävästi"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Saatat myös pitää näistä"
+        },
+        "handoffWarning": "Olet kirjautunut sisään, mutta emme voineet vahvistaa ostoskorisi siirtoa. Tarkista ostoskorisi ennen maksamista.",
         "title": "Ostoskori",
         "delivery": {
             "heading": "Toimitus - {{deliveryCount}} /{{totalCount}} tuotetta",
@@ -1157,6 +1169,11 @@
             "title": "Esitellyt tuotteet",
             "shopAll": "Osta kaikki"
         },
+        "promotedBrand": {
+            "promoted": "Mainostettu",
+            "viewAll": "Näytä kaikki",
+            "shelfLabel": "{{brand}} sponsoroitu brändhylly"
+        },
         "categoryGrid": {
             "title": "Tyyliä tosielämään",
             "description": "Me Market Streetillä uskomme, että muodin pitäisi olla vaivatonta, aitoa ja helposti lähestyttävää. Mallistomme on suunniteltu modernille ihmiselle, joka arvostaa laatua, monipuolisuutta ja ajatonta tyyliä.",
@@ -1412,6 +1429,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Jokin meni vikaan",
+        "defaultDescription": "Tapahtui virhe",
+        "goToHomepage": "Siirry etusivulle"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1636,5 +1658,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Avustajaistuntoa ei voitu aloittaa. Yritä uudelleen.",
+        "headerText": "Ostosavustaja",
+        "disclaimerMarkdown": "Tekoälyn luomat vastaukset voivat olla epätarkkoja. Tarkista tärkeät tiedot."
     }
 }

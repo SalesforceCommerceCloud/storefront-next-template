@@ -19,6 +19,8 @@ import { credentialStore } from '../utils/credential-store';
 import { getSfccCookieNames } from '../utils/api-login-utils';
 import { getSiteId } from '../utils/site-id';
 import type { LoginData, LoginFlowOptions } from '../types/auth.types';
+import type { Request, Response } from '@playwright/test';
+import { log } from '../../utils/logger';
 
 /**
  * Login Flow
@@ -91,6 +93,8 @@ class LoginFlow {
      */
     async execute(options: LoginFlowOptions = {}): Promise<LoginData> {
         const { customData, acceptTracking = true } = options;
+        const transport: { event: string; path: string; status?: number }[] = [];
+        let stopCapture: (() => void) | undefined;
 
         try {
             let loginData: LoginData;
@@ -114,6 +118,38 @@ class LoginFlow {
             loginPage.validatePageLoaded();
 
             loginPage.fillLoginForm(loginData);
+            // Capture transport metadata only: never credentials, bodies, query strings or cookie/header values.
+            await (I.usePlaywrightTo('observe login transport', async ({ page }) => {
+                const origin = new URL(page.url()).origin;
+                const loginPath = (request: Request): string | undefined => {
+                    const url = new URL(request.url());
+                    return request.method() === 'POST' &&
+                        url.origin === origin &&
+                        /\/login(?:\.data)?\/?$/.test(url.pathname)
+                        ? url.pathname
+                        : undefined;
+                };
+                const requested = (request: Request) => {
+                    const path = loginPath(request);
+                    if (path) transport.push({ event: 'request', path });
+                };
+                const responded = (response: Response) => {
+                    const path = loginPath(response.request());
+                    if (path) transport.push({ event: 'response', path, status: response.status() });
+                };
+                const failed = (request: Request) => {
+                    const path = loginPath(request);
+                    if (path) transport.push({ event: 'requestfailed', path });
+                };
+                page.on('request', requested);
+                page.on('response', responded);
+                page.on('requestfailed', failed);
+                stopCapture = () => {
+                    page.off('request', requested);
+                    page.off('response', responded);
+                    page.off('requestfailed', failed);
+                };
+            }) as unknown as Promise<void>);
             loginPage.clickSignIn();
 
             // Fail fast if login returns an error instead of waiting for cookies that will never arrive.
@@ -146,9 +182,12 @@ class LoginFlow {
             // Return login data for test validation
             return loginData;
         } catch (error) {
+            log.warn(`Login transport diagnostics: ${JSON.stringify(transport)}`);
             // Save screenshot on error for debugging
             I.saveScreenshot(`login-flow-error-${Date.now()}.png`);
             throw error;
+        } finally {
+            stopCapture?.();
         }
     }
 

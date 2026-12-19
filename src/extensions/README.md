@@ -48,6 +48,10 @@ Similarly, a custom context provider can also be inserted into the application r
 ### Route
 To add a custom route for an extension, simply create a new file under the `src/extensions/<your-extension>/routes` folder. Any file under this folder will be processed as a new route.
 
+To leave route files out depending on the build, add `src/extensions/<your-extension>/route-config.ts` that default-exports `{ ignoredRouteFiles: string[] }` (globs relative to `routes/`, typed by `ExtensionRouteConfig` from `@salesforce/storefront-next-runtime/routing`). `flatRoutes()` reads it at route discovery, so it may read `process.env` but must not import app code (`@/...`). A `route-config.ts` that cannot be read, fails to load, or exports anything else fails route discovery with an error naming the file.
+
+A project with no routes of its own, such as the minimal vertical, uses `extensionRoutes()` from `@salesforce/storefront-next-runtime/routing` as its whole route config: it returns only the routes of the extensions registered in `extensions/config.json`, and `route-config.ts` applies the same way. To add a route of its own, chain onto it: `export default extensionRoutes().then((routes) => [...routes, route('/x', 'routes/x.ts')]) satisfies Promise<RouteConfig>;`.
+
 ## Extension Integration
 This folder contains only "net-new" files related to an extention. Integration changes, i.e., additional code changes to the core application, are made in files outside the extension folder. They're marked by special comment markers to indicate the annotated code snippet is a part of an extension.
 
@@ -154,6 +158,18 @@ src/
 **How resolution works**: at dev time, the vertical-first Vite resolver (`vite-plugins/vertical-resolvers.ts`) checks `src/verticals/${VERTICAL}/<spec>` before canonical `src/<spec>` for any `@/...` import. At mirror time, `overlayVerticalSrcTree()` in `scripts/internal/mirror.mjs` copies vertical files over canonical so the customer artifact has a single flat tree with the override baked in. **The overlay only resolves when the consumer imports through the `@/...` alias** — sibling-relative imports bypass the resolver and pin the canonical file.
 
 **Extension routes** (`src/extensions/<name>/routes/`) are merged into the route tree by the SDK's `flatRoutes()` (in `@salesforce/storefront-next-runtime/routing`). Per-vertical route overrides under `src/verticals/<name>/routes/` are merged on top — vertical wins on file-id collision. This applies to extension routes too, but the more common pattern is to override individual *files* the route imports.
+
+The minimal vertical has no routes of its own: its `routes.ts` calls `extensionRoutes()`, so its route tree is exactly what the registered extensions contribute. When the vertical runs from source inside the monorepo, its registry is `src/verticals/minimal/extensions/config.json` and must list every extension it uses in full.
+
+### Patching registry metadata (`defaultOn`, `enabled`)
+
+The overrides above replace extension *files*. To change an extension's *registry* metadata for one vertical, add `src/verticals/<name>/extensions/config.json`. Unlike every other overlay file, it **merges** into the canonical `src/extensions/config.json` instead of replacing it, so the extension's `name`, `description`, `dependencies` and `folder` are preserved:
+
+```json
+{ "extensions": { "SFDC_EXT_SHOP_BY_STORE": { "defaultOn": true } } }
+```
+
+Only boolean `defaultOn` and `enabled` on known extension IDs are accepted. An unknown ID, any other key (including an unrecognized top-level key such as a singular `extension`) or a non-boolean value fails the mirror. The merge is needed because `sfnext create-storefront` reads the merged registry, not the overlay. Grocery uses this to enable Shop by Store by default. The monorepo source tree (the one with `src/verticals/`) enforces `enabled` as well, with the flags of the vertical named by `VERTICAL` applied on top of the canonical registry (only for IDs the canonical registry lists); without `VERTICAL`, the canonical registry alone decides. See `README-MIRROR-PROCESS.md` under `docs/internal/multi-vertical/` for the mirror details.
 
 ### Out of scope: net-new extensions per vertical
 
@@ -275,8 +291,54 @@ Each `config.json` must adhere to the following schema:
 | `name`                        | string   | yes      | Human-readable name of the extension                                          |
 | `description`                 | string   | yes      | A short description of what the extension does                                |
 | `installationInstructions`    | string   | no       | (Optional) Path to file with installation instructions                        |
-| `uninstallationInstructions`  | string   | no       | (Optional) Path to file with uninstallation instructions                      |
-| `folder`                      | string   | no       | (Optional) Folder containing extension specfic code                           |
+| `uninstallationInstructions`  | string   | no       | (Optional) Path to the uninstallation instructions: an agent file (`.mdc`) or a script (`.mjs`/`.js`) that `sfnext` runs; see below |
+| `folder`                      | string   | no       | (Optional) Folder under `src/extensions/` with extension-specific code; one outside it is refused |
+| `files`                       | string[] | no       | (Optional) Project-root-relative paths of files the extension keeps in its folder but that belong at that path in the project; see below |
+| `defaultOn`                   | boolean  | no       | (Optional) Preselect the extension in `sfnext create-storefront` and enable it with `--defaults`. Omitted means on; `false` makes the extension opt-in, and switches it off in a project that does not set `enabled`. A vertical can patch it (see [Per-Vertical Extension Overrides](#per-vertical-extension-overrides)) |
+| `enabled`                     | boolean  | no       | (Optional) Whether the extension is part of the project; see [Disabling an extension](#disabling-an-extension). Omitted means the value of `defaultOn`, else on. `sfnext create-storefront` and `sfnext extensions install` write `enabled: true` for the extensions they keep |
+| `dependencies`                | string[] | no       | Keys of extensions this one requires                                          |
+
+Top-level fields next to `extensions`:
+
+| Field             | Type   | Description                                                                                                                      |
+| ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `required` | number \| string[] | A number is the fewest extensions a project may have enabled. A list holds extension keys that are always copied into a project and can never be removed (project creation enables them, `sfnext extensions remove` refuses them). Enforced by `create-storefront`, the trimmer and `sfnext extensions remove`. Declare it only in a registry that must never be installed bare (the `minimal` vertical) |
+
+Keys are matched as substrings in marker comments, so no key may be a substring of another; the registry is rejected otherwise.
+
+### Disabling an extension
+
+Set `enabled` to `false` in `src/extensions/config.json` to keep an extension out of a project that still holds its source, such as a clone of the template repository. The build leaves it out; nothing of it is packaged or runs.
+
+```json
+"SFDC_EXT_STORE_LOCATOR": { "name": "Store Locator", "enabled": false }
+```
+
+| Left out | How |
+| -------- | --- |
+| Routes, locales, extension config, targets and action hooks | The SDK scanners skip the extension's folder |
+| Code guarded by `@sfdc-extension-*` markers | Removed from every module before it is bundled, and from `config.server.ts` when it is loaded |
+| The GraphQL operations plugin of the GraphQL BFF | Not added |
+
+Only the app (dev server and build) leaves a disabled extension out. Tests and stories still cover disabled extensions: under Vitest the SDK reads every extension as enabled, and Storybook loads every story.
+
+The build fails when the states do not add up: an enabled extension depends on a disabled one, or fewer extensions stay enabled than `required` demands. It also fails when a module carrying an `@sfdc-extension-file` marker of a disabled extension is still imported; guard that import with an `@sfdc-extension-line` marker. The dev server restarts when `config.json` changes.
+
+A folder no registry entry owns stays part of the project, except that `sfnext locales aggregate-extensions` only picks up the locales of registered extensions. Without a `config.json` nothing is switched off.
+
+### Extension files
+
+Routes, locales and config are merged by scanning the extension folders; nothing does that for other files. A file that belongs at a path of the project outside the extension folder, and should leave with the extension, is kept at the same path inside the folder and listed in `files`: `docs/README-X.md` is kept at `src/extensions/<folder>/docs/README-X.md`. `sfnext` moves it to `docs/README-X.md` when the extension is enabled (project creation, `sfnext extensions install`) and deletes `docs/README-X.md` when it is removed. A file of a disabled extension never leaves its folder, so deleting the folder removes it. A file the project already has is kept. `sfnext extensions install` also takes the file from the source project's `docs/README-X.md` when that project has moved it already, as a generated project has. An entry names a file, not a directory. An entry is a `/`-separated relative path without `.` or `..` segments, and the file may not resolve, symlinks included, outside the extension folder.
+
+Write relative links in such a file, and in files that link to it, for the place the file has in the extension folder. When `sfnext` moves the file it rewrites the relative links inside it and the relative links to it in the project's `.md` and `.mdc` files, so they still reach their targets. Links in fenced code blocks, links with a scheme, an absolute path, a `%` escape or a parenthesis, fragment-only links and footnote definitions are left alone.
+
+### Uninstall scripts
+
+Markers only reach `.ts`/`.tsx` files, and the trimmer only deletes `src/extensions/<folder>`. An extension that also owns files, `package.json` entries or text lines elsewhere names an uninstall script in `uninstallationInstructions`, for example `instructions/uninstall-graphql-transport-http.mjs`. The trimmer runs it when the extension is disabled, before marker processing, at project creation and in `sfnext extensions remove`. A `.mdc` file is not run; it stays an instruction for an agent.
+
+The script's default export receives `{ projectDirectory, strict }` and returns `{ modified, warnings }`: the absolute paths it edited, and the rules that found nothing in the project. A project may have changed those files, so unmatched rules only warn. With `strict` (`sfnext extensions remove --strict`, used in CI to catch rules that went stale) the script throws instead. The script should plan every edit before it writes, so a failing run leaves the project as it was, and be idempotent. Edited `.json` files are formatted afterwards. The path must stay inside the project, lexically and through symlinks.
+
+A script runs with the permissions of the CLI, and `create-storefront` also runs the scripts of the extensions you do not select. Only generate projects from templates you trust.
 
 ### Example `config.json`
 
@@ -432,4 +494,3 @@ test('handler enriches data', async () => {
 3. Add your extension integration code.
 4. Generate install/uninstall instructions.
 5. Create a new entry in `config.json` per the schema above.
-

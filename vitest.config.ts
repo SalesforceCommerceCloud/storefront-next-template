@@ -52,6 +52,12 @@ export default defineConfig((configEnv) =>
         defineConfig({
             test: {
                 alias: [
+                    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                    {
+                        find: 'virtual:storefront-next/compiled-routes',
+                        replacement: resolve(__dirname, 'src/test-utils/__mocks__/compiled-routes.ts'),
+                    },
+                    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
                     {
                         find: /^\/.*\.(svg|png|jpe?g|gif|webp|ico|avif|woff2?|ttf|eot)(\?.*)?$/,
                         replacement: resolve(__dirname, 'src/test-utils/__mocks__/asset-mock.ts'),
@@ -61,8 +67,15 @@ export default defineConfig((configEnv) =>
                         replacement: resolve(__dirname, 'src/test-utils/__mocks__/virtual-action-hooks.ts'),
                     },
                 ],
+                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                // Runtime sources are transformed by Vite while GraphQL packages would otherwise load through Node's
+                // CJS loader; inline them so `graphql` resolves to a single module instance.
+                server: { deps: { inline: [/graphql(-yoga)?\//, /@graphql-/, /@envelop\//, /@whatwg-node\//] } },
+                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                 globals: true,
                 environment: 'jsdom',
+                // Exercise real close-button visibility rather than Vitest's default empty CSS stub.
+                css: { include: [/cart-sheet\.css(?:\?.*)?$/] },
                 // Windows CI has repeatedly segfaulted (exit 139) under the threads pool since
                 // it was enabled (@W-23736599) — forks give each test file process isolation.
                 pool: process.platform === 'win32' ? 'forks' : 'threads',
@@ -75,7 +88,11 @@ export default defineConfig((configEnv) =>
                 testTimeout: 15000,
                 coverage: {
                     reporter: [...new Set([...coverageConfigDefaults.reporter, 'json', 'json-summary'])],
-                    include: ['src/**/*.{ts,tsx}'],
+                    include: [
+                        'src/**/*.{ts,tsx}',
+                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        'vite-plugins/graphql-operations.ts',
+                    ],
                     exclude: [
                         'src/**/*.d.ts',
                         'src/components/ui/**/*',
@@ -83,15 +100,45 @@ export default defineConfig((configEnv) =>
                         'src/**/*-snapshot.tsx',
                         'src/**/mocks/**/*',
                         'src/**/__mocks__/**/*',
+                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        'src/graphql/__fixtures__/**',
                         'src/**/__snapshots__/**/*',
                         'src/**/*.test.{ts,tsx}',
                         'src/test-utils/*',
                         'src/lib/test-utils/*',
+                        'src/extensions/*/test-utils/*',
                         'src/**/__tests__/*',
                         'src/lib/page-designer/static-registry.ts',
                     ],
                     reportOnFailure: true,
-                    thresholds: { lines: 73, statements: 73, functions: 72, branches: 67 },
+                    thresholds: {
+                        lines: 73,
+                        statements: 73,
+                        functions: 72,
+                        branches: 67,
+                        'src/components/embedded-agent/load-inline-agent-widget.ts': {
+                            lines: 100,
+                            statements: 100,
+                            functions: 100,
+                            branches: 100,
+                        },
+                        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        // GraphQL: fully covered, matching files are excluded from the global thresholds above.
+                        'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
+                        'vite-plugins/graphql-operations.ts': {
+                            statements: 100,
+                            branches: 100,
+                            functions: 100,
+                            lines: 100,
+                        },
+                        'src/extensions/graphql-transport-http/routes/api.graphql.ts': {
+                            statements: 100,
+                            branches: 100,
+                            functions: 100,
+                            lines: 100,
+                        },
+                        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    },
                 },
             },
         })

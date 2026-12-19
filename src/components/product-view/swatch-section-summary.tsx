@@ -38,7 +38,8 @@ export const SwatchSectionSummary = ({ label, selectedName, image }: SwatchSecti
                 <DynamicImage
                     src={image.disBaseLink || image.link || ''}
                     alt={image.alt || selectedName || label}
-                    widths={[36, 48, 72]}
+                    // Literal CSS box width of the `size-9` thumbnail.
+                    widths={[36]}
                     className="absolute inset-0 h-full w-full"
                     imageProps={{ className: 'h-full w-full object-cover' }}
                 />

@@ -95,6 +95,9 @@ export const getCookieNameWithSiteId = (name: string, context: Readonly<RouterCo
  * 2. Provided cookie options (passed to this function)
  * 3. Default values (path, sameSite, secure)
  *
+ * In Page Designer EDIT and PREVIEW, `SameSite=None; Secure; Partitioned` overrides the provided
+ * options and defaults.
+ *
  * The cookie domain is opt-in: when neither the per-site override nor the global knob is
  * set, no `Domain` attribute is emitted and cookies use host-only scoping.
  *
@@ -207,10 +210,6 @@ export const getCookieConfig = <T extends object = CookieConfig>(
         // upgrade-insecure-requests, so cookies, HSTS, and CSP all agree on "is this real
         // HTTPS?". It is NOT NODE_ENV: `pnpm preview` is a production build over http.
         secure: isRemote(),
-        ...(modeDetection?.isDesignMode && {
-            sameSite: 'none',
-            partitioned: true,
-        }),
     };
 
     // 2. Apply provided options (middle priority)
@@ -219,10 +218,20 @@ export const getCookieConfig = <T extends object = CookieConfig>(
         ...cookieOptions,
     };
 
+    // EDIT and PREVIEW both render the storefront in a cross-site Business Manager iframe. Lax and
+    // Strict cookies are dropped there, so every cookie must be SameSite=None and partitioned, or
+    // every reload starts a new guest. This overrides the caller's options: a caller's `sameSite: 'lax'`
+    // would otherwise produce `Lax; Partitioned`, which the frame never sends back and which can
+    // shadow the shopper's own cookie of the same name outside Page Designer.
+    if (modeDetection?.isDesignMode || modeDetection?.isPreviewMode) {
+        merged.sameSite = 'none';
+        merged.partitioned = true;
+    }
+
     // `SameSite=None` cookies are rejected by browsers unless they are also `Secure`.
-    // Page Designer design-mode cookies are embedded cross-site in the Business Manager
-    // iframe (always HTTPS) and must be `SameSite=None`, so they stay `Secure` even in
-    // local dev where the default is otherwise non-secure.
+    // Page Designer EDIT and PREVIEW cookies are embedded cross-site in the Business
+    // Manager iframe (always HTTPS) and must be `SameSite=None`, so they stay `Secure`
+    // even in local dev where the default is otherwise non-secure.
     if (merged.sameSite === 'none') {
         merged.secure = true;
     }

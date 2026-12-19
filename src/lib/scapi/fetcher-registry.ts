@@ -72,7 +72,7 @@ const entries = new Map<string, RegistryEntry>();
  * @param key - The encoded resource key (also the `useFetcher` key).
  * @returns A frozen {@link FetcherRegistration} handle.
  */
-export function createFetcherRegistration(key: string): Readonly<FetcherRegistration> {
+export function createFetcherRegistration(key: string, registryKey = key): Readonly<FetcherRegistration> {
     // The entry this handle has joined, resolved lazily on first `register()`. Tracked so this handle's `unregister`
     // only ever touches the entry it actually counted against — never one a later handle published under the same key.
     let entry: RegistryEntry | undefined;
@@ -82,9 +82,9 @@ export function createFetcherRegistration(key: string): Readonly<FetcherRegistra
             if (!entry) {
                 // First registration for this handle: reuse the live entry for this key if one exists (a sibling
                 // `useScapiFetcher` with the same shared fetcher), else publish a fresh one. Count this handle in.
-                entry = entries.get(key) ?? { resource: decodeResource(key), refs: 0 };
+                entry = entries.get(registryKey) ?? { resource: decodeResource(key), refs: 0 };
                 entry.refs += 1;
-                entries.set(key, entry);
+                entries.set(registryKey, entry);
             }
             // Store the bound, zero-arg replay closure capturing the params at this call. Re-registering (a later
             // `load()`, or a sibling handle) overwrites it; the latest registration wins, mirroring the single fetcher
@@ -94,10 +94,10 @@ export function createFetcherRegistration(key: string): Readonly<FetcherRegistra
         unregister() {
             // Release this handle's reference; remove the entry only when the last registered handle leaves. The
             // identity check guards against decrementing an entry a newer handle has since replaced under the same key.
-            if (entry && entries.get(key) === entry) {
+            if (entry && entries.get(registryKey) === entry) {
                 entry.refs -= 1;
                 if (entry.refs <= 0) {
-                    entries.delete(key);
+                    entries.delete(registryKey);
                 }
             }
             entry = undefined;

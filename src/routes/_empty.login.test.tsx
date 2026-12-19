@@ -20,6 +20,8 @@ import Login, { loader, action } from './_empty.login';
 import type { Route } from './+types/_empty.login';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import { AuthContext } from '@/providers/auth';
+import { AUTH_CONTEXT_QUERY } from '@/lib/auth/context-binding';
 import userEvent from '@testing-library/user-event';
 import { getAuth, authorizePasswordless, getPasswordLessAccessToken, updateAuth } from '@/middlewares/auth.server';
 import { getLoginPreferencesLazy } from '@salesforce/storefront-next-runtime/data-store';
@@ -33,6 +35,7 @@ import { isAbsoluteURL, extractResponseError } from '@/lib/utils';
 import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 
 // Loader results that are plain data (not a redirect Response or a data() wrapper that sets headers)
 const isPlainLoaderData = <T,>(result: T): result is Exclude<T, Response | UNSAFE_DataWithResponseInit<unknown>> =>
@@ -118,15 +121,14 @@ vi.mock('@/lib/logger.server', () => ({
 // place and producing site/locale-prefixed URLs.
 vi.mock('@/lib/url.server', () => ({
     buildUrlFromContext: vi.fn((to: string) => to),
+    buildResourceUrlFromContext: vi.fn((to: string) => to),
     stripMrtBasePathFromUrl: vi.fn((to: string) => (to.startsWith('/shop/') ? to.slice('/shop'.length) : to)),
 }));
 
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/utils')>()),
     isPasswordlessLoginEnabled: false,
     isAbsoluteURL: vi.fn((url: string) => /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url)),
-    getSafeReturnUrl: vi.fn((url: string | null | undefined, fallback = '/') =>
-        !url || /^([a-z][a-z\d+\-.]*:)?\/\//i.test(url) ? fallback : url
-    ),
     extractResponseError: vi.fn((err?: unknown) => ({
         responseMessage: err instanceof Error ? err.message : 'error',
     })),
@@ -179,9 +181,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
                 },
             },
             commerce: {
-                api: {
-                    privateKeyEnabled: false,
-                },
+                api: {},
             },
         })),
     };
@@ -598,6 +598,36 @@ describe('Login Route', () => {
                 }
             });
 
+            it.each([
+                ['STORE_CHANGE_CONFIRMATION_REQUIRED', 409],
+                ['STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 503],
+            ] as const)('throws a %s route response for a magic-link document navigation', async (code, status) => {
+                mockGetAuth.mockReturnValue({ userType: 'guest' });
+                mockGetPasswordLessAccessToken.mockResolvedValue({ access_token: 'registered-token' } as any);
+                mockMergeBasket.mockRejectedValueOnce(new CommerceContextError(code, status));
+                const completion = loader(
+                    createLoaderArgs<Route.LoaderArgs>(
+                        new Request('http://localhost/login?token=consumed-token&email=shopper@example.com'),
+                        { get: vi.fn(), set: vi.fn() },
+                        { pattern: ROUTE_PATTERN }
+                    )
+                );
+                await expect(completion).rejects.toBeInstanceOf(Response);
+                const failure = await completion.catch((error: unknown) => error);
+                if (!(failure instanceof Response)) throw new Error('Expected thrown route response');
+                expect(failure.status).toBe(status);
+                let retryUrl = '/login';
+                // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+                if (code === 'STORE_CHANGE_CONFIRMATION_REQUIRED')
+                    retryUrl = '/resource/store-change-status?format=document';
+                // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+                expect(await failure.json()).toMatchObject({
+                    code,
+                    recovery: { retryUrl, logoutAction: '/logout' },
+                });
+                expect(mockGetPasswordLessAccessToken).toHaveBeenCalledOnce();
+            });
+
             it('should show OTP form with error when token verification fails (permission enabled)', async () => {
                 mockGetAuth.mockReturnValue({ userType: 'guest' });
                 mockGetLoginPreferences.mockResolvedValueOnce({ emailVerificationEnabled: true });
@@ -995,7 +1025,7 @@ describe('Login Route', () => {
                     socialLogin: { enabled: true, callbackUri: '/social-callback', providers: ['Apple', 'Google'] },
                     passkey: { enabled: false },
                 },
-                commerce: { api: { privateKeyEnabled: false } },
+                commerce: { api: {} },
             } as any);
 
             mockGetAuth.mockReturnValue({
@@ -1473,12 +1503,58 @@ describe('Login Route', () => {
     });
 
     describe('action - Social Login', () => {
+        it.each([
+            ['https://shop.example:443/social-callback', undefined],
+            ['https://SHOP.example:443/social-callback', '/cart?coupon=20%25#summary'],
+            ['https://shop.example:443/social-callback?channel=web%20shop', '/checkout'],
+        ])('preserves the configured social callback base %s', async (callbackUri, redirectPath) => {
+            const config = mockGetConfig();
+            mockGetConfig.mockReturnValueOnce({
+                ...config,
+                features: { ...config.features, socialLogin: { ...config.features.socialLogin, callbackUri } },
+            });
+            mockAuthorizeIDP.mockResolvedValue({ success: true, redirectUrl: 'https://idp.example/authorize' });
+            const body = new URLSearchParams({ loginMode: 'social', provider: 'Google' });
+            if (redirectPath) body.set('redirectPath', redirectPath);
+            const request = new Request('http://localhost:5173/login', { method: 'POST', body });
+            await action(
+                createActionArgs<Route.ActionArgs>(request, { get: vi.fn(), set: vi.fn() }, { pattern: '/login' })
+            );
+            const expected = redirectPath
+                ? `${callbackUri}${callbackUri.includes('?') ? '&' : '?'}${new URLSearchParams({ redirectUrl: redirectPath })}`
+                : callbackUri;
+            expect(mockAuthorizeIDP.mock.calls[0][1].redirectURI).toBe(expected);
+        });
+
+        it.each([
+            ['https://evil.example', '/'],
+            ['//evil.example', '/'],
+            ['/\\evil.example', '/'],
+            [
+                '/cart?coupon=20%25&redirectUrl=https://evil.example#summary',
+                '/cart?coupon=20%25&redirectUrl=https://evil.example#summary',
+            ],
+        ])('encodes a validated social return destination %j', async (redirectPath, expected) => {
+            mockAuthorizeIDP.mockResolvedValue({ success: true, redirectUrl: 'https://idp.example/authorize' });
+            const request = new Request('http://localhost:5173/login', {
+                method: 'POST',
+                body: new URLSearchParams({ loginMode: 'social', provider: 'Google', redirectPath }),
+            });
+            const response = await action(
+                createActionArgs<Route.ActionArgs>(request, { get: vi.fn(), set: vi.fn() }, { pattern: '/login' })
+            );
+            expect((response as Response).headers.get('Location')).toBe('https://idp.example/authorize');
+            const callback = new URL(mockAuthorizeIDP.mock.calls[0][1].redirectURI ?? '');
+            expect(callback.searchParams.getAll('redirectUrl')).toEqual([expected]);
+            expect(callback.hash).toBe('');
+        });
+
         it('should handle successful social login authorization', async () => {
             mockGetAuth.mockReturnValue({ userType: 'guest' });
             mockAuthorizeIDP.mockResolvedValue({
                 success: true,
                 redirectUrl:
-                    'http://localhost:5173/mobify/proxy/api/shopper/auth/v1/organizations/test/oauth2/authorize',
+                    'https://test.api.commercecloud.salesforce.com/shopper/auth/v1/organizations/test/oauth2/authorize',
             });
 
             const formData = new URLSearchParams();
@@ -1816,6 +1892,28 @@ describe('Login Route', () => {
                 expect((result as Response).headers.get('Location')).toBe('/checkout');
             });
 
+            it('preserves the basket consent handoff after email confirmation', async () => {
+                mockGetAuth.mockReturnValue({ userType: 'guest' });
+                mockGetPasswordLessAccessToken.mockResolvedValue({ access_token: 'registered-token' } as any);
+                mockMergeBasket.mockRejectedValue(new CommerceContextError('STORE_CHANGE_CONFIRMATION_REQUIRED', 409));
+
+                const completion = action(
+                    createActionArgs<Route.ActionArgs>(
+                        confirmRequest({ token: 'otp-token-123', email: 'shopper@example.com' }),
+                        { get: vi.fn(), set: vi.fn() },
+                        { pattern: '/login' }
+                    )
+                );
+                await expect(completion).rejects.toBeInstanceOf(Response);
+                const result = await completion.catch((error: unknown) => error);
+                expect(result).toBeInstanceOf(Response);
+                expect((result as Response).status).toBe(409);
+                expect((result as Response).headers.get('Cache-Control')).toBe('private, no-store');
+                expect(await (result as Response).json()).toMatchObject({
+                    code: 'STORE_CHANGE_CONFIRMATION_REQUIRED',
+                });
+            });
+
             it('maps a login_id mismatch to the invalid-token message', async () => {
                 mockGetAuth.mockReturnValue({ userType: 'guest' });
                 mockGetPasswordLessAccessToken.mockRejectedValue(new Error('login_id does not match stored login_id'));
@@ -2007,6 +2105,39 @@ describe('Login Route', () => {
                 );
             });
             expect(await within(form).findByRole('alert')).toBeInTheDocument();
+        });
+
+        it('binds the magic-link confirm form to the rendered auth context', () => {
+            const Stub = createRoutesStub([
+                {
+                    path: '/global/en-GB/login',
+                    Component: () => (
+                        <Login
+                            loaderData={{
+                                mode: 'passwordless',
+                                isPasswordlessLoginEnabled: true,
+                                isSocialLoginEnabled: false,
+                                pageUrl: 'http://localhost/login',
+                                guestWishlistCount: 0,
+                                confirmEmailToken: 'otp-token-123',
+                            }}
+                        />
+                    ),
+                },
+            ]);
+            render(
+                <AllProvidersWrapper>
+                    <AuthContext value={{ authContextVersion: 'rendered-context' }}>
+                        <Stub initialEntries={['/global/en-GB/login']} />
+                    </AuthContext>
+                </AllProvidersWrapper>
+            );
+
+            const formAction = new URL(
+                screen.getByTestId('confirm-magic-link-email').getAttribute('action') ?? '',
+                'http://localhost'
+            );
+            expect(formAction.searchParams.get(AUTH_CONTEXT_QUERY)).toBe('rendered-context');
         });
 
         it('renders PasswordlessLoginForm when mode is passwordless', () => {

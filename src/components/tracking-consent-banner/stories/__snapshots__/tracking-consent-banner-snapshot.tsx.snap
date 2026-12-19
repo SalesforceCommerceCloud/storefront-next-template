@@ -1,0 +1,94 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Tracking consent banner snapshots > renders the existing initial consent choices 1`] = `
+<div>
+  <div
+    aria-describedby="tracking-consent-banner-description"
+    aria-labelledby="tracking-consent-banner-title"
+    class="fixed z-50 w-full md:max-w-md animate-in slide-in-from-bottom-5 duration-300 outline-none pointer-events-none left-0 md:left-1/2 md:-translate-x-1/2 bottom-0 md:bottom-4"
+    role="dialog"
+    tabindex="-1"
+  >
+    <div
+      class="bg-card text-card-foreground flex flex-col gap-6 rounded-ui border-ui border-border py-6 shadow-ui relative shadow-lg pointer-events-auto"
+      data-slot="card"
+    >
+      <button
+        aria-label="Close"
+        class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 size-9 absolute right-4 top-4 h-8 w-8 shrink-0 opacity-70 transition-opacity hover:opacity-100"
+        data-size="icon"
+        data-slot="button"
+        data-variant="ghost"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-x size-4"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M18 6 6 18"
+          />
+          <path
+            d="m6 6 12 12"
+          />
+        </svg>
+        <span
+          class="sr-only"
+        >
+          Close
+        </span>
+      </button>
+      <div
+        class="px-6 pt-6 pr-10"
+        data-slot="card-content"
+      >
+        <div
+          class="space-y-2"
+        >
+          <h2
+            class="text-sm font-semibold"
+            id="tracking-consent-banner-title"
+          >
+            Tracking Consent
+          </h2>
+          <p
+            class="text-sm text-muted-foreground"
+            id="tracking-consent-banner-description"
+          >
+            Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.
+          </p>
+        </div>
+      </div>
+      <div
+        class="items-center px-6 [.border-t]:pt-6 flex gap-2 pt-0"
+        data-slot="card-footer"
+      >
+        <button
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive border bg-background shadow-ui hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5 flex-1"
+          data-size="sm"
+          data-slot="button"
+          data-variant="outline"
+        >
+          Decline
+        </button>
+        <button
+          class="inline-flex items-center justify-center whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-8 rounded-ui gap-1.5 px-3 has-[>svg]:px-2.5 flex-1"
+          data-size="sm"
+          data-slot="button"
+          data-variant="default"
+        >
+          Accept
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+`;

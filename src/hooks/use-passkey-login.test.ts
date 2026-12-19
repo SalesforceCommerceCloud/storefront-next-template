@@ -223,7 +223,7 @@ describe('usePasskeyLogin', () => {
         expect(onSuccess).not.toHaveBeenCalled();
     });
 
-    it('completes the full login flow and calls onSuccess with the token response', async () => {
+    it('completes login without returning tokens and forwards wishlist status', async () => {
         stubConditionalMediation(true);
         const credential = {
             id: 'cred-1',
@@ -238,7 +238,6 @@ describe('usePasskeyLogin', () => {
                 new Response(
                     JSON.stringify({
                         success: true,
-                        tokenResponse: { access_token: 'access-token' },
                         wishlistMerge: 'success',
                     }),
                     { status: 200 }
@@ -252,7 +251,6 @@ describe('usePasskeyLogin', () => {
         });
 
         expect(onSuccess).toHaveBeenCalledWith({
-            tokenResponse: { access_token: 'access-token' },
             wishlistMerge: 'success',
         });
         expect(result.current.isAuthenticating).toBe(false);

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, test, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ShopperStores } from '@/scapi';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
@@ -66,5 +66,54 @@ describe('StoreDetails', () => {
         render(<StoreDetails store={store} compactAddress={true} />);
 
         expect(screen.getByText('Downtown Store -')).toBeInTheDocument();
+    });
+
+    describe('store map slot', () => {
+        const mapStore = {
+            ...store,
+            image: 'https://example.com/maps/downtown.png',
+            latitude: 37.79,
+            longitude: -122.4,
+        };
+        // The image is decorative (alt=""), so it has no `img` role: query the DOM, not roles.
+        const mapImage = () => document.querySelector('img');
+
+        test('does not render the map slot unless showMap is set', () => {
+            render(<StoreDetails store={mapStore} />);
+
+            expect(mapImage()).toBeNull();
+        });
+
+        test('renders the store image as a decorative, lazy-loaded map', () => {
+            render(<StoreDetails store={mapStore} showMap />);
+
+            const img = mapImage();
+            expect(img).toHaveAttribute('src', 'https://example.com/maps/downtown.png');
+            expect(img).toHaveAttribute('alt', '');
+            expect(img).toHaveAttribute('loading', 'lazy');
+        });
+
+        test.each([
+            ['missing', undefined],
+            ['empty', ''],
+            ['blank', '   '],
+        ])('adds nothing to the DOM when the image is %s', (_label, image) => {
+            const { container: withoutSlot } = render(<StoreDetails store={{ ...mapStore, image }} />);
+            const { container: withSlot } = render(<StoreDetails store={{ ...mapStore, image }} showMap />);
+
+            expect(withoutSlot.querySelector('img')).toBeNull();
+            expect(withSlot.querySelector('img')).toBeNull();
+            // Compare structure, not markup: Radix generates a different accordion id per render.
+            const tags = (root: HTMLElement) => Array.from(root.querySelectorAll('*'), (el) => el.tagName);
+            expect(tags(withSlot)).toEqual(tags(withoutSlot));
+        });
+
+        test('hides the image when it fails to load', () => {
+            render(<StoreDetails store={mapStore} showMap />);
+
+            fireEvent.error(mapImage() as HTMLImageElement);
+
+            expect(mapImage()).toBeNull();
+        });
     });
 });

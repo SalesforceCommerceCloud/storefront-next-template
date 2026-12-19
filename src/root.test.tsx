@@ -14,13 +14,23 @@
  * limitations under the License.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { createTestContext } from '@/lib/test-utils';
 import { type PropsWithChildren } from 'react';
 import { preinit } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createRoutesStub, RouterContextProvider } from 'react-router';
+import {
+    createRoutesStub,
+    Link,
+    RouterContextProvider,
+    UNSAFE_ErrorResponseImpl,
+    useRouteLoaderData,
+} from 'react-router';
+import { AuthContext as ErrorAuthContext } from '@/providers/auth';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
+import { TrackingConsent } from '@/types/tracking-consent';
 import type { PublicSessionData } from '@/lib/api/types';
+import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
 import { PAGE_DESIGNER_STYLESHEET_PRECEDENCE } from '@salesforce/storefront-next-runtime/design/react/preload';
 import type AppComponent from './root';
 import type { ErrorBoundary as RootErrorBoundary, Layout as RootLayout, loader as RootLoader } from './root';
@@ -31,12 +41,27 @@ let Layout: typeof RootLayout;
 let loader: typeof RootLoader;
 let meta: Awaited<typeof import('./root')>['meta'];
 let links: Awaited<typeof import('./root')>['links'];
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/delivery-slots/components/cart-slot-owner', () => ({
+    default: () => <div data-testid="persistent-cart-owner" />,
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+const resolvedStore = { id: 'canonical-store', name: 'Canonical Store', inventoryId: 'canonical-inventory' };
+vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
+    resolveSelectedStore: vi.fn(() => Promise.resolve({ selectedStoreInfo: resolvedStore, store: null, error: null })),
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 const defaultClientAuth: PublicSessionData = {
     customerId: 'test-customer',
     userType: 'registered',
 };
 import { mockConfig, mockBuildConfig, mockSiteObject } from '@/test-utils/config';
 import serverConfig from '@/config/server';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { STORE_RECOVER_COOKIE, getStoreRecoverCookieName } from '@/extensions/store-locator/lib/late-auth-recovery';
+import { getCookieNameWithSiteId } from '@/lib/cookie-utils.server';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 // ErrorBoundary creates its own isolated i18next instance from errorTranslations —
 // it does not use the global i18next singleton, so getTranslation() would return key strings here.
 // Importing the JSON directly is the correct source of truth for the translated path assertion.
@@ -45,6 +70,8 @@ import itITTranslations from '@/locales/it-IT/translations.json';
 const itITRouteError = itITTranslations.routeError;
 import enGBTranslations from '@/locales/en-GB/translations.json';
 const enGBRouteError = enGBTranslations.routeError;
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import frFRTranslations from '@/locales/fr-FR/translations.json';
 
 const mockSite = {
     ...mockSiteObject,
@@ -110,6 +137,10 @@ vi.mock('@/hooks/use-attribution', async (importOriginal) => ({
     applyAttribution: vi.fn(),
 }));
 
+vi.mock('@/hooks/use-history-cache-invalidation', () => ({
+    useHistoryCacheInvalidation: vi.fn(),
+}));
+
 // @sfdc-extension-block-start SFDC_EXT_HYBRID_PROXY
 vi.mock('@/extensions/hybrid-proxy/navigation-interceptor', () => ({
     HybridProxyNavigationInterceptor: () => <div data-testid="hybrid-proxy-interceptor">Hybrid Proxy Interceptor</div>,
@@ -162,6 +193,7 @@ vi.mock('react-router', async (importOriginal) => {
     return {
         ...actual,
         // ErrorBoundary tests render outside a router context; swallow the invariant and return null.
+        useHref: vi.fn(() => '/'),
         useRouteLoaderData: vi.fn((routeId: string) => {
             try {
                 return realUseRouteLoaderData(routeId);
@@ -203,7 +235,21 @@ vi.mock('@/middlewares/i18next', async () => {
 beforeAll(async () => {
     const rootModule = await import('./root');
     App = rootModule.default;
-    ErrorBoundary = rootModule.ErrorBoundary;
+    // Match Layout's provider ownership for isolated error rendering, without framework Scripts.
+    ErrorBoundary = (props) => {
+        function ErrorRoute() {
+            const data = useRouteLoaderData<typeof RootLoader>('root');
+            return (
+                <ErrorAuthContext value={data?.clientAuth}>
+                    <TrackingConsentProvider config={data?.appConfig?.engagement?.analytics?.trackingConsent}>
+                        <rootModule.ErrorBoundary {...props} />
+                    </TrackingConsentProvider>
+                </ErrorAuthContext>
+            );
+        }
+        const Stub = createRoutesStub([{ path: '*', Component: ErrorRoute }]);
+        return <Stub />;
+    };
     Layout = rootModule.Layout;
     loader = rootModule.loader;
     meta = rootModule.meta;
@@ -238,6 +284,15 @@ function LayoutComponent() {
     return (
         <Layout>
             <ContentComponent />
+        </Layout>
+    );
+}
+
+// Framework mode renders App beneath Layout, which owns document-lifetime consent.
+function AppWithLayout(props: Parameters<typeof App>[0]) {
+    return (
+        <Layout>
+            <App {...props} />
         </Layout>
     );
 }
@@ -283,6 +338,27 @@ describe('root.tsx', () => {
     });
 
     describe('Layout Component', () => {
+        it('removes the old checkout registration token without changing other session storage', () => {
+            sessionStorage.setItem('checkoutRegistrationTokens', 'stale-token');
+            sessionStorage.setItem('unrelated', 'keep');
+            const Stub = createRoutesStub([{ path: '/', Component: LayoutComponent }]);
+
+            render(<Stub initialEntries={['/']} />);
+
+            expect(sessionStorage.getItem('checkoutRegistrationTokens')).toBeNull();
+            expect(sessionStorage.getItem('unrelated')).toBe('keep');
+            sessionStorage.removeItem('unrelated');
+        });
+
+        it('renders when session storage is unavailable', () => {
+            vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+                throw new DOMException('Storage unavailable', 'SecurityError');
+            });
+            const Stub = createRoutesStub([{ path: '/', Component: LayoutComponent }]);
+
+            expect(render(<Stub initialEntries={['/']} />).getByTestId('content')).toBeInTheDocument();
+        });
+
         it('should render html structure with meta tags', () => {
             const Stub = createRoutesStub([
                 {
@@ -462,6 +538,53 @@ describe('root.tsx', () => {
     describe('ErrorBoundary Component', () => {
         const stackText = 'Error: Test error with stack';
 
+        it('uses the router deployment homepage when middleware failed before the root loader', async () => {
+            const reactRouter = await import('react-router');
+            vi.mocked(reactRouter.useRouteLoaderData).mockReturnValue(undefined);
+            vi.mocked(reactRouter.useHref).mockReturnValue('/site-a/');
+            try {
+                const { findByRole } = render(<ErrorBoundary error={new Error('Early middleware failure')} />);
+                expect(await findByRole('link', { name: 'Go to Homepage' })).toHaveAttribute('href', '/site-a/');
+                expect(reactRouter.useHref).toHaveBeenCalledWith('/');
+            } finally {
+                vi.mocked(reactRouter.useHref).mockReturnValue('/');
+            }
+        });
+
+        describe('production mode', () => {
+            beforeEach(async () => {
+                vi.stubEnv('DEV', false);
+                const reactRouter = await import('react-router');
+                vi.mocked(reactRouter.useRouteLoaderData).mockReturnValue({
+                    errorTranslations: enGBRouteError,
+                    appConfig: { i18n: { fallbackLng: 'en-GB' } },
+                    locale: { id: 'en-GB' },
+                    site: mockSite,
+                } as any);
+            });
+
+            afterEach(() => {
+                vi.unstubAllEnvs();
+            });
+
+            it('does not render the stack trace', () => {
+                const error = new Error('Test error');
+                error.stack = stackText;
+
+                const { getByText, queryByText, queryByRole } = render(<ErrorBoundary error={error} />);
+
+                expect(getByText(enGBRouteError.defaultTitle)).toBeInTheDocument();
+                expect(queryByText(stackText)).not.toBeInTheDocument();
+                expect(queryByRole('heading', { name: 'Stack Trace' })).not.toBeInTheDocument();
+            });
+
+            it('does not render thrown string errors', () => {
+                const { queryByText } = render(<ErrorBoundary error={'secret internal detail' as any} />);
+
+                expect(queryByText('secret internal detail')).not.toBeInTheDocument();
+            });
+        });
+
         describe('development mode', () => {
             beforeEach(async () => {
                 const reactRouter = await import('react-router');
@@ -539,6 +662,16 @@ describe('root.tsx', () => {
                 const { getByTestId } = render(<ErrorBoundary error={error} />);
 
                 expect(getByTestId('header-logo').tagName).toBe('A');
+            });
+
+            // The error page renders in place of App, so it mounts Page Designer itself. Otherwise its
+            // plain home and logo links drop the mode inside the Page Designer frame.
+            it('renders the error page inside the Page Designer provider', () => {
+                const error = { status: 404, statusText: 'Not Found', data: {}, internal: false };
+
+                const { getByTestId } = render(<ErrorBoundary error={error} />);
+
+                expect(getByTestId('page-designer-provider')).toContainElement(getByTestId('error-page'));
             });
 
             it('should render predefined 404 error message for route errors with 404 status', () => {
@@ -676,6 +809,133 @@ describe('root.tsx', () => {
                 expect(getByText('404')).toBeInTheDocument();
                 expect(getByText('Page not found')).toBeInTheDocument();
             });
+
+            it('renders a stable skip-link label when reconciliation prevents the root loader', () => {
+                const { getByRole, getByTestId, queryByText } = render(
+                    <ErrorBoundary
+                        error={{
+                            status: 502,
+                            statusText: '',
+                            data: { code: 'STORE_CONTEXT_UNAVAILABLE' },
+                            internal: false,
+                        }}
+                    />
+                );
+
+                expect(getByRole('link', { name: 'Skip to main content' })).toHaveAttribute('href', '#main-content');
+                expect(getByTestId('error-page')).toBeInTheDocument();
+                expect(queryByText('STORE_CONTEXT_UNAVAILABLE')).not.toBeInTheDocument();
+            });
+
+            it.each([
+                [409, 'STORE_CHANGE_CONFIRMATION_REQUIRED', 'Store confirmation required'],
+                [503, 'STORE_CHANGE_WRITE_PROTECTION_UNAVAILABLE', 'Your shopping session needs attention'],
+            ])('offers safe recovery for a %s commerce failure before the root loader', (status, code, title) => {
+                const { getByRole, getByText, queryByText } = render(
+                    <ErrorBoundary
+                        error={{
+                            status,
+                            statusText: '',
+                            internal: false,
+                            data: {
+                                code,
+                                recovery: {
+                                    retryUrl: '/MarketStreet/en-US/login',
+                                    logoutAction: '/MarketStreet/en-US/logout',
+                                },
+                            },
+                        }}
+                    />
+                );
+                expect(getByRole('heading', { name: title })).toBeInTheDocument();
+                expect(getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/MarketStreet/en-US/login');
+                const form = getByRole('button', { name: 'Sign out' }).closest('form');
+                expect(form).toHaveAttribute('method', 'post');
+                expect(form).toHaveAttribute('action', '/MarketStreet/en-US/logout');
+                expect(getByText(/Signing out clears your current basket/)).toBeInTheDocument();
+                expect(queryByText(code)).not.toBeInTheDocument();
+            });
+
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            it.each([
+                ['en-GB', enGBRouteError],
+                ['fr-FR', frFRTranslations.routeError],
+            ] as const)('offers cart recovery with fallback labels in %s', (locale, translations) => {
+                vi.mocked(useRouteLoaderData).mockReturnValue({
+                    errorTranslations: translations,
+                    appConfig: { ...mockConfig, i18n: { fallbackLng: locale } },
+                    locale: { id: locale },
+                    site: mockSite,
+                } as any);
+                const { getByRole, queryByText } = render(
+                    <ErrorBoundary
+                        error={{
+                            status: 409,
+                            statusText: '',
+                            internal: false,
+                            data: { code: 'STORE_CART_REVIEW_REQUIRED', detail: 'private native error' },
+                        }}
+                    />
+                );
+                expect(getByRole('heading', { name: enGBRouteError.storeCartReview.title })).toBeInTheDocument();
+                expect(getByRole('link', { name: enGBRouteError.storeCartReview.returnToCart })).toHaveAttribute(
+                    'href',
+                    expect.stringContaining('/cart')
+                );
+                expect(getByRole('link', { name: enGBRouteError.storeCartReview.skipToContent })).toHaveAttribute(
+                    'href',
+                    '#main-content'
+                );
+                expect(queryByText('private native error')).not.toBeInTheDocument();
+            });
+            it.each([
+                'STORE_CART_STALE',
+                'STORE_CART_UNVERIFIED',
+                'STORE_CART_NO_BASKET',
+            ])('offers cart recovery for %s before root data exists', (code) => {
+                vi.mocked(useRouteLoaderData).mockReturnValue(undefined);
+                const { getByRole } = render(
+                    <ErrorBoundary error={{ status: 503, statusText: '', internal: false, data: { code } }} />
+                );
+                expect(getByRole('heading', { name: 'Review your cart before checkout' })).toBeInTheDocument();
+                expect(getByRole('link', { name: 'Return to cart' })).toBeInTheDocument();
+            });
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+            it('rejects external recovery destinations', () => {
+                const { queryByRole } = render(
+                    <ErrorBoundary
+                        error={{
+                            status: 409,
+                            statusText: '',
+                            internal: false,
+                            data: { recovery: { retryUrl: '//example.org', logoutAction: '/logout' } },
+                        }}
+                    />
+                );
+                expect(queryByRole('link', { name: 'Try again' })).not.toBeInTheDocument();
+                expect(queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+            });
+
+            it('renders the styled session-update card when auth recovery is pending and the root loader never ran', async () => {
+                const recovery = await import('@/lib/auth/recovery');
+                const destination = '/global/en-GB/login/agent?returnUrl=%2Fglobal%2Fen-GB%2Fc%2Ftops';
+                vi.spyOn(recovery, 'getAuthRecovery').mockReturnValue({
+                    url: destination,
+                    code: 'TAOB_REAUTH_REQUIRED',
+                });
+
+                const { getByRole, getByText } = render(<ErrorBoundary error={new Error('401')} />);
+
+                expect(getByRole('heading', { name: 'Session update required' })).toHaveClass(
+                    'text-2xl',
+                    'font-semibold'
+                );
+                expect(getByText(/Your last action will not be resubmitted/)).toBeInTheDocument();
+                expect(getByRole('link', { name: 'Continue' })).toHaveAttribute('href', destination);
+                expect(getByRole('link', { name: 'Continue' })).toHaveClass('underline');
+                vi.mocked(recovery.getAuthRecovery).mockRestore();
+            });
         });
 
         // W-23493124: a campaign link landing directly on a 404/route error renders ErrorBoundary
@@ -703,7 +963,25 @@ describe('root.tsx', () => {
 
                 // Per-site domain wins over the global app default.
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.site.example.com');
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.site.example.com', undefined);
+                });
+            });
+
+            it('passes effective denial to attribution cleanup even when a consent cookie may be stale', async () => {
+                vi.mocked(useRouteLoaderData).mockReturnValue({
+                    errorTranslations: enGBRouteError,
+                    appConfig: { ...mockConfig, cookies: { domain: '.global.example.com' } },
+                    clientAuth: { trackingConsent: TrackingConsent.Declined },
+                    locale: { id: 'en-GB' },
+                    site: mockSite,
+                } as any);
+                const { applyAttribution } = await import('@/hooks/use-attribution');
+                render(<ErrorBoundary error={{ status: 404, statusText: 'Not Found', data: {}, internal: false }} />);
+                await waitFor(() => {
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(
+                        '.global.example.com',
+                        TrackingConsent.Declined
+                    );
                 });
             });
 
@@ -721,7 +999,7 @@ describe('root.tsx', () => {
                 render(<ErrorBoundary error={error} />);
 
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.global.example.com');
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith('.global.example.com', undefined);
                 });
             });
 
@@ -733,16 +1011,82 @@ describe('root.tsx', () => {
                 render(<ErrorBoundary error={error} />);
 
                 await waitFor(() => {
-                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(undefined);
+                    expect(vi.mocked(applyAttribution)).toHaveBeenCalledWith(undefined, undefined);
                 });
             });
         });
     });
 
     describe('App Component', () => {
+        it('renders lifecycle pages without commerce, consent, or Page Designer effects and omits launch SEO', async () => {
+            const context = createLoaderContext();
+            context.set(trustedAgentContext, {
+                lifecycle: { mode: 'none' },
+                lifecycleRoute: true,
+                dirty: false,
+                clearOrdinary: false,
+            });
+            const request = new Request('https://example.com/login/agent?loginId=private-shopper@example.com');
+            const result = await loader({ context, request, params: {}, pattern: '/', url: new URL(request.url) });
+            result.appConfig = mockConfig;
+            expect(result.agentLifecycle).toBe(true);
+            expect(result.seoMeta).toEqual([]);
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    Component: AppWithLayout,
+                    loader: () => result,
+                    children: [{ index: true, Component: () => <div>Private authorization</div> }],
+                },
+            ]);
+            const view = render(<Stub initialEntries={['/']} />);
+            await waitFor(() => expect(view.getByText('Private authorization')).toBeInTheDocument());
+            expect(view.queryByTestId('page-designer-provider')).not.toBeInTheDocument();
+            expect(view.queryByTestId('tracking-consent-banner')).not.toBeInTheDocument();
+        });
         // Note: Each test creates its own i18next instance because it must be passed to
         // the loader's getI18next function. A shared beforeEach setup wouldn't work here
         // since each test's route stub needs its own instance reference.
+
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        it('loads the cart owner only after visiting the cart and retains it at checkout', async () => {
+            const i18next = await import('i18next');
+            const instance = i18next.default.createInstance();
+            await instance.init({ lng: 'en-US', fallbackLng: 'en-US', resources: { 'en-US': { translation: {} } } });
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    Component: AppWithLayout,
+                    loader: () => ({
+                        clientAuth: { customerId: 'test-customer', userType: 'registered' },
+                        basketSnapshot: null,
+                        appConfig: mockConfig,
+                        locale: 'en-US',
+                        currency: 'USD',
+                        site: mockSite,
+                        getI18next: () => instance,
+                    }),
+                    children: [
+                        { index: true, Component: () => <Link to="/GroceryNext/en-US/cart">Visit cart</Link> },
+                        {
+                            path: 'GroceryNext/en-US/cart',
+                            Component: () => <Link to="/GroceryNext/en-US/checkout">Visit checkout</Link>,
+                        },
+                        { path: 'GroceryNext/en-US/checkout', Component: () => <p>Checkout page</p> },
+                    ],
+                },
+            ]);
+            const view = render(<Stub initialEntries={['/']} />);
+            expect(view.queryByTestId('persistent-cart-owner')).not.toBeInTheDocument();
+            fireEvent.click(await view.findByRole('link', { name: 'Visit cart' }));
+            const owner = await view.findByTestId('persistent-cart-owner');
+            fireEvent.click(await view.findByRole('link', { name: 'Visit checkout' }));
+            expect(await view.findByText('Checkout page')).toBeInTheDocument();
+            expect(view.getByTestId('persistent-cart-owner')).toBe(owner);
+        });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         it('should render html structure with provider components', async () => {
             // Create i18next instance for this test's loader
@@ -759,7 +1103,7 @@ describe('root.tsx', () => {
                 {
                     id: 'root',
                     path: '/',
-                    Component: App,
+                    Component: AppWithLayout,
                     loader: () => ({
                         clientAuth: {
                             customerId: 'test-customer',
@@ -840,7 +1184,7 @@ describe('root.tsx', () => {
                 {
                     id: 'root',
                     path: '/',
-                    Component: App,
+                    Component: AppWithLayout,
                     loader: () => ({
                         clientAuth: {
                             customerId: 'test-customer',
@@ -894,7 +1238,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',
@@ -948,7 +1292,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',
@@ -1002,7 +1346,7 @@ describe('root.tsx', () => {
                     {
                         id: 'root',
                         path: '/',
-                        Component: App,
+                        Component: AppWithLayout,
                         loader: () => ({
                             auth: () => ({
                                 access_token: 'test-token',
@@ -1034,6 +1378,91 @@ describe('root.tsx', () => {
     });
 
     describe('loader function', () => {
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        it('returns shell data while the selected-store profile read is held', async () => {
+            const { resolveSelectedStore } = await import(
+                '@/extensions/store-locator/lib/resolve-selected-store.server'
+            );
+            let release!: (value: Awaited<ReturnType<typeof resolveSelectedStore>>) => void;
+            vi.mocked(resolveSelectedStore).mockReturnValueOnce(
+                new Promise((resolve) => {
+                    release = resolve;
+                })
+            );
+            let returned = false;
+            const pending = loader({
+                context: createLoaderContext(),
+                request: new Request('http://localhost/'),
+                url: new URL('http://localhost/'),
+                params: {},
+                pattern: '/',
+            }).then((result) => {
+                returned = true;
+                return result;
+            });
+            try {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+                expect(returned).toBe(true);
+            } finally {
+                release({ selectedStoreInfo: resolvedStore, store: null, error: null });
+                await pending;
+            }
+        });
+
+        describe('late-401 recover flag', () => {
+            // Holds the selected-store read, runs the loader with the given recover cookie, and reports whether
+            // the loader returned (true) or kept awaiting the read (false) before the read was released.
+            async function loaderReturnsWhileReadHeld(cookie: string): Promise<boolean> {
+                const { resolveSelectedStore } = await import(
+                    '@/extensions/store-locator/lib/resolve-selected-store.server'
+                );
+                let release!: (value: Awaited<ReturnType<typeof resolveSelectedStore>>) => void;
+                vi.mocked(resolveSelectedStore).mockReturnValueOnce(
+                    new Promise((resolve) => {
+                        release = resolve;
+                    })
+                );
+                let returned = false;
+                const pending = loader({
+                    context: createLoaderContext(),
+                    request: new Request('http://localhost/', { headers: { cookie } }),
+                    url: new URL('http://localhost/'),
+                    params: {},
+                    pattern: '/',
+                }).then((result) => {
+                    returned = true;
+                    return result;
+                });
+                try {
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                    return returned;
+                } finally {
+                    release({ selectedStoreInfo: resolvedStore, store: null, error: null });
+                    await pending;
+                }
+            }
+
+            it('uses the cookie name the server resolves for the active site', () => {
+                expect(getStoreRecoverCookieName(mockSiteObject.id)).toBe(
+                    getCookieNameWithSiteId(STORE_RECOVER_COOKIE, createLoaderContext())
+                );
+            });
+
+            it('awaits the selected-store read when the flag is set for the active site', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${getStoreRecoverCookieName(mockSiteObject.id)}=1`)).toBe(
+                    false
+                );
+            });
+
+            it('does not await the read for a flag set by another site on the same host', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${getStoreRecoverCookieName('OtherSite')}=1`)).toBe(true);
+            });
+
+            it('does not await the read for the legacy unsuffixed flag', async () => {
+                expect(await loaderReturnsWhileReadHeld(`${STORE_RECOVER_COOKIE}=1`)).toBe(true);
+            });
+        });
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         it('should return clientAuth and other loader data', async () => {
             const { mockI18nContext } = await import('@salesforce/storefront-next-runtime/i18n');
             const i18next = await import('i18next');
@@ -1054,17 +1483,23 @@ describe('root.tsx', () => {
             const context = createLoaderContext();
             mockI18nContext(context, { locale: 'en-US', instance: testInstance });
 
-            const result = loader({
+            const result = (await loader({
                 context,
                 request: new Request('http://localhost'),
                 url: new URL('http://localhost'),
                 params: {},
                 pattern: '/',
-            }) as any;
+            })) as any;
 
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            expect(await result.selectedStoreResolution).toMatchObject({
+                selectedStoreInfo: resolvedStore,
+            });
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
             expect(result).toHaveProperty('clientAuth');
             expect(result).toHaveProperty('appConfig');
             expect(result).toHaveProperty('locale');
+            expect(result.homeStorePromptDismissed).toBe(false); /** @sfdc-extension-line SFDC_EXT_STORE_LOCATOR */
             expect(result).toHaveProperty('getI18next');
             expect(typeof result.clientAuth).toBe('object');
             expect(typeof result.getI18next).toBe('function');
@@ -1096,13 +1531,13 @@ describe('root.tsx', () => {
             const context = createLoaderContext({ authSession: mockClientAuth });
             mockI18nContext(context, { locale: 'en-US', instance: testInstance });
 
-            const result = loader({
+            const result = (await loader({
                 context,
                 request: new Request('http://localhost'),
                 url: new URL('http://localhost'),
                 params: {},
                 pattern: '/',
-            }) as any;
+            })) as any;
 
             // clientAuth should contain only non-sensitive fields
             expect(result.clientAuth).toEqual(expect.objectContaining(mockClientAuth));
@@ -1113,22 +1548,22 @@ describe('root.tsx', () => {
             expect(typeof result.getI18next).toBe('function');
         });
 
-        it('should throw error when i18next data is not found in context', () => {
+        it('should throw error when i18next data is not found in context', async () => {
             const context = createLoaderContext({ skipI18next: true });
             // Simulate server environment so getTranslation() checks context instead of falling back to global i18next
             const savedWindow = global.window;
             // @ts-expect-error — simulate server
             delete global.window;
 
-            expect(() => {
+            await expect(
                 loader({
                     context,
                     request: new Request('http://localhost'),
                     params: {},
                     pattern: '/',
                     url: new URL('http://localhost'),
-                });
-            }).toThrow('i18next data not found in context. Ensure i18next middleware runs before loaders.');
+                })
+            ).rejects.toThrow('i18next data not found in context. Ensure i18next middleware runs before loaders.');
 
             global.window = savedWindow;
         });
@@ -1152,13 +1587,13 @@ describe('root.tsx', () => {
             const context = createLoaderContext();
             mockI18nContext(context, { locale: 'en', instance: testInstance });
 
-            const result = loader({
+            const result = (await loader({
                 context,
                 request: new Request('http://localhost?mode=EDIT'),
                 url: new URL('http://localhost?mode=EDIT'),
                 params: {},
                 pattern: '/',
-            }) as any;
+            })) as any;
 
             expect(result.pageDesignerMode).toBe('EDIT');
         });
@@ -1182,13 +1617,13 @@ describe('root.tsx', () => {
             const context = createLoaderContext();
             mockI18nContext(context, { locale: 'en', instance: testInstance });
 
-            const result = loader({
+            const result = (await loader({
                 context,
                 request: new Request('http://localhost?mode=PREVIEW'),
                 url: new URL('http://localhost?mode=PREVIEW'),
                 params: {},
                 pattern: '/',
-            }) as any;
+            })) as any;
 
             expect(result.pageDesignerMode).toBe('PREVIEW');
         });
@@ -1212,13 +1647,13 @@ describe('root.tsx', () => {
             const context = createLoaderContext();
             mockI18nContext(context, { locale: 'en', instance: testInstance });
 
-            const result = loader({
+            const result = (await loader({
                 context,
                 request: new Request('http://localhost'),
                 url: new URL('http://localhost'),
                 params: {},
                 pattern: '/',
-            }) as any;
+            })) as any;
 
             expect(result.pageDesignerMode).toBeUndefined();
         });
@@ -1249,10 +1684,11 @@ describe('root.tsx', () => {
     });
 
     describe('meta function', () => {
-        function buildMetaArgs(loaderData: any) {
+        function buildMetaArgs(loaderData: any, error?: unknown) {
             return {
                 data: loaderData,
                 loaderData,
+                error,
                 location: { pathname: '/', search: '', hash: '', state: null, key: 'default' },
                 matches: [] as any,
                 params: {},
@@ -1273,6 +1709,23 @@ describe('root.tsx', () => {
         it('returns empty array when seoMeta is not in loaderData', () => {
             const result = meta(buildMetaArgs({}));
             expect(result).toEqual([]);
+        });
+
+        it.each([403, 404, 410])('returns noindex,nofollow without canonical/hreflang for a %i error', (status) => {
+            const seoMeta = [{ tagName: 'link', rel: 'canonical', href: 'https://example.com/missing' }];
+            const result = meta(buildMetaArgs({ seoMeta }, new UNSAFE_ErrorResponseImpl(status, 'Error', null)));
+            expect(result).toEqual([{ name: 'robots', content: 'noindex,nofollow' }]);
+        });
+
+        it.each([400, 401, 429, 500, 503])('keeps seoMeta and stays indexable for a %i error', (status) => {
+            const seoMeta = [{ tagName: 'link', rel: 'canonical', href: 'https://example.com/' }];
+            const result = meta(buildMetaArgs({ seoMeta }, new UNSAFE_ErrorResponseImpl(status, 'Error', null)));
+            expect(result).toEqual(seoMeta);
+        });
+
+        it('keeps seoMeta for a thrown non-response error', () => {
+            const seoMeta = [{ tagName: 'link', rel: 'canonical', href: 'https://example.com/' }];
+            expect(meta(buildMetaArgs({ seoMeta }, new Error('boom')))).toEqual(seoMeta);
         });
     });
 });

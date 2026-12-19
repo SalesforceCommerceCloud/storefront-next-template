@@ -37,6 +37,29 @@ describe('isCouponApplied', () => {
         expect(isCouponApplied({ statusCode })).toBe(false);
     });
 
+    const pending = { code: 'GIFT', valid: true, statusCode: 'no_applicable_promotion' } as const;
+    const earned = { couponCode: 'GIFT', id: 'slot', promotionId: 'gift-promotion', maxBonusItems: 1 };
+
+    test('recognizes a coupon-linked earned gift before selection and removes it when entitlement disappears', () => {
+        expect(isCouponApplied(pending, [earned])).toBe(true);
+        expect(isCouponApplied(pending, [])).toBe(false);
+    });
+
+    test.each([
+        { couponCode: 'OTHER' },
+        { couponCode: undefined },
+        { id: undefined },
+        { promotionId: undefined },
+        { maxBonusItems: 0 },
+    ])('does not accept an unrelated or incomplete entitlement: %j', (change) => {
+        expect(isCouponApplied(pending, [{ ...earned, ...change }])).toBe(false);
+    });
+
+    test('rejects invalid and expired coupons even if an entitlement is present', () => {
+        expect(isCouponApplied({ ...pending, valid: false }, [earned])).toBe(false);
+        expect(isCouponApplied({ ...pending, statusCode: 'no_active_promotion' }, [earned])).toBe(false);
+    });
+
     test('treats a missing statusCode as not applied', () => {
         expect(isCouponApplied({})).toBe(false);
     });

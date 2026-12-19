@@ -14,14 +14,32 @@
  * limitations under the License.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { useState } from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
+import { mockConfig } from '@/test-utils/config';
+import { useState, type ReactElement } from 'react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 import ProductRecommendations from '@/components/product-recommendations';
 import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 
 const { t } = getTranslation();
+const swapState = vi.hoisted(() => ({ pending: false }));
+vi.mock('@/providers/cart-swap', () => ({
+    CartSwapBoundary: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock('@/hooks/use-cart-swap-pending', async (original) => ({
+    ...(await original<typeof import('@/hooks/use-cart-swap-pending')>()),
+    useCartSwapPending: () => swapState.pending,
+}));
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { CartReviewContext, type CartReviewState } from '@/extensions/store-locator/providers/cart-review-context';
+import { reviewFixture } from '@/extensions/store-locator/components/store-cart-review/review.fixture';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+// The fixture contains two product lines totaling three units. Grocery counts
+// product lines; ordinary verticals retain their unit count (CI passes VERTICAL).
+const expectedMockBasketCount = process.env.VERTICAL === 'grocery' ? 2 : 3;
 
 // React Router
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -137,7 +155,10 @@ const buildRecommendationsSlot = ({
 const EMPTY_RULE_BASED_BONUS_PRODUCTS: Promise<Record<string, never>> = Promise.resolve({});
 
 // Utils
-const renderCartContent = (props: Omit<React.ComponentProps<typeof CartContent>, 'ruleBasedBonusProductsPromise'>) => {
+const renderCartContent = (
+    props: Omit<React.ComponentProps<typeof CartContent>, 'ruleBasedBonusProductsPromise'>,
+    wrap: (children: ReactElement) => ReactElement = (children) => children
+) => {
     // Using createMemoryRouter in framework mode is fine
     // because both framework and data routers share the same underlying architecture, so it provides a valid navigation context for hooks and <Link>.
     // Even though it's listed under "data routers," it fully supports testing non-route components that rely on router behavior.
@@ -146,8 +167,17 @@ const renderCartContent = (props: Omit<React.ComponentProps<typeof CartContent>,
             {
                 path: '/cart',
                 element: (
-                    <AllProvidersWrapper>
-                        <CartContent ruleBasedBonusProductsPromise={EMPTY_RULE_BASED_BONUS_PRODUCTS} {...props} />
+                    <AllProvidersWrapper
+                        config={{
+                            ...mockConfig,
+                            pages: {
+                                ...mockConfig.pages,
+                                cart: { ...mockConfig.pages.cart, enableSubstitutions: true },
+                            },
+                        }}>
+                        {wrap(
+                            <CartContent ruleBasedBonusProductsPromise={EMPTY_RULE_BASED_BONUS_PRODUCTS} {...props} />
+                        )}
                     </AllProvidersWrapper>
                 ),
             },
@@ -162,6 +192,7 @@ describe('CartContent', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         bonusModalRenders.length = 0;
+        swapState.pending = false;
         // The spacer wiring writes to the shared <html> element; reset it between tests so a
         // saved/restored value from one test can't leak into the next.
         document.documentElement.style.removeProperty('scroll-padding-bottom');
@@ -170,9 +201,12 @@ describe('CartContent', () => {
 
     const mockBasket = {
         basketId: 'test-basket-id',
+        currency: 'GBP',
+        orderTotal: 3,
+        productTotal: 3,
         productItems: [
-            { itemId: 'item-1', quantity: 2, productId: 'product-1' },
-            { itemId: 'item-2', quantity: 1, productId: 'product-2' },
+            { itemId: 'item-1', quantity: 2, productId: 'product-1', price: 2 },
+            { itemId: 'item-2', quantity: 1, productId: 'product-2', price: 1 },
         ],
     };
 
@@ -186,6 +220,20 @@ describe('CartContent', () => {
     };
 
     const mockBonusProductsById: Record<string, import('@/scapi').ShopperProducts.schemas['Product']> = {};
+
+    test('locks every cart section and shows visual progress outside inert controls', () => {
+        swapState.pending = true;
+        const { container } = renderCartContent({
+            basket: mockBasket,
+            productsByItemId: mockProductMap,
+            bonusProductsById: mockBonusProductsById,
+        });
+        const root = screen.getByTestId('sf-cart-container');
+        expect(root).toHaveAttribute('data-swap-pending', 'true');
+        expect(container.querySelector('.section-container')).toHaveAttribute('inert');
+        expect(screen.getByText('Updating your basket…').closest('[inert]')).toBeNull();
+        expect(root.querySelector('[data-slot="cart-swap-progress"]')).not.toHaveAttribute('aria-live');
+    });
 
     test('renders empty cart for 0 product items', () => {
         // Test empty product items array
@@ -203,7 +251,7 @@ describe('CartContent', () => {
         expect(screen.queryByTestId('sf-cart-container')).not.toBeInTheDocument();
     });
 
-    test('exposes the cart-delivery-group, order-summary, and bonus-products-rail data-slot hooks', () => {
+    test('exposes the cart-delivery-group, order-summary, and bonus-products-rail data-slot hooks', async () => {
         // These data-slot attributes are the styling contract verticals hook into
         // (cosmetic restyles all three via base.css). A bonus discount line item is
         // included so the bonus rail branch renders alongside delivery + summary.
@@ -226,7 +274,7 @@ describe('CartContent', () => {
             promotions: mockPromotionMap as any,
         });
 
-        expect(container.querySelector('[data-slot="cart-delivery-group"]')).toBeInTheDocument();
+        await waitFor(() => expect(container.querySelector('[data-slot="cart-delivery-group"]')).toBeInTheDocument());
         expect(container.querySelector('[data-slot="order-summary"]')).toBeInTheDocument();
         expect(container.querySelector('[data-slot="bonus-products-rail"]')).toBeInTheDocument();
     });
@@ -297,7 +345,7 @@ describe('CartContent', () => {
         // Verify page heading with item count is rendered (h1)
         const heading = screen.getByRole('heading', { level: 1 });
         expect(heading).toBeInTheDocument();
-        expect(heading).toHaveTextContent(t('cart:itemCount', { count: 3 }));
+        expect(heading).toHaveTextContent(t('cart:itemCount', { count: expectedMockBasketCount }));
 
         // Verify product items are rendered (they have individual test IDs)
         expect(screen.getByTestId('sf-product-item-product-1')).toBeInTheDocument();
@@ -1155,7 +1203,400 @@ describe('CartContent', () => {
 
             // Item count should include all products
             const heading = screen.getByRole('heading', { level: 1 });
-            expect(heading).toHaveTextContent(t('cart:itemCount', { count: 3 }));
+            expect(heading).toHaveTextContent(t('cart:itemCount', { count: expectedMockBasketCount }));
         });
+    });
+});
+
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+describe('real cart retained-item review wiring', () => {
+    const assessment = reviewFixture(2);
+    const basket = {
+        basketId: assessment.basketId,
+        currency: 'GBP',
+        orderTotal: assessment.lines.reduce((sum, line) => sum + line.quantity, 0),
+        productTotal: assessment.lines.reduce((sum, line) => sum + line.quantity, 0),
+        productItems: assessment.lines.map((line) => ({
+            itemId: line.itemId,
+            productId: line.productId,
+            productName: line.name,
+            quantity: line.quantity,
+            price: line.quantity,
+            inventoryId: 'stock-B',
+        })),
+    };
+    const productsByItemId = Object.fromEntries(
+        assessment.lines.map((line) => [
+            line.itemId,
+            {
+                id: line.productId,
+                name: line.name,
+                type: { item: true },
+                inventory: { id: 'site-inventory', orderable: true, ats: 10 },
+            },
+        ])
+    );
+    const review = (overrides: Partial<CartReviewState> = {}): CartReviewState => ({
+        storeName: 'Store B',
+        assessment,
+        loading: false,
+        inventoryBlocked: true,
+        mutationPending: false,
+        retry: vi.fn(),
+        ...overrides,
+    });
+    const show = (state: CartReviewState) =>
+        renderCartContent({ basket, productsByItemId, bonusProductsById: {} }, (children) => (
+            <CartReviewContext.Provider value={state}>{children}</CartReviewContext.Provider>
+        ));
+    test('lets the shared shortage warning own covered lines without a duplicate shared review', () => {
+        const shortages = Object.fromEntries(
+            Object.entries(productsByItemId).map(([id, product]) => [
+                id,
+                {
+                    ...product,
+                    inventory: { id: 'stock-B', orderable: false, ats: 0, stockLevel: 0 },
+                },
+            ])
+        );
+        renderCartContent({ basket, productsByItemId: shortages, bonusProductsById: {} }, (children) => (
+            <CartReviewContext.Provider
+                value={review({
+                    assessment: {
+                        ...assessment,
+                        lines: assessment.lines.map((line) => ({ ...line, status: 'unavailable' as const })),
+                    },
+                })}>
+                {children}
+            </CartReviewContext.Provider>
+        ));
+        expect(document.querySelector('[data-slot="cart-unavailable-group"]')).not.toBeNull();
+        expect(screen.queryByTestId('store-cart-review')).not.toBeInTheDocument();
+    });
+    test('retains the shortage picker owner while a mutation invalidates its assessment', () => {
+        const retainedBasket = {
+            ...basket,
+            productItems: basket.productItems.map((item) => ({ ...item, inventoryId: 'stock-A' })),
+        };
+        const shortages = Object.fromEntries(
+            Object.entries(productsByItemId).map(([id, product]) => [
+                id,
+                {
+                    ...product,
+                    c_localInventoryId: 'stock-B',
+                    inventories: [{ id: 'stock-B', orderable: false, ats: 0, stockLevel: 0 }],
+                },
+            ])
+        );
+        function Reviewing({ children }: { children: ReactElement }) {
+            const [pending, setPending] = useState(false);
+            return (
+                <CartReviewContext.Provider
+                    value={review({
+                        assessment: pending
+                            ? undefined
+                            : {
+                                  ...assessment,
+                                  lines: assessment.lines.map((line) => ({
+                                      ...line,
+                                      inventoryMatches: false,
+                                      status: 'unavailable',
+                                  })),
+                              },
+                        loading: pending,
+                        mutationPending: pending,
+                    })}>
+                    <button onClick={() => setPending(true)}>Invalidate assessment</button>
+                    {children}
+                </CartReviewContext.Provider>
+            );
+        }
+        renderCartContent(
+            { basket: retainedBasket, productsByItemId: shortages, bonusProductsById: {} },
+            (children) => <Reviewing>{children}</Reviewing>
+        );
+        const owner = document.querySelector('[data-slot="cart-unavailable-group"]');
+        expect(owner).not.toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Invalidate assessment' }));
+        expect(document.querySelector('[data-slot="cart-unavailable-group"]')).toBe(owner);
+        expect(owner).toHaveAttribute('hidden');
+    });
+    test('shows a component-only recipe shortage once and offers whole-recipe removal without an ingredient swap', () => {
+        const recipe = {
+            ...basket.productItems[0],
+            productName: 'Avocado toast',
+            inventoryId: 'stock-A',
+            bundledProductItems: [{ itemId: 'ingredient', productId: 'avocado', quantity: 2 }],
+        };
+        const nativeBasket = { ...basket, productItems: [recipe] };
+        const recipeAssessment = {
+            ...assessment,
+            lines: [
+                {
+                    ...assessment.lines[0],
+                    options: [],
+                    status: 'insufficient-quantity' as const,
+                    inventoryMatches: false,
+                    components: [
+                        {
+                            itemId: 'ingredient',
+                            productId: 'avocado',
+                            name: 'Avocado',
+                            quantity: 2,
+                            skuQuantity: 3,
+                            availableQuantity: 2,
+                            status: 'insufficient-quantity' as const,
+                            inventoryMatches: false,
+                            options: [],
+                        },
+                    ],
+                },
+            ],
+        };
+        const catalog = {
+            [recipe.itemId]: {
+                id: recipe.productId,
+                name: 'Avocado toast',
+                type: { bundle: true },
+                inventory: { id: 'stock-B', orderable: true, ats: 100, stockLevel: 100 },
+            },
+        };
+        renderCartContent({ basket: nativeBasket, productsByItemId: catalog, bonusProductsById: {} }, (children) => (
+            <CartReviewContext.Provider value={review({ assessment: recipeAssessment })}>
+                {children}
+            </CartReviewContext.Provider>
+        ));
+        expect(document.querySelector('[data-slot="cart-unavailable-group"]')).toHaveTextContent('Avocado toast');
+        expect(screen.getByText(/Your recipe stays together/)).toBeVisible();
+        expect(screen.queryByRole('button', { name: /(?:Find a substitute|Choose a swap)/ })).not.toBeInTheDocument();
+        expect(screen.getByTestId('remove-item-line-0')).toBeVisible();
+        expect(screen.queryByTestId('store-cart-review')).not.toBeInTheDocument();
+        for (const action of screen.getAllByText(t('cart:checkout.continueToCheckout'))) {
+            expect(action.closest('button')).toBeDisabled();
+        }
+    });
+    test.each([
+        { loading: true },
+        { error: 'unverified' as const },
+        {},
+    ])('keeps all retained items and blocks mobile and desktop checkout: %j', (state) => {
+        show(review(state));
+        expect(screen.getByTestId('remove-item-line-0')).toBeInTheDocument();
+        expect(screen.getByTestId('remove-item-line-1')).toBeInTheDocument();
+        const actions = screen.getAllByText(t('cart:checkout.continueToCheckout'));
+        // Verticals may use one responsive summary or separate desktop/mobile controls.
+        expect(actions.length).toBeGreaterThan(0);
+        for (const action of actions) {
+            expect(action.closest('a')).toBeNull();
+            expect(action.closest('button')).toBeDisabled();
+            expect(action.closest('button')).toHaveAttribute('aria-describedby');
+        }
+        expect(screen.queryByTestId('sfcc.cart.payments.expressCheckout')).not.toBeInTheDocument();
+    });
+    test('opens the existing native remove confirmation and cancel leaves the item intact', async () => {
+        show(review());
+        const nativeTrigger = screen.getByTestId('remove-item-line-0');
+        const clicked = vi.fn();
+        nativeTrigger.addEventListener('click', clicked);
+        fireEvent.click(screen.getByRole('button', { name: 'Remove Product 1' }));
+        expect(clicked).toHaveBeenCalledTimes(1);
+        expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: t('removeItem:cancelButton') }));
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+        expect(screen.getByTestId('remove-item-line-0')).toBeInTheDocument();
+    });
+    test('opens the existing quantity/edit modal for an insufficient standard SKU', async () => {
+        show(review());
+        const clicked = vi.fn();
+        screen.getByTestId('edit-item-line-1').addEventListener('click', clicked);
+        fireEvent.click(screen.getByRole('button', { name: 'Change quantity for Product 2' }));
+        expect(clicked).toHaveBeenCalledTimes(1);
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByText(t('editItem:title'))).toBeInTheDocument();
+    });
+    test('shows automatic gift shortages without offering unsupported edits or removal', () => {
+        const bonusBasket = {
+            ...basket,
+            productItems: basket.productItems.map((item, index) =>
+                index === 0 ? { ...item, bonusProductLineItem: true } : item
+            ),
+        };
+        renderCartContent({ basket: bonusBasket, productsByItemId, bonusProductsById: {} }, (children) => (
+            <CartReviewContext.Provider value={review()}>{children}</CartReviewContext.Provider>
+        ));
+        expect(screen.queryByTestId('remove-item-line-0')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove Product 1' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Find a replacement for Product 1' })).not.toBeInTheDocument();
+        expect(screen.getByText(/automatic promotional gift is unavailable/)).toBeVisible();
+    });
+    test('unblocks both checkout surfaces only for the fresh ready state', () => {
+        show(review({ inventoryBlocked: false, assessment: { ...assessment, inventoryReady: true, status: 'ready' } }));
+        for (const action of screen.getAllByText(t('cart:checkout.continueToCheckout')))
+            expect(action.closest('a')).toHaveAttribute('href', expect.stringContaining('/checkout'));
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
+describe('native shortage grouping', () => {
+    const line = { itemId: 'short', productId: 'gn-ciabatta', productName: 'Ciabatta rolls', quantity: 2, price: 5 };
+    const healthy = {
+        itemId: 'healthy',
+        productId: 'gn-sourdough',
+        productName: 'Sourdough loaf',
+        quantity: 1,
+        price: 3,
+    };
+    const catalog = {
+        short: {
+            id: 'gn-ciabatta',
+            name: 'Ciabatta rolls',
+            type: { item: true },
+            inventory: { id: 'site', orderable: false, ats: 0, stockLevel: 0 },
+        },
+        healthy: {
+            id: 'gn-sourdough',
+            name: 'Sourdough loaf',
+            type: { item: true },
+            inventory: { id: 'site', orderable: true, ats: 20, stockLevel: 20 },
+        },
+    };
+    const nativeBasket = {
+        basketId: 'native-fixture',
+        lastModified: 'v1',
+        currency: 'GBP',
+        productItems: [line, healthy],
+        productTotal: 8,
+        orderTotal: 8,
+    };
+    test.each([undefined, false])('preserves ordinary cart presentation without substitution opt-in: %s', (enabled) => {
+        renderCartContent({ basket: nativeBasket, productsByItemId: catalog, bonusProductsById: {} }, (children) => (
+            <ConfigProvider
+                config={{
+                    ...mockConfig,
+                    pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, enableSubstitutions: enabled } },
+                }}>
+                {children}
+            </ConfigProvider>
+        ));
+        expect(screen.queryByRole('region', { name: /needs your attention/ })).not.toBeInTheDocument();
+        expect(document.querySelector('[data-slot="cart-delivery-group"]')).toHaveTextContent('Ciabatta rolls');
+    });
+    test('groups only known shortages above regular items and keeps native totals and checkout blocked', async () => {
+        const original = structuredClone(nativeBasket);
+        renderCartContent({ basket: nativeBasket, productsByItemId: catalog, bonusProductsById: {} });
+        const group = await screen.findByRole('region', { name: '1 item needs your attention' });
+        expect(group).toHaveTextContent('Ciabatta rolls');
+        expect(await within(group).findByRole('button', { name: /for Ciabatta rolls$/ })).toBeInTheDocument();
+        expect(within(group).queryByText('Sourdough loaf')).not.toBeInTheDocument();
+        const regular = document.querySelector('[data-slot="cart-delivery-group"]');
+        expect(regular).toHaveTextContent('Sourdough loaf');
+        expect(regular).not.toHaveTextContent('Ciabatta rolls');
+        for (const action of screen.getAllByText(t('cart:checkout.continueToCheckout')))
+            expect(action.closest('button')).toBeDisabled();
+        fireEvent.click(within(group).getByTestId('remove-item-short'));
+        expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: t('removeItem:cancelButton') }));
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+        expect(nativeBasket).toEqual(original);
+    });
+    test('blocks both checkout surfaces for assigned stock shortage while warehouse stock remains healthy', () => {
+        const inventoryId = 'san-francisco';
+        renderCartContent({
+            basket: { ...nativeBasket, productItems: [{ ...line, inventoryId }] },
+            productsByItemId: {
+                short: {
+                    ...catalog.short,
+                    inventory: { id: 'warehouse', orderable: true, ats: 500, stockLevel: 500 },
+                    inventories: [{ id: inventoryId, orderable: true, ats: 1, stockLevel: 1 }],
+                },
+            },
+            bonusProductsById: {},
+        });
+        expect(screen.getByRole('region', { name: '1 item needs your attention' })).toBeInTheDocument();
+        for (const action of screen.getAllByText(t('cart:checkout.continueToCheckout'))) {
+            expect(action.closest('button')).toBeDisabled();
+            const describedBy = action.closest('button')?.getAttribute('aria-describedby');
+            expect(describedBy).toBeTruthy();
+            expect(document.getElementById(String(describedBy))).toHaveTextContent(
+                'Resolve unavailable items before checking out.'
+            );
+        }
+        expect(screen.queryByTestId('sfcc.cart.payments.expressCheckout')).not.toBeInTheDocument();
+    });
+    test.each([
+        undefined,
+        { id: 'site', orderable: true, ats: 20, stockLevel: 20 },
+    ])('hides the panel for unknown or healthy inventory: %j', (inventory) => {
+        renderCartContent({
+            basket: nativeBasket,
+            productsByItemId: { ...catalog, short: { ...catalog.short, inventory } },
+            bonusProductsById: {},
+        });
+        expect(screen.queryByRole('region', { name: /needs your attention/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /(?:Find a substitute|Choose a swap)/ })).not.toBeInTheDocument();
+        expect(document.querySelector('[data-slot="cart-delivery-group"]')).toHaveTextContent('Ciabatta rolls');
+    });
+    test('retains a configured source shortage with Remove but no unsupported swap control', () => {
+        renderCartContent({
+            basket: nativeBasket,
+            productsByItemId: { ...catalog, short: { ...catalog.short, options: [{ id: 'configured' }] } },
+            bonusProductsById: {},
+        });
+        const group = screen.getByRole('region', { name: '1 item needs your attention' });
+        expect(within(group).getByTestId('remove-item-short')).toBeInTheDocument();
+        expect(
+            within(group).queryByRole('button', { name: /(?:Find a substitute|Choose a swap)/ })
+        ).not.toBeInTheDocument();
+    });
+});
+
+describe('configurable mixed fulfillment checkout restriction', () => {
+    test.each([
+        undefined,
+        true,
+        false,
+    ])('only blocks checkout when allowMixedFulfillment=%s', (allowMixedFulfillment) => {
+        const basket = {
+            basketId: 'mixed-policy',
+            currency: 'GBP',
+            orderTotal: 2,
+            productTotal: 2,
+            shipments: [{ shipmentId: 'collect', c_fromStoreId: 'A' }, { shipmentId: 'me' }],
+            productItems: [
+                { itemId: 'one', productId: 'sku1', shipmentId: 'collect', quantity: 1, price: 1 },
+                { itemId: 'two', productId: 'sku2', shipmentId: 'me', quantity: 1, price: 1 },
+            ],
+        };
+        const productsByItemId = {
+            one: { id: 'sku1', name: 'First product', inventory: { id: 'site-inventory', ats: 50, orderable: true } },
+            two: { id: 'sku2', name: 'Second product', inventory: { id: 'site-inventory', ats: 50, orderable: true } },
+        };
+        const config = {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment } },
+        };
+        renderCartContent({ basket, productsByItemId, bonusProductsById: {} }, (children) => (
+            <ConfigProvider config={config}>{children}</ConfigProvider>
+        ));
+        const actions = screen.getAllByText(t('cart:checkout.continueToCheckout'));
+        // Verticals may use one responsive summary or separate desktop/mobile controls.
+        expect(actions.length).toBeGreaterThan(0);
+        for (const action of actions) {
+            if (allowMixedFulfillment === false) {
+                const button = action.closest('button');
+                expect(button).toBeDisabled();
+                const describedBy = button?.getAttribute('aria-describedby');
+                expect(document.getElementById(describedBy ?? '')).toHaveTextContent(
+                    t('cart:mixedFulfillmentRestricted')
+                );
+            } else {
+                expect(action.closest('a')).toHaveAttribute('href', expect.stringContaining('checkout'));
+            }
+        }
+        if (allowMixedFulfillment === false) {
+            expect(screen.getByRole('alert')).toHaveTextContent(t('cart:mixedFulfillmentRestricted'));
+        }
+        expect(screen.getByText('First product')).toBeInTheDocument();
+        expect(screen.getByText('Second product')).toBeInTheDocument();
     });
 });

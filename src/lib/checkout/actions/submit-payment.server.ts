@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getCheckoutBillingSourceShipment } from '@/lib/cart/shipments';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
 import type { ActionFunctionArgs } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
@@ -26,6 +29,7 @@ import {
 } from '@/lib/api/basket.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { getAuth } from '@/middlewares/auth.server';
+import { isOrderBillingAddressIncomplete } from '@/lib/address/address-utils';
 import { getCustomerProfileForCheckout, saveBillingAddressToCustomer } from '@/lib/api/customer.server';
 import { getAddressBookFromCustomer, getPaymentMethodsFromCustomer } from '@/lib/customer/profile-utils';
 import { getLogger } from '@/lib/logger.server';
@@ -79,7 +83,7 @@ const isSameAddress = (
  */
 export async function action(formData: FormData, context: ActionFunctionArgs['context']) {
     const logger = getLogger(context);
-    const { t } = getTranslation();
+    const { t } = getTranslation(context);
     logger.debug('SubmitPayment: starting');
 
     // Parse and validate using shared schema
@@ -119,6 +123,30 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
     const basket = basketResource.current;
     const basketId = basket?.basketId ?? basketResource.snapshot?.basketId;
 
+    if (!basketId || !basket) {
+        logger.error('SubmitPayment: basket not found', {
+            hasBasketId: Boolean(basketId),
+            hasBasket: Boolean(basket),
+        });
+        return Response.json(
+            {
+                success: false,
+                error: createActionError({ code: ErrorCode.NOT_FOUND, message: t('errors:api.basketNotFound') }),
+                step: 'payment',
+            },
+            { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
+        );
+    }
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    try {
+        await assertStoreCartCheckout(context, basketId, undefined, 'payment');
+    } catch (error) {
+        if (error instanceof Response) return error;
+        throw error;
+    }
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+
     let paymentInfo;
 
     if (useSavedPaymentMethod && selectedSavedPaymentMethod) {
@@ -139,7 +167,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
                     const cardType = savedMethod.cardType;
                     paymentInfo = {
                         paymentMethodId: 'CREDIT_CARD',
-                        amount: basket?.orderTotal ?? 0,
+                        amount: basket.orderTotal ?? 0,
                         ...(cardType && cardType !== 'unknown'
                             ? {
                                   paymentCard: {
@@ -238,7 +266,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         }
         paymentInfo = {
             paymentMethodId: resolvedPayment.paymentMethodId,
-            amount: basket?.orderTotal ?? 0,
+            amount: basket.orderTotal ?? 0,
             paymentCard: {
                 cardType: resolvedPayment.cardType,
                 holder: cardholderName,
@@ -249,24 +277,9 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         };
     }
 
-    if (!basketId || !basket) {
-        logger.error('SubmitPayment: basket not found', {
-            hasBasketId: Boolean(basketId),
-            hasBasket: Boolean(basket),
-        });
-        return Response.json(
-            {
-                success: false,
-                error: createActionError({ code: ErrorCode.NOT_FOUND, message: 'Basket not found after payment prep' }),
-                step: 'payment',
-            },
-            { status: 400 }
-        );
-    }
-
     // Prepare billing address (basket is non-null)
     const contactPhone = basket.billingAddress?.phone;
-    const shippingAddress = basket.shipments?.[0]?.shippingAddress;
+    const shippingAddress = getCheckoutBillingSourceShipment(basket)?.shippingAddress;
     const billingAddress =
         !useDifferentBilling && shippingAddress
             ? { ...shippingAddress, phone: contactPhone || shippingAddress.phone }
@@ -281,6 +294,21 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
                   phone: result.data.billingPhone || contactPhone || '',
                   countryCode: result.data.billingCountryCode || 'US',
               };
+
+    if (isOrderBillingAddressIncomplete(billingAddress)) {
+        return Response.json(
+            {
+                success: false,
+                error: createActionError({
+                    code: ErrorCode.REQUIRED_FIELD,
+                    message: t('checkout:payment.billingAddress1Required'),
+                }),
+                fieldErrors: { billingAddress1: [t('checkout:payment.billingAddress1Required')] },
+                step: 'payment',
+            },
+            { status: 400 }
+        );
+    }
 
     // Remove existing payment instrument (if any) so the basket has exactly the chosen one.
     // If remove fails, we cannot safely add a new card (could charge both); fail the step.
@@ -297,7 +325,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
             return Response.json(
                 {
                     success: false,
-                    error: createActionError({ error }),
+                    error: createActionError({ error }, context),
                     step: 'payment',
                 },
                 { status: 400 }
@@ -317,7 +345,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         return Response.json(
             {
                 success: false,
-                error: createActionError({ error }),
+                error: createActionError({ error }, context),
                 step: 'payment',
             },
             { status: 400 }
@@ -376,7 +404,7 @@ export async function action(formData: FormData, context: ActionFunctionArgs['co
         return Response.json(
             {
                 success: false,
-                error: createActionError({ error }),
+                error: createActionError({ error }, context),
                 step: 'payment',
             },
             { status: 500 }

@@ -5,6 +5,14 @@
         }
     },
     "storeLocator": {
+        "selection": {
+            "unknown": "저장 결과를 확인할 수 없습니다. 다시 시도하여 현재 매장 설정을 확인하세요.",
+            "clearing": "선호 매장을 삭제하는 중…",
+            "saving": "매장 저장 중…",
+            "error": "매장을 저장하지 못했습니다. 이전 매장은 변경되지 않았습니다. 다시 시도하세요.",
+            "retry": "다시 시도",
+            "checking": "선호 매장을 확인하는 중…"
+        },
         "title": "Find a Store",
         "description": "Search for stores by country and postal code or use your current location.",
         "form": {
@@ -21,7 +29,16 @@
         },
         "trigger": {
             "ariaLabel": "Find a Store",
-            "openAriaLabel": "Open Find a Store"
+            "openAriaLabel": "Open Find a Store",
+            "chooseAriaLabel": "매장 선택",
+            "selectedAriaLabel": "매장 변경: {{storeName}}, {{postalCode}}",
+            "selectedWithoutPostalAriaLabel": "매장 변경: {{storeName}}"
+        },
+        "homePrompt": {
+            "title": "매장을 선택하세요",
+            "description": "선호하는 매장을 선택해 저장하세요. 언제든지 변경할 수 있습니다.",
+            "open": "매장 선택",
+            "dismiss": "나중에"
         },
         "sheet": {
             "closeAriaLabel": "Close store locator"
@@ -44,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "매장별 정보를 사용할 수 없습니다.",
+            "transient": "상품은 계속 둘러보실 수 있습니다. 매장을 확인할 때까지 가격, 재고, 결제는 이용할 수 없습니다. 장바구니와 저장된 매장은 변경되지 않습니다.",
+            "conflict": "매장 설정을 확인해야 합니다. 상품은 계속 둘러보실 수 있지만 가격, 재고, 결제는 이용할 수 없습니다. 다시 시도해도 매장이나 장바구니는 변경되지 않습니다.",
+            "pendingConfirmation": "매장 변경이 확인을 기다리고 있습니다. 상품은 계속 둘러보실 수 있지만 가격, 재고, 결제는 이용할 수 없습니다. 다시 시도해도 변경이 확정되지 않습니다.",
+            "retry": "다시 시도",
+            "retryWait": "{{wait}} 후에 다시 시도하세요"
         }
     }
 }

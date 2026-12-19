@@ -32,13 +32,13 @@ vi.mock('@/lib/page-designer/static-registry', () => ({ initializeRegistry: mock
 //
 // The element passed to renderToPipeableStream is:
 //   <NonceContext.Provider value={nonce}>
-//     <ServerRouter nonce={nonce} ... />
+//     <TrackingConsentLifetime><ServerRouter nonce={nonce} ... /></TrackingConsentLifetime>
 //   </NonceContext.Provider>
 // So `element.props.value` is the context-provider value, and
-// `element.props.children.props.nonce` is the <ServerRouter> nonce.
+// `element.props.children.props.children.props.nonce` is the <ServerRouter> nonce.
 type ServerRouterElement = { props: { nonce?: string } };
 type CapturedCall = {
-    element: { props: { value?: string; children: ServerRouterElement } };
+    element: { props: { value?: string; children: { props: { children: ServerRouterElement } } } };
     options: {
         nonce?: string;
         onShellReady?: () => void;
@@ -120,9 +120,9 @@ describe('entry.server', () => {
         // <NonceContext.Provider value={nonce}> — covers the error-path fallback
         // when the root loader throws and useRouteLoaderData is unavailable.
         expect(captured[0].element.props.value).toBe('abc123==');
-        // <ServerRouter nonce={...}> (child of NonceContext.Provider) — covers
+        // <ServerRouter nonce={...}> (inside the consent lifetime and NonceContext.Provider) — covers
         // RR's StreamTransfer chunks for deferred-data hydration.
-        expect(captured[0].element.props.children.props.nonce).toBe('abc123==');
+        expect(captured[0].element.props.children.props.children.props.nonce).toBe('abc123==');
         // renderToPipeableStream({ nonce, ... }) — covers react-dom Float / Suspense instructions.
         expect(captured[0].options.nonce).toBe('abc123==');
         expect(mocks.isbot).toHaveBeenCalledWith('browser');
@@ -133,7 +133,7 @@ describe('entry.server', () => {
         await handleRequest(new Request('http://localhost/'), 200, new Headers(), fakeEntryContext, ctx);
         expect(captured).toHaveLength(1);
         expect(captured[0].element.props.value).toBeUndefined();
-        expect(captured[0].element.props.children.props.nonce).toBeUndefined();
+        expect(captured[0].element.props.children.props.children.props.nonce).toBeUndefined();
         expect(captured[0].options.nonce).toBeUndefined();
     });
 

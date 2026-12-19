@@ -36,9 +36,10 @@ import { ProductReviewsProvider } from '@/extensions/ratings-reviews/providers/p
  */
 const GALLERY_WIDTHS = { main: { base: '100vw', md: 420 } } as const;
 
-interface CartItemModalViewProps {
+interface CartItemModalViewBaseProps {
     open: boolean;
     onOpenChange?: (open: boolean) => void;
+    onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>['onCloseAutoFocus'];
     dialogTitle: string;
     isLoading: boolean;
     hasError: boolean;
@@ -46,9 +47,7 @@ interface CartItemModalViewProps {
     retryLabel: string;
     loadingLabel: string;
     loadErrorLabel: string;
-    mode: 'add' | 'edit';
     currentProduct: ShopperProducts.schemas['Product'] | null;
-    initialQuantity: number;
     itemId?: string;
     matchingVariant?: ShopperProducts.schemas['Variant'];
     isVariantInventoryLoading?: boolean;
@@ -62,9 +61,13 @@ interface CartItemModalViewProps {
     viewDetailsHref?: string;
 }
 
+type CartItemModalViewProps = CartItemModalViewBaseProps &
+    ({ mode: 'add'; initialQuantity?: number } | { mode: 'edit'; initialQuantity: number });
+
 export function CartItemModalView({
     open,
     onOpenChange,
+    onCloseAutoFocus,
     dialogTitle,
     isLoading,
     hasError,
@@ -102,6 +105,7 @@ export function CartItemModalView({
     return (
         <Dialog open={open} onOpenChange={handleDialogOpenChange}>
             <DialogContent
+                onCloseAutoFocus={onCloseAutoFocus}
                 className={
                     hasFixedQuickAddActions
                         ? 'flex max-h-[calc(100dvh-var(--header-height,0px)-1.5rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl'
@@ -115,12 +119,25 @@ export function CartItemModalView({
                     </DialogDescription>
                 </DialogHeader>
 
-                {isLoading ? (
+                {currentProduct && isLoading && (
+                    <p role="status" className="p-8">
+                        {loadingLabel}
+                    </p>
+                )}
+                {currentProduct && hasError && (
+                    <div role="alert" className="p-8">
+                        <p className="text-destructive">{loadErrorLabel}</p>
+                        <Button onClick={onRetry} variant="outline">
+                            {retryLabel}
+                        </Button>
+                    </div>
+                )}
+                {isLoading && !currentProduct ? (
                     <div className="flex flex-col items-center justify-center gap-3 p-8">
                         <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
                         <p className="text-sm text-muted-foreground">{loadingLabel}</p>
                     </div>
-                ) : hasError ? (
+                ) : hasError && !currentProduct ? (
                     <div className="flex flex-col items-center justify-center p-8 gap-4">
                         <p className="text-destructive text-center">{loadErrorLabel}</p>
                         <Button onClick={onRetry} variant="outline">
@@ -140,6 +157,7 @@ export function CartItemModalView({
                                     itemId={itemId}
                                     currentVariant={matchingVariant}>
                                     <div
+                                        hidden={isLoading || hasError}
                                         data-slot={hasFixedQuickAddActions ? 'quick-add-details' : undefined}
                                         role={hasFixedQuickAddActions ? 'region' : undefined}
                                         aria-label={hasFixedQuickAddActions ? dialogTitle : undefined}
@@ -189,6 +207,7 @@ export function CartItemModalView({
                                         </div>
                                     </div>
                                     <div
+                                        hidden={isLoading || hasError}
                                         data-slot={hasFixedQuickAddActions ? 'quick-add-actions' : undefined}
                                         className={
                                             hasFixedQuickAddActions

@@ -494,7 +494,7 @@ describe('getSingleShipmentDistribution', () => {
             expect(result.deliveryShipments).toEqual([firstShipment]);
         });
 
-        it('returns first shipment even when multiple shipments exist (assumes single shipment)', () => {
+        it('uses the actually occupied delivery group after a native line move', () => {
             const firstShipment: ShopperBasketsV2.schemas['Shipment'] = {
                 shipmentId: 'shipment-1',
                 shippingAddress: {
@@ -529,11 +529,12 @@ describe('getSingleShipmentDistribution', () => {
                         productId: 'product-1',
                         quantity: 1,
                         itemId: 'item-1',
+                        shipmentId: 'shipment-2',
                     },
                 ],
             };
             const result = getSingleShipmentDistribution(basket);
-            expect(result.deliveryShipments).toEqual([firstShipment]);
+            expect(result.deliveryShipments).toEqual([basket.shipments?.[1]]);
         });
     });
 
@@ -636,4 +637,32 @@ describe('getSingleShipmentDistribution', () => {
             expect(result.deliveryShipments).toEqual([]);
         });
     });
+    it('ignores former pickup me when the actual delivery group still needs an address and method', () => {
+        const basket = {
+            shipments: [
+                {
+                    shipmentId: 'me',
+                    c_fromStoreId: 'store-a',
+                    shippingAddress: { address1: 'Old pickup store' },
+                    shippingMethod: { id: 'pickup' },
+                },
+                { shipmentId: 'delivery-b' },
+            ],
+            productItems: [{ itemId: 'line', shipmentId: 'delivery-b' }],
+        };
+        const result = getSingleShipmentDistribution(basket);
+        expect(result.hasDeliveryItems).toBe(true);
+        expect(result.hasUnaddressedDeliveryItems).toBe(true);
+        expect(result.needsShippingMethods).toBe(true);
+        expect(result.deliveryShipments.map((group) => group.shipmentId)).toEqual(['delivery-b']);
+    });
+});
+
+it('keeps a partial recipient in the address step without fulfillment extensions', () => {
+    const basket = {
+        basketId: 'owned',
+        shipments: [{ shipmentId: 'delivery', shippingAddress: { firstName: 'A' } }],
+        productItems: [{ productId: 'p', quantity: 1, shipmentId: 'delivery' }],
+    };
+    expect(getSingleShipmentDistribution(basket).hasUnaddressedDeliveryItems).toBe(true);
 });

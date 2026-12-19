@@ -4,6 +4,31 @@
             "targetId": "sfcc.header.before.cart",
             "path": "extensions/store-locator/components/header/store-locator-badge.tsx",
             "order": 0
+        },
+        {
+            "targetId": "sfcc.header.before.cart",
+            "path": "extensions/store-locator/components/header/store-locator-sheet-host.tsx",
+            "order": 1
+        },
+        {
+            "targetId": "sfcc.header.after",
+            "path": "extensions/store-locator/components/header/home-store-prompt.tsx",
+            "order": 0
+        },
+        {
+            "targetId": "sfcc.checkout.page.before",
+            "path": "extensions/store-locator/components/checkout/checkout-store-selection-host.tsx",
+            "order": 0
+        },
+        {
+            "targetId": "sfcc.checkout.orderSummary.before",
+            "path": "extensions/store-locator/components/checkout/checkout-store-selection.tsx",
+            "order": 0
+        },
+        {
+            "targetId": "sfcc.checkout.orderSummary.mobile.before",
+            "path": "extensions/store-locator/components/checkout/checkout-store-selection.tsx",
+            "order": 0
         }
     ]
 }

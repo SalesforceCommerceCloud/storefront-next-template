@@ -21,6 +21,7 @@
  * pages, features, engagement, etc. `Config` wraps it in `BaseConfig<AppConfig>`
  * which adds `metadata` and `runtime` sections.
  */
+import type { CommerceClientTheme } from '@/types/commerce-client-theme';
 import type { BaseConfig, Url } from '@salesforce/storefront-next-runtime/config';
 import type { ConsentCategory } from '@salesforce/storefront-next-runtime/events';
 import type { SecurityConfig } from '@salesforce/storefront-next-runtime/security';
@@ -29,6 +30,10 @@ import type { EngagementAdapterConfig } from '@/lib/adapters';
 // so a value import here would create a runtime cycle. Erased at emit by
 // verbatimModuleSyntax; do not promote to `import { ClientAppConfig }`.
 import type { ClientAppConfig } from '@/lib/app-config-client';
+import type { EmbeddedAgentConfig } from '@/types/embedded-agent';
+
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import type { StoreEntryConfig } from '@/extensions/store-locator/lib/store-entry';
 import type { TrackingConsent } from '@/types/tracking-consent';
 // Auto-generated barrel of installed extensions' config defaults. Its type is the source
 // for `AppConfig['extension']`, so the type and the runtime value (config.server.ts) can't drift.
@@ -42,6 +47,34 @@ import type GeneratedExtensionConfig from '@/extensions/config/index';
 import type GeneratedServerExtensionConfig from '@/extensions/config/server';
 
 import type { DetectionConfig, Site, SiteConfig } from '@salesforce/storefront-next-runtime/site-context';
+
+/** Server-only merchant selection policy, keyed by site then store; omitted from browser configuration. */
+export type StoreSelectionConfig = {
+    /** Explicit opt-in to sequential changes and current-state reconciliation, without native cross-writer fencing. Off by default.
+     * Enable only with native selection, store-entry and validated merchant shipping-method IDs.
+     */
+    confirmedChanges?: {
+        strategy: 'sequential' | 'recoverable-sequential';
+        shippingMethodsByCurrency: Record<string, Partial<Record<'pickup' | 'delivery', string>>>;
+        /** Server-only merchant assertion: these method/processor pairs never start a PSP session or authorization before order placement, including custom hooks. Omitted blocks reset. */
+        unsubmittedCardProcessors?: Record<string, string>;
+    };
+    qualifierKeys: string[];
+    /** Successful restore validation cache lifetime, 0–300 seconds. Default 30; 0 disables. */
+    storeValidationTtlSeconds?: number;
+    storesBySite: Record<
+        string,
+        Record<
+            string,
+            {
+                inventoryId: string;
+                assignmentQualifiers: Record<string, string>;
+            }
+        >
+    >;
+    /** Drain previously set qualifiers while enabled=false. Retain mappings until drain completes. */
+    cleanup: boolean;
+};
 
 export type BadgeDetail = {
     propertyName: string;
@@ -71,17 +104,29 @@ export type SeoFallbackSitePolicy = {
  * `@/components/cimulate` to read the effective value from consumer code.
  */
 export type ShopperAgentConfig = {
-    enabled: string | boolean;
+    /**
+     * Optional on/off switch (`true`/`'true'` or `false`/`'false'`). When unset, falls back to
+     * `SHOPPER_AGENT_DEFAULTS.enabled`. The agent also needs every required connection field.
+     */
+    enabled?: string | boolean;
+    /** Messaging bundle URL; theme recipes require widget 1.57.0+ with matching CSS. */
     commerceClientScriptSourceUrl: string;
     scrt2Url: string;
     salesforceOrgId: string;
     esDeveloperName: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientDisplayMode?: 'panel' | 'dialog' | 'modal';
     commerceClientElementId?: string;
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientLogoUrl?: string;
+    /** Additional HTTPS image URLs whose origins may be used in agent messages. */
+    commerceClientImageSourceUrls?: string[];
+    /** Falls back to `SHOPPER_AGENT_DEFAULTS` when unset. */
     commerceClientPanelWidth?: string;
     commerceClientMode?: string;
+    /** Widget header and chat pill text; falls back to the `shopperAgent:headerText` translation. */
     headerText?: string;
+    /** Widget disclaimer; falls back to the `shopperAgent:disclaimerMarkdown` translation. */
     disclaimerMarkdown?: string;
     commerceClientSearchConfig?: {
         placeholder?: string;
@@ -89,7 +134,8 @@ export type ShopperAgentConfig = {
         buttonType?: string;
         buttonIconUrl?: string;
     };
-    commerceClientTheme?: Record<string, string>;
+    commerceClientTheme?: CommerceClientTheme;
+    /** Merchant routing fields; current storefront/org/USID fields take precedence. Cart support defaults false. */
     routingAttributes?: Record<string, unknown>;
     isDevelopment?: string;
     /** Optional widget options; keep in sync with `CimulateConfig` in `@/components/cimulate`. */
@@ -107,9 +153,19 @@ export type ShopperAgentConfig = {
     cc_headerConfig?: Record<string, unknown>;
     cc_suggestionButtonConfig?: Record<string, unknown>;
     cc_promptsConfig?: Record<string, unknown>;
+    /** BCP-47 widget locale. Defaults to the active storefront locale when omitted. */
+    cc_locale?: string;
+    /** Optional full or partial widget translation catalog; bypasses the locale CDN fetch. */
+    cc_translations?: Record<string, unknown>;
+    /** Merchant string overrides layered over the active widget translation catalog. */
+    cc_translationOverrides?: Record<string, unknown>;
     cc_overridesUrl?: string;
     cc_overrides?: Record<string, unknown>;
     cc_progressStepsLimit?: string | number;
+    /** Cart buttons use the agent by default. Direct mode requires widget 1.58.1+. */
+    cc_cartTransport?: 'agent' | 'direct';
+    /** Optional root-relative path or HTTPS URL for a merchant cart iframe in direct mode. */
+    cc_storefrontCartPageUrl?: string;
     /** Optional provider identifier. Currently only `commerce-client` (Cimulate) is supported. */
     provider?: string;
     /**
@@ -121,6 +177,15 @@ export type ShopperAgentConfig = {
 };
 
 /**
+ * Inline PDP Embedded Agent configuration. The component defines the authoritative
+ * shape in `@/components/embedded-agent`; re-export it here so merchant-facing
+ * config and the component can never drift. Populated via
+ * `PUBLIC__app__commerce__embeddedAgent` (single JSON string). Required:
+ * `enabled`, `scrt2Url`, `orgId`, `esDeveloperName`.
+ */
+export type { EmbeddedAgentConfig };
+
+/**
  * Recursively strip `readonly` so an extension config authored with `as const` still merges
  * into the mutable `AppConfig`. The generated barrel is the source of both the value (in
  * config.server.ts) and this type, so the two can never drift.
@@ -129,6 +194,8 @@ type DeepWritable<T> = T extends object ? { -readonly [K in keyof T]: DeepWritab
 
 export type AppConfig = {
     auth: {
+        /** Enable server-only Client Context Token authorization for eligible guest operations. */
+        clientContextTokenEnabled?: boolean;
         otpLength: 6 | 8;
     };
     commerce: {
@@ -136,11 +203,19 @@ export type AppConfig = {
             clientId: string;
             organizationId: string;
             shortCode: string;
-            proxy?: string;
             callback?: string;
-            privateKeyEnabled?: boolean;
             registeredRefreshTokenExpirySeconds?: number;
             guestRefreshTokenExpirySeconds?: number;
+            /** Override the CCT guest session lifetime in seconds. */
+            guestSessionExpirySeconds?: number;
+            /**
+             * Client ID for the dedicated private SLAS notify client.
+             * This client must be registered in SLAS Admin with the `c_sfnext_notify`
+             * scope only, and must be configured as a private (confidential) client.
+             * Its secret lives in the `COMMERCE_API_SLAS_NOTIFY_SECRET` environment variable.
+             * Client IDs are not credentials, so this lives in config rather than an env var.
+             */
+            notifyClientId?: string;
         };
         sites: Array<Site>;
         /**
@@ -151,12 +226,24 @@ export type AppConfig = {
          */
         sitesFromDal?: boolean;
         /**
+         * When on, pickup/BOPIS shipping method detection recognizes currency-suffixed
+         * method IDs (e.g., `005-usd`, `005-gbp`) in addition to the base ID (`005`).
+         * Off (default) keeps legacy exact-ID behavior for backward compatibility.
+         */
+        perCurrencyShippingMethodIds?: boolean;
+        /**
          * Shopper Agent widget configuration. Preferred config path.
          * Override via `PUBLIC__app__commerce__shopperAgent` (single JSON string).
          * When both this and the legacy top-level `cimulateAgent` are set,
          * `commerce.shopperAgent` wins.
          */
         shopperAgent?: ShopperAgentConfig;
+        /**
+         * Inline PDP Embedded Agent (`<inline-agent-widget>` custom element).
+         * Override via `PUBLIC__app__commerce__embeddedAgent` (single JSON string).
+         * See `src/components/embedded-agent/README.md`.
+         */
+        embeddedAgent?: EmbeddedAgentConfig;
     };
     /**
      * Global default cookie attributes applied to ALL storefront cookies (auth/session and
@@ -202,6 +289,10 @@ export type AppConfig = {
                 host: string;
                 siteUUID: string;
             };
+            tiktokAds: EngagementAdapterConfig & {
+                enabled: boolean;
+                pixelId: string;
+            };
             [key: string]: EngagementAdapterConfig;
         };
         analytics: {
@@ -233,6 +324,31 @@ export type AppConfig = {
      */
     serverExtension?: DeepWritable<typeof GeneratedServerExtensionConfig>;
     features: {
+        storeAvailability?: {
+            enabled: boolean;
+        };
+        trustedAgent?: {
+            enabled: boolean;
+            /** Dedicated public SLAS client with sfcc.ta_ext_on_behalf_of scope. */
+            clientId: string;
+            /** Registered callback on the public storefront origin. */
+            callbackUri: string;
+            /**
+             * Challenges the agent entry form before the shopper login reaches SLAS, so the form
+             * can't be scripted to test which logins exist. Takes effect only where
+             * `security.turnstile` is configured.
+             */
+            turnstile: {
+                enabled: boolean;
+            };
+        };
+        /** Resolved merchant page metadata. Defaults: enabled, 1500 ms network timeout. */
+        pageMetaTags?: {
+            enabled?: boolean;
+            timeoutMs?: number;
+            /** Verified Page Designer page ID to backing content ID mappings. */
+            pageDesignerContentIds?: Record<string, string>;
+        };
         passkey: {
             enabled?: boolean;
             callbackUri?: string;
@@ -264,14 +380,57 @@ export type AppConfig = {
             providers: Array<'Twitter' | 'Facebook' | 'LinkedIn' | 'Email'>;
         };
         guestCheckout: boolean;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        storeEntry?: StoreEntryConfig;
+        /** Opt in to native free-delivery promotion messaging in the cart. */
+        deliveryProgress?: { enabled: boolean };
+        localInventory?: {
+            enabled: boolean;
+            /** Trusted lists verified to exist with default-in-stock disabled. Server only. */
+            inventoryListsBySite?: Record<string, string[]>;
+            /** Enable only after proving strict store-only native filtering, including missing records. */
+            nativeSearchVerified?: boolean;
+        };
         shopperContext: {
             enabled: boolean;
+            /** Opt in to native store ownership separately from generic URL qualifiers. */
+            storeSelectionEnabled?: boolean;
+            /** Server-only selection policy; removed from ClientAppConfig. */
+            storeSelection?: StoreSelectionConfig;
         };
         googleCloudAPI: {
             apiKey: string;
         };
+        sharePreview: {
+            enabled: boolean;
+        };
         mrtBasedPageDesignerResolution: boolean;
-        livePreview: boolean;
+        // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+        appointment: {
+            enabled: boolean;
+            provider: 'bff' | 'scapi';
+            /**
+             * Minimum advance notice in minutes before a slot can be booked.
+             * Slots starting sooner than this from now are hidden in the calendar.
+             * Configurable in BM via site preference `sfnextAppointmentAdvanceNoticeMinutes`.
+             * Default: 120 (2 hours).
+             */
+            advanceNoticeMinutes: number;
+        };
+        // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+        /**
+         * Category ID used for the "New Arrivals" carousel shown to guest shoppers on the grocery
+         * homepage. Falls back to `'new-arrivals'` when omitted.
+         */
+        newArrivalsCategory?: string;
+        // TODO: finalize flag name before release
+        tabBar?: {
+            enabled: boolean;
+        };
+        // TODO: finalize flag name before release
+        addedToCartToast?: {
+            enabled: boolean;
+        };
     };
     guestOrderLookup: {
         enabled: boolean;
@@ -283,6 +442,69 @@ export type AppConfig = {
             failOpen: boolean;
         };
     };
+    // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+    /**
+     * Salesforce Scheduler (Core org) appointment booking. The storefront server (BFF) calls a
+     * separate Salesforce Core org via OAuth 2.0 client-credentials, then Scheduler Connect REST
+     * (availability) and the Data API (ServiceAppointment create). All values here are non-secret;
+     * the OAuth consumer SECRET is read from `process.env.SCHEDULER_CLIENT_SECRET` in server code
+     * only (never config, never `PUBLIC__`). See `src/lib/scheduler/` and docs/README-CONFIG.md.
+     */
+    scheduler?: {
+        /** Master switch. When false, the scheduler resource routes return 404 (feature disabled). */
+        enabled: boolean;
+        /** Core org My Domain host, e.g. `example.my.salesforce.com`. */
+        myDomain: string;
+        /** OAuth client-credentials consumer key (client ID). Not a secret. */
+        clientId: string;
+        /** Salesforce API version used for Connect REST + Data API, e.g. `v64.0`. */
+        apiVersion: string;
+        /** Service territory offering the appointments (ServiceTerritory Id). */
+        territoryId: string;
+        /** Work type group whose availability is queried (WorkTypeGroup Id). */
+        workTypeGroupId: string;
+        /** Anchor Account used as `ParentRecordId` (no-Contact correlation design). */
+        parentRecordId: string;
+        /** Optional AppointmentSchedulingPolicy Id applied to availability lookups. */
+        schedulingPolicyId?: string;
+        siteId?: string;
+    };
+    // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    /**
+     * Home-delivery slot scheduling via Salesforce Scheduler (Core org).
+     * Surfaces as a shipping-step selector in checkout after the shopper enters a delivery address.
+     * Coverage is checked against `SN_CoveragePostalCodes__c` on the ServiceTerritory.
+     * All values here are non-secret; `SCHEDULER_CLIENT_SECRET` is read from env server-side only.
+     */
+    deliverySlots?: {
+        /** Master switch. When false, delivery slot routes return 404. */
+        enabled: boolean;
+        /** BFF or SCAPI provider. BFF available immediately; SCAPI requires sfnext-delivery-slots domain whitelist. */
+        provider: 'bff' | 'scapi';
+        /** @deprecated WorkTypeGroup resolution is now driven purely by SN_ShippingMethodId__c on WorkType
+         *  (gateway anchor pattern) — no name-based fallback. Remove from config. */
+        standardWorkTypeGroupName?: string;
+        /** @deprecated See standardWorkTypeGroupName. */
+        premiumWorkTypeGroupName?: string;
+        /** Number of days ahead to surface delivery windows (BM site pref sfnextSlotHorizonDays, default 14). */
+        horizonDays: number;
+        /** TTL in minutes for a Platform Cache slot hold (BM site pref sfnextSlotHoldDurationMinutes, default 30). */
+        holdDurationMinutes: number;
+        /** Minutes before hold TTL at which the UI shows a countdown (BM site pref sfnextSlotCountdownThresholdMinutes, default 5). */
+        countdownThresholdMinutes: number;
+        /** Max active future delivery slots per registered customer across all territories (default 2). */
+        maxBookingsPerCustomer: number;
+        /** 'address' = coverage check from shipping address (default); 'store' = shopper selects store first */
+        mode?: 'address' | 'store';
+        /** When true, include capacity-0 (fully booked) slots in results so the UI can show "is full" labels. Default false. */
+        includeFullSlots?: boolean;
+        /** SFCC shipping method ID for the collect-in-store tier method (used for WorkTypeGroup resolution). */
+        collectShippingMethodId?: string;
+        /** Core org SN_SiteId__c value scoping ServiceTerritories to this vertical (e.g. 'grocery'). */
+        siteId?: string;
+    };
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     global: {
         branding: {
             name: string;
@@ -392,13 +614,30 @@ export type AppConfig = {
         navigation: {
             rootCategoryId: string;
             maxDepth: number;
+            /**
+             * Grocery only: show the department bar in a second header row. When `false`, the header stays
+             * one row and the departments move into a "Departments" dropdown. Default: `true`.
+             */
+            categoryRow?: boolean;
         };
         home: {
             featuredProductsCount: number;
+            /** Number of products shown in the Buy It Again carousel on the home page. Default: 12. */
+            buyItAgainCarouselLimit?: number;
+            /** Promotion-backed homepage section IDs keyed by the shopper's selected currency. */
+            promotionIdsByCurrency?: Record<string, string>;
         };
         cart: {
             quantityUpdateDebounce: number;
             enableRemoveConfirmation: boolean;
+            /** Allow pickup and delivery items in one basket. Missing means true. */
+            allowMixedFulfillment?: boolean;
+            /** Enable unrelated-product item PATCH only after verifying this tenant's native behavior.
+             * Missing/false limits replacement to variations of the same native master product.
+             */
+            nativeCrossProductReplacementVerified?: boolean;
+            /** Enable shared cart shortage and substitution controls. Missing means false. */
+            enableSubstitutions?: boolean;
             maxQuantityPerItem: number;
             enableSaveForLater: boolean;
             removeAction: string;
@@ -421,6 +660,13 @@ export type AppConfig = {
             sharedMaintenancePage: boolean;
             cdnUrl: string;
             forwardedHost: string;
+        };
+        buyItAgain?: {
+            /** Number of products per page on the Buy It Again full-page grid. Default: 24. */
+            pageSize?: number;
+        };
+        orderDetail?: {
+            allowReorders?: boolean;
         };
     };
     performance: {
@@ -457,6 +703,17 @@ export type AppConfig = {
                 /** viewType the swatch builder reads for color thumbnails. Default: `'swatch'`. */
                 swatch?: string;
             };
+            /**
+             * Request per-price-book `tieredPrices` and `priceRanges` (SCAPI `perPricebook=true`) on
+             * search hits. Off by default: no out-of-the-box listing component reads them, and they can add
+             * noticeably to the response (about 16% on the reference catalog's 24-hit category page). Enable when a customized tile or loader needs them.
+             */
+            perPricebook?: boolean;
+            /**
+             * Request `pageMetaTags` (SCAPI `expand=page_meta_tags`) on search results. Off by default:
+             * listing pages build their own meta tags and never read this field.
+             */
+            pageMetaTags?: boolean;
         };
     };
     siteAliasMap?: Record<string, string>;
@@ -474,6 +731,10 @@ export type AppConfig = {
     siteDetectionConfig?: DetectionConfig;
     seoFallback?: {
         sites: Record<string, SeoFallbackSitePolicy>;
+    };
+    robots?: {
+        /** When `false`, `/robots.txt` returns a deny-all policy. Set it to `false` on non-production environments. */
+        allowCrawlers: boolean;
     };
     url?: Url;
     security?: {
@@ -494,6 +755,32 @@ export type AppConfig = {
          * See docs/README-SECURITY-HEADERS.md for the defaults table and recipes.
          */
         headers?: SecurityConfig;
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        /**
+         * Access policy of the HTTP GraphQL endpoint (`/api/graphql`) and its GraphiQL explorer (`/api/graphiql`).
+         * In-process `execute` is not affected.
+         */
+        graphql?: {
+            /**
+             * Whether `/api/graphql` accepts storefront cookie sessions. When `false`, only `Authorization: Bearer`
+             * requests (and CORS preflights) pass; any other request is answered
+             * `401 {"error":"authentication_required"}`, cookies or not. Bearer requests and preflights never read or
+             * write cookies, whatever this value: the `Cookie` request header is ignored and no response sets cookies.
+             * Default: `false`. `/api/graphiql` is not affected: it always accepts cookie sessions while it answers.
+             * Set it in `config.server.ts`: the path is protected, so a
+             * `PUBLIC__app__security__graphql__allowCookieSessions` environment variable fails startup.
+             */
+            allowCookieSessions?: boolean;
+            /**
+             * Whether `/api/graphiql`, the GraphiQL explorer, answers; otherwise it is 404. The dev server always has the
+             * route; a build has it only when made with `SFNEXT_GRAPHIQL=true`, so both are needed outside the dev server.
+             * Default: `true` only when `NODE_ENV` is `development` (the dev server); any other value, or none, is `false`.
+             * Set it in `config.server.ts`: the path is protected, so a
+             * `PUBLIC__app__security__graphql__allowGraphiql` environment variable fails startup.
+             */
+            allowGraphiql?: boolean;
+        };
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     };
 };
 
@@ -504,8 +791,8 @@ export type Config = BaseConfig<AppConfig>;
  * without a generic argument at every call site. `getConfig(context)` (server)
  * returns the full `AppConfig` so server callers correctly read `serverExtension`;
  * `getConfig()` (no context, client) and `useConfig()` return the narrowed
- * `ClientAppConfig` (`Omit<AppConfig, ServerOnlyNamespace>`), so client modules
- * see a TypeScript error on `.serverExtension`. Both slots are filled from
+ * `ClientAppConfig`, so client modules cannot read `.serverExtension` or the
+ * server-only store-selection policy. Both slots are filled from
  * types defined in `src/lib/app-config-client.ts`, which keeps
  * `SERVER_ONLY_NAMESPACES` the single source: the runtime extractor and the
  * type narrow can't drift. Customers writing additional templates augment both

@@ -24,7 +24,7 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
 import type { SessionData as AuthData } from '@/lib/api/types';
-import type { CustomerProfile } from '@/components/checkout/utils/checkout-context-types';
+import type { CustomerProfile } from '@/lib/checkout/checkout-types';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getBasket } from '@/middlewares/basket.server';
 import { fetchShippingMethodsMapForBasket } from '@/lib/checkout/loaders.server';

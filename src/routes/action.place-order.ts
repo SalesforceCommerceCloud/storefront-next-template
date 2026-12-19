@@ -13,7 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 import { redirect } from 'react-router';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { LocalInventoryError } from '@/lib/product/local-inventory.server';
 import type { Route } from './+types/action.place-order';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
 import { getAuth } from '@/middlewares/auth.server';
@@ -24,10 +27,12 @@ import type { CustomerProfile } from '@/components/checkout/utils/checkout-conte
 import { getPaymentMethodsFromCustomer } from '@/lib/customer/profile-utils';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
-import { ApiError } from '@/scapi';
+import { ApiError, InventoryQuantityError } from '@/scapi';
 // @sfdc-extension-line SFDC_EXT_MULTISHIP
 import { resolveEmptyShipments } from '@/extensions/multiship/lib/api/basket.server';
 import { getLogger } from '@/lib/logger.server';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
 import { ACTION_HOOK_IDS, runHookSafe } from '@/targets/action-hook.server';
 import {
     validatePlaceOrderPreconditions,
@@ -37,6 +42,8 @@ import {
     finalizeOrderSuccess,
 } from '@/lib/checkout/place-order-orchestration.server';
 import { uiConfig } from '@/lib/config.ui';
+import { getCheckoutDeliveryShipment, getCheckoutPickupShipment } from '@/lib/cart/shipments';
+import { isOrderBillingAddressIncomplete } from '@/lib/address/address-utils';
 
 /**
  * Detects whether a caught error is an SCAPI inventory/stock rejection. createOrder fails with a
@@ -102,6 +109,8 @@ export async function action({ request, context }: Route.ActionArgs) {
         const precheck = validatePlaceOrderPreconditions(initialBasket);
         if (!precheck.ok) return precheck.response;
         const basket = precheck.basket;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        await assertStoreCartCheckout(context, basket.basketId, request.signal);
 
         // Zero-total checkout (e.g. furniture free swatches): a fully-$0 basket is placed
         // without a payment instrument, billing address, or fraud/payment hooks. Calculate up
@@ -152,9 +161,14 @@ export async function action({ request, context }: Route.ActionArgs) {
                             amount: basket.orderTotal ?? 0,
                         };
 
-                        // Get billing address (use shipping address or customer's billing address)
-                        const billingAddress =
-                            basket.shipments?.[0]?.shippingAddress || customerProfile.preferredBillingAddress;
+                        // Preserve explicit billing; empty historical groups and distinct recipients
+                        // cannot choose the saved card's billing address.
+                        const billingAddress = [
+                            basket.billingAddress,
+                            getCheckoutDeliveryShipment(basket)?.shippingAddress,
+                            getCheckoutPickupShipment(basket)?.shippingAddress,
+                            customerProfile.preferredBillingAddress,
+                        ].find((address) => !isOrderBillingAddressIncomplete(address));
 
                         if (billingAddress) {
                             // Apply saved payment method + billing address via SCAPI, then refresh the
@@ -195,6 +209,7 @@ export async function action({ request, context }: Route.ActionArgs) {
                         );
                     }
                 } catch (error) {
+                    if (error instanceof Response) throw error;
                     logger.error('[Checkout] place-order: failed to apply saved payment method', { error });
                     return Response.json(
                         {
@@ -357,6 +372,9 @@ export async function action({ request, context }: Route.ActionArgs) {
                 blocking: true,
             });
             if (fraudHookResult.errorResponse) return fraudHookResult.errorResponse;
+
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            await assertStoreCartCheckout(context, syncedBasket.basketId, request.signal);
 
             // Extension hook: payment processing before order creation (blocking — e.g. authorization)
             const paymentHookResult = await runHookSafe({
@@ -524,15 +542,16 @@ export async function action({ request, context }: Route.ActionArgs) {
             registration:
                 registeredViaCheckout && order.customerInfo?.email ? { email: order.customerInfo.email } : undefined,
         });
-        return redirect(orderConfirmationUrl);
+        return redirect(getSafeReturnUrl(orderConfirmationUrl));
     } catch (error) {
+        if (error instanceof Response) return error;
         logger.error('[Checkout] place-order: unexpected error', { error });
         // Surface an inventory rejection specifically. The client stepper now blocks over-quantity
         // increases, but a basket can still go out of stock between edit and checkout (concurrent
         // orders, backend adjustments), so this stays as the last-line backstop that turns a generic
         // "try again" into an actionable stock message. The display layer maps OUT_OF_STOCK to
         // errors:checkout.stockNotAvailable.
-        if (isInventoryError(error)) {
+        if (isInventoryError(error) || (error instanceof LocalInventoryError && error.status === 422)) {
             return Response.json(
                 {
                     success: false,
@@ -548,13 +567,20 @@ export async function action({ request, context }: Route.ActionArgs) {
                 { status: 422 }
             );
         }
+        const status =
+            error instanceof CommerceContextError || error instanceof LocalInventoryError
+                ? error.status
+                : error instanceof InventoryQuantityError
+                  ? 400
+                  : 500;
         return Response.json(
             {
                 success: false,
-                error: createActionError({ error }),
+                ...(error instanceof CommerceContextError && (error.change ?? { code: error.code })),
+                error: createActionError({ error }, context),
                 step: 'placeOrder',
             },
-            { status: 500 }
+            { status, headers: { 'Cache-Control': 'private, no-store' } }
         );
     }
 }

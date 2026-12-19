@@ -15,7 +15,7 @@
  */
 
 // React
-import { useMemo, type ReactElement, type ReactNode } from 'react';
+import { useMemo, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 
 // React Router
 import { Link } from '@/components/link';
@@ -29,6 +29,7 @@ import { Spinner } from '@/components/spinner';
 import { Typography } from '@/components/typography';
 import HtmlFragment from '@/components/html-fragment';
 import CartQuantityPicker from '@/components/cart/cart-quantity-picker';
+import { TriangleAlert } from 'lucide-react';
 import BundledProductItems from './bundled-product-items';
 import ProductPrice from '../product-price';
 import { getPriceData } from '../product-price/utils';
@@ -42,6 +43,7 @@ import { uiConfig } from '@/lib/config.ui';
 
 // Utils
 import { formatCurrency } from '@/lib/currency';
+import { formatCartItemQuantity, cartItemRateSuffix, showCartItemRate } from '@/lib/product/cart-item-presentation';
 import { findImageGroupBy } from '@/lib/product/image-groups-utils';
 import {
     createProductUrlFromAttributes,
@@ -53,6 +55,7 @@ import { getEffectiveStockLevel } from '@/lib/product/inventory-utils';
 import { cn } from '@/lib/utils';
 import { toImageUrl } from '@/lib/images/dynamic-image';
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 import { UITarget } from '@/targets/ui-target';
 
 /**
@@ -189,7 +192,7 @@ export function ProductItemVariantAttributes({
     displayVariant?: 'default' | 'summary';
     promotions?: Record<string, ShopperPromotions.schemas['Promotion']>;
 }): ReactElement {
-    const { t } = useTranslation('cart');
+    const { t, i18n } = useTranslation('cart');
     // Memoize expensive calculations
     const displayVariationValues = useMemo(
         () => getDisplayVariationValues(productItem?.variationAttributes, productItem?.variationValues),
@@ -201,7 +204,13 @@ export function ProductItemVariantAttributes({
             {/* Quantity - only show in summary variant */}
             {displayVariant === 'summary' && (
                 <div className="text-sm text-muted-foreground">
-                    {t('attributes.quantity')} {productItem.quantity || 1}
+                    {t('attributes.quantity')}{' '}
+                    {formatCartItemQuantity(
+                        productItem.quantity || 1,
+                        productItem.unit,
+                        i18n.resolvedLanguage ?? i18n.language,
+                        i18n
+                    )}
                 </div>
             )}
 
@@ -279,11 +288,16 @@ export function ProductItemPromotions({
  */
 interface ProductItemProps {
     productItem: EnrichedProductItem | undefined;
+    /** Product heading level for the caller's hierarchy; defaults to h2. */
+    headingLevel?: ComponentProps<typeof ProductItemVariantName>['headingLevel'];
     displayVariant?: 'default' | 'summary';
+    unavailable?: boolean;
     promotions?: Record<string, ShopperPromotions.schemas['Promotion']>;
     primaryAction?: (productItem: EnrichedProductItem) => ReactElement | undefined;
     secondaryActions?: (productItem: EnrichedProductItem) => ReactElement | undefined;
     deliveryActions?: (productItem: EnrichedProductItem) => ReactElement | undefined;
+    /** Optional control before the product image. */
+    lineItemLeading?: ReactNode;
     /** Pre-rendered extra content at the end of the cart line right column (e.g. gift checkbox) */
     lineItemExtra?: ReactNode;
     bonusDiscountLineItems?: ShopperBasketsV2.schemas['BonusDiscountLineItem'][];
@@ -312,7 +326,9 @@ interface ProductItemProps {
  */
 function ProductItem({
     productItem,
+    headingLevel,
     displayVariant = 'default',
+    unavailable = false,
     promotions,
     primaryAction,
     secondaryActions,
@@ -320,6 +336,7 @@ function ProductItem({
     bonusDiscountLineItems,
     maxBonusQuantity,
     lineItemExtra,
+    lineItemLeading,
     // @sfdc-extension-line SFDC_EXT_BOPIS
     isPickup = false,
 }: ProductItemProps): ReactElement {
@@ -328,6 +345,7 @@ function ProductItem({
     // Get currency from context (automatically derived from locale)
     const { currency } = useSite();
     const { t, i18n } = useTranslation();
+    const tFulfillment = useCartFulfillmentTranslation();
     const config = useConfig();
     const showLineItemDescription = config.pages.cart?.showLineItemDescription ?? false;
     // Per-vertical line-item display flags (default variant only). Resolved via the
@@ -354,7 +372,7 @@ function ProductItem({
     // Determine stock level: site-level ATS by default, store-specific for pickup items
     const stockLevel =
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
-        isPickup && productItem
+        productItem && (isPickup || typeof productItem.c_localInventoryId === 'string')
             ? getEffectiveStockLevel({
                   product: productItem as unknown as ShopperProducts.schemas['Product'],
                   isPickup: true,
@@ -366,6 +384,8 @@ function ProductItem({
     if (!productItem || typeof productItem !== 'object') {
         return <div data-testid="product-item-error">Product data not available</div>;
     }
+
+    const priceData = getPriceData(productItem, { currency });
 
     // Summary variant - compact display for product summary.
     // NOTE: the showLineItem* UI-config flags (variant attributes, list price, promo badge, bonus badge)
@@ -381,7 +401,7 @@ function ProductItem({
                     <ProductItemVariantImage productItem={productItem} className="w-16" />
                 </div>
                 <div className="flex-1 space-y-1 min-w-0">
-                    <ProductItemVariantName productItem={productItem} />
+                    <ProductItemVariantName productItem={productItem} headingLevel={headingLevel} />
                     {productItem.bundledProducts && productItem.bundledProducts.length > 0 && (
                         <BundledProductItems bundledProducts={productItem.bundledProducts} />
                     )}
@@ -408,13 +428,30 @@ function ProductItem({
         );
     }
     const lineItemExtraContent = !isAutoBonusProduct ? lineItemExtra : undefined;
+    const compactGroupedCart =
+        'catalogDepartmentGrouping' in uiConfig.pages.cart && uiConfig.pages.cart.catalogDepartmentGrouping;
 
     // Default variant - full product item with card styling
     return (
         <div className="relative" data-testid={`sf-product-item-${productItem?.productId || productItem?.id}`}>
-            <div className="bg-card text-card-foreground border-0 ">
-                <div className="px-3 py-4 md:px-6 md:py-7 relative overflow-hidden">
-                    <div className="grid md:grid-cols-[140px_1fr] grid-cols-[72px_1fr] gap-5 min-w-0">
+            <div
+                className={
+                    unavailable
+                        ? cn('bg-card text-card-foreground border-0', 'bg-transparent')
+                        : 'bg-card text-card-foreground border-0 '
+                }>
+                <div
+                    data-slot={compactGroupedCart ? 'cart-product-body' : undefined}
+                    className="px-3 py-4 md:px-6 md:py-7 relative overflow-hidden">
+                    <div
+                        data-slot={compactGroupedCart ? 'cart-product-layout' : undefined}
+                        data-selection-leading={compactGroupedCart && lineItemLeading ? '' : undefined}
+                        className={cn(
+                            lineItemLeading
+                                ? 'grid gap-5 min-w-0 grid-cols-[auto_72px_1fr] md:grid-cols-[auto_140px_1fr]'
+                                : 'grid md:grid-cols-[140px_1fr] grid-cols-[72px_1fr] gap-5 min-w-0'
+                        )}>
+                        {lineItemLeading && <div className="pt-1">{lineItemLeading}</div>}
                         <div className="flex-shrink-0 flex items-start justify-center">
                             {/* Product Image */}
                             <ProductItemVariantImage productItem={productItem} className="md:w-32 w-16" />
@@ -424,9 +461,14 @@ function ProductItem({
                         <div className="flex-1 space-y-3 min-w-0">
                             <div className="grid grid-cols-1 md:grid-cols-[3fr_2fr] gap-2 md:gap-x-6 md:gap-y-1 min-w-0">
                                 <div className="min-w-0">
-                                    <div className="md:hidden float-right ml-2">{deliveryActions?.(productItem)}</div>
+                                    {!unavailable && (
+                                        <div className="md:hidden float-right ml-2">
+                                            {deliveryActions?.(productItem)}
+                                        </div>
+                                    )}
                                     <ProductItemVariantName
                                         productItem={productItem}
+                                        headingLevel={headingLevel}
                                         showBonusBadge={showLineItemBonusBadge}
                                     />
                                     {productItem.bundledProducts && (
@@ -454,6 +496,12 @@ function ProductItem({
                                         />
                                     ) : null}
 
+                                    {unavailable && (
+                                        <p className="mt-2 flex items-center gap-1 text-sm font-semibold text-warning">
+                                            <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+                                            {tFulfillment('unavailable.itemUnavailable')}
+                                        </p>
+                                    )}
                                     {!isAutoBonusProduct && secondaryActions && (
                                         <div className="mt-2">{secondaryActions(productItem)}</div>
                                     )}
@@ -468,8 +516,7 @@ function ProductItem({
                                     <div className="flex w-full max-w-full shrink-0 flex-col items-end gap-2 md:gap-3">
                                         <div className="text-right" data-testid="desktop-product-price">
                                             <div className="inline-flex flex-col items-end font-semibold text-base">
-                                                {(productItem.priceAfterItemDiscount ?? productItem.price ?? 0) ===
-                                                0 ? (
+                                                {priceData.hasPrice && priceData.currentPrice === 0 ? (
                                                     <span className="text-xl font-semibold text-status-positive">
                                                         {t('miniCart:free')}
                                                     </span>
@@ -497,28 +544,35 @@ function ProductItem({
                                                     />
                                                 )}
                                             </div>
-                                            {(productItem.quantity ?? 1) > 1 && (
-                                                <div className="text-right text-muted-foreground text-sm">
-                                                    {formatCurrency(
-                                                        (productItem.priceAfterItemDiscount ?? productItem.price ?? 0) /
-                                                            (productItem.quantity ?? 1),
-                                                        i18n.language,
-                                                        currency
-                                                    )}{' '}
-                                                    each
-                                                </div>
-                                            )}
+                                            {priceData.hasPrice &&
+                                                showCartItemRate(productItem.quantity ?? 1, productItem.unit) && (
+                                                    <div className="text-right text-muted-foreground text-sm">
+                                                        {formatCurrency(
+                                                            priceData.currentPrice,
+                                                            i18n.language,
+                                                            currency
+                                                        )}{' '}
+                                                        {cartItemRateSuffix(
+                                                            productItem.unit,
+                                                            i18n.resolvedLanguage ?? i18n.language,
+                                                            i18n
+                                                        )}
+                                                    </div>
+                                                )}
                                         </div>
                                         {showLineItemPromoBadge && (
                                             <ProductItemPromotions productItem={productItem} alignEnd />
                                         )}
                                     </div>
 
-                                    <div className="flex shrink-0 justify-end">
+                                    <div
+                                        className={cn('flex shrink-0 justify-end', unavailable && 'hidden')}
+                                        hidden={unavailable}>
                                         <CartQuantityPicker
                                             value={String(productItem.quantity)}
                                             itemId={productItem.itemId || ''}
                                             stockLevel={stockLevel}
+                                            product={productItem}
                                             max={isBonusProduct ? maxBonusQuantity : undefined}
                                             disabled={isAutoBonusProduct}
                                         />
@@ -530,7 +584,7 @@ function ProductItem({
                                         </div>
                                     )}
                                 </div>
-                                {!isAutoBonusProduct && primaryAction && (
+                                {!unavailable && !isAutoBonusProduct && primaryAction && (
                                     <div className="min-w-0 md:col-start-1 md:row-start-2">
                                         <div data-testid="mobile-primary-action">{primaryAction(productItem)}</div>
                                     </div>
@@ -538,7 +592,7 @@ function ProductItem({
                             </div>
 
                             {/* Inventory Message */}
-                            {Boolean(productItem?.showInventoryMessage) && (
+                            {!unavailable && Boolean(productItem?.showInventoryMessage) && (
                                 <div className="text-destructive font-semibold text-sm break-words">
                                     {productItem?.inventoryMessage as string}
                                 </div>

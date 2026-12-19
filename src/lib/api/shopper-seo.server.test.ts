@@ -16,13 +16,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { ApiError, defaultQuerySerializer } from '@/scapi';
+import { ApiError, AuthTokenInvalidError, defaultQuerySerializer } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { performanceTimerContext } from '@/middlewares/performance-metrics';
-import { getUrlMapping } from './shopper-seo.server';
+import { getUrlMapping, getPageMetaTags } from './shopper-seo.server';
 
-const { mockConfig, mockGetUrlMapping } = vi.hoisted(() => ({
+const { mockConfig, mockGetUrlMapping, mockGetPageMetaTags } = vi.hoisted(() => ({
     mockConfig: {
+        features: { pageMetaTags: { enabled: true } },
         commerce: {
             api: {
                 shortCode: 'test-code',
@@ -31,6 +32,7 @@ const { mockConfig, mockGetUrlMapping } = vi.hoisted(() => ({
         },
     },
     mockGetUrlMapping: vi.fn(),
+    mockGetPageMetaTags: vi.fn(),
 }));
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
@@ -39,7 +41,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(() => ({
-        shopperSeo: { getUrlMapping: mockGetUrlMapping },
+        shopperSeo: { getUrlMapping: mockGetUrlMapping, getPageMetaTags: mockGetPageMetaTags },
     })),
 }));
 
@@ -192,5 +194,193 @@ describe('getUrlMapping', () => {
 
         await expect(getUrlMapping(context, 'legacy/path')).rejects.toBe(error);
         expect(mockGetUrlMapping).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('getPageMetaTags', () => {
+    test('initiates cancellation of concurrent bodies before either metadata fallback resolves', async () => {
+        const { context } = createContext();
+        vi.useFakeTimers();
+        const { createTimeoutFetch } =
+            await vi.importActual<typeof import('@/lib/api-clients.server')>('@/lib/api-clients.server');
+        const { getPageMetaTagsRemainingMs, getPageMetaTagsSignal } = await import('@/lib/seo/page-meta-tags-policy');
+        const events: string[] = [];
+        const wrapped = createTimeoutFetch(
+            context,
+            (input, init) => {
+                const name = String(input).split('/').pop() ?? 'unknown';
+                init?.signal?.addEventListener('abort', () => events.push(`abort-${name}`), { once: true });
+                return Promise.resolve(
+                    new Response(
+                        new ReadableStream({
+                            cancel: () => {
+                                events.push(`cancel-${name}`);
+                            },
+                        })
+                    )
+                );
+            },
+            null,
+            () => getPageMetaTagsRemainingMs(context),
+            () => getPageMetaTagsSignal(context)
+        );
+        mockGetPageMetaTags.mockImplementation(async ({ params }) => {
+            await Promise.resolve(); // SDK/auth middleware yields before reaching the transport.
+            const response = await wrapped(`https://api.example/page-meta-tags/${params.path.scope}`);
+            return { data: await response.json() };
+        });
+        try {
+            const calls = ['home', 'content_detail'].map((scope) =>
+                getPageMetaTags(
+                    context,
+                    scope === 'home' ? { scope } : { scope: 'content_detail', contentId: 'about' }
+                ).then((result) => {
+                    events.push(`fallback-${scope}`);
+                    return result;
+                })
+            );
+            await vi.advanceTimersByTimeAsync(1499);
+            expect(vi.getTimerCount()).toBe(1);
+            expect(events).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(await Promise.all(calls)).toEqual([{ status: 'unavailable' }, { status: 'unavailable' }]);
+            expect(vi.getTimerCount()).toBe(0);
+            for (const scope of ['home', 'content_detail']) {
+                expect(events.indexOf(`abort-${scope}`)).toBeGreaterThanOrEqual(0);
+                expect(events.indexOf(`cancel-${scope}`)).toBeGreaterThanOrEqual(0);
+                expect(events.indexOf(`cancel-${scope}`)).toBeLessThan(events.indexOf('fallback-home'));
+                expect(events.indexOf(`cancel-${scope}`)).toBeLessThan(events.indexOf('fallback-content_detail'));
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    test('lets shared authentication finish for unrelated commerce after metadata expires', async () => {
+        vi.useFakeTimers();
+        const { context } = createContext();
+        const { createTimeoutFetch } =
+            await vi.importActual<typeof import('@/lib/api-clients.server')>('@/lib/api-clients.server');
+        const { getPageMetaTagsRemainingMs, getPageMetaTagsSignal } = await import('@/lib/seo/page-meta-tags-policy');
+        let authenticate!: () => void;
+        const authentication = new Promise<void>((resolve) => {
+            authenticate = resolve;
+        });
+        const transport = vi.fn().mockResolvedValue(new Response('{"data":[]}'));
+        const wrapped = createTimeoutFetch(
+            context,
+            transport,
+            null,
+            () => getPageMetaTagsRemainingMs(context),
+            () => getPageMetaTagsSignal(context)
+        );
+        mockGetPageMetaTags.mockImplementation(async () => {
+            await authentication;
+            return { data: await (await wrapped('https://api.example/page-meta-tags/home')).json() };
+        });
+        const commerce = vi.fn().mockResolvedValue('commerce result');
+        const unrelated = authentication.then(commerce);
+        try {
+            const pending = getPageMetaTags(context, { scope: 'home' });
+            await vi.advanceTimersByTimeAsync(1500);
+            await expect(pending).resolves.toEqual({ status: 'unavailable' });
+            expect(commerce).not.toHaveBeenCalled();
+            authenticate();
+            expect(await unrelated).toBe('commerce result');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(transport).not.toHaveBeenCalled();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    test('bounds SDK middleware waits, observes late errors and prevents calls after the shared deadline', async () => {
+        vi.useFakeTimers();
+        try {
+            const { context } = createContext();
+            let fail!: (error: unknown) => void;
+            mockGetPageMetaTags.mockReturnValueOnce(
+                new Promise((_resolve, reject) => {
+                    fail = reject;
+                })
+            );
+            const pending = getPageMetaTags(context, { scope: 'home' });
+            await vi.advanceTimersByTimeAsync(1500);
+            await expect(pending).resolves.toEqual({ status: 'unavailable' });
+            await expect(getPageMetaTags(context, { scope: 'content_detail', contentId: 'late' })).resolves.toEqual({
+                status: 'unavailable',
+            });
+            expect(mockGetPageMetaTags).toHaveBeenCalledTimes(1);
+            fail(new AuthTokenInvalidError());
+            await vi.advanceTimersByTimeAsync(1);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockConfig.features.pageMetaTags.enabled = true;
+        mockGetPageMetaTags.mockResolvedValue({ data: { scope: 'home', locale: 'en-US', data: [] } });
+    });
+    test.each([
+        { scope: 'home' },
+        { scope: 'product_detail', productId: 'variant-1' },
+        { scope: 'product_listing', categoryId: 'women' },
+        { scope: 'content_detail', contentId: 'preview-page' },
+        { scope: 'content_listing', folderId: 'help' },
+    ] as const)('passes the underscored scope and exact context for $scope', async (target) => {
+        const { context } = createContext();
+        const { scope, ...ids } = target;
+        await getPageMetaTags(context, target);
+        expect(mockGetPageMetaTags).toHaveBeenCalledExactlyOnceWith({
+            params: { path: { scope }, query: { siteId: 'RefArch', locale: 'en-US', ...ids } },
+        });
+    });
+    test('empty 200 is successful and a disabled feature makes no client or request', async () => {
+        const { context } = createContext();
+        await expect(getPageMetaTags(context, { scope: 'home' })).resolves.toEqual({
+            status: 'success',
+            result: { scope: 'home', locale: 'en-US', data: [] },
+        });
+        vi.clearAllMocks();
+        mockConfig.features.pageMetaTags.enabled = false;
+        await expect(getPageMetaTags(context, { scope: 'home' })).resolves.toEqual({ status: 'disabled' });
+        expect(createApiClients).not.toHaveBeenCalled();
+    });
+    test.each([400, 403, 404, 429, 500, 503])('degrades optional HTTP %s without retry', async (status) => {
+        mockGetPageMetaTags.mockRejectedValue(apiError(status));
+        await expect(getPageMetaTags(createContext().context, { scope: 'home' })).resolves.toEqual({
+            status: 'unavailable',
+        });
+        expect(mockGetPageMetaTags).toHaveBeenCalledTimes(1);
+    });
+    test.each([
+        new TypeError('Network failed'),
+        new DOMException('Timed out', 'TimeoutError'),
+    ])('degrades transport failures', async (error) => {
+        mockGetPageMetaTags.mockRejectedValue(error);
+        await expect(getPageMetaTags(createContext().context, { scope: 'home' })).resolves.toEqual({
+            status: 'unavailable',
+        });
+    });
+    test('rethrows invalid shopper tokens for auth recovery', async () => {
+        const error = new AuthTokenInvalidError();
+        mockGetPageMetaTags.mockRejectedValue(error);
+        await expect(getPageMetaTags(createContext().context, { scope: 'home' })).rejects.toBe(error);
+    });
+    test.each([
+        [null, 'en-US'],
+        ['RefArch', null],
+    ])('requires explicit site and locale before client creation', async (site, locale) => {
+        await expect(getPageMetaTags(createContext(site, locale).context, { scope: 'home' })).rejects.toThrow(
+            /context not initialized/i
+        );
+        expect(createApiClients).not.toHaveBeenCalled();
+    });
+    test('rejects an empty context ID before optional fetching', async () => {
+        await expect(
+            getPageMetaTags(createContext().context, { scope: 'content_detail', contentId: ' ' })
+        ).rejects.toThrow(/context ID/);
+        expect(createApiClients).not.toHaveBeenCalled();
     });
 });

@@ -752,7 +752,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_14_-form-item"
+                    for="_r_o_-form-item"
                   >
                     First Name
                     *
@@ -762,7 +762,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping given-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_14_-form-item"
+                    id="_r_o_-form-item"
                     name="firstName"
                     placeholder="First Name"
                     value=""
@@ -776,7 +776,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_15_-form-item"
+                    for="_r_p_-form-item"
                   >
                     Last Name
                     *
@@ -786,7 +786,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping family-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_15_-form-item"
+                    id="_r_p_-form-item"
                     name="lastName"
                     placeholder="Last Name"
                     value=""
@@ -804,7 +804,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_16_-form-item"
+                    for="_r_q_-form-item"
                   >
                     Address Line 1
                     *
@@ -814,7 +814,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping street-address"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_16_-form-item"
+                    id="_r_q_-form-item"
                     name="address1"
                     placeholder="Address Line 1"
                     value=""
@@ -832,7 +832,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_17_-form-item"
+                    for="_r_r_-form-item"
                   >
                     Address Line 2
                   </label>
@@ -841,7 +841,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping address-line2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_17_-form-item"
+                    id="_r_r_-form-item"
                     name="address2"
                     placeholder="Address Line 2"
                     value=""
@@ -859,7 +859,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_18_-form-item"
+                    for="_r_s_-form-item"
                   >
                     City
                     *
@@ -869,7 +869,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping address-level2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_18_-form-item"
+                    id="_r_s_-form-item"
                     name="city"
                     placeholder="City"
                     value=""
@@ -883,7 +883,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_19_-form-item"
+                    for="_r_t_-form-item"
                   >
                     State
                     *
@@ -898,7 +898,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-muted-foreground"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_19_-form-item"
+                      id="_r_t_-form-item"
                       name="stateCode"
                     >
                       <option
@@ -1247,7 +1247,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_1a_-form-item"
+                    for="_r_u_-form-item"
                   >
                     Zip Code
                     *
@@ -1257,7 +1257,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     autocomplete="shipping postal-code"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_1a_-form-item"
+                    id="_r_u_-form-item"
                     name="postalCode"
                     placeholder="Zip"
                     value=""
@@ -1271,7 +1271,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_1b_-form-item"
+                    for="_r_v_-form-item"
                   >
                     Country
                     *
@@ -1287,7 +1287,7 @@ exports[`ShippingAddress stories snapshot > SavingState story renders and matche
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_1b_-form-item"
+                      id="_r_v_-form-item"
                       name="countryCode"
                     >
                       <option
@@ -1472,7 +1472,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_m_-form-item"
+                    for="_r_g_-form-item"
                   >
                     First Name
                     *
@@ -1482,7 +1482,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping given-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_m_-form-item"
+                    id="_r_g_-form-item"
                     name="firstName"
                     placeholder="First Name"
                     value=""
@@ -1496,7 +1496,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_n_-form-item"
+                    for="_r_h_-form-item"
                   >
                     Last Name
                     *
@@ -1506,7 +1506,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping family-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_n_-form-item"
+                    id="_r_h_-form-item"
                     name="lastName"
                     placeholder="Last Name"
                     value=""
@@ -1524,7 +1524,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_o_-form-item"
+                    for="_r_i_-form-item"
                   >
                     Address Line 1
                     *
@@ -1534,7 +1534,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping street-address"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_o_-form-item"
+                    id="_r_i_-form-item"
                     name="address1"
                     placeholder="Address Line 1"
                     value=""
@@ -1552,7 +1552,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_p_-form-item"
+                    for="_r_j_-form-item"
                   >
                     Address Line 2
                   </label>
@@ -1561,7 +1561,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping address-line2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_p_-form-item"
+                    id="_r_j_-form-item"
                     name="address2"
                     placeholder="Address Line 2"
                     value=""
@@ -1579,7 +1579,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_q_-form-item"
+                    for="_r_k_-form-item"
                   >
                     City
                     *
@@ -1589,7 +1589,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping address-level2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_q_-form-item"
+                    id="_r_k_-form-item"
                     name="city"
                     placeholder="City"
                     value=""
@@ -1603,7 +1603,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_r_-form-item"
+                    for="_r_l_-form-item"
                   >
                     State
                     *
@@ -1618,7 +1618,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-muted-foreground"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_r_-form-item"
+                      id="_r_l_-form-item"
                       name="stateCode"
                     >
                       <option
@@ -1967,7 +1967,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_s_-form-item"
+                    for="_r_m_-form-item"
                   >
                     Zip Code
                     *
@@ -1977,7 +1977,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     autocomplete="shipping postal-code"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_s_-form-item"
+                    id="_r_m_-form-item"
                     name="postalCode"
                     placeholder="Zip"
                     value=""
@@ -1991,7 +1991,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_t_-form-item"
+                    for="_r_n_-form-item"
                   >
                     Country
                     *
@@ -2007,7 +2007,7 @@ exports[`ShippingAddress stories snapshot > WithSavedAddresses story renders and
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_t_-form-item"
+                      id="_r_n_-form-item"
                       name="countryCode"
                     >
                       <option
@@ -2122,7 +2122,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_b_-form-item"
+                    for="_r_8_-form-item"
                   >
                     First Name
                     *
@@ -2132,7 +2132,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping given-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_b_-form-item"
+                    id="_r_8_-form-item"
                     name="firstName"
                     placeholder="First Name"
                     value=""
@@ -2146,7 +2146,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_c_-form-item"
+                    for="_r_9_-form-item"
                   >
                     Last Name
                     *
@@ -2156,7 +2156,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping family-name"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_c_-form-item"
+                    id="_r_9_-form-item"
                     name="lastName"
                     placeholder="Last Name"
                     value=""
@@ -2174,7 +2174,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_d_-form-item"
+                    for="_r_a_-form-item"
                   >
                     Address Line 1
                     *
@@ -2184,7 +2184,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping street-address"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_d_-form-item"
+                    id="_r_a_-form-item"
                     name="address1"
                     placeholder="Address Line 1"
                     value=""
@@ -2202,7 +2202,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_e_-form-item"
+                    for="_r_b_-form-item"
                   >
                     Address Line 2
                   </label>
@@ -2211,7 +2211,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping address-line2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_e_-form-item"
+                    id="_r_b_-form-item"
                     name="address2"
                     placeholder="Address Line 2"
                     value=""
@@ -2229,7 +2229,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_f_-form-item"
+                    for="_r_c_-form-item"
                   >
                     City
                     *
@@ -2239,7 +2239,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping address-level2"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_f_-form-item"
+                    id="_r_c_-form-item"
                     name="city"
                     placeholder="City"
                     value=""
@@ -2253,7 +2253,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_g_-form-item"
+                    for="_r_d_-form-item"
                   >
                     State
                     *
@@ -2268,7 +2268,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive text-muted-foreground"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_g_-form-item"
+                      id="_r_d_-form-item"
                       name="stateCode"
                     >
                       <option
@@ -2617,7 +2617,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_h_-form-item"
+                    for="_r_e_-form-item"
                   >
                     Zip Code
                     *
@@ -2627,7 +2627,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     autocomplete="shipping postal-code"
                     class="file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-input h-9 w-full min-w-0 rounded-ui border bg-transparent px-3 py-1 text-base shadow-ui transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                     data-slot="input"
-                    id="_r_h_-form-item"
+                    id="_r_e_-form-item"
                     name="postalCode"
                     placeholder="Zip"
                     value=""
@@ -2641,7 +2641,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                     class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 data-[error=true]:text-destructive"
                     data-error="false"
                     data-slot="form-label"
-                    for="_r_i_-form-item"
+                    for="_r_f_-form-item"
                   >
                     Country
                     *
@@ -2657,7 +2657,7 @@ exports[`ShippingAddress stories snapshot > WithValidationErrors story renders a
                       class="border-input placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 dark:hover:bg-input/50 h-9 w-full min-w-0 appearance-none rounded-ui border bg-transparent px-3 py-2 pr-9 text-sm shadow-ui transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed data-[size=sm]:h-8 data-[size=sm]:py-1 focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
                       data-size="default"
                       data-slot="native-select"
-                      id="_r_i_-form-item"
+                      id="_r_f_-form-item"
                       name="countryCode"
                     >
                       <option

@@ -378,7 +378,7 @@ describe('ShippingAddress Integration Tests', () => {
             const addNewButton = screen.getByRole('button', { name: /add new address/i });
             await user.click(addNewButton);
 
-            expect(screen.getByRole('dialog')).toBeInTheDocument();
+            expect(await screen.findByRole('dialog')).toBeInTheDocument();
             expect(screen.getByRole('heading', { name: 'Add New Address' })).toBeInTheDocument();
         });
     });
@@ -440,7 +440,7 @@ describe('ShippingAddress Integration Tests', () => {
             const editLinks = screen.getAllByRole('button', { name: /edit address/i });
             await user.click(editLinks[0]);
 
-            expect(screen.getByRole('dialog')).toBeInTheDocument();
+            expect(await screen.findByRole('dialog')).toBeInTheDocument();
             expect(screen.getByRole('heading', { name: 'Edit Address' })).toBeInTheDocument();
         });
 
@@ -452,7 +452,7 @@ describe('ShippingAddress Integration Tests', () => {
             const addButton = screen.getByRole('button', { name: /add new address/i });
             await user.click(addButton);
 
-            expect(screen.getByRole('dialog')).toBeInTheDocument();
+            expect(await screen.findByRole('dialog')).toBeInTheDocument();
             expect(screen.getByRole('heading', { name: 'Add New Address' })).toBeInTheDocument();
         });
 

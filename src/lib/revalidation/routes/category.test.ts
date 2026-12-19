@@ -61,6 +61,15 @@ describe.each(LISTINGS)('$name shouldRevalidate', ({ listing, otherListing }) =>
     const args = (overrides: Partial<ShouldRevalidateFunctionArgs> = {}): ShouldRevalidateFunctionArgs =>
         buildArgs({ currentUrl: new URL(listing), nextUrl: new URL(listing), ...overrides });
 
+    test.each([
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        resourceRoutes.setSelectedStore,
+        resourceRoutes.verifyPasswordlessOtp,
+        resourceRoutes.passkeyFinishAuthentication,
+    ])('refreshes listing qualification after %s without changing store or URL', (formAction) => {
+        expect(shouldRevalidate(args({ formMethod: 'POST', formAction }))).toBe(true);
+    });
+
     describe('client-only param toggles', () => {
         test('skips when only the filters panel flag changes', () => {
             expect(

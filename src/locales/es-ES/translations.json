@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Recomendaciones de productos"
+        },
+        "contentCarousel": {
+            "label": "Carrusel de contenido",
+            "emptyLabel": "Carrusel de contenido",
+            "play": "Reproducir presentación",
+            "pause": "Pausar presentación",
+            "position": "Elemento {{current}} de {{count}}"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "Editar artículo del carrito",
         "quickAddTitle": "Adición rápida",
         "loadError": "No se pudieron cargar los detalles del producto. Intenta de nuevo.",
+        "degradedLoadError": "Los detalles del producto no están disponibles en este momento.",
         "retry": "Intentar de nuevo",
         "loadingProduct": "Cargando..."
     },
@@ -329,6 +337,10 @@
         "insufficientStock": "No hay suficiente stock disponible"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Es posible que también le interese"
+        },
+        "handoffWarning": "Has iniciado sesión, pero no pudimos confirmar la transferencia de tu carrito. Revisa tu carrito antes de pagar.",
         "title": "Carrito",
         "delivery": {
             "heading": "Entrega - {{deliveryCount}} {{totalCount}} sin artículos",
@@ -1156,6 +1168,11 @@
             "title": "Productos destacados",
             "shopAll": "Comprar todo"
         },
+        "promotedBrand": {
+            "promoted": "Patrocinado",
+            "viewAll": "Ver todo",
+            "shelfLabel": "Estante de marca patrocinada {{brand}}"
+        },
         "categoryGrid": {
             "title": "Estilo para la vida real",
             "description": "En Market Street, creemos que la moda debe ser sencilla, auténtica y accesible. Nuestras colecciones están diseñadas para el individuo moderno que valora la calidad, la versatilidad y el estilo atemporal.",
@@ -1417,6 +1434,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Algo salió mal",
+        "defaultDescription": "Se produjo un error",
+        "goToHomepage": "Ir a la página de inicio"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1641,5 +1663,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "No hemos podido iniciar tu sesión con el asistente. Inténtalo de nuevo.",
+        "headerText": "Asistente de compras",
+        "disclaimerMarkdown": "Las respuestas generadas por IA pueden ser inexactas. Verifica los datos importantes."
     }
 }

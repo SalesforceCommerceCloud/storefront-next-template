@@ -27,16 +27,58 @@ import {
     getPublicSessionData,
     hasUsableShopperSession,
     updateAuthStorageDataByTokenResponse,
+    authCacheContext,
+    authContext,
+    authRequestPolicyContext,
+    supersededCredentialsContext,
+    authStorageContext,
+    publishRequestAuth,
+    scapiAuthenticationContext,
+    getAuthRecoveryStage,
+    getScapiApiName,
     type AuthStorageData,
 } from './auth.utils';
 import { buildMockTokenResponse } from '@/test-utils/auth';
 import type { SessionData } from '@/lib/api/types';
 import type { AppConfig } from '@/types/config';
 import { createTestContext } from '@/lib/test-utils';
+import { RouterContextProvider } from 'react-router';
 import { mockBuildConfig, mockSiteObject } from '@/test-utils/config';
 import { TrackingConsent } from '@/types/tracking-consent';
 
 describe('auth.utils', () => {
+    describe('getAuthRecoveryStage', () => {
+        it.each([
+            ['1', 1],
+            ['2', 2],
+            [undefined, 0],
+            [null, 0],
+            ['', 0],
+            ['3', 0],
+            ['planted', 0],
+        ] as const)('maps guard %s to stage %s', (value, stage) => {
+            expect(getAuthRecoveryStage(value)).toBe(stage);
+        });
+    });
+
+    describe('getScapiApiName', () => {
+        it.each([
+            [
+                'https://x.api.commercecloud.salesforce.com/checkout/shopper-baskets/v2/organizations/o/baskets/1',
+                'checkout/shopper-baskets/v2',
+            ],
+            [
+                'https://proxy.example/s/x/dw/shop/product/shopper-products/v1/organizations/o/products/p',
+                'product/shopper-products/v1',
+            ],
+            ['https://x.example/organizations/o/baskets', null],
+            ['https://x.example/no/org/segment', null],
+            ['', null],
+        ])('names %s as %s', (url, name) => {
+            expect(getScapiApiName(url)).toBe(name);
+        });
+    });
+
     let mockConfig: AppConfig;
 
     beforeEach(() => {
@@ -48,9 +90,7 @@ describe('auth.utils', () => {
                     organizationId: '',
                     siteId: '',
                     shortCode: '',
-                    proxy: '',
                     callback: '',
-                    privateKeyEnabled: false,
                     guestRefreshTokenExpirySeconds: undefined,
                     registeredRefreshTokenExpirySeconds: undefined,
                 },
@@ -186,6 +226,13 @@ describe('auth.utils', () => {
 
                 expect(result).toBe(MAX_GUEST_REFRESH_TOKEN_EXPIRY); // API response is 90 days, capped to 30 days for guest
             });
+        });
+
+        it('keeps legacy guest refresh-token expiry independent of the CCT session setting', () => {
+            mockConfig.commerce.api.guestRefreshTokenExpirySeconds = 3_600;
+            mockConfig.commerce.api.guestSessionExpirySeconds = 1_800;
+
+            expect(getRefreshTokenExpiry(API_EXPIRY, 'guest', mockConfig)).toBe(3_600);
         });
 
         it('should handle both overrides set and use correct one (capped) based on userType', () => {
@@ -628,6 +675,24 @@ describe('auth.utils', () => {
             expect(publicData).not.toHaveProperty('idpRefreshToken');
             expect(publicData).not.toHaveProperty('dwsid');
         });
+
+        it('does not expose a client-context guest USID', () => {
+            const publicData = getPublicSessionData({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'server-only-usid',
+                customerId: 'stale-customer-id',
+            });
+
+            expect(publicData).toEqual({
+                userType: 'guest',
+                customerId: undefined,
+                encUserId: undefined,
+                trackingConsent: undefined,
+            });
+            expect(publicData).not.toHaveProperty('usid');
+            expect(publicData.customerId).toBeUndefined();
+        });
     });
 
     describe('updateAuthStorageDataByTokenResponse', () => {
@@ -735,6 +800,61 @@ describe('auth.utils', () => {
             };
 
             expect(hasUsableShopperSession(session)).toBe(false);
+        });
+    });
+
+    describe('publishRequestAuth', () => {
+        it('publishes the auth data to every auth context and skips the cookie flow', async () => {
+            const context = new RouterContextProvider();
+            const authData = { accessToken: 'token', usid: 'usid-1', customerId: 'cust-1' };
+
+            publishRequestAuth(context, authData);
+
+            expect(Object.fromEntries(context.get(authStorageContext))).toEqual(authData);
+            expect(context.get(authCacheContext).ref).toEqual(authData);
+            expect(await context.get(authContext).ref).toEqual(authData);
+            expect(context.get(authRequestPolicyContext)).toEqual({ authenticated: true });
+        });
+
+        it('publishes an unauthenticated state without auth data', async () => {
+            const context = new RouterContextProvider();
+
+            publishRequestAuth(context);
+
+            expect(context.get(authStorageContext).size).toBe(0);
+            expect(context.get(authCacheContext).ref).toBeUndefined();
+            expect(await context.get(authContext).ref).toBeUndefined();
+            expect(context.get(authRequestPolicyContext)).toEqual({ authenticated: true });
+        });
+
+        it('makes the session the credential source unless the edge names another', () => {
+            const context = new RouterContextProvider();
+            expect(context.get(scapiAuthenticationContext)).toEqual({ type: 'session' });
+
+            publishRequestAuth(context, { accessToken: 'token' });
+
+            expect(context.get(scapiAuthenticationContext)).toEqual({ type: 'session' });
+        });
+
+        it('publishes the credential source the edge names, and replaces it on the next publish', () => {
+            const context = new RouterContextProvider();
+            const bearer = { type: 'bearer', token: 'client-token', contextHeaders: { sfdc_usid: 'u' } } as const;
+
+            publishRequestAuth(context, { accessToken: 'client-token' }, bearer);
+            expect(context.get(scapiAuthenticationContext)).toEqual(bearer);
+
+            publishRequestAuth(context, { accessToken: 'token' });
+            expect(context.get(scapiAuthenticationContext)).toEqual({ type: 'session' });
+        });
+
+        it('shares an immutable default between requests that publish no source', () => {
+            expect(Object.isFrozen(new RouterContextProvider().get(scapiAuthenticationContext))).toBe(true);
+        });
+
+        it('shares an immutable default policy and superseded-credential list between requests that set none', () => {
+            const context = new RouterContextProvider();
+            expect(Object.isFrozen(context.get(authRequestPolicyContext))).toBe(true);
+            expect(Object.isFrozen(context.get(supersededCredentialsContext))).toBe(true);
         });
     });
 });

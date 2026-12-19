@@ -13,15 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
+import { ProductTileSkeleton } from '@/components/category-skeleton';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAsyncError, useLocation, useNavigation } from 'react-router';
 import type { Route } from './+types/_app.search';
 import type { ShopperSearch } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { redirectLocalInventorySearch } from '@/lib/product/local-inventory-search.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
+import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 import CategoryPagination from '@/components/category-pagination';
 import ActiveFilters from '@/components/category-refinements/active-filters';
 import FiltersButton from '@/components/category-refinements/filters-button';
@@ -30,6 +37,9 @@ import CategorySorting from '@/components/category-sorting';
 import DeferredProductGrid from '@/components/product-grid';
 import { useTranslation } from 'react-i18next';
 import { useAnalytics } from '@/hooks/use-analytics';
+import { useListingLoaderCache } from '@/hooks/use-listing-loader-cache';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
+import { createListingClientLoader } from '@/lib/product/listing-loader-cache';
 import { PageType } from '@/lib/decorators/page-type';
 import { RegionDefinition } from '@/lib/decorators/region-definition';
 import { Region } from '@/components/region';
@@ -71,6 +81,8 @@ import {
 export class SearchPageMetadata {}
 
 export type SearchPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     searchTerm: string;
     searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     searchResultNonCritical: Promise<ShopperSearch.schemas['ProductSearchResult']>;
@@ -91,6 +103,7 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     const { context, request } = args;
     const requestUrl = new URL(request.url);
     redirectToCanonicalPath(requestUrl);
+    redirectLocalInventorySearch(context, requestUrl);
     const { searchParams } = requestUrl;
     const offset = parseInt(searchParams.get('offset') || '0', 10);
     const q = searchParams.get('q') ?? '';
@@ -156,6 +169,8 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     void Promise.allSettled([searchResultNonCritical]);
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         searchTerm: q,
         searchResultCritical,
         searchResultNonCritical,
@@ -169,6 +184,11 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
 }
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/category';
+
+// Deliberate exception to the no-`clientLoader` rule: it only answers Back/Forward arrivals from the listing history
+// cache and otherwise defers to the server loader. See docs/README-DATA.md#listing-history-cache.
+// oxlint-disable-next-line no-restricted-exports
+export const clientLoader = createListingClientLoader<SearchPageData>();
 
 function ProductGridError() {
     const rawError = useAsyncError();
@@ -187,8 +207,9 @@ function ProductGridError() {
     );
 }
 
-export default function SearchPage({
-    loaderData: {
+function SearchPage({ loaderData }: { loaderData: SearchPageData }) {
+    useListingLoaderCache(loaderData);
+    const {
         searchTerm,
         searchResultCritical,
         searchResultNonCritical,
@@ -198,10 +219,7 @@ export default function SearchPage({
         currency,
         locale,
         initialFiltersOpen,
-    },
-}: {
-    loaderData: SearchPageData;
-}) {
+    } = loaderData;
     const { t } = useTranslation('search');
     const config = useConfig();
     const { site } = useSite();
@@ -209,14 +227,14 @@ export default function SearchPage({
 
     const [filtersOpen, toggleFiltersOpen] = useFiltersPanelState(initialFiltersOpen);
 
-    // Determine the maximum number of skeletons to display in the product grid.
-    // Out-of-the-box the idea is to not display more than 8 skeletons, i.e., two rows on a desktop device.
-    // Wrap in Math.max(0, ...) to prevent negative values when criticalCount is high(er).
-    const criticalCount = searchResultCritical.hits?.length ?? 0;
-    const nonCriticalCount = Math.max(
-        0,
-        Math.min(8, limit, searchResultCritical.total - searchResultCritical.offset) - criticalCount
-    );
+    // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
+    // Data restored from the history cache is already settled and renders in the first frame, without placeholders.
+    const nonCriticalCount = peekResolved(searchResultNonCritical)
+        ? 0
+        : getNonCriticalSkeletonCount(
+              getFirstPageCount(limit, searchResultCritical.total, searchResultCritical.offset),
+              searchResultCritical.hits?.length ?? 0
+          );
 
     const analytics = useAnalytics();
     const consentKey = analytics?.consentKey;
@@ -245,7 +263,10 @@ export default function SearchPage({
         currency,
     ]);
     const selectedFiltersCount = useMemo(
-        () => new URLSearchParams(location.search).getAll('refine').length,
+        () =>
+            new URLSearchParams(location.search)
+                .getAll('refine')
+                .filter((value) => !value.startsWith('orderable_only=')).length,
         [location.search]
     );
     const isProductGridLoading = useMemo(() => {
@@ -261,6 +282,11 @@ export default function SearchPage({
     }, [location.search, navigation.location, navigation.state]);
 
     const nonCriticalPromise = useMemo(() => {
+        // Settled (cache-restored) data: a settled promise, so the grid renders it without suspending.
+        const settled = peekResolved(searchResultNonCritical);
+        if (settled) {
+            return resolvedPromise(settled.value.hits ?? []);
+        }
         const hitsPromise = searchResultNonCritical.then((r) => r.hits ?? []);
         // Observe immediately: DeferredProductGrid never mounts <Await> during the SSR render
         // pass (useDeferredRender's idle callback is a client-only useEffect), so this derived
@@ -435,3 +461,9 @@ export default function SearchPage({
         </>
     );
 }
+
+let ScopedPage = SearchPage;
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+ScopedPage = withCommerceResponse(SearchPage, <ProductTileSkeleton />);
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+export default ScopedPage;

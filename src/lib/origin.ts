@@ -83,6 +83,19 @@ export function resolveRequestOrigin(request: Request): string | null {
 }
 
 /**
+ * Public origin for same-origin mutation checks. Production relies on the eCDN
+ * stripping forwarded headers. Local proxies must match the configured public host.
+ * @env NODE_ENV — Optional runtime mode; `production` enables the eCDN trust boundary.
+ * @env EXTERNAL_DOMAIN_NAME — Optional pinned local proxy hostname, e.g. `localhost:5173`.
+ */
+export function getTrustedProxyPublicOrigin(request: Request): string | null {
+    if (process.env.NODE_ENV === 'production') return resolveRequestOrigin(request);
+    const host = process.env.EXTERNAL_DOMAIN_NAME;
+    if (!host || firstForwardedValue(request.headers.get('x-forwarded-host')) !== host) return null;
+    return `${isLocalhostHost(host) ? 'http' : 'https'}://${host}`;
+}
+
+/**
  * Per-request memoization keyed by router context. The router instantiates a
  * fresh `RouterContextProvider` per request, so the WeakMap entry naturally
  * scopes to a single request's lifetime — same shape as the SCAPI client
@@ -148,3 +161,65 @@ export const getAppOrigin = (context?: Readonly<RouterContextProvider>): string 
     const protocol = isLocalhostHost(EXTERNAL_DOMAIN_NAME) ? 'http' : 'https';
     return `${protocol}://${EXTERNAL_DOMAIN_NAME}`;
 };
+
+/**
+ * Returns true when the request's `Origin` or `Referer` header matches the
+ * server's own origin. Used by resource routes to reject cross-origin fetches.
+ *
+ * **Referrer-Policy dependency:** same-origin `fetch()` GETs — the kind
+ * `useFetcher.load()` issues — do not include an `Origin` header per the Fetch
+ * spec (browsers only send `Origin` for cross-origin or credentialed requests).
+ * Same-origin GETs therefore fall through to the `Referer` check, which means
+ * this function depends on the storefront's `Referrer-Policy` being
+ * `strict-origin-when-cross-origin` (or looser). If the policy is ever
+ * tightened to `no-referrer`, or if a browser extension / network appliance
+ * strips the `Referer` header, `isSameOrigin` will return `false` for
+ * legitimate same-origin fetches and resource routes will respond with 403.
+ * See `README-SECURITY-HEADERS.md` before changing the Referrer-Policy.
+ */
+export function isSameOrigin(request: Request): boolean {
+    let serverOrigin: string;
+    try {
+        serverOrigin = new URL(resolveRequestOrigin(request) ?? request.url).origin;
+    } catch {
+        return false;
+    }
+
+    const requestUrlOrigin = new URL(request.url).origin;
+    const origin = request.headers.get('origin');
+    if (origin) {
+        return origin === serverOrigin || origin === requestUrlOrigin;
+    }
+
+    // No Origin header on same-origin GETs (see JSDoc). Fall back to Referer,
+    // which is present as long as Referrer-Policy is not set to no-referrer.
+    const referer = request.headers.get('referer');
+    if (!referer) {
+        return false;
+    }
+
+    try {
+        const refererOrigin = new URL(referer).origin;
+        return refererOrigin === serverOrigin || refererOrigin === requestUrlOrigin;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Same-origin check pinned to the trusted public origin; unlike the shared helper it ignores spoofable forwarded hosts outside production.
+ * When no trusted proxy origin is configured it falls back to the request URL's own origin.
+ */
+export function isTrustedSameOrigin(request: Request): boolean {
+    try {
+        const requestOrigin = new URL(request.url).origin;
+        const trusted = new URL(getTrustedProxyPublicOrigin(request) ?? request.url).origin;
+        const source = request.headers.get('origin') ?? request.headers.get('referer');
+        if (!source) return false;
+        const sourceOrigin = new URL(source).origin;
+        // The request's own origin is also accepted: Origin/Referer are browser-set, so this only admits same-origin page requests.
+        return sourceOrigin === trusted || sourceOrigin === requestOrigin;
+    } catch {
+        return false;
+    }
+}

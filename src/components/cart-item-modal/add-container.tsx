@@ -17,6 +17,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import type { ShopperProducts } from '@/scapi';
 import { useTranslation } from 'react-i18next';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
 import { useProductImages } from '@/hooks/product/use-product-images';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
 import { createProductUrl } from '@/route-paths';
@@ -39,12 +40,14 @@ type Product = ShopperProducts.schemas['Product'];
 export function CartItemModalAddContainer({
     productId,
     onOpenChange,
-    initialQuantity = 1,
+    onCloseAutoFocus,
+    initialQuantity,
     initialVariantSelections,
     onBuyNow,
     open = false,
 }: CartItemModalAddContainerProps): ReactElement {
     const { t } = useTranslation('editItem');
+    const contextDegraded = useContextDegraded();
     const config = useConfig();
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     const selectedStoreInventoryId = useStoreLocator((state) => state.selectedStoreInfo?.inventoryId);
@@ -85,15 +88,27 @@ export function CartItemModalAddContainer({
         if (
             open &&
             initialProductFetcher.state === 'idle' &&
+            !initialProductFetcher.qualificationPending &&
             !initialProductFetcher.success &&
             !initialProductFetcher.errors
         ) {
             void initialProductFetcher.load();
         }
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, initialProductFetcher.state, initialProductFetcher.success, initialProductFetcher.errors]);
+    }, [
+        open,
+        initialProductFetcher.state,
+        initialProductFetcher.success,
+        initialProductFetcher.errors,
+        initialProductFetcher.qualificationPending,
+    ]);
 
-    const baseProduct: Product | null = (initialProductFetcher.success && initialProductFetcher.data) || null;
+    const qualifiedProduct = initialProductFetcher.success ? initialProductFetcher.data : undefined;
+    const capturedProduct = useRef<{ id: string; product: Product | null }>({ id: productId, product: null });
+    if (capturedProduct.current.id !== productId) capturedProduct.current = { id: productId, product: null };
+    if (qualifiedProduct) capturedProduct.current.product = qualifiedProduct;
+    // Preserve queued action ownership while hiding catalog output that is being requalified.
+    const baseProduct = qualifiedProduct ?? capturedProduct.current.product;
 
     // Seed variation values when the product first loads or when the modal reopens.
     // On first open: baseProduct arrives async (after fetch) → seeds then.
@@ -120,12 +135,13 @@ export function CartItemModalAddContainer({
     }, [baseProduct, variationValues]);
 
     const selectedVariantId = matchingVariant?.productId;
-    let variantCacheKey = selectedVariantId;
+    const variantCache = { key: selectedVariantId };
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     if (selectedVariantId && selectedStoreInventoryId) {
-        variantCacheKey = `${selectedVariantId}:${selectedStoreInventoryId}`;
+        variantCache.key = `${selectedVariantId}:${selectedStoreInventoryId}`;
     }
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+    const variantCacheKey = variantCache.key;
     const cachedVariantProduct = variantCacheKey ? variantInventoryCache[variantCacheKey] : undefined;
 
     const variantFetcher = useScapiFetcher('shopperProducts', 'getProduct', {
@@ -160,6 +176,7 @@ export function CartItemModalAddContainer({
         if (
             shouldFetchVariantInventory &&
             variantFetcher.state === 'idle' &&
+            !variantFetcher.qualificationPending &&
             !variantFetcher.errors &&
             variantCacheKey &&
             !loadedVariantCacheKeysRef.current.has(variantCacheKey)
@@ -168,7 +185,13 @@ export function CartItemModalAddContainer({
             void variantFetcher.load();
         }
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [shouldFetchVariantInventory, variantFetcher.state, variantFetcher.errors, variantCacheKey]);
+    }, [
+        shouldFetchVariantInventory,
+        variantFetcher.state,
+        variantFetcher.errors,
+        variantCacheKey,
+        variantFetcher.qualificationPending,
+    ]);
 
     // Cache variant inventory data when it arrives.
     useEffect(() => {
@@ -232,9 +255,12 @@ export function CartItemModalAddContainer({
     const isProductASet = currentProduct ? isProductSet(currentProduct) : false;
     const isProductABundle = currentProduct ? isProductBundle(currentProduct) : false;
 
-    const isLoading = !currentProduct && initialProductFetcher.state !== 'idle';
+    const isLoading =
+        !qualifiedProduct &&
+        (initialProductFetcher.state !== 'idle' || initialProductFetcher.qualificationPending === true);
     const hasError =
-        !currentProduct &&
+        !qualifiedProduct &&
+        !initialProductFetcher.qualificationPending &&
         initialProductFetcher.state === 'idle' &&
         !initialProductFetcher.success &&
         initialProductFetcher.errors != null;
@@ -243,7 +269,7 @@ export function CartItemModalAddContainer({
         onOpenChange?.(false);
     }, [onOpenChange]);
     const handleRetry = useCallback(() => {
-        void initialProductFetcher.load();
+        if (!initialProductFetcher.qualificationPending) void initialProductFetcher.load();
     }, [initialProductFetcher]);
     const viewDetailsHref = useMemo(() => {
         const baseProductId = currentProduct?.id ?? productId;
@@ -270,13 +296,14 @@ export function CartItemModalAddContainer({
         <CartItemModalView
             open={open}
             onOpenChange={onOpenChange}
+            onCloseAutoFocus={onCloseAutoFocus}
             dialogTitle={t('quickAddTitle')}
             isLoading={isLoading}
             hasError={hasError}
             onRetry={handleRetry}
             retryLabel={t('retry')}
             loadingLabel={t('loadingProduct')}
-            loadErrorLabel={t('loadError')}
+            loadErrorLabel={contextDegraded ? t('degradedLoadError') : t('loadError')}
             mode="add"
             currentProduct={currentProduct}
             initialQuantity={initialQuantity}

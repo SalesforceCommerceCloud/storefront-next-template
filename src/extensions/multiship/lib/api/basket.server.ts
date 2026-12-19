@@ -16,10 +16,10 @@
 
 import type { RouterContextProvider } from 'react-router';
 import type { ShopperBasketsV2 } from '@/scapi';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { isAddressEmpty } from '@/lib/address/address-utils';
 import { getShippingMethodsForShipment } from '@/lib/api/shipping-methods.server';
-import { findOrCreateDeliveryShipment as findOrCreateCanonicalDeliveryShipment } from '@/lib/cart/shipments.server';
 import { generateRandomShipmentId, isDeliveryShipment } from '@/extensions/multiship/lib/basket-utils.server';
 
 /**
@@ -75,7 +75,8 @@ export async function assignProductsToDefaultShipment(
                 quantity: number;
             } =>
                 Boolean(
-                    item.shipmentId &&
+                    !item.bonusProductLineItem &&
+                        item.shipmentId &&
                         item.shipmentId !== targetShipmentId &&
                         deliveryShipmentIds.has(item.shipmentId) &&
                         item.itemId &&
@@ -93,13 +94,12 @@ export async function assignProductsToDefaultShipment(
             shipmentId: targetShipmentId,
         }));
 
-        const { data: basketAfterMove } = await clients.shopperBasketsV2.updateItemsInBasket({
-            params: {
-                path: { basketId: basket.basketId },
-            },
-            body: itemsToUpdate,
+        const result = await applyFulfillmentAssignments(context, {
+            basket,
+            destinations: [{ shipmentId: targetShipmentId }],
+            assignments: itemsToUpdate,
         });
-        updatedBasket = basketAfterMove;
+        updatedBasket = result.basket;
     }
 
     // Get the latest basket state after moving items
@@ -180,21 +180,6 @@ export async function createDeliveryShipment(
 }
 
 /**
- * Finds an existing delivery shipment for the basket, or creates a delivery shipment if none exist.
- *
- * @param basket - The shopping basket
- * @param context - Router context
- * @returns The found or newly created delivery shipment
- * @throws Error if basket is missing a basketId or if shipment creation fails
- */
-export async function findOrCreateDeliveryShipment(
-    basket: ShopperBasketsV2.schemas['Basket'],
-    context: Readonly<RouterContextProvider>
-): Promise<ShopperBasketsV2.schemas['Shipment']> {
-    return findOrCreateCanonicalDeliveryShipment(basket, context);
-}
-
-/**
  * Removes empty shipments from the basket, excluding the default 'me' shipment.
  * Empty shipments are those that have no product items assigned to them.
  *
@@ -220,6 +205,10 @@ export async function removeEmptyShipments(
     const shipmentIdsWithItemsSet =
         shipmentIdsWithItems ??
         new Set(updatedBasket.productItems?.map((item) => item.shipmentId).filter((id): id is string => !!id) || []);
+
+    for (const item of updatedBasket.giftCertificateItems ?? []) {
+        if (typeof item.shipmentId === 'string') shipmentIdsWithItemsSet.add(item.shipmentId);
+    }
 
     // Find empty shipments (excluding 'me')
     // default shipment 'me' is not considered as an empty shipment

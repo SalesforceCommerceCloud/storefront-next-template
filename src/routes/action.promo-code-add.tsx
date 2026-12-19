@@ -18,7 +18,7 @@ import { ApiError } from '@/scapi';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
 import { createActionError, httpStatusForErrorCode } from '@/lib/action-error-helpers.server';
 import { createPromoCodeFormSchema } from '@/components/promo-code-form';
-import { getCouponStatusError } from '@/lib/cart/coupon-status';
+import { getCouponStatusError, isCouponApplied } from '@/lib/cart/coupon-status';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { ErrorCode } from '@/lib/error-codes';
 
@@ -106,12 +106,16 @@ export const action = createBasketAction(
         // valid but no promotion in the cart qualifies (e.g. statusCode
         // 'no_applicable_promotion'). Inspect the newly-added coupon's status so
         // an ineligible code surfaces as a failure instead of a false "applied".
+        // A native coupon-linked gift entitlement also counts before the shopper selects it.
         const priorCouponItemIds = new Set(basket.couponItems?.map((c) => c.couponItemId));
         const addedCoupon =
             updatedBasket.couponItems?.find((c) => !priorCouponItemIds.has(c.couponItemId)) ??
             updatedBasket.couponItems?.find((c) => c.code === validatedPromoCode);
 
-        const statusError = addedCoupon && getCouponStatusError(addedCoupon.statusCode);
+        const statusError =
+            addedCoupon && !isCouponApplied(addedCoupon, updatedBasket.bonusDiscountLineItems)
+                ? getCouponStatusError(addedCoupon.statusCode)
+                : null;
         if (statusError) {
             logger.info('PromoCodeAdd: coupon not applied', { statusCode: addedCoupon?.statusCode });
             return data(
