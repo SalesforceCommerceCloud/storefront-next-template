@@ -1,8 +1,16 @@
 import { t as ModuleAddresses } from "./analyze-calls.js";
-import { n as ScalarTypes, t as GraphqlSkippedOperation } from "./generate-in-process.js";
+import { n as ScalarTypes, r as OperationSource, t as GraphqlSkippedOperation } from "./generate-in-process.js";
 import { Plugin } from "vite";
 import "graphql";
 
+//#region src/graphql/discover-sources.d.ts
+
+/** Scoped to one Vite server and its fixed discovery options. */
+interface SourceIndex {
+  files?: Map<string, OperationSource[]>;
+  dirty: Set<string>;
+}
+//#endregion
 //#region src/graphql/generate-resolver-types.d.ts
 
 /** The resolver types output. */
@@ -107,12 +115,20 @@ interface GraphqlOperationsResult {
  * content changes (the header year does not count). Generated modules without a producing operation are deleted.
  * @param projectDirectory - Project root.
  * @param options - Schema, sources and output locations.
+ * @param index - Optional cache for one project and fixed generator options. Start with `{ dirty: new Set<string>() }`.
+ * Before each run add absolute paths for all added, changed and deleted operation sources to `dirty`. Discard the
+ * cache if events were missed or the project or options change. Schema content is read on every run.
  * @returns The operation names, the operations the in-process tree skips, the files that hold inline operations, and
  * the files written and removed.
  * @throws {Error} When the schema cannot be read or built, an operation is invalid, a path leaves the project, no
  * output is configured, or the HTTP tree is requested without the Codegen packages.
  */
-declare function generateGraphqlOperations(projectDirectory: string, options: GraphqlOperationsOptions): Promise<GraphqlOperationsResult>;
+declare function generateGraphqlOperations(projectDirectory: string, options: GraphqlOperationsOptions, index?: SourceIndex & {
+  resolver?: {
+    sdl: string;
+    text: string;
+  };
+}): Promise<GraphqlOperationsResult>;
 //#endregion
 //#region src/plugins/graphqlOperationsLoader.d.ts
 /** How a project wires the GraphQL operations plugin into `storefrontNextTargets({ graphql })`. */

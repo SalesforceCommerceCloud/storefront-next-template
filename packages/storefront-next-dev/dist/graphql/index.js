@@ -7,6 +7,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Kind, buildSchema, parse, printSchema } from "graphql";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { assertNoSubscriptions } from "@salesforce/storefront-next-runtime/graphql/assert";
 
 //#region src/graphql/generate-resolver-types.ts
@@ -422,14 +423,18 @@ const posixRelative = (root, file) => relative(root, file).split(sep).join("/");
 * content changes (the header year does not count). Generated modules without a producing operation are deleted.
 * @param projectDirectory - Project root.
 * @param options - Schema, sources and output locations.
+* @param index - Optional cache for one project and fixed generator options. Start with `{ dirty: new Set<string>() }`.
+* Before each run add absolute paths for all added, changed and deleted operation sources to `dirty`. Discard the
+* cache if events were missed or the project or options change. Schema content is read on every run.
 * @returns The operation names, the operations the in-process tree skips, the files that hold inline operations, and
 * the files written and removed.
 * @throws {Error} When the schema cannot be read or built, an operation is invalid, a path leaves the project, no
 * output is configured, or the HTTP tree is requested without the Codegen packages.
 */
-async function generateGraphqlOperations(projectDirectory, options) {
+async function generateGraphqlOperations(projectDirectory, options, index) {
 	const paths = resolveOperationPaths(projectDirectory, options);
 	const sources = discoverSources(paths.root, {
+		index,
 		sourceDirectory: options.sourceDirectory ?? DEFAULT_SOURCE_DIRECTORY,
 		excluded: [
 			paths.schema,
@@ -440,7 +445,8 @@ async function generateGraphqlOperations(projectDirectory, options) {
 		isExcluded: paths.isExcluded,
 		graphqlModule: paths.trees.flatMap((tree) => tree.graphqlModules)
 	});
-	const schema = buildSchema(readFileSync(paths.schema, "utf8"));
+	const sdl = readFileSync(paths.schema, "utf8");
+	const schema = buildSchema(sdl);
 	const generated = await generateOperations({
 		schema,
 		sources,
@@ -463,7 +469,7 @@ async function generateGraphqlOperations(projectDirectory, options) {
 	if (paths.manifest && generated.http && write(paths.manifest, generated.http.manifest)) written.push(posixRelative(paths.root, paths.manifest));
 	if (paths.resolverTypes && options.resolverTypes) {
 		const { contextType, mappers, enumValues } = options.resolverTypes;
-		const text = await renderResolverTypes({
+		const text = index?.resolver?.sdl === sdl ? index.resolver.text : await renderResolverTypes({
 			schema,
 			scalars: {
 				...DEFAULT_SCALAR_TYPES,
@@ -474,6 +480,10 @@ async function generateGraphqlOperations(projectDirectory, options) {
 			mappers,
 			enumValues
 		});
+		if (index) index.resolver = {
+			sdl,
+			text
+		};
 		if (write(paths.resolverTypes, text)) written.push(posixRelative(paths.root, paths.resolverTypes));
 	}
 	const inlineFiles = [...new Set(sources.filter((source) => source.inline).map((source) => resolve(paths.root, source.file)))];
@@ -631,7 +641,9 @@ function graphqlOperationsPlugin(pluginOptions) {
 	/** The options of the generating plugin; undefined in transform-only mode, which has nothing to generate. */
 	const generated = pluginOptions.generate === false ? void 0 : pluginOptions;
 	let root = process.cwd();
-	let inlineFiles = /* @__PURE__ */ new Set();
+	const index = { dirty: /* @__PURE__ */ new Set() };
+	let schemaReady = false;
+	const appBuild = new AsyncLocalStorage();
 	let alias;
 	let schemaDependencies = /* @__PURE__ */ new Set();
 	/** What the schema sync left in the contract and the exceptions file; a watcher event for that content is the sync's own echo. */
@@ -664,10 +676,14 @@ function graphqlOperationsPlugin(pluginOptions) {
 	* Syncs the schema file, then generates against the accepted schema, which stays the contract while a breaking change is blocked.
 	* `blocked` says why the schema module's schema is not the one generated against.
 	*/
-	async function run(options) {
-		const blocked = await syncSchema(options);
-		const result = await generateGraphqlOperations(root, options);
-		inlineFiles = new Set(result.inlineFiles);
+	async function run(options, operationsOnly = false) {
+		let blocked;
+		if (!operationsOnly || !schemaReady) {
+			schemaReady = false;
+			blocked = await syncSchema(options);
+			schemaReady = !blocked;
+		}
+		const result = await generateGraphqlOperations(root, options, index);
 		for (const skipped of result.skipped) logger.warn(skippedOperationWarning(skipped));
 		if (result.written.length || result.removed.length) logger.info(`GraphQL operations: ${result.operations.length} found, ${result.written.length} written, ${result.removed.length} removed`);
 		return {
@@ -716,7 +732,7 @@ function graphqlOperationsPlugin(pluginOptions) {
 		/** Whether the file is a TypeScript file that has placeholders now or had them at the last generation. */
 		const holdsInlineOperations = (absolute) => {
 			if (!modules.length || !isInlineCandidate(absolute)) return false;
-			if (inlineFiles.has(absolute)) return true;
+			if (index.files?.has(absolute) || index.dirty.has(absolute)) return true;
 			try {
 				const project = relative(root, absolute).split(sep).join("/");
 				const code = readFileSync(absolute, "utf8");
@@ -751,7 +767,7 @@ function graphqlOperationsPlugin(pluginOptions) {
 			});
 			overlayShown = true;
 		};
-		const regenerate = () => run(options).then(({ result, blocked }) => {
+		const regenerate = (operationsOnly) => run(options, operationsOnly).then(({ result, blocked }) => {
 			const reloaded = finish(result);
 			if (blocked) return fail(new Error(blocked));
 			if (overlayShown && !reloaded) server.ws.send({ type: "full-reload" });
@@ -759,11 +775,28 @@ function graphqlOperationsPlugin(pluginOptions) {
 		}, fail);
 		/** The sync wrote this file itself and nobody changed it since, so the event carries no news. */
 		const isSyncEcho = (absolute) => syncedContent.has(absolute) && syncedContent.get(absolute) === readText(absolute);
-		let pending = Promise.resolve();
+		const pending = /* @__PURE__ */ new Set();
+		let running = false;
+		const drain = async () => {
+			running = true;
+			try {
+				while (pending.size) {
+					const changes = [...pending].filter((file) => !isSyncEcho(file));
+					pending.clear();
+					if (!changes.length) continue;
+					const schemaChanged = changes.some((file) => file === paths.schema || file === exceptionsFile || schemaDependencies.has(file));
+					if (schemaChanged) delete index.files;
+					for (const file of changes) index.dirty.add(file);
+					await regenerate(!schemaChanged);
+				}
+			} finally {
+				running = false;
+			}
+		};
 		const onChange = (file) => {
 			if (!isRelevant(file)) return;
-			const absolute = canonical(file);
-			pending = pending.then(() => isSyncEcho(absolute) ? void 0 : regenerate());
+			pending.add(canonical(file));
+			if (!running) drain();
 		};
 		for (const event of [
 			"add",
@@ -788,22 +821,66 @@ function graphqlOperationsPlugin(pluginOptions) {
 			"unlink"
 		]) server.watcher.on(event, onChange);
 	}
-	return {
+	const plugin = {
 		name: GRAPHQL_OPERATIONS_PLUGIN_NAME,
 		enforce: "pre",
+		sharedDuringBuild: true,
 		api: generated && {
-			generate: () => run(generated),
+			generate: () => {
+				delete index.files;
+				return run(generated);
+			},
 			check: () => checkGenerated(generated)
 		},
 		configResolved(config) {
 			root = canonical(config.root);
 			alias = config.resolve.alias;
+			if (generated && config.builder) {
+				const receiver = config.builder;
+				const { buildApp } = receiver;
+				receiver.buildApp = async (builder) => {
+					const scope = {};
+					try {
+						await appBuild.run(scope, () => buildApp.call(receiver, builder));
+					} finally {
+						delete scope.generation;
+						scope.remaining = [];
+					}
+				};
+			}
+		},
+		buildApp: {
+			order: "post",
+			handler(builder) {
+				const last = builder.config.getSortedPlugins("buildApp").at(-1);
+				const environments = Object.values(builder.environments);
+				if (last === plugin && environments.length > 1 && environments.every((env) => !env.isBuilt)) appBuild.enterWith({ remaining: environments });
+				return Promise.resolve();
+			}
 		},
 		async buildStart() {
 			if (!generated || process.env[GRAPHQL_RESOLVE_ONLY_ENV]) return;
 			try {
-				const { blocked } = await run(generated);
-				if (blocked) throw new Error(blocked);
+				const env = this.environment;
+				const active = appBuild.getStore();
+				let build = {};
+				if (active && env.mode === "build" && !env.config.build.watch) if (active.remaining && (active.remaining.shift() !== env || active.previous?.isBuilt === false)) {
+					active.remaining = [];
+					delete active.generation;
+				} else {
+					active.previous = env;
+					build = active;
+				}
+				if (!build.generation) {
+					delete index.files;
+					build.generation = run(generated).then(({ blocked }) => {
+						if (blocked) throw new Error(blocked);
+					}).catch((error) => {
+						delete build.generation;
+						throw error;
+					});
+				}
+				await build.generation;
 			} catch (error) {
 				if (this.environment?.mode === "dev") logger.error(`GraphQL operations: ${message(error)}`);
 				else this.error(`GraphQL operations: ${message(error)}`);
@@ -832,6 +909,7 @@ function graphqlOperationsPlugin(pluginOptions) {
 			return output;
 		}
 	};
+	return plugin;
 }
 
 //#endregion

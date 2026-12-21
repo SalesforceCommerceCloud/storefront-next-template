@@ -22,7 +22,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { buildSchema } from 'graphql';
 import { addressKey, moduleAddresses, type ModuleAddresses } from './analyze-calls';
 import { DEFAULT_SCALAR_TYPES, type ScalarTypes } from './operation-shape';
-import { createExcludeMatcher, discoverSources, isInside } from './discover-sources';
+import { createExcludeMatcher, discoverSources, isInside, type SourceIndex } from './discover-sources';
 import { generateOperations } from './generate-operations';
 import { renderResolverTypes, type GraphqlResolverTypesOptions } from './generate-resolver-types';
 import { generatedHeader } from './generated-header';
@@ -219,6 +219,9 @@ const posixRelative = (root: string, file: string) => relative(root, file).split
  * content changes (the header year does not count). Generated modules without a producing operation are deleted.
  * @param projectDirectory - Project root.
  * @param options - Schema, sources and output locations.
+ * @param index - Optional cache for one project and fixed generator options. Start with `{ dirty: new Set<string>() }`.
+ * Before each run add absolute paths for all added, changed and deleted operation sources to `dirty`. Discard the
+ * cache if events were missed or the project or options change. Schema content is read on every run.
  * @returns The operation names, the operations the in-process tree skips, the files that hold inline operations, and
  * the files written and removed.
  * @throws {Error} When the schema cannot be read or built, an operation is invalid, a path leaves the project, no
@@ -226,10 +229,12 @@ const posixRelative = (root: string, file: string) => relative(root, file).split
  */
 export async function generateGraphqlOperations(
     projectDirectory: string,
-    options: GraphqlOperationsOptions
+    options: GraphqlOperationsOptions,
+    index?: SourceIndex & { resolver?: { sdl: string; text: string } }
 ): Promise<GraphqlOperationsResult> {
     const paths = resolveOperationPaths(projectDirectory, options);
     const sources = discoverSources(paths.root, {
+        index,
         sourceDirectory: options.sourceDirectory ?? DEFAULT_SOURCE_DIRECTORY,
         excluded: [
             paths.schema,
@@ -241,7 +246,8 @@ export async function generateGraphqlOperations(
         isExcluded: paths.isExcluded,
         graphqlModule: paths.trees.flatMap((tree) => tree.graphqlModules),
     });
-    const schema = buildSchema(readFileSync(paths.schema, 'utf8'));
+    const sdl = readFileSync(paths.schema, 'utf8');
+    const schema = buildSchema(sdl);
     const generated = await generateOperations({
         schema,
         sources,
@@ -272,14 +278,19 @@ export async function generateGraphqlOperations(
         written.push(posixRelative(paths.root, paths.manifest));
     if (paths.resolverTypes && options.resolverTypes) {
         const { contextType, mappers, enumValues } = options.resolverTypes;
-        const text = await renderResolverTypes({
-            schema,
-            scalars: { ...DEFAULT_SCALAR_TYPES, ...options.scalars },
-            header: generatedHeader(options.copyrightYear ?? new Date().getFullYear()),
-            contextType,
-            mappers,
-            enumValues,
-        });
+        // The watcher fixes generator options for its lifetime. Keep checking the output for edits or deletion.
+        const text =
+            index?.resolver?.sdl === sdl
+                ? index.resolver.text
+                : await renderResolverTypes({
+                      schema,
+                      scalars: { ...DEFAULT_SCALAR_TYPES, ...options.scalars },
+                      header: generatedHeader(options.copyrightYear ?? new Date().getFullYear()),
+                      contextType,
+                      mappers,
+                      enumValues,
+                  });
+        if (index) index.resolver = { sdl, text };
         if (write(paths.resolverTypes, text)) written.push(posixRelative(paths.root, paths.resolverTypes));
     }
     const inlineFiles = [

@@ -16,8 +16,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderResolverTypes } from './generate-resolver-types';
 import { generateGraphqlOperations, resolveOperationPaths, type GraphqlOperationsOptions } from './generate';
+
+vi.mock('./generate-resolver-types', { spy: true });
 
 const SDL = 'type Product { id: ID! name: String } type Query { products(ids: [String!]!): [Product!]! }';
 const IN_PROCESS = 'src/generated/in-process';
@@ -46,6 +49,50 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('generateGraphqlOperations', () => {
+    it('keeps both trees and the manifest in sync when indexed operations change or disappear', async () => {
+        const index = { dirty: new Set<string>() };
+        put('src/a.graphql', query('First'));
+        put('src/b.graphql', query('Second'));
+        await generateGraphqlOperations(root, options, index);
+
+        put('src/a.graphql', query('Renamed'));
+        rmSync(join(root, 'src/b.graphql'));
+        index.dirty.add(join(root, 'src/a.graphql'));
+        index.dirty.add(join(root, 'src/b.graphql'));
+        const result = await generateGraphqlOperations(root, options, index);
+        expect(result.operations).toEqual(['Renamed']);
+        for (const tree of [HTTP, IN_PROCESS]) {
+            expect(result.removed).toContain(`${tree}/First.ts`);
+            expect(result.removed).toContain(`${tree}/Second.ts`);
+        }
+        expect(result.written).toContain(MANIFEST);
+        expect(await generateGraphqlOperations(root, { ...options, check: true })).toMatchObject({
+            written: [],
+            removed: [],
+        });
+    });
+
+    it('recovers after an invalid edit without losing other indexed operations', async () => {
+        const index = { dirty: new Set<string>() };
+        put('src/a.graphql', query('First'));
+        await generateGraphqlOperations(root, options, index);
+        const manifest = read(MANIFEST);
+
+        put('src/b.graphql', 'query Broken { missingField }');
+        index.dirty.add(join(root, 'src/b.graphql'));
+        await expect(generateGraphqlOperations(root, options, index)).rejects.toThrow(/missingField/);
+        expect(read(MANIFEST)).toBe(manifest);
+
+        put('src/b.graphql', query('Second'));
+        index.dirty.add(join(root, 'src/b.graphql'));
+        const result = await generateGraphqlOperations(root, options, index);
+        expect(result.operations).toEqual(['First', 'Second']);
+        expect(await generateGraphqlOperations(root, { ...options, check: true })).toMatchObject({
+            written: [],
+            removed: [],
+        });
+    });
+
     it('writes both trees and the manifest from the schema and operation documents', async () => {
         put('src/queries/products.graphql', 'query Products($ids: [String!]!) { products(ids: $ids) { id name } }');
         const result = await generateGraphqlOperations(root, options);
@@ -357,6 +404,40 @@ describe('resolver types', () => {
         const result = await generateGraphqlOperations(root, withResolverTypes({ file: RESOLVER_TYPES }));
         expect(result.operations).toEqual([]);
         expect(read(RESOLVER_TYPES)).toContain('export type Resolvers<ContextType = any>');
+    });
+
+    it('restores missing resolver types from the cache after an operation edit without rendering again', async () => {
+        const index = { dirty: new Set<string>() };
+        const resolverOptions = withResolverTypes({ file: RESOLVER_TYPES });
+        vi.mocked(renderResolverTypes).mockClear();
+        put('src/a.graphql', query('First'));
+        await generateGraphqlOperations(root, resolverOptions, index);
+        const original = read(RESOLVER_TYPES);
+
+        put('src/a.graphql', query('Renamed'));
+        index.dirty.add(join(root, 'src/a.graphql'));
+        rmSync(join(root, RESOLVER_TYPES));
+        const result = await generateGraphqlOperations(root, resolverOptions, index);
+        expect(result.operations).toEqual(['Renamed']);
+        expect(result.written).toContain(RESOLVER_TYPES);
+        expect(read(RESOLVER_TYPES)).toBe(original);
+        expect(renderResolverTypes).toHaveBeenCalledTimes(1);
+    });
+
+    it('replaces cached resolver types when the SDL changes and reuses the new result', async () => {
+        const index = { dirty: new Set<string>() };
+        const resolverOptions = withResolverTypes({ file: RESOLVER_TYPES });
+        vi.mocked(renderResolverTypes).mockClear();
+        await generateGraphqlOperations(root, resolverOptions, index);
+
+        put('src/schema.graphql', `${SDL} extend type Query { version: String }`);
+        const changed = await generateGraphqlOperations(root, resolverOptions, index);
+        expect(changed.written).toEqual([RESOLVER_TYPES]);
+        expect(read(RESOLVER_TYPES)).toContain('version?: Resolver<');
+
+        const unchanged = await generateGraphqlOperations(root, resolverOptions, index);
+        expect(unchanged.written).toEqual([]);
+        expect(renderResolverTypes).toHaveBeenCalledTimes(2);
     });
 
     it('does not rewrite unchanged output, rewrites it when the schema changes', async () => {

@@ -13,11 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverSources, isInlineCandidate, isInside, isOperationDocument } from './discover-sources';
+
+vi.mock('node:fs', async (importOriginal) => {
+    const fs = await importOriginal<typeof import('node:fs')>();
+    return { ...fs, lstatSync: vi.fn(fs.lstatSync) };
+});
 
 let root: string;
 
@@ -32,6 +37,90 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('discoverSources', () => {
+    it('updates only dirty files and matches a full scan after adds, edits and deletes', () => {
+        const index = { dirty: new Set<string>() };
+        const options = { sourceDirectory: 'src', graphqlModule: '@/gql' };
+        const scan = () => discoverSources(root, { ...options, index });
+        put('src/a.graphql', 'one');
+        put('src/b.gql', 'two');
+        const original = scan();
+        put('src/a.graphql', 'changed');
+        put('src/c.ts', "import { gql } from '@/gql'; const op = gql('query C { c }');");
+        index.dirty.add(join(root, 'src/a.graphql'));
+        index.dirty.add(join(root, 'src/c.ts'));
+        const next = scan();
+        expect(next).toHaveLength(3);
+        expect(next[1]).toBe(original[1]);
+        expect(next).toEqual(discoverSources(root, options));
+        rmSync(join(root, 'src/a.graphql'));
+        put('src/c.ts', 'export {}');
+        index.dirty.add(join(root, 'src/a.graphql'));
+        index.dirty.add(join(root, 'src/c.ts'));
+        expect(scan()).toEqual([original[1]]);
+    });
+
+    it('drops a queued operation when its parent directory becomes a file', () => {
+        const index = { dirty: new Set<string>() };
+        const options = { sourceDirectory: 'src' };
+        const scan = () => discoverSources(root, { ...options, index });
+        put('src/routes/page.gql');
+        put('src/keep.gql', 'original');
+        expect(scan()).toHaveLength(2);
+
+        rmSync(join(root, 'src/routes'), { recursive: true });
+        put('src/routes', 'now a file');
+        index.dirty.add(join(root, 'src/routes/page.gql'));
+        expect(scan()).toEqual(discoverSources(root, options));
+        expect(index.dirty.size).toBe(0);
+
+        put('src/keep.gql', 'edited');
+        index.dirty.add(join(root, 'src/keep.gql'));
+        expect(scan()).toEqual([{ file: 'src/keep.gql', text: 'edited' }]);
+    });
+
+    it('evicts a cached operation when lstat throws ENOTDIR', () => {
+        const index = { dirty: new Set<string>() };
+        const scan = () => discoverSources(root, { sourceDirectory: 'src', index });
+        put('src/routes/page.gql');
+        expect(scan()).toHaveLength(1);
+
+        // Some platforms report a missing entry instead when a parent becomes a file.
+        index.dirty.add(join(root, 'src/routes/page.gql'));
+        vi.mocked(lstatSync).mockImplementationOnce(() => {
+            throw Object.assign(new Error('Not a directory'), { code: 'ENOTDIR' });
+        });
+        expect(scan()).toEqual([]);
+        expect(index.dirty.size).toBe(0);
+    });
+
+    it('propagates invalid path errors and retains pending changes for retry', () => {
+        const index = { dirty: new Set<string>() };
+        const scan = () => discoverSources(root, { sourceDirectory: 'src', index });
+        scan();
+
+        // A null byte makes lstat fail consistently across platforms.
+        const invalid = join(root, 'src/bad\0.gql');
+        index.dirty.add(invalid);
+        expect(scan).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }));
+        expect(index.dirty.has(invalid)).toBe(true);
+    });
+
+    it('ignores dirty TypeScript paths before accessing the filesystem in document-only mode', () => {
+        const index = { dirty: new Set<string>() };
+        const scan = () => discoverSources(root, { sourceDirectory: 'src', index });
+        put('src/routes/page.ts', "import { gql } from '@/gql'; gql('query Page { page }');");
+        put('src/keep.gql', 'original');
+        expect(scan()).toEqual([{ file: 'src/keep.gql', text: 'original' }]);
+
+        // A queued event can outlive its parent directory. Statting the old path may throw ENOTDIR.
+        rmSync(join(root, 'src/routes'), { recursive: true });
+        put('src/routes', 'now a file');
+        put('src/keep.gql', 'edited');
+        index.dirty.add(join(root, 'src/routes/page.ts'));
+        index.dirty.add(join(root, 'src/keep.gql'));
+        expect(scan()).toEqual([{ file: 'src/keep.gql', text: 'edited' }]);
+    });
+
     it('reads .graphql and .gql files sorted by project-relative POSIX path', () => {
         put('src/b/two.gql', 'two');
         put('src/a/one.graphql', 'one');
@@ -104,8 +193,15 @@ describe('discoverSources with inline operations', () => {
         put('src/generated/page.ts', page('query G { g }'));
         put('src/page.js', page('query J { j }'));
         put('src/keep.ts', page('query K { k }'));
-        const sources = discoverSources(root, { ...options, excluded: [join(root, 'src/generated')] });
-        expect(sources.map((source) => source.text)).toEqual(['query K { k }']);
+        const index = { dirty: new Set<string>() };
+        const scan = () => discoverSources(root, { ...options, excluded: [join(root, 'src/generated')], index });
+        expect(scan().map((source) => source.text)).toEqual(['query K { k }']);
+
+        for (const file of ['types.d.ts', 'page.js', 'node_modules/pkg/page.ts', 'generated/page.ts', 'keep.ts']) {
+            index.dirty.add(join(root, 'src', file));
+        }
+        put('src/keep.ts', page('query Edited { k }'));
+        expect(scan().map((source) => source.text)).toEqual(['query Edited { k }']);
     });
 
     it('matches a ./ project-relative module against relative imports', () => {

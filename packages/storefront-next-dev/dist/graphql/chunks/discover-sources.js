@@ -1,7 +1,7 @@
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { parse } from "@babel/parser";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
 
 //#region src/graphql/analyze-calls.ts
 /** Exported names of the generated module that act as the inline placeholder. */
@@ -10,7 +10,7 @@ const PLACEHOLDERS = new Set(["gql", "graphql"]);
 const moduleAddresses = (declared) => declared === void 0 ? [] : [declared].flat();
 /** `from` followed by a quoted module specifier; comments may separate them and strings never span lines. */
 const FROM_SPECIFIER = /\bfrom(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(?:'([^'\n]*)'|"([^"\n]*)")/g;
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const portable = (path$1) => path$1.replace(/\\/g, "/");
 const withoutExtension = (path$1) => path$1.replace(/\.[cm]?[jt]s$/, "");
 /**
@@ -176,17 +176,32 @@ function discoverSources(projectDirectory, options) {
 	const root = resolve(projectDirectory, options.sourceDirectory);
 	const excluded = (options.excluded ?? []).map((path$1) => resolve(path$1));
 	const modules = moduleAddresses(options.graphqlModule);
-	let entries;
-	try {
-		entries = readdirSync(root, {
+	const index = options.index;
+	const isCandidate = (file) => isOperationDocument(file) || modules.length > 0 && isInlineCandidate(file);
+	const files = new Map(index?.files);
+	let candidates;
+	if (index?.files) {
+		candidates = [...index.dirty].filter((file) => isInside(root, file));
+		for (const file of candidates) files.delete(file);
+		candidates = candidates.filter((file) => {
+			if (!isCandidate(file)) return false;
+			try {
+				return lstatSync(file, { throwIfNoEntry: false })?.isFile();
+			} catch (error) {
+				if (error.code === "ENOTDIR") return false;
+				throw error;
+			}
+		});
+	} else try {
+		candidates = readdirSync(root, {
 			recursive: true,
 			withFileTypes: true
-		});
+		}).filter((entry) => entry.isFile() && isCandidate(entry.name)).map((entry) => join(entry.parentPath, entry.name));
 	} catch (error) {
-		if (error.code === "ENOENT") return [];
-		throw error;
+		if (error.code !== "ENOENT") throw error;
+		candidates = [];
 	}
-	return entries.filter((entry) => entry.isFile() && (isOperationDocument(entry.name) || modules.length > 0 && isInlineCandidate(entry.name))).map((entry) => join(entry.parentPath, entry.name)).filter((file) => !relative(root, file).split(sep).includes("node_modules")).filter((file) => !excluded.some((path$1) => file === path$1 || isInside(path$1, file))).filter((file) => !options.isExcluded?.(file)).flatMap((file) => {
+	const read = (file) => {
 		const project = relative(resolve(projectDirectory), file).split(sep).join("/");
 		const text = readFileSync(file, "utf8");
 		if (isOperationDocument(file)) return [{
@@ -202,8 +217,18 @@ function discoverSources(projectDirectory, options) {
 				inline: true,
 				module
 			}
-		}))).filter(({ position }, index, all) => all.findIndex((call) => call.position === position) === index).sort((a, b) => a.position - b.position).map(({ source }) => source);
-	}).sort((a, b) => compareText(a.file, b.file));
+		}))).filter(({ position }, i, all) => all.findIndex((call) => call.position === position) === i).sort((a, b) => a.position - b.position).map(({ source }) => source);
+	};
+	for (const file of candidates) {
+		if (relative(root, file).split(sep).includes("node_modules") || excluded.some((path$1) => isInside(path$1, file)) || options.isExcluded?.(file)) continue;
+		const sources = read(file);
+		if (sources.length) files.set(file, sources);
+	}
+	if (index) {
+		index.files = files;
+		index.dirty.clear();
+	}
+	return [...files.values()].flat().sort((a, b) => compareText(a.file, b.file));
 }
 
 //#endregion

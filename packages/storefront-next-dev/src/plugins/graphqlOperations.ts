@@ -22,7 +22,7 @@
  * - Transform: with a `graphqlModule` (one specifier or a list of spellings) on an output block (`inProcess`, `http`), replaces each `gql('…')` /
  *   `graphql('…')` call imported from that module in `.ts` / `.tsx` files with the `<Name>Document` import of the
  *   operation module in that block's output tree. Without a `graphqlModule` the transform is off.
- * - Schema module: with a `schemaModule`, every run first prints its schema to the schema file (the schema contract). A
+ * - Schema module: builds and schema edits sync the schema contract. Operation-only edits reuse a successful sync. A
  *   breaking change that nobody approved keeps the contract as it is, generation continues against it and the build
  *   fails (the dev server reports it instead); see `graphql/sync-schema.ts`.
  * - Dev server: watches the schema file, the schema module and what it imports, the exceptions file, the operation
@@ -38,13 +38,14 @@
  *
  * The plugin assumes no project layout: the schema, source directory and output trees are plugin options.
  */
-import type { AliasOptions, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
+import type { AliasOptions, BuildEnvironment, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 import type { ImportDeclaration } from '@babel/types';
 import { Kind, parse, type OperationDefinitionNode } from 'graphql';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { analyzeCalls, mayUsePlaceholders, type PlaceholderCall } from '../graphql/analyze-calls';
-import { isInlineCandidate, isOperationDocument, isInside } from '../graphql/discover-sources';
+import { isInlineCandidate, isOperationDocument, isInside, type SourceIndex } from '../graphql/discover-sources';
 import { documentExportName } from '../graphql/operation-names';
 import {
     generateGraphqlOperations,
@@ -278,7 +279,14 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
     /** The options of the generating plugin; undefined in transform-only mode, which has nothing to generate. */
     const generated = pluginOptions.generate === false ? undefined : pluginOptions;
     let root = process.cwd();
-    let inlineFiles = new Set<string>();
+    const index: SourceIndex = { dirty: new Set() };
+    let schemaReady = false;
+    type AppBuild = {
+        generation?: Promise<void>;
+        remaining?: BuildEnvironment[];
+        previous?: BuildEnvironment;
+    };
+    const appBuild = new AsyncLocalStorage<AppBuild>();
     let alias: AliasOptions | undefined;
     let schemaDependencies = new Set<string>();
     /** What the schema sync left in the contract and the exceptions file; a watcher event for that content is the sync's own echo. */
@@ -325,11 +333,17 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
      * `blocked` says why the schema module's schema is not the one generated against.
      */
     async function run(
-        options: GraphqlOperationsOptions
+        options: GraphqlOperationsOptions,
+        operationsOnly = false
     ): Promise<{ result: GraphqlOperationsResult; blocked?: string }> {
-        const blocked = await syncSchema(options);
-        const result = await generateGraphqlOperations(root, options);
-        inlineFiles = new Set(result.inlineFiles);
+        let blocked: string | undefined;
+        if (!operationsOnly || !schemaReady) {
+            // Retry failed or blocked syncs on the next edit, including operation edits.
+            schemaReady = false;
+            blocked = await syncSchema(options);
+            schemaReady = !blocked;
+        }
+        const result = await generateGraphqlOperations(root, options, index);
         for (const skipped of result.skipped) logger.warn(skippedOperationWarning(skipped));
         if (result.written.length || result.removed.length)
             logger.info(
@@ -374,7 +388,7 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
         /** Whether the file is a TypeScript file that has placeholders now or had them at the last generation. */
         const holdsInlineOperations = (absolute: string) => {
             if (!modules.length || !isInlineCandidate(absolute)) return false;
-            if (inlineFiles.has(absolute)) return true;
+            if (index.files?.has(absolute) || index.dirty.has(absolute)) return true;
             try {
                 const project = relative(root, absolute).split(sep).join('/');
                 const code = readFileSync(absolute, 'utf8');
@@ -423,8 +437,8 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
             overlayShown = true;
         };
 
-        const regenerate = () =>
-            run(options).then(({ result, blocked }) => {
+        const regenerate = (operationsOnly: boolean) =>
+            run(options, operationsOnly).then(({ result, blocked }) => {
                 const reloaded = finish(result);
                 if (blocked) return fail(new Error(blocked));
                 // The error overlay stays until the page reloads, so a run that fixes the problem has to reload it.
@@ -438,13 +452,32 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
 
         // One run at a time: overlapping schema syncs could finish out of order and leave an older schema behind.
         // The echo check runs when the run's turn comes, by which time the run that wrote the file has recorded its content.
-        let pending: Promise<void> = Promise.resolve();
+        const pending = new Set<string>();
+        let running = false;
+        const drain = async () => {
+            running = true;
+            try {
+                while (pending.size) {
+                    const changes = [...pending].filter((file) => !isSyncEcho(file));
+                    pending.clear();
+                    if (!changes.length) continue;
+                    // A schema edit can arrive before related operation events. Read the whole snapshot together.
+                    const schemaChanged = changes.some(
+                        (file) => file === paths.schema || file === exceptionsFile || schemaDependencies.has(file)
+                    );
+                    if (schemaChanged) delete index.files;
+                    for (const file of changes) index.dirty.add(file);
+                    await regenerate(!schemaChanged);
+                }
+            } finally {
+                running = false;
+            }
+        };
         const onChange = (file: string) => {
             if (!isRelevant(file)) return;
-            const absolute = canonical(file);
-            pending = pending.then(() => (isSyncEcho(absolute) ? undefined : regenerate()));
+            pending.add(canonical(file));
+            if (!running) void drain();
         };
-
         for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, onChange);
     }
 
@@ -462,21 +495,82 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
         for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, onChange);
     }
 
-    return {
+    const plugin: Plugin = {
         name: GRAPHQL_OPERATIONS_PLUGIN_NAME,
         enforce: 'pre',
+        sharedDuringBuild: true,
         api:
             generated &&
-            ({ generate: () => run(generated), check: () => checkGenerated(generated) } satisfies GraphqlOperationsApi),
+            ({
+                generate: () => {
+                    delete index.files;
+                    return run(generated);
+                },
+                check: () => checkGenerated(generated),
+            } satisfies GraphqlOperationsApi),
         configResolved(config: ResolvedConfig) {
             root = canonical(config.root);
             alias = config.resolve.alias;
+            // Custom builders can build environments concurrently or sequentially.
+            if (generated && config.builder) {
+                const receiver = config.builder;
+                const { buildApp } = receiver;
+                receiver.buildApp = async (builder) => {
+                    const scope: AppBuild = {};
+                    try {
+                        await appBuild.run(scope, () => buildApp.call(receiver, builder));
+                    } finally {
+                        // Detached tasks inherit the context even after the callback returns.
+                        delete scope.generation;
+                        scope.remaining = [];
+                    }
+                };
+            }
+        },
+        buildApp: {
+            order: 'post',
+            handler(builder) {
+                // Only the last post hook knows whether Vite will run its sequential fallback.
+                // Enter its continuation synchronously, leaving the caller's context unchanged.
+                const last = builder.config.getSortedPlugins('buildApp').at(-1);
+                const environments = Object.values(builder.environments);
+                if (last === plugin && environments.length > 1 && environments.every((env) => !env.isBuilt)) {
+                    appBuild.enterWith({ remaining: environments });
+                }
+                return Promise.resolve();
+            },
         },
         async buildStart() {
             if (!generated || process.env[GRAPHQL_RESOLVE_ONLY_ENV]) return;
             try {
-                const { blocked } = await run(generated);
-                if (blocked) throw new Error(blocked);
+                // Only share within an application build. Standalone and watch builds always read fresh inputs.
+                const env = this.environment;
+                const active = appBuild.getStore();
+                let build: AppBuild = {};
+                if (active && env.mode === 'build' && !env.config.build.watch) {
+                    // A detached task may inherit this store. Only reuse for the next environment
+                    // in Vite's fallback, and only after the previous build succeeded.
+                    if (active.remaining && (active.remaining.shift() !== env || active.previous?.isBuilt === false)) {
+                        active.remaining = [];
+                        delete active.generation;
+                    } else {
+                        active.previous = env;
+                        build = active;
+                    }
+                }
+                if (!build.generation) {
+                    delete index.files;
+                    build.generation = run(generated)
+                        .then(({ blocked }) => {
+                            if (blocked) throw new Error(blocked);
+                        })
+                        .catch((error: unknown) => {
+                            // A custom builder can repair the inputs and retry within the same callback.
+                            delete build.generation;
+                            throw error;
+                        });
+                }
+                await build.generation;
             } catch (error) {
                 if (this.environment?.mode === 'dev') logger.error(`GraphQL operations: ${message(error)}`);
                 else this.error(`GraphQL operations: ${message(error)}`);
@@ -510,4 +604,5 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
             return output;
         },
     };
+    return plugin;
 }

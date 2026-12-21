@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { readdirSync, readFileSync, type Dirent } from 'node:fs';
+import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { analyzeCalls, mayUsePlaceholders, moduleAddresses, type ModuleAddresses } from './analyze-calls';
 import { compareText } from './compare-text';
@@ -54,6 +54,12 @@ export function createExcludeMatcher(
     };
 }
 
+/** Scoped to one Vite server and its fixed discovery options. */
+export interface SourceIndex {
+    files?: Map<string, OperationSource[]>;
+    dirty: Set<string>;
+}
+
 /**
  * Reads the operation sources below a source directory: the `.graphql` / `.gql` files and, when `graphqlModule` is
  * given, the inline `gql('…')` calls in `.ts` / `.tsx` files. Each inline source carries the `graphqlModule` it was
@@ -79,43 +85,69 @@ export function discoverSources(
         excluded?: readonly string[];
         isExcluded?: (file: string) => boolean;
         graphqlModule?: ModuleAddresses;
+        index?: SourceIndex;
     }
 ): OperationSource[] {
     const root = resolve(projectDirectory, options.sourceDirectory);
     const excluded = (options.excluded ?? []).map((path) => resolve(path));
     const modules = moduleAddresses(options.graphqlModule);
-    let entries: Dirent[];
-    try {
-        entries = readdirSync(root, { recursive: true, withFileTypes: true });
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-        throw error;
+    const index = options.index;
+    const isCandidate = (file: string) => isOperationDocument(file) || (modules.length > 0 && isInlineCandidate(file));
+    const files = new Map(index?.files);
+    let candidates: string[];
+    if (index?.files) {
+        candidates = [...index.dirty].filter((file) => isInside(root, file));
+        for (const file of candidates) files.delete(file);
+        candidates = candidates.filter((file) => {
+            if (!isCandidate(file)) return false;
+            try {
+                return lstatSync(file, { throwIfNoEntry: false })?.isFile();
+            } catch (error) {
+                // A queued unlink can outlive a parent directory replaced by a file.
+                if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return false;
+                throw error;
+            }
+        });
+    } else {
+        try {
+            candidates = readdirSync(root, { recursive: true, withFileTypes: true })
+                .filter((entry) => entry.isFile() && isCandidate(entry.name))
+                .map((entry) => join(entry.parentPath, entry.name));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            candidates = [];
+        }
     }
-    return entries
-        .filter(
-            (entry) =>
-                entry.isFile() &&
-                (isOperationDocument(entry.name) || (modules.length > 0 && isInlineCandidate(entry.name)))
+    const read = (file: string): OperationSource[] => {
+        const project = relative(resolve(projectDirectory), file).split(sep).join('/');
+        const text = readFileSync(file, 'utf8');
+        if (isOperationDocument(file)) return [{ file: project, text }];
+        return modules
+            .filter((module) => mayUsePlaceholders(text, project, module))
+            .flatMap((module) =>
+                analyzeCalls(text, project, module).map((call) => ({
+                    position: call.node.start as number,
+                    source: { file: project, text: call.text, line: call.textLine, inline: true, module },
+                }))
+            )
+            .filter(({ position }, i, all) => all.findIndex((call) => call.position === position) === i)
+            .sort((a, b) => a.position - b.position)
+            .map(({ source }) => source);
+    };
+    for (const file of candidates) {
+        if (
+            relative(root, file).split(sep).includes('node_modules') ||
+            excluded.some((path) => isInside(path, file)) ||
+            options.isExcluded?.(file)
         )
-        .map((entry) => join(entry.parentPath, entry.name))
-        .filter((file) => !relative(root, file).split(sep).includes('node_modules'))
-        .filter((file) => !excluded.some((path) => file === path || isInside(path, file)))
-        .filter((file) => !options.isExcluded?.(file))
-        .flatMap((file): OperationSource[] => {
-            const project = relative(resolve(projectDirectory), file).split(sep).join('/');
-            const text = readFileSync(file, 'utf8');
-            if (isOperationDocument(file)) return [{ file: project, text }];
-            return modules
-                .filter((module) => mayUsePlaceholders(text, project, module))
-                .flatMap((module) =>
-                    analyzeCalls(text, project, module).map((call) => ({
-                        position: call.node.start as number,
-                        source: { file: project, text: call.text, line: call.textLine, inline: true, module },
-                    }))
-                )
-                .filter(({ position }, index, all) => all.findIndex((call) => call.position === position) === index)
-                .sort((a, b) => a.position - b.position)
-                .map(({ source }) => source);
-        })
-        .sort((a, b) => compareText(a.file, b.file));
+            continue;
+        const sources = read(file);
+        if (sources.length) files.set(file, sources);
+    }
+    // Commit only after every changed file parsed successfully.
+    if (index) {
+        index.files = files;
+        index.dirty.clear();
+    }
+    return [...files.values()].flat().sort((a, b) => compareText(a.file, b.file));
 }

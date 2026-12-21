@@ -29,9 +29,10 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBuilder, type InlineConfig, type Plugin, type ResolvedConfig, type ViteDevServer } from 'vite';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logger } from '../logger';
+import { renderResolverTypes } from '../graphql/generate-resolver-types';
 import { syncSchemaFile, type GraphqlSyncedSchema } from '../graphql/sync-schema';
 import {
     GRAPHQL_RESOLVE_ONLY_ENV,
@@ -44,6 +45,8 @@ import {
 
 vi.mock('../logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), debug: vi.fn(), warn: vi.fn() } }));
 // Runs the real schema sync unless a test replaces it.
+vi.mock('../graphql/generate-resolver-types', { spy: true });
+
 vi.mock('../graphql/sync-schema', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../graphql/sync-schema')>();
     return { ...actual, syncSchemaFile: vi.fn(actual.syncSchemaFile) };
@@ -1026,18 +1029,247 @@ describe('graphqlOperationsPlugin regeneration queue', () => {
         vi.mocked(syncSchemaFile).mockReset();
     });
 
-    it('starts the next schema sync only after the previous run has finished', async () => {
+    it('reuses schema and resolver types on operation edits and repairs missing output', async () => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        vi.mocked(renderResolverTypes).mockClear();
+        const file = 'src/generated/resolver-types.ts';
+        const { buildStart, configureServer, server, watcher, ws } = setup({
+            ...queueOptions,
+            resolverTypes: { file },
+        });
+        await buildStart({});
+        configureServer(server);
+        const types = readFileSync(join(root, file), 'utf8');
+        rmSync(join(root, file));
+        put('src/ops/a.graphql', 'query Edited { products(ids: []) { id } }');
+        edit(watcher);
+        await vi.waitFor(() => expect(ws).toHaveBeenCalledWith({ type: 'full-reload' }));
+        expect(existsSync(join(root, 'src/generated/in-process/Edited.ts'))).toBe(true);
+        expect(readFileSync(join(root, file), 'utf8')).toBe(types);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+        expect(renderResolverTypes).toHaveBeenCalledTimes(1);
+        put('src/schema.graphql', `${SDL} extend type Product { name: String }`);
+        watcher.emit('change', join(root, 'src/schema.graphql'));
+        await vi.waitFor(() => expect(readFileSync(join(root, file), 'utf8')).toContain('name?: Resolver<'));
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+        expect(renderResolverTypes).toHaveBeenCalledTimes(2);
+    });
+
+    function createTestBuilder(builder?: InlineConfig['builder'], ...plugins: Plugin[]) {
+        const input = join(root, 'src/entry.js');
+        put('src/entry.js', 'export const value = 1;');
+        return createBuilder({
+            root,
+            configFile: false,
+            logLevel: 'silent',
+            builder,
+            plugins: [graphqlOperationsPlugin(queueOptions), ...plugins],
+            environments: { client: {}, ssr: { build: { ssr: input } } },
+            build: { write: false, rollupOptions: { input } },
+        });
+    }
+
+    it('lets a later Vite post hook select the only environment to build', async () => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        const events: string[] = [];
+        const vite = await createTestBuilder(undefined, {
+            name: 'select-ssr',
+            buildApp: {
+                order: 'post',
+                async handler(builder) {
+                    events.push('post');
+                    assert.isDefined(builder.environments.ssr);
+                    await builder.build(builder.environments.ssr);
+                },
+            },
+            buildStart() {
+                events.push(this.environment.name);
+            },
+        });
+        await vite.buildApp();
+        expect(events).toEqual(['post', 'ssr']);
+        expect(vite.environments.client?.isBuilt).toBe(false);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['custom', 'default', 'partial'])('regenerates in a task deferred by a %s build', async (kind) => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let deferred: Promise<unknown> | undefined;
+        const vite = await createTestBuilder(
+            kind === 'custom'
+                ? {
+                      async buildApp(builder) {
+                          assert.isDefined(builder.environments.client);
+                          assert.isDefined(builder.environments.ssr);
+                          const { client, ssr } = builder.environments;
+                          deferred = gate.then(() => builder.build(ssr));
+                          await builder.build(client);
+                      },
+                  }
+                : undefined,
+            {
+                name: 'defer-rebuild',
+                buildStart() {
+                    if (kind !== 'default' || deferred) return;
+                    const { client } = vite.environments;
+                    assert.isDefined(client);
+                    deferred = gate.then(() => vite.build(client));
+                },
+                buildApp:
+                    kind === 'partial'
+                        ? {
+                              order: 'post',
+                              async handler(builder) {
+                                  const { client, ssr } = builder.environments;
+                                  assert.isDefined(client);
+                                  assert.isDefined(ssr);
+                                  deferred = gate.then(() => builder.build(ssr));
+                                  await builder.build(client);
+                              },
+                          }
+                        : undefined,
+            }
+        );
+        await vite.buildApp();
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+        put('src/ops/a.graphql', 'query Deferred { products(ids: []) { id } }');
+        release();
+        await deferred;
+        expect(existsSync(join(root, 'src/generated/in-process/Deferred.ts'))).toBe(true);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('discards a successful generation when the first environment later fails', async () => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let deferred: Promise<unknown> | undefined;
+        const vite = await createTestBuilder(undefined, {
+            name: 'fail-client',
+            transform() {
+                if (this.environment.name !== 'client') return;
+                const { ssr } = vite.environments;
+                assert.isDefined(ssr);
+                deferred = gate.then(() => vite.build(ssr));
+                throw new Error('client failed');
+            },
+        });
+        await expect(vite.buildApp()).rejects.toThrow('client failed');
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+        put('src/ops/a.graphql', 'query Recovered { products(ids: []) { id } }');
+        release();
+        await deferred;
+        expect(existsSync(join(root, 'src/generated/in-process/Recovered.ts'))).toBe(true);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([undefined, {}])('shares generation in Vite default builds with builder %j', async (builder) => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        const vite = await createTestBuilder(builder);
+        await vite.buildApp();
+        const environments = Object.values(vite.environments);
+        expect(environments).toHaveLength(2);
+        expect(environments.every((env) => env.isBuilt)).toBe(true);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+
+        put('src/ops/a.graphql', 'query Edited { products(ids: []) { id } }');
+        assert.isDefined(vite.environments.client);
+        await vite.build(vite.environments.client);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+        expect(existsSync(join(root, 'src/generated/in-process/Edited.ts'))).toBe(true);
+    });
+
+    it('shares generation across build environments and starts fresh for the next build', async () => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        const { plugin, buildStart } = setup(queueOptions);
+        const start = (name: string, watching = false) =>
+            buildStart({ environment: { mode: 'build', name, config: { build: { watch: watching } } } });
+        expect(plugin.sharedDuringBuild).toBe(true);
+        const builder = {
+            async buildApp() {
+                await Promise.all([start('client'), start('ssr')]);
+                await start('worker');
+                await start('client', true);
+            },
+        };
+        (plugin.configResolved as Hook)({ root, resolve: { alias: [] }, builder });
+        await builder.buildApp();
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+        put('src/ops/a.graphql', 'query Edited { products(ids: []) { id } }');
+        await start('client');
+        expect(existsSync(join(root, 'src/generated/in-process/Edited.ts'))).toBe(true);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(3);
+        await builder.buildApp();
+        expect(syncSchemaFile).toHaveBeenCalledTimes(5);
+    });
+
+    it('retries generation on a standalone build after an application build fails', async () => {
+        vi.mocked(syncSchemaFile).mockRejectedValueOnce(new Error('sync failed')).mockResolvedValue(SYNCED);
+        const vite = await createTestBuilder();
+        await expect(vite.buildApp()).rejects.toThrow('sync failed');
+        assert.isDefined(vite.environments.client);
+        await vite.build(vite.environments.client);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries failed generation inside the same custom Vite build', async () => {
+        vi.mocked(syncSchemaFile).mockRejectedValueOnce(new Error('sync failed')).mockResolvedValue(SYNCED);
+        const vite = await createTestBuilder({
+            async buildApp(builder) {
+                const { client, ssr } = builder.environments;
+                assert.isDefined(client);
+                assert.isDefined(ssr);
+                await expect(builder.build(client)).rejects.toThrow('sync failed');
+                put('src/ops/a.graphql', 'query Retried { products(ids: []) { id } }');
+                await builder.build(client);
+                await builder.build(ssr);
+            },
+        });
+        await vite.buildApp();
+        expect(existsSync(join(root, 'src/generated/in-process/Retried.ts'))).toBe(true);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('respects a custom Vite builder that only builds the client', async () => {
+        vi.mocked(syncSchemaFile).mockResolvedValue(SYNCED);
+        const vite = await createTestBuilder({
+            async buildApp(builder) {
+                expect(this).toBe(builder.config.builder);
+                assert.isDefined(builder.environments.client);
+                await builder.build(builder.environments.client);
+            },
+        });
+        await vite.buildApp();
+        expect(vite.environments.client?.isBuilt).toBe(true);
+        expect(vite.environments.ssr?.isBuilt).toBe(false);
+        expect(syncSchemaFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('batches pending edits into one sync after the active run finishes', async () => {
         const deferred = deferSyncs();
         const { configureServer, server, watcher } = setup(queueOptions);
         configureServer(server);
 
         edit(watcher);
+        watcher.emit('change', join(root, 'src/schema.ts'));
+        watcher.emit('change', join(root, 'src/schema.ts'));
         edit(watcher);
         await flush();
         expect(syncSchemaFile).toHaveBeenCalledTimes(1);
 
         deferred[0]?.resolve(SYNCED);
         await vi.waitFor(() => expect(syncSchemaFile).toHaveBeenCalledTimes(2));
+        put('src/ops/a.graphql', 'query Pending { products(ids: []) { id } }');
+        deferred[1]?.resolve(SYNCED);
+        await vi.waitFor(() => expect(existsSync(join(root, 'src/generated/in-process/Pending.ts'))).toBe(true));
+        await flush();
+        expect(syncSchemaFile).toHaveBeenCalledTimes(2);
     });
 
     it('reports a failed run to the dev server and still runs the next one', async () => {
