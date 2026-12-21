@@ -41,15 +41,15 @@ import { createMutationRules } from './rules/mutations.server';
 
 /**
  * The validation rules `createGraphqlEngine` applies unless `rules` is given: queries are limited to depth 20, 100
- * aliases and 1000 fields, and schema introspection to one `__schema` or `__type` root of depth 16 and 250 fields
- * (`createLimitsRule`; the standard introspection query has depth 15 and 220 fields, 232 with every optional flag, which
- * is the most the GraphiQL page sends), and `registerCustomer` and
+ * aliases, 1000 fields, four @defer uses and one @stream use, and schema introspection to one `__schema` or `__type`
+ * root of depth 16 and 250 fields (`createLimitsRule`; the standard introspection query has depth 15 and 220 fields,
+ * 232 with every optional flag, which is the most the GraphiQL page sends), and `registerCustomer` and
  * `updateCustomerPassword` must be the only root field of their operation (`createMutationRules`). Only the GraphiQL
  * endpoint allows introspection; the `/api/graphql` endpoint rejects it in the same validation pass.
  */
 export const DEFAULT_GRAPHQL_RULES: readonly ValidationRule[] = [
     createLimitsRule({
-        operation: { maxDepth: 20, maxFieldCount: 1000, maxAliasCount: 100 },
+        operation: { maxDepth: 20, maxFieldCount: 1000, maxAliasCount: 100, maxDeferCount: 4, maxStreamCount: 1 },
         introspection: { maxDepth: 16, maxFieldCount: 250, maxRootCount: 1 },
     }),
     ...createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] }),

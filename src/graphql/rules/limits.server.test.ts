@@ -31,6 +31,7 @@ import {
 } from 'graphql';
 import { describe, expect, test } from 'vitest';
 import { createLimitsRule } from './limits.server';
+import { createMutationRules } from './mutations.server';
 import type { LimitsOptions } from './types';
 
 const schema = buildSchema(
@@ -58,6 +59,60 @@ const messages = (source: string, limits: LimitsOptions) =>
     validate(schema, parse(source), [...specifiedRules, createLimitsRule(limits)]).map((error) => error.message);
 
 describe('createLimitsRule', () => {
+    test('charges deferred and streamed selections to the whole query per spread', () => {
+        const incrementalErrors = (document: string, options: LimitsOptions) =>
+            validate(schema, parse(document), [createLimitsRule(options)]);
+        const source =
+            '{ b @include(if: true) ...F @defer ...F } fragment F on Query { ... @defer(if: false) { a @stream(if: false) { x: n } } }';
+        const operation = {
+            maxDeferCount: 3,
+            maxStreamCount: 2,
+            maxDepth: 2,
+            maxFieldCount: 5,
+            maxAliasCount: 2,
+        };
+        expect(incrementalErrors(source, { operation })).toEqual([]);
+        for (const key of Object.keys(operation) as (keyof typeof operation)[]) {
+            expect(incrementalErrors(source, { operation: { ...operation, [key]: operation[key] - 1 } })).toHaveLength(
+                1
+            );
+        }
+        const disabled = { operation: { maxStreamCount: 0 }, introspection: {} };
+        // Other validation rules reject a missing selection set. The limit must still handle it.
+        expect(incrementalErrors('{ __schema }', disabled)).toEqual([]);
+        const errors = incrementalErrors('{ __schema { types @stream { name } } }', disabled);
+        expect(errors.map((error) => error.message)).toEqual(['@stream count is 1, the limit is 0.']);
+    });
+
+    test('counts deferred introspection selections against the operation limit', () => {
+        const document = parse('{ __schema { ... @defer { queryType { name } } } }');
+        const rule = createLimitsRule({ operation: { maxDeferCount: 0 }, introspection: {} });
+        expect(validate(schema, document, [rule]).map((error) => error.message)).toEqual([
+            '@defer count is 1, the limit is 0.',
+        ]);
+    });
+
+    test.each(['maxDeferCount', 'maxStreamCount'] as const)('enforces %s alone', (key) => {
+        const document = parse('{ ... @defer { a @stream { n } } }');
+        const errors = (limit: number) =>
+            validate(schema, document, [createLimitsRule({ operation: { [key]: limit } })]);
+        expect(errors(1)).toEqual([]);
+        expect(errors(0)).toHaveLength(1);
+    });
+
+    test.each([true, false])('keeps directive limits independent of allowIncremental=%s', (allowIncremental) => {
+        const document = parse('mutation { m { ... @defer { n @stream } } }');
+        const rules = createMutationRules({ allowIncremental });
+        const limits = createLimitsRule({ operation: { maxDeferCount: 0, maxStreamCount: 0 } });
+        const policyErrors = validate(schema, document, rules);
+        expect(policyErrors).toHaveLength(allowIncremental ? 0 : 2);
+        const errors = validate(schema, document, [limits, ...rules]);
+        expect(errors).toHaveLength(policyErrors.length + 2);
+        expect(errors.map((error) => error.message)).toEqual(
+            expect.arrayContaining(['@defer count is 1, the limit is 0.', '@stream count is 1, the limit is 0.'])
+        );
+    });
+
     test('enforces nothing when no limit is given', () => {
         expect(messages('{ x: b y: b a { b { c } } }', {})).toEqual([]);
     });
@@ -281,7 +336,7 @@ describe('createLimitsRule', () => {
         ])('throws a RangeError for one %s', (_label, options, name) => {
             expect(() => createLimitsRule(options as unknown as LimitsOptions)).toThrow(RangeError);
             expect(() => createLimitsRule(options as unknown as LimitsOptions)).toThrow(
-                `createLimitsRule: unknown option ${name}; limits go in operation: { maxDepth, maxAliasCount, maxFieldCount } or introspection: { maxDepth, maxFieldCount, maxRootCount }`
+                `createLimitsRule: unknown option ${name}; limits go in operation: { maxDepth, maxAliasCount, maxFieldCount, maxDeferCount, maxStreamCount } or introspection: { maxDepth, maxFieldCount, maxRootCount }`
             );
         });
 
@@ -301,7 +356,13 @@ describe('createLimitsRule', () => {
             ['a string', '3'],
             ['null', null],
         ])('throws a RangeError when creating the rule with %s', (_label, value) => {
-            for (const name of ['maxDepth', 'maxAliasCount', 'maxFieldCount'] as const) {
+            for (const name of [
+                'maxDepth',
+                'maxAliasCount',
+                'maxFieldCount',
+                'maxDeferCount',
+                'maxStreamCount',
+            ] as const) {
                 const limits = { operation: { [name]: value } } as unknown as LimitsOptions;
 
                 expect(() => createLimitsRule(limits)).toThrow(RangeError);
@@ -441,7 +502,13 @@ describe('createLimitsRule', () => {
             ['a string', '3'],
             ['null', null],
         ])('throws a RangeError when the function returns %s', (_label, value) => {
-            for (const name of ['maxDepth', 'maxAliasCount', 'maxFieldCount'] as const) {
+            for (const name of [
+                'maxDepth',
+                'maxAliasCount',
+                'maxFieldCount',
+                'maxDeferCount',
+                'maxStreamCount',
+            ] as const) {
                 const limits = { operation: { [name]: () => value } } as unknown as LimitsOptions;
 
                 expect(() => messages('{ b }', limits)).toThrow(RangeError);

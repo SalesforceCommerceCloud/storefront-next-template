@@ -33,6 +33,16 @@ import schemaModule from './schema/schema-module.server';
 const nested = (depth: number) => `{ ${'a { '.repeat(depth)}x${' }'.repeat(depth)} }`;
 
 describe('config.server', () => {
+    test('allows four deferrals and one stream together and limits each independently', () => {
+        const errors = (defers: number, streams: number) => {
+            const source = `{ ${'... @defer { __typename } '.repeat(defers)} ${'items @stream '.repeat(streams)} }`;
+            return validate(schemaModule, parse(source), [...DEFAULT_GRAPHQL_RULES]).map((error) => error.message);
+        };
+        expect(errors(4, 1)).toEqual([]);
+        expect(errors(5, 1)).toEqual(['@defer count is 5, the limit is 4.']);
+        expect(errors(4, 2)).toEqual(['@stream count is 2, the limit is 1.']);
+    });
+
     test('limits query depth to 20 by default', () => {
         const messages = (depth: number) =>
             validate(schemaModule, parse(nested(depth)), [...DEFAULT_GRAPHQL_RULES]).map((error) => error.message);

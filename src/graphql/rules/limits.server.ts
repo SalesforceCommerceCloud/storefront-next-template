@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 /**
- * Validation rule that bounds the size of an operation (`operation`: field nesting depth, number of aliased fields and
- * number of selected fields) and of its schema introspection (`introspection`: depth, number of fields and number of
- * `__schema` / `__type` roots). Every limit is optional and only the ones given are enforced. A limit is a number, or a
- * function that picks the number for each operation of the document. Without `introspection`, `__schema` and `__type`
- * count under the `operation` limits like any other selection; with it, their inside counts only against `introspection`.
+ * Bounds operation depth, aliases, fields and uses of `@defer` and `@stream`. An optional introspection budget
+ * separately limits depth, fields and the number of `__schema` and `__type` roots. Without it, introspection fields
+ * count like any other selection. Directive counts always span the entire operation.
+ * Each limit is optional and accepts a number or a function that selects a limit for each operation.
  * Pass the rule to `createGraphqlEngine({ rules })`.
  */
 import {
@@ -35,6 +34,8 @@ import type { Limit, LimitsOptions } from './types';
 const INTROSPECTION_ROOTS: ReadonlySet<string> = new Set(['__schema', '__type']);
 
 interface Measure {
+    defer: number;
+    stream: number;
     depth: number;
     aliases: number;
     fields: number;
@@ -46,6 +47,8 @@ interface Measure {
 }
 
 const empty = (): Measure => ({
+    defer: 0,
+    stream: 0,
     depth: 0,
     aliases: 0,
     fields: 0,
@@ -54,8 +57,14 @@ const empty = (): Measure => ({
     introspectionRoots: 0,
 });
 
+function addDirectives(total: Measure, inner: Measure | undefined): void {
+    total.defer += inner?.defer ?? 0;
+    total.stream += inner?.stream ?? 0;
+}
+
 /** Adds `inner` to `total`; `levels`, `aliases` and `fields` are what the selection that holds `inner` adds itself. */
 function add(total: Measure, inner: Measure | undefined, levels = 0, aliases = 0, fields = 0): void {
+    addDirectives(total, inner);
     total.depth = Math.max(total.depth, levels + (inner?.depth ?? 0));
     total.aliases += aliases + (inner?.aliases ?? 0);
     total.fields += fields + (inner?.fields ?? 0);
@@ -64,7 +73,7 @@ function add(total: Measure, inner: Measure | undefined, levels = 0, aliases = 0
     total.introspectionRoots += inner?.introspectionRoots ?? 0;
 }
 
-const OPERATION_LIMITS = ['maxDepth', 'maxAliasCount', 'maxFieldCount'] as const;
+const OPERATION_LIMITS = ['maxDepth', 'maxAliasCount', 'maxFieldCount', 'maxDeferCount', 'maxStreamCount'] as const;
 const INTROSPECTION_LIMITS = ['maxDepth', 'maxFieldCount', 'maxRootCount'] as const;
 
 /** The name of a limit as the errors give it: `operation.maxDepth`, `introspection.maxRootCount`, ... */
@@ -120,12 +129,11 @@ export function createLimitsRule(options: LimitsOptions): ValidationRule {
     }
     const { maxDepth, maxAliasCount, maxFieldCount } = operation;
     const limits: [LimitName, Limit | undefined][] = [
-        ['operation.maxDepth', maxDepth],
-        ['operation.maxAliasCount', maxAliasCount],
-        ['operation.maxFieldCount', maxFieldCount],
-        ['introspection.maxDepth', introspection?.maxDepth],
-        ['introspection.maxFieldCount', introspection?.maxFieldCount],
-        ['introspection.maxRootCount', introspection?.maxRootCount],
+        ...OPERATION_LIMITS.map((key): [LimitName, Limit | undefined] => [`operation.${key}`, operation[key]]),
+        ...INTROSPECTION_LIMITS.map((key): [LimitName, Limit | undefined] => [
+            `introspection.${key}`,
+            introspection?.[key],
+        ]),
     ];
     for (const [name, limit] of limits) {
         if (typeof limit !== 'function')
@@ -143,12 +151,17 @@ export function createLimitsRule(options: LimitsOptions): ValidationRule {
         const measure = (set: SelectionSetNode, spreading: ReadonlySet<string>): Measure => {
             const total = empty();
             for (const selection of set.selections) {
+                for (const directive of selection.directives ?? []) {
+                    const name = directive.name.value;
+                    if (name === 'defer' || name === 'stream') total[name]++;
+                }
                 if (selection.kind === Kind.FIELD) {
                     const inner = selection.selectionSet ? measure(selection.selectionSet, spreading) : undefined;
                     const aliases = selection.alias ? 1 : 0;
                     if (introspection && INTROSPECTION_ROOTS.has(selection.name.value)) {
-                        // The inside of an introspection root counts against the introspection budget only; the root
-                        // itself counts as one field, one level and, when aliased, one alias.
+                        // Charge nested directives to the operation, but keep nested fields and depth in the
+                        // introspection budget. The root still contributes one field, one level and any alias.
+                        addDirectives(total, inner);
                         add(total, undefined, 1, aliases, 1);
                         total.introspectionDepth = Math.max(total.introspectionDepth, 1 + (inner?.depth ?? 0));
                         total.introspectionFields += 1 + (inner?.fields ?? 0);
@@ -204,6 +217,15 @@ export function createLimitsRule(options: LimitsOptions): ValidationRule {
                     size.fields,
                     (max) => `Operation selects ${size.fields} fields, the limit is ${max}.`
                 );
+                const checkDirectives = (key: 'maxDeferCount' | 'maxStreamCount', label: string, count: number) =>
+                    check(
+                        `operation.${key}`,
+                        operation[key],
+                        count,
+                        (max) => `${label} count is ${count}, the limit is ${max}.`
+                    );
+                checkDirectives('maxDeferCount', '@defer', size.defer);
+                checkDirectives('maxStreamCount', '@stream', size.stream);
                 if (introspection) {
                     check(
                         'introspection.maxDepth',

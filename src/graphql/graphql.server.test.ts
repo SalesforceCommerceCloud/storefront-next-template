@@ -32,11 +32,12 @@ import { generateGraphqlOperations } from '@salesforce/storefront-next-dev/graph
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import { createExecutor } from './execute.server';
-import { createUpstreamCallLimit } from './middleware/limits.server';
+import { createOperationDeadline, createUpstreamCallLimit } from './middleware/limits.server';
 import { createLimitsRule } from './rules/limits.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
 import { getGraphqlEngine } from './engine.server';
 import {
+    DEFAULT_GRAPHQL_RULES,
     DEFAULT_ALLOWED_CONTENT_TYPES,
     DEFAULT_CORS_ALLOWED_ORIGINS,
     DEFAULT_MAX_REQUEST_BODY_BYTES,
@@ -1164,6 +1165,67 @@ describe('upstream call limit', () => {
 
     afterEach(() => {
         vi.unstubAllGlobals();
+    });
+
+    const deferredCalls = (count: number) =>
+        `{ __typename ${Array.from({ length: count }, (_, i) => `... @defer { a${i}: threeCalls }`).join(' ')} }`;
+
+    test.each([4, 5])('validates %i deferred groups before sending upstream requests', async (count) => {
+        const send = vi.fn(() => Promise.resolve(new Response('{}')));
+        vi.stubGlobal('fetch', send);
+        const { gql } = createTestGraphql(
+            { extensions: [calls], rules: DEFAULT_GRAPHQL_RULES },
+            clientsSending as never
+        );
+        const body = await (await post(gql, deferredCalls(count), { accept: 'text/event-stream' })).text();
+        expect(send).toHaveBeenCalledTimes(count === 4 ? 12 : 0);
+        if (count === 5) {
+            expect(body).toContain('@defer count is 5, the limit is 4.');
+        } else {
+            const parts = sseParts(body);
+            expect(parts[0]?.data).toEqual({ __typename: 'Query' });
+            expect(merge(parts as Part[])).toEqual({ __typename: 'Query', a0: 3, a1: 3, a2: 3, a3: 3 });
+        }
+    });
+
+    test('ends deferred work at the operation deadline', async () => {
+        vi.stubGlobal('fetch', () => new Promise<Response>(() => {}));
+        const { gql } = createTestGraphql(
+            { extensions: [calls], middleware: { operation: [createOperationDeadline(50)] } },
+            clientsSending as never
+        );
+        const body = await (await post(gql, deferredCalls(4), { accept: 'text/event-stream' })).text();
+        const [initial, ...rest] = sseParts(body);
+        expect(initial).toMatchObject({ data: { __typename: 'Query' }, hasNext: true });
+        expect(initial?.errors).toBeUndefined();
+        expect(JSON.stringify(rest)).toContain('DEADLINE_EXCEEDED');
+    });
+
+    test.each([
+        '{ threeCalls ... @defer { later: threeCalls } }',
+        '{ rows @stream(initialCount: 1) { value } }',
+    ])('shares the upstream budget across incremental parts of %s', async (document) => {
+        const rows = {
+            name: 'rows',
+            typeDefs: 'type CallRow { value: Int } extend type Query { rows: [CallRow] }',
+            resolvers: {
+                Query: { rows: () => Array.from({ length: 100 }, () => ({})) },
+                CallRow: { value: calls.resolvers.Query.threeCalls },
+            },
+        };
+        const send = vi.fn(() => Promise.resolve(new Response('{}')));
+        vi.stubGlobal('fetch', send);
+        const { gql } = createTestGraphql(
+            { extensions: [calls, rows], middleware: { operation: [createUpstreamCallLimit(3)] } },
+            clientsSending as never
+        );
+        const body = await (await post(gql, document, { accept: 'text/event-stream' })).text();
+        const [initial, ...rest] = sseParts(body);
+        expect(initial?.data).toEqual(document.includes('@stream') ? { rows: [{ value: 3 }] } : { threeCalls: 3 });
+        expect(initial?.errors).toBeUndefined();
+        expect(initial).toMatchObject({ hasNext: true });
+        expect(JSON.stringify(rest)).toContain('TOO_MANY_UPSTREAM_CALLS');
+        expect(send).toHaveBeenCalledTimes(3);
     });
 
     test('fails the call over the limit over HTTP, with the error of the limit', async () => {

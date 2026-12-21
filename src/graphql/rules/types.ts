@@ -41,6 +41,10 @@ export interface IntrospectionLimitsOptions {
 
 /** Limits on the size of an operation. A limit left out is not enforced. */
 export interface OperationLimitsOptions {
+    /** Maximum @defer uses, counted per spread even when conditional. */
+    maxDeferCount?: Limit;
+    /** Maximum @stream uses, counted per spread even when conditional. */
+    maxStreamCount?: Limit;
     /** Maximum field nesting depth of an operation, fragments included. */
     maxDepth?: Limit;
     /** Maximum number of aliased fields in an operation, fragments included. */
@@ -53,9 +57,9 @@ export interface LimitsOptions {
     /** Limits on every operation. Without `introspection`, they apply to `__schema` and `__type` selections too. */
     operation?: OperationLimitsOptions;
     /**
-     * A budget of their own for `__schema` and `__type`. With it, the selections below them count only against this
-     * budget, so the `operation` limits can stay tight for storefront queries; the `__schema` and `__type` fields
-     * themselves still count as one field, one level of depth and, when aliased, one alias there.
+     * A budget of their own for `__schema` and `__type`. Nested fields and depth count only against this
+     * budget. Each root still counts as one field, one level and, when aliased, one alias under `operation`.
+     * The operation's @defer and @stream limits include directives inside these roots.
      */
     introspection?: IntrospectionLimitsOptions;
 }

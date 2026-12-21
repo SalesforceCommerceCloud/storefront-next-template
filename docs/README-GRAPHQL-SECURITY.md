@@ -34,6 +34,7 @@ In-process `execute()` skips the guard and the CORS, body, persisted-operation, 
 | Repeated `__schema` / `__type` roots multiply large responses | The introspection budget. `/api/graphql` serves no introspection at all | Anything else that repeats a large selection: set `maxFieldCount` for your schema | [Cheat Sheet]: Introspection + GraphiQL; the budget is our own |
 | One request fans out to many SCAPI calls | Upstream call cap | Slow calls: bounded by the deadline in the next row | [API4]; [Cheat Sheet]: Query Cost Analysis |
 | A slow request holds a connection and its upstream work | `createOperationDeadline`: `MRT_REQUEST_TIMEOUT` (else 16 seconds) per operation | A mutation that the deadline stops may already have changed state upstream | [API4]; [Cheat Sheet]: Timeouts |
+| Incremental delivery holds connections or triggers extra SCAPI requests | Four `@defer` uses and one `@stream` use per operation, plus the shared upstream call budget | One stream may still yield many items. Bound list sizes | [API4] |
 | A cross-site page makes a browser send a mutation | Cookie sessions refused on `/api/graphql`; origin check and allowed-content-type requirement for mutations | In-process `execute()` and other `POST` routes: [Defaults and limits](./README-GRAPHQL.md#defaults-and-limits) lists the checks they need | [CWE-352] |
 | A session-changing mutation sent together with other root fields | `exclusive` in `createMutationRules` | Rate of attempts: see [What the defaults do not cover](#what-the-defaults-do-not-cover) | Our own |
 | Arbitrary documents from the internet | Persisted operations, when your clients are your own | Off by default | [GraphQL.org]: Trusted documents |
@@ -59,7 +60,7 @@ A page on any origin can make a visitor's browser send a form-encoded `POST` wit
 
 ## How the numbers fit together
 
-The limits act in sequence: body (bytes) → parse (tokens, characters) → validation (depth, aliases, fields) → middleware (upstream calls). Each limit catches what the previous limit can't see:
+The limits act in sequence: body (bytes) → parse (tokens, characters) → validation (depth, aliases, fields, incremental directives) → middleware (upstream calls). Each limit catches what the previous limit can't see:
 
 - Comments and whitespace cost no tokens, so the source length cap bounds a document that's padded with them, and the token cap bounds dense documents. The body cap bounds the variables JSON of a `POST`, which the parser doesn't see. A `GET` has no body. The source length cap bounds its document, and only the URL length limit of your server or CDN bounds its `variables` and `extensions`.
 - A field with arguments costs several tokens, so the field limit doesn't bound tokens.
@@ -78,6 +79,21 @@ The constants are independent in code. To allow larger operations, raise them in
 The introspection budget is separate. The standard introspection query is fixed by graphql-js and doesn't grow with your schema or your app, so its limits sit just above it and don't follow the operation limits. It also fits under the body and token limits in the preceding table.
 
 To size the caps for your own operations, parse your largest operation with `parse(document, { maxLexicalTokens: N })` from `graphql`. The call throws an error when the document has more than `N` tokens, so lower `N` until it fails. Size the characters the same way with `maxSourceLength`.
+
+### Incremental delivery
+
+Configure these independent limits under `operation` in `DEFAULT_GRAPHQL_RULES` in `graphql/config.server.ts`.
+
+| Setting | Default | Counts |
+| --- | --- | --- |
+| `maxStreamCount` | 1 | Only `@stream` |
+| `maxDeferCount` | 4 | Only `@defer` |
+
+Omit any limit to leave that check off. Zero disallows the directives it counts. An operation can use all four deferrals and one stream together. The engine counts conditional directives even when disabled and charges fragment contents once per spread. All limits apply to every operation, including mutations when `createMutationRules({ allowIncremental: true })` lifts the separate mutation prohibition.
+
+The storefront ships no production query requiring incremental delivery. Four deferrals accommodate a few independent page sections. A single streamed list can produce many patches, so the default allows one stream. These are conservative starting values. Check custom queries before upgrading. Depth, aliases and fields include later selections. All parts share the upstream call budget, including a wider product lookup for deferred fields. The default operation deadline covers the entire response.
+
+The directive count cannot bound response time or patch count. A directive below a list can run for every item, and `initialCount` only controls how many items arrive initially. Limit pagination at the resolver and pass the operation signal to upstream clients so cancellation can stop outstanding work.
 
 ## Production setup
 
