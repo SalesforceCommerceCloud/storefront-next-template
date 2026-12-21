@@ -87,6 +87,57 @@ describe('prepare', () => {
         ).rejects.toThrow(message);
     });
 
+    it('rejects Basic auth whose password environment variable is not set', async () => {
+        const root = await project();
+        const passwordEnv = 'SFNEXT_AUDIT_TEST_UNSET_PASSWORD';
+        delete process.env[passwordEnv];
+        await expect(
+            prepare({
+                project: root,
+                workspace: path.join(root, 'out'),
+                build: false,
+                urls: ['home=https://shop.test/'],
+                basicAuth: { username: 'shopper', passwordEnv },
+            })
+        ).rejects.toThrow(`Environment variable ${passwordEnv} is empty or not set`);
+    });
+
+    it.each([
+        [{ username: '', passwordEnv: 'PW' }, 'Basic auth username must not be empty'],
+        [{ username: 'a:b', passwordEnv: 'PW' }, 'Basic auth username must not be empty'],
+        [{ username: 'shopper', passwordEnv: '1-bad' }, 'Invalid environment variable name: 1-bad'],
+    ])('rejects invalid Basic auth %j', async (basicAuth, message) => {
+        const root = await project();
+        await expect(
+            prepare({
+                project: root,
+                workspace: path.join(root, 'out'),
+                build: false,
+                urls: ['home=https://shop.test/'],
+                basicAuth,
+            })
+        ).rejects.toThrow(message);
+    });
+
+    it('rejects Basic auth over non-local HTTP before collecting', async () => {
+        const root = await project();
+        process.env.SFNEXT_AUDIT_TEST_PASSWORD = 'x';
+        try {
+            await expect(
+                prepare({
+                    project: root,
+                    workspace: path.join(root, 'out'),
+                    build: false,
+                    allowHttp: true,
+                    urls: ['home=http://shop.test/'],
+                    basicAuth: { username: 'shopper', passwordEnv: 'SFNEXT_AUDIT_TEST_PASSWORD' },
+                })
+            ).rejects.toThrow('Basic auth requires HTTPS: home');
+        } finally {
+            delete process.env.SFNEXT_AUDIT_TEST_PASSWORD;
+        }
+    });
+
     // Slow on Windows runners (timed out at the 5 s default).
     it('writes prepared.json pointing at the evaluate-rule instructions', { timeout: 30_000 }, async () => {
         const root = await project();

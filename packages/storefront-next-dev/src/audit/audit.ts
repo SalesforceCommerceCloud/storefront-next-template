@@ -24,6 +24,7 @@ import {
     ensureBrowser,
     playhouseBin,
     readExistingPlayhouseArchive,
+    type BasicAuth,
     type PageTarget,
     type Playhouse,
     type PlayhouseCollection,
@@ -81,6 +82,8 @@ export interface PrepareOptions {
     events?: string;
     /** Build the project for the bundle analysis (default true). */
     build?: boolean;
+    /** HTTP Basic auth for a password-protected storefront; the password is read from `passwordEnv`. */
+    basicAuth?: BasicAuth;
 }
 export interface FinalizeOptions {
     workspace: string;
@@ -121,6 +124,26 @@ const targets = (urls: readonly string[], allowHttp: boolean): PageTarget[] =>
         if (parsed.protocol === 'http:' && !allowHttp) throw new Error('HTTP requires explicit --allow-http');
         return target;
     });
+/** Fail before the browser download for mistakes Playhouse would otherwise report once per page. */
+function assertBasicAuth(
+    auth: BasicAuth,
+    requested: readonly PageTarget[],
+    requestedArchives: ReadonlyMap<string, string>
+): void {
+    // eslint-disable-next-line no-control-regex
+    if (!auth.username || /[:\u0000-\u001f\u007f]/.test(auth.username))
+        throw new Error('Basic auth username must not be empty or contain ":" or control characters');
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(auth.passwordEnv))
+        throw new Error(`Invalid environment variable name: ${auth.passwordEnv}`);
+    const collected = requested.filter((target) => !requestedArchives.has(target.label));
+    if (collected.length === 0) return;
+    if (!process.env[auth.passwordEnv]) throw new Error(`Environment variable ${auth.passwordEnv} is empty or not set`);
+    const insecure = collected.find((target) => {
+        const { protocol, hostname } = new URL(target.url);
+        return protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+    });
+    if (insecure) throw new Error(`Basic auth requires HTTPS: ${insecure.label}`);
+}
 const archives = (values: readonly string[]): Map<string, string> => {
     const entries = values.map((entry) => {
         const split = entry.indexOf('=');
@@ -182,6 +205,9 @@ export function prepare(options: PrepareOptions): Promise<string> {
         const requestedTargets = targets(options.urls ?? [], options.allowHttp === true);
         assertUniqueLabels(requestedTargets);
         const requestedArchives = archives(options.archives ?? []);
+        if (options.basicAuth) {
+            assertBasicAuth(options.basicAuth, requestedTargets, requestedArchives);
+        }
         const pages: PlayhouseCollection[] = [];
         const pageFailures: Array<PageTarget & { error: string }> = [];
         for (const label of requestedArchives.keys())
@@ -257,7 +283,7 @@ export function prepare(options: PrepareOptions): Promise<string> {
                           await readExistingPlayhouseArchive(playhouse, target, archive, collectionDir),
                           collectionDir
                       )
-                    : await collectWithPlayhouse(playhouse, target, collectionDir, runs);
+                    : await collectWithPlayhouse(playhouse, target, collectionDir, runs, options.basicAuth);
                 pages.push(collection);
                 const perf = perfFromSummary(await readJsonIfPresent(path.join(collection.archiveDir, 'summary.json')));
                 await emit(eventsFile, {

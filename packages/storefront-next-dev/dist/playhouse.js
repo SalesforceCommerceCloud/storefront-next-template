@@ -214,7 +214,7 @@ async function inspectPlayhouse(playhouse, cwd) {
 		describe
 	};
 }
-async function collectWithPlayhouse(playhouse, target, outputCwd, runs = 1) {
+async function collectWithPlayhouse(playhouse, target, outputCwd, runs = 1, basicAuth) {
 	const contract = await inspectPlayhouse(playhouse, outputCwd);
 	const ajv = new Ajv({ strict: false });
 	const resultInput = lastJson(await invoke(playhouse, [
@@ -224,7 +224,13 @@ async function collectWithPlayhouse(playhouse, target, outputCwd, runs = 1) {
 		"--runs",
 		String(runs),
 		"--retry-pattern-html",
-		"a^"
+		"a^",
+		...basicAuth ? [
+			"--auth-basic-username",
+			basicAuth.username,
+			"--auth-basic-password-env",
+			basicAuth.passwordEnv
+		] : []
 	], outputCwd));
 	if (!ajv.validate(contract.describe.outputs.runResult, resultInput)) throw new Error(`Playhouse run result failed its describe schema: ${ajv.errorsText()}`);
 	const result = runResultSchema.parse(resultInput);

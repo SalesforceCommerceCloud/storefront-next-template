@@ -50,6 +50,14 @@ Check every URL you'll use with:
 curl -sL -o /dev/null -w '%{http_code} %{url_effective}\n' <url>
 ```
 
+If the storefront is protected by HTTP Basic auth, plain `curl` gets `401`. Ask the user to export the password in an environment variable (for example `STOREFRONT_PASSWORD`) and send it through curl's config on stdin, so it never appears in a command line:
+
+```bash
+printf 'user = "%s:%s"\n' "$STOREFRONT_USER" "$STOREFRONT_PASSWORD" | curl -K - -sL -o /dev/null -w '%{http_code} %{url_effective}\n' <url>
+```
+
+Use the same `printf ... | curl -K -` form for every `curl` below. Only the exact host you audit gets the credentials, so a redirect to another host (for example apex to `www`) still returns `401`: use the final host in `--url`. Basic auth needs HTTPS.
+
 Expect `200` and a final URL on the same host, and use that final URL in the audit: product links often redirect to their canonical address. A redirect to a login, password or maintenance page also returns `200`, so look at the final URL too.
 
 1. **Home.** Check the address the user gave.
@@ -89,6 +97,7 @@ Only these options change what is collected. Use them only when the user asks:
 | More accurate, less noisy performance data | `--runs 3`. Collection time grows with the run count, so confirm the user accepts that before you add it. Never raise it on your own. |
 | No build of the project | `--no-build`. The bundle rules are then reported as not verified. |
 | A non-HTTPS URL (for example a staging host) | `--allow-http` |
+| A password-protected storefront (HTTP Basic auth) | `--auth-basic-username <user> --auth-basic-password-env <VAR>`. Ask the user to export the password in `<VAR>` themselves; never pass, print or store the password. |
 | Other or extra pages | Repeat `--url <label>=<url>`, and `--expected-page <label>` for each label the audit should cover (default `home`, `plp`, `pdp`). |
 
 ## 3. Start the dashboard, then prepare

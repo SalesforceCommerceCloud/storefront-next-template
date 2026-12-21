@@ -58,6 +58,16 @@ var Prepare = class Prepare extends AuditCommand {
 			helpValue: "<file>",
 			description: "Write progress events here instead of the run folder"
 		}),
+		"auth-basic-username": text({
+			helpValue: "<username>",
+			dependsOn: ["auth-basic-password-env"],
+			description: "Username for a password-protected (HTTP Basic auth) storefront"
+		}),
+		"auth-basic-password-env": text({
+			helpValue: "<env-var>",
+			dependsOn: ["auth-basic-username"],
+			description: "Name of the environment variable holding the Basic auth password (never pass the password itself)"
+		}),
 		build: Flags.boolean({
 			default: true,
 			allowNo: true,
@@ -76,7 +86,11 @@ var Prepare = class Prepare extends AuditCommand {
 			allowHttp: flags["allow-http"],
 			categories: flags.categories,
 			events: flags.events,
-			build: flags.build
+			build: flags.build,
+			...flags["auth-basic-username"] && flags["auth-basic-password-env"] ? { basicAuth: {
+				username: flags["auth-basic-username"],
+				passwordEnv: flags["auth-basic-password-env"]
+			} } : {}
 		});
 		await this.track("AUDIT_PREPARED", () => preparedAttributes(preparedPath, {
 			runs: flags.runs,

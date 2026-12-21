@@ -70,6 +70,28 @@ describe('audit prepare command', () => {
         expect(log).toHaveBeenCalledWith('/project/.site-audit/runs/2026-09-16T00-00-00Z/prepared.json');
     });
 
+    it('maps the Basic auth flags to a basicAuth option', async () => {
+        const cmd = command({
+            'project-directory': '/project',
+            runs: 1,
+            build: true,
+            'auth-basic-username': 'shopper',
+            'auth-basic-password-env': 'STOREFRONT_PASSWORD',
+        });
+        vi.spyOn(cmd, 'log').mockImplementation(() => {});
+
+        await cmd.run();
+
+        expect(prepare).toHaveBeenCalledWith(
+            expect.objectContaining({ basicAuth: { username: 'shopper', passwordEnv: 'STOREFRONT_PASSWORD' } })
+        );
+    });
+
+    it('requires both Basic auth flags together', () => {
+        expect(Prepare.flags['auth-basic-username'].dependsOn).toEqual(['auth-basic-password-env']);
+        expect(Prepare.flags['auth-basic-password-env'].dependsOn).toEqual(['auth-basic-username']);
+    });
+
     it('leaves the workspace to prepare, which defaults it from the project directory', async () => {
         const cmd = command({
             'project-directory': '/project',

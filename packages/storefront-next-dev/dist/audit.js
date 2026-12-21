@@ -1066,6 +1066,23 @@ const targets = (urls, allowHttp) => urls.map((entry) => {
 	if (parsed.protocol === "http:" && !allowHttp) throw new Error("HTTP requires explicit --allow-http");
 	return target;
 });
+/** Fail before the browser download for mistakes Playhouse would otherwise report once per page. */
+function assertBasicAuth(auth, requested, requestedArchives) {
+	if (!auth.username || /[:\u0000-\u001f\u007f]/.test(auth.username)) throw new Error("Basic auth username must not be empty or contain \":\" or control characters");
+	if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(auth.passwordEnv)) throw new Error(`Invalid environment variable name: ${auth.passwordEnv}`);
+	const collected = requested.filter((target) => !requestedArchives.has(target.label));
+	if (collected.length === 0) return;
+	if (!process.env[auth.passwordEnv]) throw new Error(`Environment variable ${auth.passwordEnv} is empty or not set`);
+	const insecure = collected.find((target) => {
+		const { protocol, hostname } = new URL(target.url);
+		return protocol === "http:" && ![
+			"localhost",
+			"127.0.0.1",
+			"[::1]"
+		].includes(hostname);
+	});
+	if (insecure) throw new Error(`Basic auth requires HTTPS: ${insecure.label}`);
+}
 const archives = (values) => {
 	const entries = values.map((entry) => {
 		const split = entry.indexOf("=");
@@ -1117,6 +1134,7 @@ function prepare(options) {
 		const requestedTargets = targets(options.urls ?? [], options.allowHttp === true);
 		assertUniqueLabels(requestedTargets);
 		const requestedArchives = archives(options.archives ?? []);
+		if (options.basicAuth) assertBasicAuth(options.basicAuth, requestedTargets, requestedArchives);
 		const pages = [];
 		const pageFailures = [];
 		for (const label of requestedArchives.keys()) if (!requestedTargets.some((target) => target.label === label)) throw new Error(`--archive ${label} requires a matching --url ${label}=https://…`);
@@ -1187,7 +1205,7 @@ function prepare(options) {
 			});
 			try {
 				const archive = requestedArchives.get(target.label);
-				const collection = archive ? await copyArchive(await readExistingPlayhouseArchive(playhouse, target, archive, collectionDir), collectionDir) : await collectWithPlayhouse(playhouse, target, collectionDir, runs);
+				const collection = archive ? await copyArchive(await readExistingPlayhouseArchive(playhouse, target, archive, collectionDir), collectionDir) : await collectWithPlayhouse(playhouse, target, collectionDir, runs, options.basicAuth);
 				pages.push(collection);
 				const perf = perfFromSummary(await readJsonIfPresent(path.join(collection.archiveDir, "summary.json")));
 				await emit(eventsFile, {

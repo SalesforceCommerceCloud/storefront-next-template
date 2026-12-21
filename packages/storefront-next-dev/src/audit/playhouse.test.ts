@@ -114,6 +114,31 @@ describe('collectWithPlayhouse', () => {
         ]);
     });
 
+    it('passes Basic auth by environment variable name, never the password', async () => {
+        const cwd = await tempDir('basic-auth');
+        await copyArchive(path.join(cwd, 'archive'), { declareHar: true });
+        const argvPath = path.join(cwd, 'argv.json');
+        const names = [...BASE, 'main-document.json', 'network.json', 'diagnostics.json', 'report.html'];
+        const bin = await fakePlayhouse(
+            cwd,
+            `import{writeFile}from'node:fs/promises';const a=process.argv.slice(2);if(a[0]==='describe')console.log(${JSON.stringify(describeJson(declared(names), { rawArtifacts: [HAR] }))});else{await writeFile(${JSON.stringify(argvPath)},JSON.stringify(a));console.log(${RUN_RESULT});}`
+        );
+        await collectWithPlayhouse({ bin }, home, cwd, 1, { username: 'shopper', passwordEnv: 'STOREFRONT_PASSWORD' });
+        expect(JSON.parse(await readFile(argvPath, 'utf8'))).toEqual([
+            'run',
+            'https://example.com',
+            '--json',
+            '--runs',
+            '1',
+            '--retry-pattern-html',
+            'a^',
+            '--auth-basic-username',
+            'shopper',
+            '--auth-basic-password-env',
+            'STOREFRONT_PASSWORD',
+        ]);
+    });
+
     it('reports the message of a Playhouse --json error', async () => {
         const cwd = await tempDir('json-error');
         const names = [...BASE, 'main-document.json', 'network.json', 'diagnostics.json'];

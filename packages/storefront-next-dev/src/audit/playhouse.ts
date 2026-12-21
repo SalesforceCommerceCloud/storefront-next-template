@@ -267,11 +267,18 @@ export async function inspectPlayhouse(
     return { version: describe.tool.version, describe };
 }
 
+/** HTTP Basic auth for a password-protected storefront; the password is read from the `passwordEnv` variable. */
+export interface BasicAuth {
+    username: string;
+    passwordEnv: string;
+}
+
 export async function collectWithPlayhouse(
     playhouse: Playhouse,
     target: PageTarget,
     outputCwd: string,
-    runs = 1
+    runs = 1,
+    basicAuth?: BasicAuth
 ): Promise<PlayhouseCollection> {
     const contract = await inspectPlayhouse(playhouse, outputCwd);
     const ajv = new Ajv({ strict: false });
@@ -289,6 +296,10 @@ export async function collectWithPlayhouse(
                 // always saves the main document or exposes a dedicated capture flag.
                 '--retry-pattern-html',
                 'a^',
+                // The password itself never appears in argv: Playhouse reads it from this environment variable.
+                ...(basicAuth
+                    ? ['--auth-basic-username', basicAuth.username, '--auth-basic-password-env', basicAuth.passwordEnv]
+                    : []),
             ],
             outputCwd
         )
