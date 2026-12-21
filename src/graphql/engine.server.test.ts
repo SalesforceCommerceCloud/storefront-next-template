@@ -20,14 +20,20 @@
  */
 import { RouterContextProvider } from 'react-router';
 import { parse } from 'graphql';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { loggerContext } from '@/lib/logger.server';
 import { createApiClientStats } from '@/lib/api-clients.stats.server';
 import type { SchemaExtension } from './schema/types';
 import { createGraphqlEngine, getGraphqlEngine } from './engine.server';
 import { createGraphqlServer } from './graphql.server';
 import type { GraphqlEngineOptions } from './types';
-import { DEFAULT_GRAPHQL_RULES, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_OPERATION_MIDDLEWARE } from './config.server';
+import {
+    DEFAULT_GRAPHQL_RULES,
+    DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_OPERATION_DEADLINE_MS,
+    DEFAULT_OPERATION_MIDDLEWARE,
+} from './config.server';
+import { createExecutor } from './execute.server';
 import { runWithInjectedExtensions } from './__fixtures__/schema-extensions';
 import {
     bearerRouterContext,
@@ -293,6 +299,95 @@ describe('defaults of createGraphqlEngine over HTTP', () => {
             expect.stringMatching(/^\[GraphQL\] query \(anonymous\)$/),
             expect.objectContaining({ errors: 1, errorCodes: ['TOO_MANY_UPSTREAM_CALLS'], upstreamCalls: 25 })
         );
+    });
+
+    describe('default deadline', () => {
+        /** Resolvers that wait until the operation's signal aborts. */
+        const waitForAbort = (_source: unknown, _args: unknown, { signal }: { signal: AbortSignal }) =>
+            new Promise<never>((_resolve, reject) => {
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+        const hanging: SchemaExtension = {
+            name: 'hanging',
+            typeDefs: 'extend type Query { hang: String } extend type Mutation { hangMutation: Boolean }',
+            resolvers: { Query: { hang: waitForAbort }, Mutation: { hangMutation: waitForAbort } },
+        };
+        const engine = () => runWithInjectedExtensions([hanging], () => createGraphqlEngine({ createClients }));
+
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        /** Advances the clock to `ms`: whether `pending` settled before it, and its first error code once it did. */
+        async function settleAfter(pending: Promise<{ errors?: { extensions?: { code?: string } }[] }>, ms: number) {
+            let settled = false;
+            const done = pending.finally(() => {
+                settled = true;
+            });
+            await vi.advanceTimersByTimeAsync(ms - 1);
+            const early = settled;
+            await vi.advanceTimersByTimeAsync(1);
+            return { early, code: (await done).errors?.[0]?.extensions?.code };
+        }
+
+        test.each([
+            ['query', '{ hang }'],
+            ['mutation', 'mutation { hangMutation }'],
+        ])('ends a %s over HTTP with DEADLINE_EXCEEDED after the deadline', async (_type, source) => {
+            const gql = createGraphqlServer(engine(), { endpoint: '/api/graphql' });
+            // Same-origin, so the mutation passes the origin guard.
+            const pending = Promise.resolve(
+                gql.fetch(
+                    ENDPOINT,
+                    {
+                        method: 'POST',
+                        headers: { ...JSON_HEADERS, origin: new URL(ENDPOINT).origin },
+                        body: JSON.stringify({ query: source }),
+                    },
+                    { routerContext: createRouterContext() }
+                )
+            ).then((response) => response.json() as Promise<{ errors?: { extensions?: { code?: string } }[] }>);
+
+            expect(await settleAfter(pending, DEFAULT_OPERATION_DEADLINE_MS)).toEqual({
+                early: false,
+                code: 'DEADLINE_EXCEEDED',
+            });
+        });
+
+        test('ends an in-process query with DEADLINE_EXCEEDED after the deadline', async () => {
+            const pending = createExecutor(engine())(
+                { request: new Request('http://localhost/page'), context: createRouterContext() },
+                { query: parse('{ hang }') as never }
+            ).then(
+                () => ({}),
+                (error: { extensions?: { code?: string } }) => ({ errors: [error] })
+            );
+
+            expect(await settleAfter(pending, DEFAULT_OPERATION_DEADLINE_MS)).toEqual({
+                early: false,
+                code: 'DEADLINE_EXCEEDED',
+            });
+        });
+
+        test.each([
+            [undefined, 16_000],
+            ['9000', 9000],
+            ['0', 16_000],
+            ['not-a-number', 16_000],
+        ])('with MRT_REQUEST_TIMEOUT=%s, the deadline is %i ms', async (value, expected) => {
+            if (value !== undefined) vi.stubEnv('MRT_REQUEST_TIMEOUT', value);
+            vi.resetModules();
+            try {
+                const config = await import('./config.server');
+                expect(config.DEFAULT_OPERATION_DEADLINE_MS).toBe(expected);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
     });
 
     test('rules: [] removes the default rules, and spreading the default keeps them', async () => {

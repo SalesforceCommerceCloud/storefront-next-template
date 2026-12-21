@@ -16,7 +16,8 @@
 /**
  * Where the GraphQL BFF is configured. Every storefront default lives here; edit the values below.
  *
- * - Validation rules and operation middleware: `DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE`.
+ * - Validation rules and operation middleware: `DEFAULT_GRAPHQL_RULES`, `DEFAULT_OPERATION_MIDDLEWARE` (with the
+ *   deadline `DEFAULT_OPERATION_DEADLINE_MS`).
  * - Request size: `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`.
  * - Errors reported per request: `DEFAULT_MAX_VALIDATION_ERRORS`, `DEFAULT_MAX_COERCION_ERRORS`.
  * - Operation name length in the log: `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH`; slow-operation threshold:
@@ -30,8 +31,8 @@
  * (`persistedOperations`), and Yoga's own settings in `createSharedYogaOptions` (`graphql.server.ts`).
  */
 import type { ValidationRule } from 'graphql';
-import { BEARER_CONTEXT_HEADERS } from '@/lib/api-clients.server';
-import { createUpstreamCallLimit } from './middleware/limits.server';
+import { BEARER_CONTEXT_HEADERS, getMrtRequestTimeoutMs } from '@/lib/api-clients.server';
+import { createOperationDeadline, createUpstreamCallLimit } from './middleware/limits.server';
 import { createOperationLogging } from './middleware/logging.server';
 import { createOperationTracing } from './middleware/tracing.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
@@ -109,6 +110,26 @@ export const DEFAULT_MAX_COERCION_ERRORS = 1;
 export const DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH = 64;
 
 /**
+ * How long an operation (query or mutation) runs, in milliseconds, before it ends with `DEADLINE_EXCEEDED` (HTTP 504)
+ * and its pending upstream calls are aborted (`createOperationDeadline` in `DEFAULT_OPERATION_MIDDLEWARE`). It covers
+ * every upstream call of the operation, in parallel or in sequence, and its deferred and streamed parts.
+ *
+ * It is the request window Managed Runtime gives the app, the same budget the SCAPI clients use, so clients of
+ * `/api/graphql`, such as native apps, get the longest wait the platform allows. Elsewhere it is 16 seconds, the
+ * shortest Managed Runtime limit. A page doesn't need a shorter deadline: data a loader streams from `execute()` is
+ * rejected after `streamTimeout` (5 seconds, `entry.server.tsx`), and the deadline then ends the upstream calls still
+ * running. Keep it at or below the request time limit of where you deploy.
+ *
+ * @env {string} [MRT_REQUEST_TIMEOUT] - Optional. Set by Managed Runtime: the request window in milliseconds, read
+ *   once when the module loads. Example: `"15000"`. Unset, unparseable or not positive → 16 seconds.
+ */
+export const DEFAULT_OPERATION_DEADLINE_MS = operationDeadlineMs(getMrtRequestTimeoutMs());
+
+function operationDeadlineMs(mrtRequestTimeoutMs: number | null): number {
+    return mrtRequestTimeoutMs !== null && mrtRequestTimeoutMs > 0 ? mrtRequestTimeoutMs : 16_000;
+}
+
+/**
  * The duration, in milliseconds, from which `createOperationLogging` writes an operation's line as a warning, so a slow
  * operation shows at the production default log level.
  */
@@ -116,14 +137,16 @@ export const DEFAULT_SLOW_OPERATION_MS = 1500;
 
 /**
  * The operation middleware `createGraphqlEngine` applies unless `middleware.operation` is given: a trace span per
- * operation while tracing is on (`createOperationTracing`), at most 25 upstream
- * calls per request (every call of the request's clients counts, from where the operation began) and one log line per
- * operation, with its name cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` characters and a warning for an
- * operation that is slow (`DEFAULT_SLOW_OPERATION_MS`) or ends with a fault.
+ * operation while tracing is on (`createOperationTracing`), at most 25 upstream calls per request (every call of the
+ * request's clients counts, from where the operation began), a deadline of `DEFAULT_OPERATION_DEADLINE_MS` per
+ * operation, and one log line per operation, with its name cut at `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` characters
+ * and a warning for an operation that is slow (`DEFAULT_SLOW_OPERATION_MS`) or ends with a fault. The defaults apply
+ * over HTTP and to in-process `execute()`.
  */
 export const DEFAULT_OPERATION_MIDDLEWARE: readonly GraphqlOperationMiddleware[] = [
     createOperationTracing({ maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH }),
     createUpstreamCallLimit(25),
+    createOperationDeadline(DEFAULT_OPERATION_DEADLINE_MS),
     createOperationLogging({
         maxNameLength: DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH,
         slowMs: DEFAULT_SLOW_OPERATION_MS,

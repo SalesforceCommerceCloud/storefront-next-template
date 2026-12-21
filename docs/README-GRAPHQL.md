@@ -465,7 +465,7 @@ Operations written in `.graphql` files are used through their generated import: 
 - There's no HTTP hop. The same schema, `rules`, `middleware`, and request context apply. The GraphQL guard, origin check, and CORS don't apply.
 - GraphQL errors throw the first error. To get `errors` and `completed` back instead, pass `errorPolicy: 'return'`.
 - If the page request is aborted, the pending promises are rejected.
-- React Router's `streamTimeout` (`entry.server.tsx`) ends the data stream with its own abort. It doesn't abort the request's signal, so `execute` keeps running until the operation finishes. To stop it, add `createOperationDeadline` ([limits](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)).
+- React Router's `streamTimeout` (`entry.server.tsx`) ends the data stream with its own abort. It doesn't abort the request's signal, so `execute` keeps running until the operation finishes. The default deadline stops it after `DEFAULT_OPERATION_DEADLINE_MS` ([limits](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)).
 - The server rejects a mutation when the page request is a `GET`.
 
 ### Streaming `@defer` and `@stream` to the page
@@ -812,7 +812,7 @@ For how the protections fit together, and what they don't cover, see [README-GRA
 | Request body | 10 kB. A larger body gets a 413 response | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_REQUEST_BODY_BYTES` in `config.server.ts`) |
 | Document size | 2,000 tokens and 10,000 characters. A larger document fails with a syntax error before validation | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_PARSE_TOKENS` and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts`) |
 | Errors per request | 1 validation error and 1 variable error on `/api/graphql`. Validation or coercion then stops with a "limit reached" error. The dev-only explorer applies no cap | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS` in `config.server.ts`) |
-| Request deadline | None | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`createOperationDeadline`) |
+| Request deadline | Per operation, over HTTP and in-process: `MRT_REQUEST_TIMEOUT` on Managed Runtime, otherwise 16 seconds | [Limits and defaults](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults) (`DEFAULT_OPERATION_DEADLINE_MS`) |
 | Cookie sessions on `/api/graphql` | Refused in every environment. Bearer requests and preflights always pass | `security.graphql.allowCookieSessions` in `config.server.ts` ([Who is the caller](#who-is-the-caller)) |
 | Introspection and GraphiQL | Off on `/api/graphql` in every environment; on at `/api/graphiql` in the dev server, or in a build made with `SFNEXT_GRAPHIQL=true`, and only while `security.graphql.allowGraphiql` is true at runtime | [GraphiQL](#graphiql) |
 | Mutations | A same-origin browser request, a request from an origin listed in `DEFAULT_MUTATION_ALLOWED_ORIGINS`, or a request with a bearer token. The body must be of an allowed type (JSON by default, `DEFAULT_ALLOWED_CONTENT_TYPES`) | [How do I allow another origin?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
@@ -833,7 +833,7 @@ The origin check guards `/api/graphql` only. In-process `execute` skips it, and 
 - A resource route (a route without a component) has no such check, and a request without an `Origin` header passes React Router's check. Check the origin yourself before the route calls `execute` or changes state through cookies.
 - Bearer requests need no origin check, because a browser doesn't attach that header on its own.
 
-With `createOperationDeadline` registered, a request that passes the deadline gets a `DEADLINE_EXCEEDED` error (HTTP 504), even when a middleware ignores the signal. A deferred or streamed part that hits the deadline ends the stream with that error as its last part.
+A request that passes its deadline gets a `DEADLINE_EXCEEDED` error (HTTP 504), even when a middleware ignores the signal. A deferred or streamed part that hits the deadline ends the stream with that error as its last part.
 
 The security headers always apply to `/api/graphql`. The middleware skips `/api/graphiql` only while that route answers, because GraphiQL's inline scripts can't carry the CSP nonce ([README-SECURITY-HEADERS.md](./README-SECURITY-HEADERS.md)).
 
@@ -953,7 +953,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 | `403 MUTATION_ORIGIN_FORBIDDEN` | `Origin` (or `Referer`) against the BFF's origin. A proxy can change the origin that the server sees | Send from the storefront origin, add the origin to `DEFAULT_MUTATION_ALLOWED_ORIGINS`, or use a bearer token |
 | `415 MUTATION_CONTENT_TYPE_UNSUPPORTED` | `content-type` of the mutation | Send `application/json` (or `application/graphql+json`), or add the type to `DEFAULT_ALLOWED_CONTENT_TYPES` |
 | HTTP 200 with `errors` and `data: null` | `errors[0].extensions.code` against [Errors](#errors) | GraphQL reports failures in the body, so always read `errors` |
-| `504 DEADLINE_EXCEEDED` | `createOperationDeadline` in the middleware of `createGraphqlEngine` | Select less data, or raise its `ms` |
+| `504 DEADLINE_EXCEEDED` | `createOperationDeadline` in `DEFAULT_OPERATION_MIDDLEWARE` | Select less data, or raise `DEFAULT_OPERATION_DEADLINE_MS` |
 | `TOO_MANY_UPSTREAM_CALLS` | How many products and searches the operation fans out to | Select fewer products per request, or raise the `max` of `createUpstreamCallLimit` |
 | `BAD_USER_INPUT` on a mutation with `@defer` / `@stream` | `createMutationRules` options | Remove the directive, or set `allowIncremental` |
 | `BAD_USER_INPUT` on `registerCustomer` / `updateCustomerPassword` | They must be the only root field | Send them alone |
@@ -994,7 +994,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 - Make sure `DEFAULT_CORS_ALLOWED_ORIGINS` lists only exact origins that you control, with no wildcard.
 - If a proxy changes the origin that the server sees, list your public origin in `DEFAULT_MUTATION_ALLOWED_ORIGINS`. Otherwise, browser mutations return `MUTATION_ORIGIN_FORBIDDEN`.
 - Review the [limits](#defaults-and-limits) for your catalog and traffic.
-- Add `createOperationDeadline` to the operation middleware. It's off by default.
+- Keep `DEFAULT_OPERATION_DEADLINE_MS` at or below the request time limit of where you deploy. The default follows `MRT_REQUEST_TIMEOUT` on Managed Runtime and is 16 seconds elsewhere.
 - Set `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, and `DEFAULT_MAX_SOURCE_LENGTH` in `config.server.ts` to what your operations need. The defaults are 10 kB, 2,000 tokens, and 10,000 characters. They bound the cost of parsing, which runs before every validation rule.
 - Operation logging is on in production too, but a healthy operation logs at `info`, and the logger's production default is `warn`. Lower the level (`SFCC_LOG_LEVEL=info`) to see every operation. Slow (over 1500 ms) operations, those that fail with a fault, and guard rejections (also those of persisted operations: unknown id, no id, id together with a document) log at `warn` and always show. The line carries `duration` with the milliseconds (two decimals) of each phase (over HTTP `parse`, `validate`, `context`, `execute`, and the sum `total`, which the slow threshold uses). Lines hold names, durations, error codes, and counts, never variables or documents. To turn it off, remove `createOperationLogging()`.
 - Make sure that native clients keep the access and refresh tokens in the platform's secure storage, and that nothing logs bearer tokens or the `session` result of `updateCustomerPassword`.

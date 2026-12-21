@@ -18,7 +18,7 @@ A request passes through these stages from top to bottom. A request that's rejec
 | Validation rules | Depth, alias and field limits; the `__schema` / `__type` budget; mutation rules; at most `DEFAULT_MAX_VALIDATION_ERRORS` errors reported, then validation stops (variable errors: `DEFAULT_MAX_COERCION_ERRORS`) | [Rules vs middleware](./README-GRAPHQL-CUSTOMIZATION.md#rules-vs-middleware) |
 | Mutation guard | A mutation needs a same-origin browser request, an allowed origin, or a bearer token, and a body of an allowed content type. The guard runs after the document parses and validates | [Allow another origin](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-allow-another-origin) |
 | Content-type guard | Any other operation in a body whose content type isn't in `DEFAULT_ALLOWED_CONTENT_TYPES` (JSON by default) is refused with `CONTENT_TYPE_UNSUPPORTED` (415). The guard runs after the mutation guard, once the document parses and validates | [Request methods and content types](#request-methods-and-content-types) |
-| Operation middleware | Upstream call cap; optional deadline; logging; tracing | [Cap upstream calls](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-cap-upstream-calls-per-request) |
+| Operation middleware | Upstream call cap; deadline; logging; tracing | [Cap upstream calls](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-cap-upstream-calls-per-request) |
 | Field middleware and resolvers | Authorization per field or per operation; your own checks | [Authorization and locking](./README-GRAPHQL-CUSTOMIZATION.md#authorization-and-locking) |
 | Response | Errors masked; `Cache-Control: no-store`; response headers allowlisted | [Restrict headers](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-restrict-headers) |
 
@@ -32,8 +32,8 @@ In-process `execute()` skips the guard and the CORS, body, persisted-operation, 
 | A small document that is expensive to run (deep nesting, many aliases, many fields) | Depth, alias and field rules, before anything executes | Cost that depends on variables: the catalog queries cap their argument values (next row), other resolvers don't | [Cheat Sheet]: Query Limiting; [GraphQL.org]: Depth limiting |
 | A small document with large argument values (a `limit` of thousands, a list of thousands of ids) makes SCAPI do disproportionate work | Argument caps in the catalog resolvers (`ARGUMENT_LIMITS`): over-cap values fail with `BAD_USER_INPUT` before any SCAPI call | Arguments of resolvers you add: bound them the same way ([how-to](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)) | [API4]; the id, length, `inventoryIds`, `q`, `sort` and refinement caps follow SCAPI's documented bounds, the others are the BFF's own |
 | Repeated `__schema` / `__type` roots multiply large responses | The introspection budget. `/api/graphql` serves no introspection at all | Anything else that repeats a large selection: set `maxFieldCount` for your schema | [Cheat Sheet]: Introspection + GraphiQL; the budget is our own |
-| One request fans out to many SCAPI calls | Upstream call cap | Slow calls: without `createOperationDeadline`, a request runs until it finishes | [API4]; [Cheat Sheet]: Query Cost Analysis |
-| A slow request holds a connection and its upstream work | `createOperationDeadline` | Off by default | [API4]; [Cheat Sheet]: Timeouts |
+| One request fans out to many SCAPI calls | Upstream call cap | Slow calls: bounded by the deadline in the next row | [API4]; [Cheat Sheet]: Query Cost Analysis |
+| A slow request holds a connection and its upstream work | `createOperationDeadline`: `MRT_REQUEST_TIMEOUT` (else 16 seconds) per operation | A mutation that the deadline stops may already have changed state upstream | [API4]; [Cheat Sheet]: Timeouts |
 | A cross-site page makes a browser send a mutation | Cookie sessions refused on `/api/graphql`; origin check and allowed-content-type requirement for mutations | In-process `execute()` and other `POST` routes: [Defaults and limits](./README-GRAPHQL.md#defaults-and-limits) lists the checks they need | [CWE-352] |
 | A session-changing mutation sent together with other root fields | `exclusive` in `createMutationRules` | Rate of attempts: see [What the defaults do not cover](#what-the-defaults-do-not-cover) | Our own |
 | Arbitrary documents from the internet | Persisted operations, when your clients are your own | Off by default | [GraphQL.org]: Trusted documents |
@@ -82,7 +82,7 @@ To size the caps for your own operations, parse your largest operation with `par
 ## Production setup
 
 1. [Lock the BFF to your persisted operations](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations) if only your own clients call it. The BFF then rejects unlisted documents, but the parse-stage limits still apply to listed documents.
-2. Register `createOperationDeadline`. It's off by default.
+2. Keep `DEFAULT_OPERATION_DEADLINE_MS` below the request time limit of where you deploy.
 3. Run the checklist in [Before you ship](./README-GRAPHQL.md#before-you-ship).
 
 ## What the defaults do not cover

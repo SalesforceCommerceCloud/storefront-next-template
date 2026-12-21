@@ -18,7 +18,7 @@ To call the endpoint, see [README-GRAPHQL.md](./README-GRAPHQL.md). For headless
 | Call a custom SCAPI API | `src/scapi/custom-clients.ts` (generated) | [Call a custom SCAPI API](#how-do-i-call-a-custom-scapi-api-from-a-resolver) |
 | Change depth, alias, field or upstream-call limits | `DEFAULT_GRAPHQL_RULES` and `DEFAULT_OPERATION_MIDDLEWARE` in `config.server.ts` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Give some operations other depth, alias or field limits | `createLimitsRule` in `DEFAULT_GRAPHQL_RULES` | [Limits per operation](#how-do-i-set-limits-per-operation) |
-| Change the request body size, the document token or length limit or the error caps, or add a deadline | `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`, `DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS` in `config.server.ts`, `createOperationDeadline` in `getGraphqlEngine()` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
+| Change the request body size, the document token or length limit, the error caps or the deadline | `DEFAULT_MAX_REQUEST_BODY_BYTES`, `DEFAULT_MAX_PARSE_TOKENS`, `DEFAULT_MAX_SOURCE_LENGTH`, `DEFAULT_MAX_VALIDATION_ERRORS`, `DEFAULT_MAX_COERCION_ERRORS` and `DEFAULT_OPERATION_DEADLINE_MS` in `config.server.ts` | [Limits and defaults](#how-do-i-change-the-limits-and-defaults) |
 | Allow another origin to send mutations or read responses | `DEFAULT_MUTATION_ALLOWED_ORIGINS` and `DEFAULT_CORS_ALLOWED_ORIGINS` in `config.server.ts` | [CORS and origins](#how-do-i-allow-another-origin) |
 | Accept another request body type | `DEFAULT_ALLOWED_CONTENT_TYPES` in `config.server.ts` | [Request methods and content types](./README-GRAPHQL-SECURITY.md#request-methods-and-content-types) |
 | Let another request or response header through | `DEFAULT_ALLOWED_REQUEST_HEADERS` and `DEFAULT_ALLOWED_RESPONSE_HEADERS` in `config.server.ts` | [Headers](#how-do-i-restrict-headers) |
@@ -429,7 +429,7 @@ The client key and operation names depend on what you generated. Check `src/scap
 | Option | Default |
 |--------|---------|
 | `rules` | `DEFAULT_GRAPHQL_RULES`: `createLimitsRule({ operation: { maxDepth: 20, maxAliasCount: 100, maxFieldCount: 1000 }, introspection: { maxDepth: 16, maxFieldCount: 250, maxRootCount: 1 } })` and `createMutationRules({ exclusive: ['Mutation.registerCustomer', 'Mutation.updateCustomerPassword'] })` |
-| `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createOperationTracing()`, `createUpstreamCallLimit(25)` and `createOperationLogging()` |
+| `middleware.operation` | `DEFAULT_OPERATION_MIDDLEWARE`: `createOperationTracing()`, `createUpstreamCallLimit(25)`, `createOperationDeadline(DEFAULT_OPERATION_DEADLINE_MS)` and `createOperationLogging()` |
 
 Introspection and GraphiQL aren't options of this instance, because it doesn't serve either. They live on the separate `/api/graphiql` route ([How do I enable GraphiQL or introspection?](#how-do-i-enable-graphiql-or-introspection)).
 
@@ -442,7 +442,7 @@ The resolvers cap argument values, not an option. `ARGUMENT_LIMITS` in `src/grap
 
 Apply the same checks (`checkMaxItems`, `checkMaxLength`, `checkRange`) in any resolver that you add that forwards a client-chosen value.
 
-A list that you pass replaces its default. To extend the default, spread the constant: `rules: [...DEFAULT_GRAPHQL_RULES, myRule]`, `middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, createOperationDeadline(10_000)] }`. `rules: []` and `middleware: { operation: [] }` remove the defaults. Each `middleware` key defaults on its own. If you pass only `field`, the default `operation` list stays.
+A list that you pass replaces its default. To extend the default, spread the constant: `rules: [...DEFAULT_GRAPHQL_RULES, myRule]`, `middleware: { operation: [...DEFAULT_OPERATION_MIDDLEWARE, myMiddleware] }`. `rules: []` and `middleware: { operation: [] }` remove the defaults. Each `middleware` key defaults on its own. If you pass only `field`, the default `operation` list stays.
 
 The options of `createGraphqlEngine`:
 
@@ -471,7 +471,7 @@ Limits split by when they act. [README-GRAPHQL-SECURITY.md](./README-GRAPHQL-SEC
   - `DEFAULT_MAX_PARSE_TOKENS` bounds the tokens that the parser reads from one document (`maxLexicalTokens` of graphql-js).
   - `DEFAULT_MAX_SOURCE_LENGTH` bounds the characters of a document (`maxSourceLength`).
 
-In-process `execute()` has no body and runs documents that were built at build time. There's no default deadline. Without `createOperationDeadline`, a request runs until it finishes or aborts.
+In-process `execute()` has no body and runs documents that were built at build time. The default deadline ends a query or mutation after `DEFAULT_OPERATION_DEADLINE_MS`: the request window that Managed Runtime sets in `MRT_REQUEST_TIMEOUT`, or 16 seconds where it isn't set. A mutation that it stops may already have changed state upstream. Without `createOperationDeadline`, a request runs until it finishes or aborts.
 
 These limits live in `config.server.ts` and apply to `/api/graphql` and `/api/graphiql`:
 
@@ -486,7 +486,7 @@ Rules run after parsing, so only these limits bound the parsing cost. Without th
 
 Production setups that serve only your own clients should also [lock the BFF to persisted operations](#how-do-i-lock-the-bff-to-my-operations). Documents then come from the server's allowlist, and an arbitrary document is rejected. The limits above still apply to the documents that you list.
 
-Before and after, adding a deadline and production-safe tooling settings:
+Before and after, with a higher upstream call cap, a shorter 5-second deadline for every operation and a lower depth limit:
 
 ```ts
 // before
@@ -498,7 +498,7 @@ export function getGraphqlEngine() {
 // after
 export function getGraphqlEngine() {
     instance ??= createGraphqlEngine({
-        middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging(), createOperationDeadline(10_000)] },
+        middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging(), createOperationDeadline(5_000)] },
         rules: [createLimitsRule({ operation: { maxDepth: 12 } }), ...createMutationRules({ exclusive: [...] })],
     });
     return instance;
@@ -512,7 +512,7 @@ The rules and middleware factories:
 | `createLimitsRule` | `({ operation?: { maxDepth?, maxAliasCount?, maxFieldCount? }, introspection?: { maxDepth?, maxFieldCount?, maxRootCount? } })` | Each limit is a number, or a function of the operation (see [Limits per operation](#how-do-i-set-limits-per-operation)). Only the limits you give are enforced. Fragments count where they are spread, so a fragment spread twice counts twice; a fragment that spreads itself is counted once. Without `introspection`, `__schema` and `__type` count under the `operation` limits like any other selection. With it, their inside counts only against `introspection` (depth counts from the root; the standard introspection query is 15 deep with 220 fields), and the root itself still counts once under `operation`. Aliases inside a root count only against `introspection.maxFieldCount`, not `operation.maxAliasCount`. An option other than `operation`, `introspection` or their limits throws a `RangeError`. `maxRootCount` caps the roots per operation: each root is answered in full, so aliasing it 100 times multiplies a 100 KB response. A violation is a GraphQL error without an `extensions.code`, such as `Operation depth 21 exceeds the limit of 20.` or `Operation has 2 introspection roots, the limit is 1.` |
 | `createMutationRules` | `({ exclusive?, allowIncremental? })` | `exclusive`: `Mutation.<field>` coordinates that must be the only root field of their operation; root fields are collected through inline fragments and fragment spreads, and an alias does not hide the field. `allowIncremental` (default `false`) allows `@defer` and `@stream` in mutations; when it is off, a directive in a fragment the mutation spreads is rejected too. Queries aren't affected. Violations carry `BAD_USER_INPUT` |
 | `createUpstreamCallLimit` | `(max, { scope? })` | Caps the upstream calls of one request at `max` (a non-negative integer, or a function of the operation event that returns one); `{ scope: 'operation' }` counts only the operation's own calls. The call over it fails with `TOO_MANY_UPSTREAM_CALLS`. See [Cap upstream calls](#how-do-i-cap-upstream-calls-per-request) |
-| `createOperationDeadline` | `(ms)` | Aborts the operation after `ms` milliseconds (a positive integer, or a function of the operation event that returns one), measured from when execution starts. The request ends with `DEADLINE_EXCEEDED` (HTTP 504), even when a resolver ignores the signal. Not registered by default |
+| `createOperationDeadline` | `(ms)` | Aborts the operation after `ms` milliseconds (a positive integer, or a function of the operation event that returns one), measured from when execution starts. The request ends with `DEADLINE_EXCEEDED` (HTTP 504), even when a resolver ignores the signal. In `DEFAULT_OPERATION_MIDDLEWARE`, with `DEFAULT_OPERATION_DEADLINE_MS` |
 | `createOperationLogging` | `({ level?, maxNameLength?, slowMs?, faultCodes? })` | One line per operation, such as `[GraphQL] query ProductPage`, with `type` and `name` (no `name` for an anonymous operation) as fields, `errors`, `errorCodes`, `upstreamCalls`, `transport`, `duration`: milliseconds with two decimals, with `execute` (the operation itself), `total` (the sum of all) and, over HTTP, `parse`, `validate` and `context`, which run before the operation (timed by the plugin in `plugins/phase-timing.server.ts`; in-process operations have only `execute` and `total`). The name is cut at `maxNameLength` characters (default 64; `DEFAULT_MAX_LOGGED_OPERATION_NAME_LENGTH` in `config.server.ts` sets it for the storefront) and limited to letters, digits and `_`. Variables and documents aren't logged. `level` is the logger method for a healthy operation (`'error'`, `'warn'`, `'info'`, `'debug'`); default `'info'`. An operation whose `duration.total` is `slowMs` or more (default 1500, `DEFAULT_SLOW_OPERATION_MS` in `config.server.ts`) or that ends with a fault (a code in `FAULT_CODES` in `fault-codes.server.ts` or in `faultCodes`, an unmapped exception, or an error without a code that arose while a field ran, such as a value that doesn't fit its scalar) logs at `warn`, or at `level` if that is more severe. Client errors such as `BAD_USER_INPUT` keep `level` |
 | `createOperationTracing` | `({ maxNameLength?, faultCodes? })` | One span `sfnext.graphql.operation` per operation while tracing is on (see [Performance metrics](./README-PERFORMANCE-METRICS.md)); a no-op otherwise. Attributes: `graphql.operation.type`, `graphql.operation.name` (cut and sanitized like the log line), `sfnext.graphql.transport`, `sfnext.graphql.outcome` (`ok`, `error` for errors the client caused, `fault`), `sfnext.graphql.errors`, `sfnext.graphql.error_codes`, `sfnext.graphql.upstream_calls` and `sfnext.graphql.duration.<phase>_ms` (`execute` and `total`, over HTTP also `parse`, `validate` and `context`). The phases are attributes of this one span, not spans of their own. A fault (the same test as the log's `warn`) marks the span failed with a fixed message. Variables, documents and error messages never reach a span. Listed first in `DEFAULT_OPERATION_MIDDLEWARE` so the other middleware runs inside it. Managed Runtime may keep only the attributes on its allow-list |
 
