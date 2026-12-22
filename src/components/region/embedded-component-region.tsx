@@ -18,7 +18,7 @@ import { Await } from 'react-router';
 import { EmbeddedSubtreeProvider } from '@salesforce/storefront-next-runtime/design/react/core';
 import { Region, type ComponentType } from './index';
 import { ComponentDataProvider, useComponentData } from './component-data-context';
-import type { ComponentWithComponentData } from '@/lib/page-designer/component-loader.server';
+import type { ComponentWithComponentData } from '@/lib/page-designer/types';
 
 type ResolvedEmbeddedComponent = ComponentWithComponentData | null;
 

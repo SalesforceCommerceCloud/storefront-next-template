@@ -227,6 +227,7 @@ export default function MyCart({ basket, productMap = {} }: MyCartProps): ReactE
         });
     }, [
         basket?.productItems,
+        // @sfdc-extension-line SFDC_EXT_BOPIS
         basket?.shipments,
         productMap,
         currency,

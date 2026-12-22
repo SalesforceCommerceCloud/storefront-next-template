@@ -7,7 +7,10 @@
     "storefrontNext": {
         "templateRelease": "December 2026 (dev)",
         "templateVersion": "2026.12.0-dev",
-        "minSdkVersion": "1.6.0-dev"
+        "minSdkVersion": "1.6.0-dev",
+        "supportedCommerceBackends": [
+            "b2c"
+        ]
     },
     "scripts": {
         "dev": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && cross-env NODE_OPTIONS=--conditions=dev-data-store sfnext dev",
@@ -21,7 +24,7 @@
         "preview": "pnpm start",
         "push": "sfnext push --project-directory .",
         "push:cloudflare": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && pnpm cartridge:generate && sfnext cloudflare push",
-        "typecheck": "pnpm config:aggregate-extensions && pnpm graphql:generate && react-router typegen && cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
+        "typecheck": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && pnpm graphql:generate && react-router typegen && cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
         "graphql:generate": "sfnext graphql generate && node scripts/generate-graphql-fixtures.mjs",
         "graphql:check": "sfnext graphql generate --check && node scripts/generate-graphql-fixtures.mjs --check",
         "lint": "oxlint --type-aware --ignore-pattern \"e2e/**\" --report-unused-disable-directives --max-warnings 0 && pnpm --if-present lint:vertical-imports && pnpm format:check && pnpm --filter ./e2e lint",
@@ -31,13 +34,13 @@
         "a11y:scan-coverage": "node scripts/a11yScanCoverage.js",
         "format": "biome format --write .",
         "format:check": "biome format .",
-        "test": "vitest run",
+        "test": "pnpm locales:aggregate-extensions && vitest run",
         "test:ci": "node --test scripts/ci/*.test.mjs",
         "test:watch": "vitest",
         "test:auth-browser": "vitest run --config vitest.auth-browser.config.ts",
         "storybook": "storybook dev -p 6006",
         "storybook:build": "storybook build -o .storybook/storybook-static",
-        "storybook:test": "node scripts/test-storybook.js",
+        "storybook:test": "pnpm locales:aggregate-extensions && node scripts/test-storybook.js",
         "chromatic:core": "node scripts/chromatic-core.js",
         "cartridge:generate": "sfnext generate-cartridge",
         "cartridge:validate": "sfnext validate-cartridge",
@@ -187,6 +190,7 @@
     },
     "pnpm": {
         "overrides": {
+            "@napi-rs/wasm-runtime@1": "1.1.1",
             "happy-dom>@types/node": "^24.0.0",
             "axios": "1.20.0",
             "basic-ftp": "^5.3.1",

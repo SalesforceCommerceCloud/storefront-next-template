@@ -35,7 +35,10 @@ const { createContext: reactCreateContext, actualReactRouter } = vi.hoisted(() =
 });
 
 vi.mock('@/lib/api-clients.server');
-vi.mock('@salesforce/storefront-next-runtime/config');
+vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/config')>()),
+    getConfig: vi.fn(),
+}));
 vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
     getTranslation: () => ({ t: (key: string) => key }),
 }));

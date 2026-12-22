@@ -89,9 +89,9 @@ export default function PreferredStore(): ReactElement {
     const activeError = loaderData?.activeError ?? null;
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const activeStore = loaderData?.activeStore ?? null;
-    let hasLocator = false;
+    const locator = { enabled: false };
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    hasLocator = true;
+    locator.enabled = true;
     const { addToast } = useToast();
     const navigation = useNavigation();
 
@@ -127,7 +127,7 @@ export default function PreferredStore(): ReactElement {
                 ) : (
                     <>
                         {/* @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR */}
-                        {hasLocator && (
+                        {locator.enabled && (
                             <div className="flex flex-col gap-6">
                                 <section aria-labelledby="current-store-heading" className="flex flex-col gap-3">
                                     <Typography variant="large" as="h3" id="current-store-heading">
@@ -148,7 +148,7 @@ export default function PreferredStore(): ReactElement {
                             </div>
                         )}
                         {/* @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR */}
-                        {!hasLocator && (
+                        {!locator.enabled && (
                             <Typography variant="muted">
                                 {activeError ?? t('storePreferences.preferredStore.noStoreSelected')}
                             </Typography>

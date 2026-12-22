@@ -4889,6 +4889,7 @@ describe('auth middleware (server)', () => {
                     mode,
                     'https://example.com/RefArchGlobal/en-GB/p/necklace?pid=sku'
                 );
+                expect(response.status).toBe(307);
                 expect(returnUrlOf(response)).toBe('/RefArchGlobal/en-GB/p/necklace?pid=sku');
             });
             it.each([
@@ -4965,13 +4966,13 @@ describe('auth middleware (server)', () => {
                 }
             });
 
-            it('marks both redirects no-store but sets the recovery header on the invalidation branch only', async () => {
+            it('marks both session-expiry redirects no-store and identifies auth recovery', async () => {
                 const invalidation = await expire('/en-US/action/cart-item-add', 'POST', 'invalidation');
                 expect(invalidation.headers.get('x-sfnext-auth-recovery')).toBe('1');
                 expect(invalidation.headers.get('Cache-Control')).toBe('no-store');
 
                 const sentinel = await expire('/en-US/action/cart-item-add', 'POST', 'sentinel');
-                expect(sentinel.headers.get('x-sfnext-auth-recovery')).toBeNull();
+                expect(sentinel.headers.get('x-sfnext-auth-recovery')).toBe('1');
                 expect(sentinel.headers.get('Cache-Control')).toBe('no-store');
             });
         });

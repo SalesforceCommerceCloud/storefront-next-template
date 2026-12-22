@@ -23,6 +23,7 @@ import { useQuantityPicker } from '@/hooks/use-quantity-picker';
 // Utils
 import { cn } from '@/lib/utils';
 import { getNextQuantity } from '@/lib/product/quantity';
+import { MAX_LINE_QUANTITY } from '@/lib/product/quantity-limit';
 import { useTranslation } from 'react-i18next';
 
 // Constants
@@ -110,7 +111,7 @@ export default function QuantityPicker({
     // the value the click produces: decrement disables at the native minimum, increment at the valid maximum.
     const handleDecrementClick = useCallback(() => {
         const currentValue = Number(value) || 0;
-        const nextValue = getNextQuantity(currentValue, { min, step, max: max ?? 999 }, -1);
+        const nextValue = getNextQuantity(currentValue, { min, step, max: max ?? MAX_LINE_QUANTITY }, -1);
         if (nextValue <= Math.max(min, step) && nextValue !== currentValue) {
             inputRef.current?.focus();
         }

@@ -65,8 +65,10 @@ export function OrderItemsList({
     // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
     orderNo,
     orderCurrency,
+    // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
     submittedReviewLineKeys,
     onOrderLineReviewSubmitted,
+    // @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
     lineActions,
 }: OrderItemsListProps): ReactElement {
     const { t } = useTranslation('account');
@@ -74,6 +76,7 @@ export function OrderItemsList({
     const { currency: siteCurrency } = useSite();
     const currency = orderCurrency ?? siteCurrency;
     const seoUrlContext = useSeoUrlContext();
+    // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
     const showLineReviews = submittedReviewLineKeys != null && onOrderLineReviewSubmitted != null;
 
     if (items.length === 0) {
@@ -120,9 +123,9 @@ export function OrderItemsList({
                                 <p className="text-xs text-muted-foreground">
                                     {t('orders.quantityLabel', { count: item.quantity ?? 1 })}
                                 </p>
+                                {/* @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS */}
                                 {showLineReviews && productData ? (
                                     <div className="pt-1">
-                                        {/* @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS */}
                                         <OrderLineReviewSlot
                                             product={productData}
                                             lineKey={lineReviewKey}
@@ -130,9 +133,9 @@ export function OrderItemsList({
                                             onLineReviewSubmitted={onOrderLineReviewSubmitted}>
                                             <UITarget targetId="sfcc.account.orderDetail.lineReview" />
                                         </OrderLineReviewSlot>
-                                        {/* @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS */}
                                     </div>
                                 ) : null}
+                                {/* @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS */}
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-1 sm:self-start">
                                 {currency ? (

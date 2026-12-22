@@ -17,6 +17,7 @@
 // React
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { getNextQuantity, normalizeQuantity } from '@/lib/product/quantity';
+import { MAX_LINE_QUANTITY } from '@/lib/product/quantity-limit';
 
 interface UseQuantityPickerProps {
     /** Current quantity value as string */
@@ -110,7 +111,7 @@ export function useQuantityPicker({
     useEffect(() => {
         draftRef.current = inputValue;
     }, [inputValue]);
-    const rules = useMemo(() => ({ min, step, max: max ?? 999 }), [min, step, max]);
+    const rules = useMemo(() => ({ min, step, max: max ?? MAX_LINE_QUANTITY }), [min, step, max]);
     const allowsDecimals = !Number.isInteger(step) || !Number.isInteger(min);
 
     // Sync input value with prop changes

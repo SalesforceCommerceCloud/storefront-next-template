@@ -39,7 +39,6 @@
             "!**/src/graphql/generated/**",
             "!**/src/graphql/__fixtures__/operations/generated/**",
             "!!e2e/**",
-            "!tsconfig.fashion.json",
             "!tsconfig.minimal.json",
             "!.storybook/**",
             "!_local/**",

@@ -20,12 +20,10 @@ import { getUrlMode, isDesignModeActive, isPreviewModeActive } from '@salesforce
 import { getLogger } from '@/lib/logger.server';
 import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 import { collectFromRegions } from './collect-component-data.server';
+import type { ComponentWithComponentData } from './types';
+export type { ComponentWithComponentData } from './types';
 
 export type Component = ShopperExperience.schemas['Component'];
-
-export type ComponentWithComponentData = Component & {
-    componentData?: Record<string, Promise<unknown>>;
-};
 
 type ComponentParams = Omit<PageDesignerComponentParams, 'mode' | 'pdToken'>;
 

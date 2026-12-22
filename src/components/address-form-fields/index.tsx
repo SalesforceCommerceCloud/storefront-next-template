@@ -28,6 +28,7 @@ import { UITarget } from '@/targets/ui-target';
 import { getCommonPhoneCountryCodes } from '@/lib/address/country-codes';
 import { formatPhoneInput, stripNonDigits, stripCountryCode } from '@/lib/address/phone-utils';
 import { useGoogleMaps } from '@/providers/google-maps-context';
+import { CheckoutAddressFields } from '@/components/checkout/field-layouts';
 
 /**
  * Base address field names that the form must support
@@ -246,9 +247,9 @@ export function AddressFormFields<TFormValues extends FieldValues>({
     };
 
     return (
-        <div className={className}>
-            {/* First Name and Last Name Row */}
-            <div className="grid grid-cols-2 gap-2 mb-4 items-start">
+        <CheckoutAddressFields
+            className={className}
+            firstName={
                 <FormField
                     control={form.control}
                     name={getFieldName('firstName')}
@@ -272,7 +273,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         </FormItem>
                     )}
                 />
-
+            }
+            lastName={
                 <FormField
                     control={form.control}
                     name={getFieldName('lastName')}
@@ -294,10 +296,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         </FormItem>
                     )}
                 />
-            </div>
-
-            {/* Address Line 1 with Autocomplete */}
-            <div className="mb-4">
+            }
+            street={
                 <FormField
                     control={form.control}
                     name={getFieldName('address1')}
@@ -324,10 +324,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         </FormItem>
                     )}
                 />
-            </div>
-
-            {/* Address Line 2 */}
-            <div className="mb-4">
+            }
+            addressLine2={
                 <FormField
                     control={form.control}
                     name={getFieldName('address2')}
@@ -345,10 +343,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         </FormItem>
                     )}
                 />
-            </div>
-
-            {/* City and State / Province Row */}
-            <div className="grid grid-cols-2 gap-2 mb-4 items-start">
+            }
+            city={
                 <FormField
                     control={form.control}
                     name={getFieldName('city')}
@@ -370,7 +366,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         </FormItem>
                     )}
                 />
-
+            }
+            region={
                 <FormField
                     control={form.control}
                     name={getFieldName('stateCode')}
@@ -418,10 +415,8 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         );
                     }}
                 />
-            </div>
-
-            {/* Zip Code / Postal Code and Country Row */}
-            <div className={`grid grid-cols-2 gap-2 items-start ${showPhone ? 'mb-4' : ''}`}>
+            }
+            postalCode={
                 <FormField
                     control={form.control}
                     name={getFieldName('postalCode')}
@@ -445,8 +440,9 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                         );
                     }}
                 />
-
-                {showCountry ? (
+            }
+            country={
+                showCountry ? (
                     <FormField
                         control={form.control}
                         name={getFieldName('countryCode')}
@@ -484,12 +480,10 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                             tabIndex={-1}
                         />
                     </FormItem>
-                )}
-            </div>
-
-            {/* Phone Field (optional) */}
-            {showPhone && (
-                <div className="flex items-start gap-2">
+                )
+            }
+            phoneCountryCode={
+                showPhone && (
                     <FormField
                         control={form.control}
                         name={getFieldName('phoneCountryCode')}
@@ -508,6 +502,10 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                             </FormItem>
                         )}
                     />
+                )
+            }
+            phone={
+                showPhone && (
                     <FormField
                         control={form.control}
                         name={getFieldName('phone')}
@@ -545,9 +543,9 @@ export function AddressFormFields<TFormValues extends FieldValues>({
                             </FormItem>
                         )}
                     />
-                </div>
-            )}
-        </div>
+                )
+            }
+        />
     );
 }
 

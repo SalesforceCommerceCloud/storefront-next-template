@@ -34,9 +34,9 @@ import { startTransition, StrictMode } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { HydratedRouter } from 'react-router/dom';
 import { whenI18nReady } from '@/i18n-client-init';
+import { TrackingConsentLifetime } from '@/providers/tracking-consent';
 import { createLogger } from '@/lib/logger';
 import { initializeRegistry } from '@/lib/page-designer/static-registry';
-import { TrackingConsentLifetime } from '@/providers/tracking-consent';
 import { registerServerRenderedComponentTypes } from '@/lib/page-designer/registry-components';
 
 const logger = createLogger();

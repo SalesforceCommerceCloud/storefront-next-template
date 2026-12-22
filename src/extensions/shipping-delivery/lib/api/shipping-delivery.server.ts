@@ -20,7 +20,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';
 import { fetchProductById } from '@/lib/api/products.server';
 import { getLogger } from '@/lib/logger.server';
-import type { ShopperDeliveryEstimates } from '@/scapi';
+import type { ShopperDeliveryEstimates } from '@/scapi/transport';
 import { getCommerceCountryCode } from '@/lib/shipping-estimate/postal-code-formats';
 import type { ShippingEstimate, ShippingEstimateOption } from '@/lib/shipping-estimate/types';
 import { compareRfc3339Timestamps } from '@/lib/rfc3339';

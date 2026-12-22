@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { useMemo } from 'react';
-import { findLowestPrice } from './utils';
+import { findLowestPrice } from '@/components/product-price/utils';
 import type { ShopperBasketsV2, ShopperSearch, ShopperProducts } from '@/scapi';
 import { cn } from '@/lib/utils';
 

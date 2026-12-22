@@ -26,6 +26,7 @@ import {
     type FormEvent,
     type ReactElement,
 } from 'react';
+import { CheckoutColumns, CheckoutMain, CheckoutSidebar, CheckoutActions } from '@/components/checkout/frame';
 import { useNavigation } from 'react-router';
 // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
 import { useAuthoritativeSlotStore } from '@/extensions/delivery-slots/lib/use-authoritative-slot-store';
@@ -108,7 +109,7 @@ import ShippingOptions from './components/shipping-options';
 
 // Lazy load heavy components
 /** @feature-stub Express checkout buttons - remove this import and its JSX below to strip the stub */
-const ExpressPayments = lazy(() => import('./components/express-payments'));
+const ExpressPayments = lazy(() => import('@/components/checkout/components/express-payments'));
 // @sfdc-extension-line SFDC_EXT_BOPIS
 const CheckoutPickupWithData = lazy(() => import('@/extensions/bopis/components/checkout/checkout-pickup-with-data'));
 // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
@@ -327,7 +328,8 @@ export default function CheckoutFormPage({
     const authoritativeSlotStore = useAuthoritativeSlotStore();
     const updateBasket = useBasketUpdater();
     const basketHydrated = useBasketHydrated();
-    const { step, STEPS, goToStep, pinToStep, editingStep, shipmentDistribution, exitEditMode } = useCheckoutContext();
+    const checkoutContext = useCheckoutContext();
+    const { step, STEPS, goToStep, pinToStep, editingStep, exitEditMode } = checkoutContext;
     const customerProfile = useCustomerProfile();
     const isRegisteredUser = Boolean(customerProfile?.customer?.customerId);
     const registrationFetcher = useFetcher({ key: 'checkout-registration' });
@@ -407,7 +409,7 @@ export default function CheckoutFormPage({
 
     const showAddressAndOptionsState = { value: true };
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
-    showAddressAndOptionsState.value = shipmentDistribution.hasDeliveryItems;
+    showAddressAndOptionsState.value = checkoutContext.shipmentDistribution.hasDeliveryItems;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     const showAddressAndOptions = showAddressAndOptionsState.value;
 
@@ -433,7 +435,7 @@ export default function CheckoutFormPage({
 
     // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
     // @sfdc-extension-line SFDC_EXT_BOPIS
-    const bopisIsDeliveryProductItem = shipmentDistribution.isDeliveryProductItem;
+    const bopisIsDeliveryProductItem = checkoutContext.shipmentDistribution.isDeliveryProductItem;
     const isDeliveryProductItem =
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         bopisIsDeliveryProductItem ||
@@ -447,7 +449,7 @@ export default function CheckoutFormPage({
     shippingMethodsState.value = shippingMethodsState.value
         ? filterDeliveryShippingMethods(shippingMethodsState.value, pickupCurrencies, cart?.shipments)
         : undefined;
-    const hasPickupItems = shipmentDistribution.hasPickupItems;
+    const hasPickupItems = checkoutContext.shipmentDistribution.hasPickupItems;
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
@@ -481,9 +483,9 @@ export default function CheckoutFormPage({
         showAddressAndOptions && shippingMethodsResolved && !hasValidShippingMethodForEveryShipment(shippingMethodsMap);
 
     // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
-    const enableMultiAddress = shipmentDistribution.enableMultiAddress;
-    const hasMultipleDeliveryAddresses = shipmentDistribution.hasMultipleDeliveryAddresses;
-    const deliveryShipments = shipmentDistribution.deliveryShipments;
+    const enableMultiAddress = checkoutContext.shipmentDistribution.enableMultiAddress;
+    const hasMultipleDeliveryAddresses = checkoutContext.shipmentDistribution.hasMultipleDeliveryAddresses;
+    const deliveryShipments = checkoutContext.shipmentDistribution.deliveryShipments;
     // this tracks if the user pressed the multi address mode toggle button
     const [selectedMultiAddressMode, setSelectedMultiAddressMode] = useState(hasMultipleDeliveryAddresses);
     const handleToggleShippingAddressMode = () => {
@@ -598,14 +600,14 @@ export default function CheckoutFormPage({
         // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         submitShippingOptions(formData);
     };
-    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
     const handleShippingOptionsAutoSubmit = (formData: FormData) => {
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
         window.dispatchEvent(
             new CustomEvent('sfcc:shipping-method-change', { detail: { methodId: formData.get('shippingMethodId') } })
         );
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
         submitShippingOptionsForRecalculation(formData);
     };
-    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
     const handlePaymentSubmit = submitPayment;
 
     const handlePlaceOrderSubmit = (e: FormEvent<HTMLFormElement>): void => {
@@ -1235,7 +1237,7 @@ export default function CheckoutFormPage({
     const hasShippingAddress = cart?.shipments?.some((shipment) => !isAddressEmpty(shipment.shippingAddress));
     const shippingBlocked =
         showAddressAndOptions &&
-        (shipmentDistribution.hasUnaddressedDeliveryItems ||
+        (checkoutContext.shipmentDistribution.hasUnaddressedDeliveryItems ||
             (!!hasShippingAddress && (!shippingMethodsResolved || noShippingMethodsRef.current)));
 
     // Latch Payment mount: guests defer until PAYMENT (TBT win); registered users keep early
@@ -1383,18 +1385,21 @@ export default function CheckoutFormPage({
         );
     }
 
-    let shippingAddressComponent = (
-        <ShippingAddress
-            onSubmit={handleShippingAddressSubmit}
-            isLoading={isSubmitting('shipping-address')}
-            actionData={shippingAddressFetcher.data}
-            // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
-            enableMultiAddress={enableMultiAddress}
-            handleToggleShippingAddressMode={handleToggleShippingAddressMode}
-            // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
-            {...shippingAddressState}
-        />
-    );
+    const shippingSections = {
+        address: (
+            <ShippingAddress
+                onSubmit={handleShippingAddressSubmit}
+                isLoading={isSubmitting('shipping-address')}
+                actionData={shippingAddressFetcher.data}
+                // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
+                enableMultiAddress={enableMultiAddress}
+                handleToggleShippingAddressMode={handleToggleShippingAddressMode}
+                // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
+                {...shippingAddressState}
+            />
+        ),
+        options: null as ReactElement | null,
+    };
     const defaultShipmentId = getCheckoutDeliveryShipment(cart)?.shipmentId ?? 'me';
     const singleRecipientShippingMethods = getCommonDeliveryShippingMethods(
         shippingMethodsMap,
@@ -1408,13 +1413,12 @@ export default function CheckoutFormPage({
     // it creates a duplicate section and shows stale cookie data after a page refresh.
     const addressModeSlotSummary = null;
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
-    let shippingOptionsComponent = shippingMethodsResolved ? (
+    shippingSections.options = shippingMethodsResolved ? (
         <>
             {/* @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS */}
             {addressModeSlotSummary}
             <ShippingOptions
                 onSubmit={handleShippingOptionsSubmit}
-                // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
                 onAutoSubmit={handleShippingOptionsAutoSubmit}
                 isLoading={isSubmitting('shipping-options')}
                 actionData={shippingOptionsFetcher.data}
@@ -1457,7 +1461,7 @@ export default function CheckoutFormPage({
         // CheckoutStoreSlotCard does not need shippingMethodsMap — it owns the slot
         // picker independently. Rendering it unconditionally avoids the invisible
         // ShippingOptionsSkeleton flash when shippingMethodsResolved is false.
-        shippingOptionsComponent = (
+        shippingSections.options = (
             <Suspense fallback={null}>
                 <CheckoutStoreSlotCard
                     onContinue={() => {
@@ -1476,7 +1480,7 @@ export default function CheckoutFormPage({
     // this is true if has multiple delivery addresses or user selected multi address mode and isediting addresses
     const isMultiAddressMode = shippingAddressState.isEditing ? selectedMultiAddressMode : hasMultipleDeliveryAddresses;
     if (isMultiAddressMode) {
-        shippingAddressComponent = (
+        shippingSections.address = (
             <ShippingMultiAddressWithData
                 isLoading={isSubmitting('shipping-address')}
                 actionData={shippingAddressFetcher.data}
@@ -1489,7 +1493,7 @@ export default function CheckoutFormPage({
                 {...shippingAddressState}
             />
         );
-        shippingOptionsComponent = shippingMethodsResolved ? (
+        shippingSections.options = shippingMethodsResolved ? (
             <ShippingMultiOptions
                 onSubmit={handleShippingOptionsSubmit}
                 isLoading={isSubmitting('shipping-options')}
@@ -1604,8 +1608,8 @@ export default function CheckoutFormPage({
                 {/* Grid children are ordered in the DOM to match the desktop visual reading
                     order (main → sidebar → place order), so keyboard Tab flows the same way
                     the eye scans. Visual position on each breakpoint is applied via order-*. */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                    <div className="space-y-6 md:order-2 lg:order-1 lg:col-span-2 [&_[data-slot=card-header].border-b]:pb-4">
+                <CheckoutColumns>
+                    <CheckoutMain>
                         <UITarget targetId="sfcc.checkout.mainContent.before" />
                         {/* Express Payments - Apple Pay, Google Pay, Amazon Pay, PayPal & Venmo (mobile only) */}
                         <UITarget targetId="sfcc.checkout.expressPayments.header.before" />
@@ -1664,7 +1668,7 @@ export default function CheckoutFormPage({
                                 <Suspense fallback={<ShippingAddressSkeleton />}>
                                     <UITarget targetId="sfcc.checkout.shippingAddress.before" />
                                     <UITarget targetId="sfcc.checkout.shippingAddress">
-                                        {shippingAddressComponent}
+                                        {shippingSections.address}
                                     </UITarget>
                                     <UITarget targetId="sfcc.checkout.shippingAddress.after" />
                                 </Suspense>
@@ -1673,7 +1677,7 @@ export default function CheckoutFormPage({
                                 <Suspense fallback={<ShippingOptionsSkeleton />}>
                                     <UITarget targetId="sfcc.checkout.shippingOptions.before" />
                                     <UITarget targetId="sfcc.checkout.shippingOptions">
-                                        {shippingOptionsComponent}
+                                        {shippingSections.options}
                                     </UITarget>
                                     <UITarget targetId="sfcc.checkout.shippingOptions.after" />
                                 </Suspense>
@@ -1727,11 +1731,9 @@ export default function CheckoutFormPage({
                             </div>
                         )}
                         <UITarget targetId="sfcc.checkout.mainContent.after" />
-                    </div>
+                    </CheckoutMain>
 
-                    <div
-                        className="hidden md:block md:order-1 lg:order-2 lg:col-span-1"
-                        data-testid="checkout-order-summary-sidebar">
+                    <CheckoutSidebar>
                         <UITarget targetId="sfcc.checkout.sidebar.before" />
                         <div className="space-y-6">
                             {/* Order Summary + Cart Items */}
@@ -1779,10 +1781,10 @@ export default function CheckoutFormPage({
                             </Card>
                         </div>
                         <UITarget targetId="sfcc.checkout.sidebar.after" />
-                    </div>
+                    </CheckoutSidebar>
 
                     {showPlaceOrderSection && (
-                        <div className="flex flex-col items-end gap-4 w-full md:order-3 lg:order-3 lg:col-start-1 lg:col-span-2 lg:-mt-4">
+                        <CheckoutActions>
                             <UITarget targetId="sfcc.checkout.placeOrder.before" />
                             <UITarget targetId="sfcc.checkout.placeOrder">
                                 <form
@@ -1813,9 +1815,9 @@ export default function CheckoutFormPage({
                                 </form>
                             </UITarget>
                             <UITarget targetId="sfcc.checkout.placeOrder.after" />
-                        </div>
+                        </CheckoutActions>
                     )}
-                </div>
+                </CheckoutColumns>
             </div>
             <UITarget targetId="sfcc.checkout.page.after" />
             {isRegistrationInProgress && (

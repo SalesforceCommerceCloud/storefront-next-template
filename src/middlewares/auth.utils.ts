@@ -257,6 +257,7 @@ export interface AuthRequestPolicy {
 /** The default is shared by every request that sets no policy, so it is frozen: set a new policy, never edit one. */
 export const authRequestPolicyContext = createContext<AuthRequestPolicy>(Object.freeze({}));
 
+// SCAPI request credentials. Only the SCAPI clients and the GraphQL BFF read them; B2B has neither.
 const SESSION_AUTHENTICATION: ScapiAuthentication = Object.freeze({ type: 'session' });
 
 /**

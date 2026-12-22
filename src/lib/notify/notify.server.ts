@@ -16,10 +16,10 @@
 import { createLocalJWKSet, createRemoteJWKSet, type JWTPayload, jwtVerify } from 'jose';
 import { type RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getLogger } from '@/lib/logger.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { AuthTokenInvalidError } from '@/scapi';
 import type { operations } from '@/scapi/generated/sfnext-notify-v1';
-import { getLogger } from '@/lib/logger.server';
 import { stringToBase64 } from '@/lib/utils';
 import { createApiClients } from '@/lib/api-clients.server';
 
@@ -192,7 +192,7 @@ export async function sendNotification(
 }
 
 /**
- * Validates the SLAS callback token by fetching JWKS directly from SLAS and
+ * Validates a SLAS token by fetching JWKS directly from SLAS and
  * verifying the token signature and algorithm. The issuer tenant ID in the
  * verified payload is compared against the configured organization ID to
  * prevent tokens issued for other tenants from being accepted.

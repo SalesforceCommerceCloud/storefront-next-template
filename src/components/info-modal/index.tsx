@@ -115,6 +115,7 @@ export default function InfoModal({
     onOpenChange,
     onCloseAutoFocus,
     onOpenAutoFocus,
+    // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
     titleRef,
     data,
     className,

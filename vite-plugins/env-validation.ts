@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 import type { Plugin } from 'vite';
+import { isIntegrationEnabled } from '@salesforce/storefront-next-runtime/config/integrations';
+import { loadConfig } from '@salesforce/storefront-next-runtime/config/load-config';
 
 /**
  * Preflight plugin that fails the build early in development if the Commerce API
- * short code is missing (and there is no SCAPI_PROXY_HOST override).
+ * short code is missing (and there is no SCAPI_PROXY_HOST override). Skipped when `runtime.integrations`
+ * leaves out `scapi`.
  *
  * Runs in the `config` hook so the error surfaces before any other plugin work.
  *
@@ -26,11 +29,15 @@ import type { Plugin } from 'vite';
  *   Example: PUBLIC__app__commerce__api__shortCode=kv7kzm78
  * - SCAPI_PROXY_HOST: optional override that bypasses the shortCode requirement (string)
  *   Example: SCAPI_PROXY_HOST=https://internal-proxy.example.com
+ * - SFNEXT_CONFIG_ENTRY: optional application config entry relative to the project root.
+ *   Example: SFNEXT_CONFIG_ENTRY=config.custom.server.ts
  */
 export function envValidation(env: Record<string, string>, mode: string): Plugin {
     return {
         name: 'template:env-validation',
-        config() {
+        async config() {
+            if (mode !== 'development') return;
+            if (!isIntegrationEnabled(await loadConfig(), 'scapi')) return;
             const shortCode = env.PUBLIC__app__commerce__api__shortCode;
             const scapiProxyHost = process.env.SCAPI_PROXY_HOST;
 

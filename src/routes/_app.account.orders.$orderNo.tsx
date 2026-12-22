@@ -143,55 +143,63 @@ export default function OrderDetailsPage(): ReactElement {
     );
     const omsMetaData = ordersSectionData?.omsMetaData;
 
-    let content: ReactElement = (
-        <div className="w-full section-container pt-0 pb-8">
-            <SeoMeta title={t('meta.orderDetailsTitle', { defaultValue: 'Order Details' })} noIndex />
-            <Breadcrumb className="mb-5">
-                <BreadcrumbList>
-                    <BreadcrumbItem>
-                        <BreadcrumbLink asChild>
-                            <Link to={routes.account}>{t('myAccount')}</Link>
-                        </BreadcrumbLink>
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator />
-                    <BreadcrumbItem>
-                        <BreadcrumbLink asChild>
-                            <Link to={routes.accountOrders}>{t('navigation.orderHistory')}</Link>
-                        </BreadcrumbLink>
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator />
-                    <BreadcrumbItem>
-                        <BreadcrumbPage>{orderNo ? `#${orderNo}` : ''}</BreadcrumbPage>
-                    </BreadcrumbItem>
-                </BreadcrumbList>
-            </Breadcrumb>
-            <Link
-                to={routes.accountOrders}
-                className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-5">
-                <ChevronLeft className="size-3.5 shrink-0" aria-hidden />
-                {t('orders.backToOrderHistory')}
-            </Link>
-            <Suspense fallback={<OrderSkeleton />}>
-                <Await
-                    resolve={loaderData.orderData}
-                    errorElement={
-                        <div className="px-4 py-8" data-testid="order-not-found">
-                            <OrderNotFoundCard />
-                        </div>
-                    }>
-                    {(data) => (
-                        <OrderDetails order={data.order} productsById={data.productsById} omsMetaData={omsMetaData} />
-                    )}
-                </Await>
-            </Suspense>
-        </div>
-    );
+    const page = {
+        content: (
+            <div className="w-full section-container pt-0 pb-8">
+                <SeoMeta title={t('meta.orderDetailsTitle', { defaultValue: 'Order Details' })} noIndex />
+                <Breadcrumb className="mb-5">
+                    <BreadcrumbList>
+                        <BreadcrumbItem>
+                            <BreadcrumbLink asChild>
+                                <Link to={routes.account}>{t('myAccount')}</Link>
+                            </BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                            <BreadcrumbLink asChild>
+                                <Link to={routes.accountOrders}>{t('navigation.orderHistory')}</Link>
+                            </BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                            <BreadcrumbPage>{orderNo ? `#${orderNo}` : ''}</BreadcrumbPage>
+                        </BreadcrumbItem>
+                    </BreadcrumbList>
+                </Breadcrumb>
+                <Link
+                    to={routes.accountOrders}
+                    className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-5">
+                    <ChevronLeft className="size-3.5 shrink-0" aria-hidden />
+                    {t('orders.backToOrderHistory')}
+                </Link>
+                <Suspense fallback={<OrderSkeleton />}>
+                    <Await
+                        resolve={loaderData.orderData}
+                        errorElement={
+                            <div className="px-4 py-8" data-testid="order-not-found">
+                                <OrderNotFoundCard />
+                            </div>
+                        }>
+                        {(data) => (
+                            <OrderDetails
+                                order={data.order}
+                                productsById={data.productsById}
+                                omsMetaData={omsMetaData}
+                            />
+                        )}
+                    </Await>
+                </Suspense>
+            </div>
+        ),
+    };
 
     // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
-    content = (
-        <WriteReviewFormProvider writeReviewFormPromise={loaderData.writeReviewForm}>{content}</WriteReviewFormProvider>
+    page.content = (
+        <WriteReviewFormProvider writeReviewFormPromise={loaderData.writeReviewForm}>
+            {page.content}
+        </WriteReviewFormProvider>
     );
     // @sfdc-extension-block-end SFDC_EXT_RATINGS_REVIEWS
 
-    return content;
+    return page.content;
 }

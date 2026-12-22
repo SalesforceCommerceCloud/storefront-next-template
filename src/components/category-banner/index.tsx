@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { useTranslation } from 'react-i18next';
-import { useCategoryBannerData } from './use-category-banner-data';
+import { useCategoryBannerData } from '@/components/category-banner/use-category-banner-data';
 
 /**
  * Fallback banner for Product Listing Pages when no hero component is configured

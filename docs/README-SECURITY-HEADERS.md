@@ -74,10 +74,14 @@ Opt-in features (e.g., Cimulate messaging widget) contribute their exact configu
 | Feature | Contributor ID | Directives | Activation |
 |---|---|---|---|
 | Shopper Agent (Commerce Client / Cimulate) | `cimulate` | `script-src`, `connect-src`, `img-src`, `style-src`, `font-src`, `frame-src` | Resolved shopper-agent config's `enabled` is `true` or `'true'` (`commerce.shopperAgent` preferred, `cimulateAgent` legacy) |
+| B2B Commerce (Connect API) | `b2b-commerce` | `connect-src`, `img-src` | any of `commerce.b2b.instanceUrl`, `communityUrl`, `imageBaseUrl` is a valid https origin |
+| B2B hosted card payments | `b2b-payments` | `script-src`, `frame-src`, `connect-src`, `img-src` | configured B2B client and HTTPS community; see [B2B payments](README-B2B-PAYMENTS.md) |
 | OpenStreetMap tiles | `openstreetmap-embed` | `img-src` | `VERTICAL=luxury` (boutique map) |
 | Trusted agent sign-in popup | `trusted-agent` | `form-action` | `features.trustedAgent.enabled` is `true`. Adds the SLAS origin (the `shortCode` host, or `SCAPI_PROXY_HOST`). The Account Manager host differs per environment, so add it to `form-action` yourself. |
 
-Origins are derived from the resolved shopper-agent config (`commerceClientScriptSourceUrl`, `scrt2Url`, `commerceClientLogoUrl`) — no new config to set.
+Origins are derived from feature config — no new config to set:
+- **Shopper Agent:** the resolved shopper-agent config's `commerceClientScriptSourceUrl`, `scrt2Url`, `commerceClientLogoUrl` (`commerce.shopperAgent` preferred, `cimulateAgent` legacy).
+- **B2B Commerce:** `commerce.b2b.instanceUrl` + `communityUrl` → `connect-src` (Connect API + community/auth host); `commerce.b2b.imageBaseUrl` → `img-src` (product image host). Only the B2B vertical populates `commerce.b2b`, so the contributor is inactive for the fashion/cosmetic verticals. This replaces the former `process.env.VERTICAL === 'b2b'` gate that appended broad `*.salesforce.com` / `*.amazonaws.com` wildcards.
 
 To author a new contributor for a feature, use the `add-csp-contributor` skill.
 

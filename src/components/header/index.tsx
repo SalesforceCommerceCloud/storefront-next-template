@@ -18,8 +18,7 @@ import { useLocation } from 'react-router';
 import { Link } from '@/components/link';
 import Search from './search';
 import CartBadge from '@/components/header/cart-badge';
-import UserActions from './user-actions/user-actions';
-import WishlistIcon from './wishlist-icon';
+import HeaderActions from '@/components/header/actions';
 import { useTranslation } from 'react-i18next';
 import logo from '/images/logo.svg';
 import ChatPill from '@/components/header/chat-pill';
@@ -166,8 +165,7 @@ export default function Header({
                                     className="w-9 justify-center lg:px-0 [&_span]:hidden"
                                 />
                             )}
-                            <UserActions />
-                            <WishlistIcon />
+                            <HeaderActions />
                             <CartBadge />
                             <div className="lg:hidden">{children}</div>
                         </div>

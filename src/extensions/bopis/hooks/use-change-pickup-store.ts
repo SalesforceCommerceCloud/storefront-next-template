@@ -19,7 +19,7 @@ import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { resourceRoutes } from '@/route-paths';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import { useToast } from '@/components/toast';
-import type { action as cartPickupStoreUpdateAction } from '@/extensions/bopis/routes/action.cart-pickup-store-update';
+import type { BasketActionResponse } from '@/routes/types/action-responses';
 
 /**
  * Hook for changing the pickup store for all pickup items in the basket.
@@ -41,7 +41,7 @@ import type { action as cartPickupStoreUpdateAction } from '@/extensions/bopis/r
  */
 export function useChangePickupStore() {
     const { t } = useTranslation('extBopis');
-    const fetcher = useFetcher<typeof cartPickupStoreUpdateAction>();
+    const fetcher = useFetcher<BasketActionResponse>();
     const { addToast } = useToast();
     const notifiedData = useRef<typeof fetcher.data>(undefined);
 

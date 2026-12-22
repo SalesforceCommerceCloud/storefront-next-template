@@ -14,15 +14,22 @@
  * limitations under the License.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import {
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    fireEvent,
+    render,
+    waitFor,
+} from '@testing-library/react';
 import { createTestContext } from '@/lib/test-utils';
-import { type PropsWithChildren } from 'react';
+import { useContext, type PropsWithChildren } from 'react';
 import { preinit } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
     createRoutesStub,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     Link,
     RouterContextProvider,
+    UNSAFE_FrameworkContext,
     UNSAFE_ErrorResponseImpl,
     useRouteLoaderData,
 } from 'react-router';
@@ -61,6 +68,7 @@ import serverConfig from '@/config/server';
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { STORE_RECOVER_COOKIE, getStoreRecoverCookieName } from '@/extensions/store-locator/lib/late-auth-recovery';
 import { getCookieNameWithSiteId } from '@/lib/cookie-utils.server';
+import { StoreLocatorContext } from '@/extensions/store-locator/providers/context';
 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 // ErrorBoundary creates its own isolated i18next instance from errorTranslations —
 // it does not use the global i18next singleton, so getTranslation() would return key strings here.
@@ -174,7 +182,18 @@ vi.mock('@/providers/auth', async () => ({
 
 vi.mock('@/providers/basket', async () => ({
     ...(await vi.importActual('@/providers/basket')),
-    default: ({ children }: PropsWithChildren) => <div data-testid="basket-provider">{children}</div>,
+    default: function MockBasketProvider({ children }: PropsWithChildren) {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const store = useContext(StoreLocatorContext);
+        return (
+            <div
+                // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+                data-store-context={store ? 'present' : 'missing'}
+                data-testid="basket-provider">
+                {children}
+            </div>
+        );
+    },
 }));
 
 vi.mock('@salesforce/storefront-next-runtime/design/react/core', async (importOriginal) => {
@@ -288,6 +307,22 @@ function LayoutComponent() {
     );
 }
 
+function LayoutWithCriticalCss({ frameworkNonce }: { frameworkNonce?: string }) {
+    const frameworkContext = useContext(UNSAFE_FrameworkContext);
+    if (!frameworkContext) throw new Error('Expected a framework context from createRoutesStub');
+
+    return (
+        <UNSAFE_FrameworkContext.Provider
+            value={{
+                ...frameworkContext,
+                nonce: frameworkNonce,
+                criticalCss: { rel: 'stylesheet', href: '/critical.css' },
+            }}>
+            <LayoutComponent />
+        </UNSAFE_FrameworkContext.Provider>
+    );
+}
+
 // Framework mode renders App beneath Layout, which owns document-lifetime consent.
 function AppWithLayout(props: Parameters<typeof App>[0]) {
     return (
@@ -338,6 +373,41 @@ describe('root.tsx', () => {
     });
 
     describe('Layout Component', () => {
+        it.each([
+            { phase: 'SSR', frameworkNonce: 'document-nonce' },
+            { phase: 'hydration', frameworkNonce: undefined },
+        ])('keeps stylesheet nonce attributes stable during $phase without changing script nonces', async ({
+            frameworkNonce,
+        }) => {
+            const reactRouter = await import('react-router');
+            vi.spyOn(reactRouter, 'useRouteLoaderData').mockReturnValue({
+                appConfig: mockConfig,
+                nonce: 'document-nonce',
+            });
+            // ServerRouter supplies a default nonce; HydratedRouter does not.
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    links: () => [{ rel: 'stylesheet', href: '/route.css' }],
+                    Component: () => <LayoutWithCriticalCss frameworkNonce={frameworkNonce} />,
+                },
+            ]);
+
+            render(<Stub initialEntries={['/']} />);
+
+            const criticalCss = document.head.querySelector('link[data-react-router-critical-css]');
+            const routeCss = document.head.querySelector('link[href="/route.css"]');
+            expect(criticalCss).toBeInTheDocument();
+            expect(routeCss).toBeInTheDocument();
+            expect(criticalCss).toHaveAttribute('nonce', '');
+            expect(routeCss).toHaveAttribute('nonce', '');
+            const configScript = Array.from(document.head.querySelectorAll('script')).find((script) =>
+                script.innerHTML.includes('window.__APP_CONFIG__')
+            );
+            expect(configScript).toHaveAttribute('nonce', 'document-nonce');
+        });
+
         it('removes the old checkout registration token without changing other session storage', () => {
             sessionStorage.setItem('checkoutRegistrationTokens', 'stale-token');
             sessionStorage.setItem('unrelated', 'keep');
@@ -1125,7 +1195,9 @@ describe('root.tsx', () => {
                 expect(getByTestId('page-designer-provider')).toBeInTheDocument(); // <-- part of the conditional App content
                 expect(getByTestId('config-provider')).toBeInTheDocument(); // <-- always there
                 expect(getByTestId('auth-provider')).toBeInTheDocument(); // <-- always there
-                expect(getByTestId('basket-provider')).toBeInTheDocument(); // <-- always there
+                expect(getByTestId('basket-provider')).toBeInTheDocument();
+                // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+                expect(getByTestId('basket-provider')).toHaveAttribute('data-store-context', 'present');
             });
         });
 
@@ -1491,6 +1563,8 @@ describe('root.tsx', () => {
                 pattern: '/',
             })) as any;
 
+            expect(result).toHaveProperty('basketSnapshot', null);
+
             // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
             expect(await result.selectedStoreResolution).toMatchObject({
                 selectedStoreInfo: resolvedStore,
@@ -1529,6 +1603,9 @@ describe('root.tsx', () => {
             });
 
             const context = createLoaderContext({ authSession: mockClientAuth });
+            // This test covers public serialization, independently of the selected auth middleware's storage.
+            const authServer = await import('@/middlewares/auth.server');
+            vi.spyOn(authServer, 'getAuth').mockReturnValue({ ...mockClientAuth, accessToken: 'private-token' });
             mockI18nContext(context, { locale: 'en-US', instance: testInstance });
 
             const result = (await loader({

@@ -912,6 +912,7 @@ export function useProductActions({
         optionItems,
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         storeEntry,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
         reportAddFailure,
         isMasterOrVariantProduct,
         currentVariant,

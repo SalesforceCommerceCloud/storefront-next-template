@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 import { readFileSync, existsSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import type { DepOptimizationOptions, Plugin } from 'vite';
+import { isAbsolute, relative, resolve } from 'node:path';
+import type { Plugin } from 'vite';
 import { stripBackendMarkers } from '../extensibility/backend-markers';
 import {
     DEFAULT_COMMERCE_BACKEND,
@@ -23,6 +23,7 @@ import {
     validateTemplateBackend,
     type CommerceBackend,
 } from '../extensibility/commerce-backend';
+import { scanSourcePlugin, type ScanSourceApi } from './scanSource';
 
 /** Apply the same backend exceptions as project generation before Vite parses imports or JSX. */
 export function commerceBackendPlugin(options: { backend?: CommerceBackend } = {}): Plugin {
@@ -43,30 +44,21 @@ export function commerceBackendPlugin(options: { backend?: CommerceBackend } = {
             throw new Error(`Cannot import ${file}: it is excluded from the ${backend.toUpperCase()} backend.`);
         return selected;
     };
-    // Vite's dependency scanner reads source with esbuild, bypassing transform hooks.
-    // Apply selection there too, before it resolves imports from excluded branches.
-    const scanPlugin: NonNullable<NonNullable<DepOptimizationOptions['esbuildOptions']>['plugins']>[number] = {
-        name: 'storefront-next:commerce-backend-scan',
-        setup(build) {
-            build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
-                if (!isProjectSource(file)) return;
-                const source = readFileSync(file, 'utf8');
-                if (!source.includes('@sfdc-backend-')) return;
-                return {
-                    contents: select(source, file),
-                    loader: file.endsWith('.tsx') ? 'tsx' : 'ts',
-                    resolveDir: dirname(file),
-                };
-            });
-        },
-    };
+    let plugins: readonly Plugin[] | undefined;
     return {
         name: 'storefront-next:commerce-backend',
         enforce: 'pre',
+        // Vite's dependency scanner reads source with esbuild, bypassing transform hooks.
+        // Apply selection there too, before it resolves imports from excluded branches.
+        api: {
+            selectScanSource: (source, file) =>
+                isProjectSource(file) && source.includes('@sfdc-backend-') ? select(source, file) : source,
+        } satisfies ScanSourceApi,
         config() {
-            return { optimizeDeps: { esbuildOptions: { plugins: [scanPlugin] } } };
+            return { optimizeDeps: { esbuildOptions: { plugins: [scanSourcePlugin(() => plugins)] } } };
         },
         configResolved(config) {
+            plugins = config.plugins;
             // Expand Windows 8.3 aliases (e.g. RUNNER~1) to the same long paths Vite resolves for modules.
             root = realpathSync.native(config.root);
             const packagePath = resolve(root, 'package.json');

@@ -24,7 +24,7 @@ const APPLICATION_CSS_RE = /appStylesHref\s*=\s*[^;]*?['"](assets\/[^'"]+\.css)[
 
 const STORY_ONLY_CANDIDATES = ['w-[137px]', 'sm:h-[73px]', 'bg-sidebar-ring', 'text-brand-black-off'];
 const NON_RUNTIME_SENTINELS = [
-    ['unit test', 'w-[200px]'],
+    ['unit test', 'w-[203px]'],
     ['repository script', 'ring-ring/30'],
     ['documentation', 'bg-gray-200'],
 ];

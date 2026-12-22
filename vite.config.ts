@@ -16,6 +16,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
+import { commerceBackendPlugin } from '@salesforce/storefront-next-dev';
 import tailwindcss from '@tailwindcss/vite';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import devtoolsJson from 'vite-plugin-devtools-json';
@@ -24,12 +25,14 @@ import { envValidation } from './vite-plugins/env-validation';
 import { localeFallback } from './vite-plugins/locale-fallback';
 import { reactRouter } from './vite-plugins/react-router';
 import { storefrontNext } from './vite-plugins/storefront-next';
+import { serverOnlyConfigGuard } from './vite-plugins/server-only-config-guard';
 import { bundlesize } from './vite-plugins/bundlesize';
 import { createClientManualChunks } from './vite-plugins/client-chunks';
 import { bundleVisualizer } from './vite-plugins/bundle-visualizer';
 import { hybridProxy } from './vite-plugins/hybrid-proxy';
+import { mrtConfig } from './vite-plugins/mrt-config';
 import { themeBreakpoints } from './vite-plugins/theme-breakpoints';
-import { serverOnlyConfigGuard } from './vite-plugins/server-only-config-guard';
+import { resolveCommerceBackend } from './vite-plugins/commerce-backend';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -71,12 +74,13 @@ export default defineConfig(({ mode }) => {
         },
         resolve: {
             alias: {
-                '@/config/server': resolve(__dirname, './config.server.ts'),
+                '@/config/server': resolve(__dirname, process.env.SFNEXT_CONFIG_ENTRY ?? './config.server.ts'),
                 '@': resolve(__dirname, './src'),
                 '@fonts': '/fonts',
             },
         },
         plugins: [
+            commerceBackendPlugin({ backend: resolveCommerceBackend(__dirname) }),
             envValidation(env, mode),
             localeFallback(),
             reactRouter(mode),
@@ -88,6 +92,7 @@ export default defineConfig(({ mode }) => {
             bundlesize(),
             bundleVisualizer(),
             hybridProxy({ mode, env }),
+            mrtConfig(),
             themeBreakpoints({ entry: resolve(__dirname, './src/theme/index.css') }),
         ],
     };

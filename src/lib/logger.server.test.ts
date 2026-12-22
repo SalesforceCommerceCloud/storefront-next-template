@@ -87,6 +87,7 @@ describe('getLogger', () => {
         expect(mockConsoleLog).not.toHaveBeenCalled();
     });
 
+    // SCAPI client context token logging is B2C only.
     it('applies level and correlation to runtime USID events', async () => {
         const { createClientContextTokenResolver } = await import('@/scapi');
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

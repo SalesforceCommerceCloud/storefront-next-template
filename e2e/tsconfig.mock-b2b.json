@@ -1,0 +1,5 @@
+{
+    "extends": "./tsconfig.json",
+    "include": ["src/mock-b2b/**/*.ts", "src/utils/url-utils.ts", "utils/logger.ts"],
+    "exclude": ["node_modules", "output"]
+}

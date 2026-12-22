@@ -43,7 +43,7 @@ import { useSubCategory } from '@/components/navigation-menu/context';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
 import { createCategoryUrlFromScapiCategory } from '@/lib/seo/scapi-slugs';
 import { EmbeddedComponentRegion } from '@/components/region/embedded-component-region';
-import type { ComponentWithComponentData } from '@/lib/page-designer/component-loader.server';
+import type { ComponentWithComponentData } from '@/lib/page-designer/types';
 
 type EmbeddedMegaMenuComponent = ComponentWithComponentData | Promise<ComponentWithComponentData | null> | undefined;
 

@@ -234,9 +234,10 @@ export function useScapiFetcher(
     const pendingScoped = qualified || (scoped && commerce?.wholeBasketSwitchEnabled === true);
     const selectionPending = useStoreQualificationPending(pendingScoped);
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-    let fetcherKey = resource;
+    const fetcherIdentity = { key: resource };
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    if (scope) fetcherKey = JSON.stringify([resource, scope]);
+    if (scope) fetcherIdentity.key = JSON.stringify([resource, scope]);
+    const fetcherKey = fetcherIdentity.key;
     const fetcher = useFetcher<ApiResponse<unknown>>({ key: fetcherKey });
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     // Registry reloads run independently of the selection action's route revalidation. React

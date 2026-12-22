@@ -17,6 +17,7 @@ import { type ReactElement } from 'react';
 import { useRouteLoaderData } from 'react-router';
 import type { ShopperProducts } from '@/scapi';
 import ImageGallery from '@/components/image-gallery';
+import ProductViewLayout from '@/components/product-view/layout';
 import ProductInfo from '@/components/product-view/product-info';
 import ProductCartActions from '@/components/product-cart-actions';
 import ProductViewProvider, { useOptionalProductView } from '@/providers/product-view';
@@ -68,52 +69,55 @@ export default function ProductView({ product, mode = 'add' }: ProductViewProps)
         (productView?.mode ?? mode) === 'add' && !isProductASet && !isProductABundle && usesInlineAddToCartQuantity();
 
     const content = (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-12">
-            <div className="order-1">
-                <ImageGallery
-                    key={product.id}
-                    images={galleryImages}
-                    eager={!isProductASet && !isProductABundle}
-                    showNavigationArrows
-                    navigationArrowSize="lg"
-                    productName={product.name}
-                    layout={galleryLayout}
-                />
-                <UITarget targetId="sfcc.pdp.agent.productHelper" />
-                {product.longDescription && product.longDescription !== product.shortDescription && (
-                    <CollapsibleHtmlSection
-                        label={`${t('description')}:`}
-                        content={product.longDescription}
-                        contentType="bulleted-list"
-                        defaultOpen
-                        className="mt-6"
+        <ProductViewLayout
+            gallery={
+                <>
+                    <ImageGallery
+                        key={product.id}
+                        images={galleryImages}
+                        eager={!isProductASet && !isProductABundle}
+                        showNavigationArrows
+                        navigationArrowSize="lg"
+                        productName={product.name}
+                        layout={galleryLayout}
                     />
-                )}
-            </div>
-
-            <div className="order-2">
-                <ProductInfo
-                    product={product}
-                    showQuantityPicker={!useInlineCartQuantity}
-                    // @sfdc-extension-block-start SFDC_EXT_BOPIS
-                    // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
-                    enableDeliveryEstimatePresentation
-                    // @sfdc-extension-block-end SFDC_EXT_BOPIS
-                />
-                <ProductCartActions product={product} showInlineCartQuantity={useInlineCartQuantity} />
-                {isEmbeddedAgentConfigured(embeddedAgent) && !isProductASet && !isProductABundle && (
-                    <div className="mt-6">
-                        <EmbeddedAgentWidget
-                            config={embeddedAgent}
-                            pdpQuestions={pdpQuestions}
-                            productName={product.name}
+                    <UITarget targetId="sfcc.pdp.agent.productHelper" />
+                    {product.longDescription && product.longDescription !== product.shortDescription && (
+                        <CollapsibleHtmlSection
+                            label={`${t('description')}:`}
+                            content={product.longDescription}
+                            contentType="bulleted-list"
+                            defaultOpen
+                            className="mt-6"
                         />
-                    </div>
-                )}
-                <UITarget targetId="sfcc.pdp.returnsWarranty" />
-                <UITarget targetId="sfcc.pdp.collapsibles" />
-            </div>
-        </div>
+                    )}
+                </>
+            }
+            details={
+                <>
+                    <ProductInfo
+                        product={product}
+                        showQuantityPicker={!useInlineCartQuantity}
+                        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+                        // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
+                        enableDeliveryEstimatePresentation
+                        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+                    />
+                    <ProductCartActions product={product} showInlineCartQuantity={useInlineCartQuantity} />
+                    {isEmbeddedAgentConfigured(embeddedAgent) && !isProductASet && !isProductABundle && (
+                        <div className="mt-6">
+                            <EmbeddedAgentWidget
+                                config={embeddedAgent}
+                                pdpQuestions={pdpQuestions}
+                                productName={product.name}
+                            />
+                        </div>
+                    )}
+                    <UITarget targetId="sfcc.pdp.returnsWarranty" />
+                    <UITarget targetId="sfcc.pdp.collapsibles" />
+                </>
+            }
+        />
     );
 
     if (productView) return content;

@@ -21,7 +21,7 @@ import { type ComponentType, Region, type RegionDesignMetadata } from './index';
 import type { RegionDefinitionConfig } from '@/lib/decorators';
 import type { ShopperExperience } from '@/scapi';
 import { prepareCriticalRegion } from '@/lib/page-designer/critical-region';
-import type { PageWithComponentData } from '@/lib/page-designer/page-loader.server';
+import type { PageWithComponentData } from '@/lib/page-designer/types';
 import { useIsInCriticalRegion } from './critical-component-context';
 import {
     useRegionContext,

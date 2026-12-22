@@ -24,7 +24,6 @@ import { validateCimulateConfig, type CimulateConfig } from './cimulate.utils';
 import { CimulateWindow } from './cimulate-window';
 import { attachAgentProductLinkRouting } from './cimulate-product-links';
 import type { CimulateIdentitySnapshot } from './cimulate-conversation';
-import type { ProductUrlMappingData } from '@/routes/resource.product-url-mapping';
 
 interface CimulateUIProps {
     cimulateConfiguration?: CimulateConfig;
@@ -69,7 +68,7 @@ function useAgentProductLinkRouting(): void {
                     );
                     // A failed lookup rejects, so the link is looked up again the next time the widget draws it
                     if (!response.ok) throw new Error(`Product URL mapping failed: ${response.status}`);
-                    const { productId } = (await response.json()) as ProductUrlMappingData;
+                    const { productId } = (await response.json()) as { productId: string | null };
                     return productId ?? undefined;
                 },
             }),

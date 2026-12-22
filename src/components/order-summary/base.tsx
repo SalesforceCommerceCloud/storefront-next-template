@@ -26,6 +26,7 @@ export type OrderSummaryBasket = ShopperBasketsV2.schemas['Basket'] | ShopperOrd
 
 // Components
 import { Typography } from '@/components/typography';
+import CheckoutSummaryLine from '@/components/checkout/summary-line';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
@@ -294,16 +295,15 @@ function SummaryBodyContent({
                     <>
                         <UITarget targetId="sfcc.orderSummary.total.before" />
                         <UITarget targetId="sfcc.orderSummary.total">
-                            <dt className="font-bold">
-                                {isEstimate ? t('summary.estimatedTotal') : t('summary.total')}
-                            </dt>
-                            <dd className="justify-self-end font-bold">
-                                {formatCurrency(
+                            <CheckoutSummaryLine
+                                total
+                                label={isEstimate ? t('summary.estimatedTotal') : t('summary.total')}
+                                amount={formatCurrency(
                                     basket?.orderTotal ?? basket?.productTotal ?? 0,
                                     i18nLanguage,
                                     currency
                                 )}
-                            </dd>
+                            />
                         </UITarget>
                         <UITarget targetId="sfcc.orderSummary.total.after" />
                     </>

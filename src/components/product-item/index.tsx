@@ -31,8 +31,8 @@ import HtmlFragment from '@/components/html-fragment';
 import CartQuantityPicker from '@/components/cart/cart-quantity-picker';
 import { TriangleAlert } from 'lucide-react';
 import BundledProductItems from './bundled-product-items';
-import ProductPrice from '../product-price';
-import { getPriceData } from '../product-price/utils';
+import ProductPrice from '@/components/product-price';
+import { getPriceData } from '@/components/product-price/utils';
 
 // Hooks
 import { useItemFetcherLoading } from '@/hooks/use-item-fetcher';

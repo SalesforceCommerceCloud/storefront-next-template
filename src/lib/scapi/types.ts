@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { AppClients } from '@/scapi/custom-clients';
-import type { OperationMethodsOnly } from '@/scapi';
+import type { OperationMethodsOnly } from '@/scapi/transport';
 
 /**
  * Single source of truth for which Clients namespaces are helpers.

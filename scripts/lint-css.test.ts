@@ -103,12 +103,12 @@ test.each([
 });
 
 test('accepts longer classes sharing a forbidden selector prefix in production and Storybook', () => {
-    const extra = rules(['bg-gray-2000', 'ring-ring/30-extra', 'w-[200px]-extra']);
+    const extra = rules(['bg-gray-2000', 'ring-ring/30-extra', 'w-[203px]-extra']);
     expect(() => verifyProductionCss(createProject(rules(runtimeCandidates) + extra))).not.toThrow();
     expect(() => verifyStorybookCss(createProject(rules(storyCandidates) + extra))).not.toThrow();
 });
 
-test.each(['bg-gray-200', 'ring-ring/30', 'w-[200px]'])('still rejects the exact forbidden class %s', (candidate) => {
+test.each(['bg-gray-200', 'ring-ring/30', 'w-[203px]'])('still rejects the exact forbidden class %s', (candidate) => {
     const extra = rules([candidate]);
     expect(() => verifyProductionCss(createProject(rules(runtimeCandidates) + extra))).toThrow(
         `production CSS contains ${candidate}`

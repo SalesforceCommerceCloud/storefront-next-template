@@ -51,7 +51,6 @@ const defaultConfigWrapper = createConfigWrapper({
             currency: mockAltSiteObject.defaultCurrency,
             features: {
                 passwordlessLogin: {
-                    callbackUri: '/passwordless-login-callback',
                     landingUri: '/passwordless-login-landing',
                 },
                 socialLogin: { enabled: true, providers: ['Apple', 'Google'] },

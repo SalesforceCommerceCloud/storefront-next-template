@@ -321,7 +321,7 @@ describe('ProductCarousel', () => {
         });
 
         test('applies an itemClassName override to the carousel items', () => {
-            renderComponent(<ProductCarousel products={mockProducts} itemClassName="w-[200px] custom-item" />);
+            renderComponent(<ProductCarousel products={mockProducts} itemClassName="w-[203px] custom-item" />);
             expect(screen.getAllByTestId('carousel-item')[0]).toHaveClass('custom-item');
         });
 

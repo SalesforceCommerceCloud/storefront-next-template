@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/** Native product order limits. The maximum is bounded by the Shopper Baskets API. */
+import { MAX_LINE_QUANTITY } from '@/lib/product/quantity-limit';
+
+/** Native product order limits. The maximum is bounded by `MAX_LINE_QUANTITY`. */
 export interface QuantityRules {
     min: number;
     step: number;
@@ -42,7 +44,7 @@ export function isEstimatedUnit(unit?: string): boolean {
 }
 
 /** Read native order attributes, preserving ordinary products' minimum/step of one. */
-export function getQuantityRules(product?: ProductQuantityRules, max = 999): QuantityRules {
+export function getQuantityRules(product?: ProductQuantityRules, max = MAX_LINE_QUANTITY): QuantityRules {
     const minimum = product?.minOrderQuantity;
     const step = product?.stepQuantity;
     const nativeMinimum = typeof minimum === 'number' && Number.isFinite(minimum) && minimum > 0 ? minimum : 1;
@@ -52,7 +54,7 @@ export function getQuantityRules(product?: ProductQuantityRules, max = 999): Qua
     const rules = {
         min: cleanQuantity(nativeMinimum + firstApiStep * nativeStep),
         step: nativeStep,
-        max: Number.isFinite(max) ? Math.min(999, max) : 999,
+        max: Number.isFinite(max) ? Math.min(MAX_LINE_QUANTITY, max) : MAX_LINE_QUANTITY,
     };
     if (!isPieceUnit(product?.unit)) return rules;
     // Intersect the native grid with whole counts. Never round a piece fraction into a different native request.
@@ -70,7 +72,7 @@ export function getQuantityRules(product?: ProductQuantityRules, max = 999): Qua
 }
 
 /** Grocery measured purchasing requires explicitly authored native minimum and increment. */
-export function getNativeQuantityRules(product?: ProductQuantityRules, max = 999): QuantityRules {
+export function getNativeQuantityRules(product?: ProductQuantityRules, max = MAX_LINE_QUANTITY): QuantityRules {
     const minimum = product?.minOrderQuantity;
     const step = product?.stepQuantity;
     if (

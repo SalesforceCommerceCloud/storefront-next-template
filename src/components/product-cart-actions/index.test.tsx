@@ -40,7 +40,6 @@ const defaultTestConfig: AppConfig = {
     features: {
         ...mockBuildConfig.app.features,
         passwordlessLogin: {
-            callbackUri: '/passwordless-login-callback',
             landingUri: '/passwordless-login-landing',
             mode: 'email' as const,
         },

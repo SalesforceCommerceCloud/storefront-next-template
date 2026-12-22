@@ -28,6 +28,7 @@ import { aggregateProjectExtensionLocales } from '../i18n/aggregate-extension-lo
 import { assertConsistentExtensionStates } from '../extensibility/extension-states';
 import type { ExtensionConfig } from '../extensibility/dependency-utils';
 import { logger } from '../logger';
+import { scanSourcePlugin, type ScanSourceApi } from './scanSource';
 
 /**
  * Keeps disabled extensions out of the build. The registry (`src/extensions/config.json`) says which extensions are
@@ -49,11 +50,44 @@ export function extensionGatePlugin(): Plugin {
     let extensionsDirectory = '';
     let states: ExtensionStates = {};
     let hasDisabled = false;
+    let loaded = false;
+    let plugins: readonly Plugin[] | undefined;
+
+    const loadStates = () => {
+        loaded = true;
+        const registry = readExtensionRegistrySync(extensionsDirectory);
+        states = {};
+        hasDisabled = false;
+        if (!registry) return;
+        assertConsistentExtensionStates(registry as unknown as ExtensionConfig);
+        states = resolveExtensionStates(registry);
+        hasDisabled = Object.values(states).some((enabled) => !enabled);
+        if (hasDisabled) {
+            const disabled = Object.keys(states).filter((key) => !states[key]);
+            logger.debug(`Extensions kept out of the build: ${disabled.join(', ')}`);
+        }
+    };
 
     return {
         name: 'storefront-next:extension-gate',
         enforce: 'pre',
+        // The dependency scan reads source with esbuild and skips `transform`, so it would otherwise follow the imports
+        // of disabled extensions. It may run before `buildStart`, so it reads the registry itself when needed.
+        api: {
+            selectScanSource(source, file) {
+                if (!loaded) loadStates();
+                if (!hasDisabled || !source.includes(EXTENSION_MARKER)) return source;
+                const trimmed = trimSource(source, states, file);
+                // A module of a disabled extension that is still imported fails in `transform`; the scan reads it as is.
+                return trimmed.removed ? source : trimmed.source;
+            },
+        } satisfies ScanSourceApi,
+        config() {
+            return { optimizeDeps: { esbuildOptions: { plugins: [scanSourcePlugin(() => plugins)] } } };
+        },
         configResolved(config: ResolvedConfig) {
+            plugins = config.plugins;
+            loaded = false;
             projectDirectory = config.root;
             const sourceDirectory =
                 config.resolve.alias.find((alias) => alias.find === '@')?.replacement ||
@@ -61,17 +95,7 @@ export function extensionGatePlugin(): Plugin {
             extensionsDirectory = path.join(sourceDirectory, 'extensions');
         },
         buildStart() {
-            const registry = readExtensionRegistrySync(extensionsDirectory);
-            states = {};
-            hasDisabled = false;
-            if (!registry) return;
-            assertConsistentExtensionStates(registry as unknown as ExtensionConfig);
-            states = resolveExtensionStates(registry);
-            hasDisabled = Object.values(states).some((enabled) => !enabled);
-            if (hasDisabled) {
-                const disabled = Object.keys(states).filter((key) => !states[key]);
-                logger.debug(`Extensions kept out of the build: ${disabled.join(', ')}`);
-            }
+            loadStates();
         },
         configureServer(server: ViteDevServer) {
             // The states are read once per start, so a change to the registry takes effect with a restart. The barrels

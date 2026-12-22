@@ -21,14 +21,15 @@ import {
     isValidQuantity,
     normalizeQuantity,
 } from './quantity';
+import { MAX_LINE_QUANTITY } from '@/lib/product/quantity-limit';
 
 describe('native product quantities', () => {
     it('preserves ordinary integer defaults and the API maximum', () => {
         const rules = getQuantityRules();
-        expect(rules).toEqual({ min: 1, step: 1, max: 999 });
+        expect(rules).toEqual({ min: 1, step: 1, max: MAX_LINE_QUANTITY });
         expect(isValidQuantity(1, rules)).toBe(true);
         expect(isValidQuantity(0.5, rules)).toBe(false);
-        expect(isValidQuantity(1000, rules)).toBe(false);
+        expect(isValidQuantity(MAX_LINE_QUANTITY + 1, rules)).toBe(false);
         for (const value of [NaN, Infinity, -Infinity, 0, -1]) expect(isValidQuantity(value, rules)).toBe(false);
     });
     it('supports kg and lb fractional grids without floating point accumulation', () => {
@@ -69,7 +70,7 @@ describe('native product quantities', () => {
 describe('native whole-piece grid intersection', () => {
     it('restricts a fractional native grid to whole pieces without changing its anchor', () => {
         const rules = getQuantityRules({ unit: 'piece', minOrderQuantity: 0.5, stepQuantity: 0.5 });
-        expect(rules).toEqual({ min: 1, step: 1, max: 999 });
+        expect(rules).toEqual({ min: 1, step: 1, max: MAX_LINE_QUANTITY });
         expect(isValidQuantity(1.5, rules)).toBe(false);
         expect(getNextQuantity(1, rules, 1)).toBe(2);
     });
@@ -77,7 +78,7 @@ describe('native whole-piece grid intersection', () => {
         expect(getQuantityRules({ unit: 'pcs', minOrderQuantity: 1.5, stepQuantity: 1.5 })).toEqual({
             min: 3,
             step: 3,
-            max: 999,
+            max: MAX_LINE_QUANTITY,
         });
         const unavailable = getQuantityRules({ unit: 'piece', minOrderQuantity: 0.3, stepQuantity: 0.2 });
         expect(unavailable.max).toBeLessThan(unavailable.min);
@@ -119,7 +120,7 @@ it.each([
     'piece',
     'pcs',
 ])('keeps ordinary %s product defaults without authored limits', (unit) => {
-    expect(getQuantityRules({ unit })).toEqual({ min: 1, step: 1, max: 999 });
+    expect(getQuantityRules({ unit })).toEqual({ min: 1, step: 1, max: MAX_LINE_QUANTITY });
 });
 it('does not turn unavailable rules into an implicit removal', () => {
     for (const rules of [

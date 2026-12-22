@@ -15,6 +15,7 @@
  */
 
 export type { HealingRecipe } from './types';
+export { mockB2BRecipes } from './mock-b2b.recipes';
 export { trackingConsentRecipes } from './tracking-consent.recipes';
 import { trackingConsentRecipes } from './tracking-consent.recipes';
 export { cimulateRecipes } from './cimulate.recipes';
@@ -212,6 +213,7 @@ export {
 } from './passkey-registration.recipes';
 
 import type { HealingRecipe } from './types';
+import { mockB2BRecipes } from './mock-b2b.recipes';
 import {
     searchInputRecipe,
     cartIconRecipe,
@@ -388,6 +390,7 @@ import {
 } from './account-passkeys.recipes';
 
 export const healingRecipes: HealingRecipe[] = [
+    ...mockB2BRecipes,
     ...cimulateRecipes,
     ...trackingConsentRecipes,
     // Storefront / header / navigation

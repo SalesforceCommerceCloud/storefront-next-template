@@ -17,7 +17,8 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { getInitialVariant } from '@/lib/product/initial-variant';
-import { hasInventoryStock, scaleInventoryQuantity, type ShopperProducts } from '@/scapi';
+import { type ShopperProducts } from '@/scapi';
+import { hasInventoryStock, scaleInventoryQuantity } from '@/scapi/transport';
 import { isProductSet, isProductBundle, isStandardProduct } from '@/lib/product/product-utils';
 import {
     type ChildProductSelection,

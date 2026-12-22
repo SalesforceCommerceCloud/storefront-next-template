@@ -15,7 +15,11 @@
  */
 import type { MiddlewareFunction } from 'react-router';
 import config from '@/config/server';
-import { appConfigContext, clientAppConfigContext } from '@salesforce/storefront-next-runtime/config';
+import {
+    appConfigContext,
+    clientAppConfigContext,
+    isIntegrationEnabled,
+} from '@salesforce/storefront-next-runtime/config';
 import { extractClientConfig } from '@/lib/app-config-client';
 import { getLogger } from '@/lib/logger.server';
 
@@ -43,13 +47,16 @@ function validateConfig(logger: ReturnType<typeof getLogger>): void {
         hasProxyHost: !!process.env.SCAPI_PROXY_HOST,
     });
 
-    const required: Record<string, string> = {
-        clientId: config.app.commerce.api.clientId,
-        organizationId: config.app.commerce.api.organizationId,
-    };
+    const scapi = isIntegrationEnabled(config, 'scapi');
+    const required: Record<string, string> = scapi
+        ? {
+              clientId: config.app.commerce.api.clientId,
+              organizationId: config.app.commerce.api.organizationId,
+          }
+        : {};
 
     // shortCode is only required when not using a proxy host override
-    if (!process.env.SCAPI_PROXY_HOST) {
+    if (scapi && !process.env.SCAPI_PROXY_HOST) {
         required.shortCode = config.app.commerce.api.shortCode;
     }
 

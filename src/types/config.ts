@@ -192,59 +192,63 @@ export type { EmbeddedAgentConfig };
  */
 type DeepWritable<T> = T extends object ? { -readonly [K in keyof T]: DeepWritable<T[K]> } : T;
 
+/** Commerce settings; integrations can add their own typed namespaces through augmentation. */
+export interface CommerceConfig {
+    api: {
+        clientId: string;
+        organizationId: string;
+        shortCode: string;
+        callback?: string;
+        registeredRefreshTokenExpirySeconds?: number;
+        guestRefreshTokenExpirySeconds?: number;
+        /** Override the CCT guest session lifetime in seconds. */
+        guestSessionExpirySeconds?: number;
+        /**
+         * Client ID for the dedicated private SLAS notify client.
+         * This client must be registered in SLAS Admin with the `c_sfnext_notify`
+         * scope only, and must be configured as a private (confidential) client.
+         * Its secret lives in the `COMMERCE_API_SLAS_NOTIFY_SECRET` environment variable.
+         * Client IDs are not credentials, so this lives in config rather than an env var.
+         */
+        notifyClientId?: string;
+    };
+    sites: Array<Site>;
+    /**
+     * When on, live sites synced through the DAL replace the static `sites`
+     * above for site/locale/currency resolution. Off (or a missing/empty DAL
+     * entry) keeps the static `sites` as the source of truth. The shipped
+     * template enables this by default in `config.server.ts`.
+     */
+    sitesFromDal?: boolean;
+    /**
+     * When on, pickup/BOPIS shipping method detection recognizes currency-suffixed
+     * method IDs (e.g., `005-usd`, `005-gbp`) in addition to the base ID (`005`).
+     * Off (default) keeps legacy exact-ID behavior for backward compatibility.
+     */
+    perCurrencyShippingMethodIds?: boolean;
+    /**
+     * Shopper Agent widget configuration. Preferred config path.
+     * Override via `PUBLIC__app__commerce__shopperAgent` (single JSON string).
+     * When both this and the legacy top-level `cimulateAgent` are set,
+     * `commerce.shopperAgent` wins.
+     */
+    shopperAgent?: ShopperAgentConfig;
+    /**
+     * Inline PDP Embedded Agent (`<inline-agent-widget>` custom element).
+     * Override via `PUBLIC__app__commerce__embeddedAgent` (single JSON string).
+     * See `src/components/embedded-agent/README.md`.
+     */
+    embeddedAgent?: EmbeddedAgentConfig;
+}
+
 export type AppConfig = {
     auth: {
         /** Enable server-only Client Context Token authorization for eligible guest operations. */
         clientContextTokenEnabled?: boolean;
         otpLength: 6 | 8;
+        sessionTimeoutSeconds?: number;
     };
-    commerce: {
-        api: {
-            clientId: string;
-            organizationId: string;
-            shortCode: string;
-            callback?: string;
-            registeredRefreshTokenExpirySeconds?: number;
-            guestRefreshTokenExpirySeconds?: number;
-            /** Override the CCT guest session lifetime in seconds. */
-            guestSessionExpirySeconds?: number;
-            /**
-             * Client ID for the dedicated private SLAS notify client.
-             * This client must be registered in SLAS Admin with the `c_sfnext_notify`
-             * scope only, and must be configured as a private (confidential) client.
-             * Its secret lives in the `COMMERCE_API_SLAS_NOTIFY_SECRET` environment variable.
-             * Client IDs are not credentials, so this lives in config rather than an env var.
-             */
-            notifyClientId?: string;
-        };
-        sites: Array<Site>;
-        /**
-         * When on, live sites synced through the DAL replace the static `sites`
-         * above for site/locale/currency resolution. Off (or a missing/empty DAL
-         * entry) keeps the static `sites` as the source of truth. The shipped
-         * template enables this by default in `config.server.ts`.
-         */
-        sitesFromDal?: boolean;
-        /**
-         * When on, pickup/BOPIS shipping method detection recognizes currency-suffixed
-         * method IDs (e.g., `005-usd`, `005-gbp`) in addition to the base ID (`005`).
-         * Off (default) keeps legacy exact-ID behavior for backward compatibility.
-         */
-        perCurrencyShippingMethodIds?: boolean;
-        /**
-         * Shopper Agent widget configuration. Preferred config path.
-         * Override via `PUBLIC__app__commerce__shopperAgent` (single JSON string).
-         * When both this and the legacy top-level `cimulateAgent` are set,
-         * `commerce.shopperAgent` wins.
-         */
-        shopperAgent?: ShopperAgentConfig;
-        /**
-         * Inline PDP Embedded Agent (`<inline-agent-widget>` custom element).
-         * Override via `PUBLIC__app__commerce__embeddedAgent` (single JSON string).
-         * See `src/components/embedded-agent/README.md`.
-         */
-        embeddedAgent?: EmbeddedAgentConfig;
-    };
+    commerce: CommerceConfig;
     /**
      * Global default cookie attributes applied to ALL storefront cookies (auth/session and
      * site-context). The per-site `commerce.sites[].cookies.domain` overrides `domain`. When

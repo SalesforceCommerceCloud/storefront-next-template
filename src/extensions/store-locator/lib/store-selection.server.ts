@@ -20,13 +20,8 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { BoundedCache } from '@salesforce/storefront-next-runtime/security';
 import { getScapiBaseUrl } from '@/lib/utils';
-import {
-    ApiError,
-    AuthTokenInvalidError,
-    type AuthResponse,
-    type ConfirmedContextChangeRequired,
-    type NativeShopperContext,
-} from '@/scapi';
+import { ApiError, AuthTokenInvalidError, type AuthResponse, type ConfirmedContextChangeRequired } from '@/scapi';
+import type { NativeShopperContext } from '@/scapi/transport';
 import { commerceContextErrorResponse, onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
 import {

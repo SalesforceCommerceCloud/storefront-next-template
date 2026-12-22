@@ -18,6 +18,7 @@ import { join } from 'node:path';
 // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { matchRoutes, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resolveCommerceBackend } from '../vite-plugins/commerce-backend';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = join(__filename, '..');
@@ -80,7 +81,7 @@ describe('routes.ts', () => {
         // Find the `_app` layout route (pathless layout) inside the wrapper
         const defaultLayout = wrappedRoutes.find((r: any) => r.id === 'routes/_app');
         expect(defaultLayout).toBeDefined();
-        expect(defaultLayout?.file).toBe('routes/_app.tsx');
+        expect(defaultLayout?.file).toMatch(/^(?:verticals\/[^/]+\/)?routes\/_app\.tsx$/);
         expect(defaultLayout?.children).toBeDefined();
 
         // Check some child routes that should be nested under the `_app` layout
@@ -110,7 +111,7 @@ describe('routes.ts', () => {
         // Find the _checkout layout route (minimal header/footer) inside the wrapper
         const checkoutLayout = wrappedRoutes.find((r: any) => r.id === 'routes/_checkout');
         expect(checkoutLayout).toBeDefined();
-        expect(checkoutLayout?.file).toBe('routes/_checkout.tsx');
+        expect(checkoutLayout?.file).toMatch(/^(?:verticals\/[^/]+\/)?routes\/_checkout\.tsx$/);
         expect(checkoutLayout?.children).toEqual(
             expect.arrayContaining([
                 expect.objectContaining({
@@ -143,6 +144,10 @@ describe('routes.ts', () => {
                 }),
             ])
         );
+        if (resolveCommerceBackend(join(__dirname, '..')) === 'b2b') {
+            const files = JSON.stringify(resolvedRoutes);
+            expect(files).not.toMatch(/_empty\.(signup|logout)|resource\.api\.client|slas-.*-callback/);
+        }
 
         // Verify root index route is duplicated at the top level for homepage access at '/'
         const rootDuplicate = resolvedRoutes.find((r: any) => r.id === 'routes/_app--root-duplicate');

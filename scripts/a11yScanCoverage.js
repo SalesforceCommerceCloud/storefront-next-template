@@ -151,6 +151,9 @@ const ALLOWLIST = {
     '_app.recipes._index': 'deferred:auto-discovery,vertical-exclusive (grocery) recipe list page, no Scenario yet',
     '_app.recipes.$recipeId':
         'deferred:auto-discovery,vertical-exclusive (grocery) recipe detail page, no Scenario yet',
+    '_app.category.$categoryId':
+        'deferred:auto-discovery,vertical-exclusive (b2b) category listing page, no Scenario yet',
+    '_app.product.$productId': 'deferred:auto-discovery,vertical-exclusive (b2b) product detail page, no Scenario yet',
     '_app.account.overview': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.passkeys': 'deferred:auto-discovery,auth-gated, no Scenario yet',
     '_app.account.store-preferences': 'deferred:auto-discovery,auth-gated, no Scenario yet',

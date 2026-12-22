@@ -67,7 +67,6 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 |---|---|---|
 | `COMMERCE_API_SLAS_SECRET` | `src/lib/api-clients.server.ts`, `e2e/src/utils/scapi-helper.ts` | Required with private-client SCAPI auth and Client Context Token authorization. |
 | `GUEST_ORDER_LOOKUP_COOKIE_SECRET` | `src/lib/order/session.server.ts` | Signs the guest order lookup state cookie. Required whenever `guestOrderLookup.enabled` is `true` — falls back to `CLIENT_SECRET`, but that's rarely set (only present with private-client SCAPI auth), so set this explicitly. Unset in either var → the feature fails closed with a `CONFIGURATION_ERROR`, not silent breakage. |
-| `MARKETING_CLOUD_CLIENT_ID`, `MARKETING_CLOUD_CLIENT_SECRET`, `MARKETING_CLOUD_AUTH_BASE_URL`, `MARKETING_CLOUD_REST_BASE_URL` | Passwordless login email delivery | Required only when `passwordlessLogin.mode = 'email'` and you ship your own MC tenant. |
 | `SCAPI_PROXY_HOST` | `vite-plugins/env-validation.ts`, `src/middlewares/app-config.server.ts` | Internal-developer-only override (workspace proxy). |
 | `AGENT_MYDOMAIN` | Cimulate Token Bridge | Optional Core My Domain hostname used for Shopper Agent identity linking, for example `example.my.salesforce.com`. Set only when Cimulate identity linking is enabled. |
 | `AGENT_MYDOMAIN_ALLOWED_HOST` | Cimulate Token Bridge | Optional exact-host override for controlled environments whose Core My Domain does not use the public `*.my.salesforce.com` suffix. Must exactly match `AGENT_MYDOMAIN`; no schemes, paths, ports, or wildcards. |
@@ -80,9 +79,6 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 | `PUBLIC__app__hybrid__enabled` | `false` | Hybrid PWA mode |
 | `PUBLIC__app__auth__clientContextTokenEnabled` | `false` | Enable server-only Client Context Token authorization for eligible guest SCAPI operations. Requires a private SLAS client, `COMMERCE_API_SLAS_SECRET`, and Hybrid Auth disabled. |
 | `PUBLIC__app__auth__otpLength` | `6` | OTP length (6 or 8) |
-| `PUBLIC__app__features__passwordlessLogin__mode` | `email` | `email` \| `callback` |
-| `PUBLIC__app__features__otpRequest__mode` | `email` | `email` \| `callback` |
-| `PUBLIC__app__features__resetPassword__mode` | `email` | `email` \| `callback` |
 | `PUBLIC__app__features__mrtBasedPageDesignerResolution` | `false` | Resolve PD pages via MRT Data Store |
 | `PUBLIC__app__features__socialLogin__enabled` | `true` | Apple/Google login button |
 | `PUBLIC__app__features__socialLogin__callbackUri` | `/social-callback` | Social login callback path |
@@ -233,6 +229,19 @@ COMMERCE_API_SLAS_SECRET=your-secret-here
 ```
 
 Read server-only secrets directly from `process.env` in your server code—never add them to config.
+
+### Platform integration enrollment
+
+`runtime.integrations` in `config.server.ts` lists the platform integrations the SDK sets up. Omit it to get the default, `['scapi']`.
+
+| Value | Effect |
+|---|---|
+| Omitted or `['scapi']` | Checks the `PUBLIC__app__commerce__api__*` credentials at startup, prints them in the startup banner, and applies the `SCAPI_PROXY_HOST` dev proxy when that variable is set. |
+| `[]` | Starts without SCAPI credentials. Use this when the application has its own commerce integration. |
+
+An unknown ID fails the build. The list is an application/build choice, protected from `PUBLIC__` overrides. The build records it in `server/platform-config.json`; rebuild after changing it before running preview. It does not select application routes, providers, or authentication. The supplied retail application still requires those SCAPI integrations.
+
+`SFNEXT_CONFIG_ENTRY` optionally selects a different server configuration file, relative to the project root (for example, `config.custom.server.ts`). Set it consistently for development, route discovery and builds; SDK startup and deployment configuration use that entry. Omit it to use `config.server.ts`. Preview uses the integration selection recorded by the build.
 
 ### Merge Behavior
 
@@ -658,7 +667,7 @@ See [README-HYBRID-PROXY.md](./README-HYBRID-PROXY.md).
 # PUBLIC__app__features__resetPassword__landingUri='/reset-password'
 ```
 
-When using `mode=email`, also set the server-only Marketing Cloud secrets (`MARKETING_CLOUD_*`) listed in the Server-only Secrets table above. See [README-AUTH.md](./README-AUTH.md).
+When using `mode=email`, also set the server-only variables in [Marketing Cloud Configuration](#marketing-cloud-configuration-server-only). See [README-AUTH.md](./README-AUTH.md).
 
 ### Turnstile bot protection
 

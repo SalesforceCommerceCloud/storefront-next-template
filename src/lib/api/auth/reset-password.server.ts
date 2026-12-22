@@ -13,14 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { type ActionFunctionArgs, type LoaderFunctionArgs, redirect, type RouterContextProvider } from 'react-router';
-import { extractResponseError, getSafeReturnUrl } from '@/lib/utils';
+import { type LoaderFunctionArgs, redirect, type ActionFunctionArgs, type RouterContextProvider } from 'react-router';
+import { routes } from '@/route-paths';
+import { getSafeReturnUrl, extractResponseError } from '@/lib/utils';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { sendNotification, validateSlasCallbackToken } from '@/lib/notify/notify.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { getLogger } from '@/lib/logger.server';
-import { routes } from '@/route-paths';
 
 /** @deprecated No-op kept for test backwards compatibility */
 // oxlint-disable-next-line no-empty-function

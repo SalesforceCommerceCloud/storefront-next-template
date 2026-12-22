@@ -283,4 +283,32 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         const res = await run(mw, args, (() => Promise.resolve(new Response('ok'))) as unknown as Next);
         expect(res.headers.get('content-security-policy')).toContain('https://*.example.com');
     });
+
+    it('combines shopper-agent and extension-server origins', async () => {
+        vi.doMock('@salesforce/storefront-next-runtime/config', () => ({
+            getConfig: () => ({
+                security: { headers: {} },
+                commerce: {
+                    shopperAgent: {
+                        enabled: true,
+                        commerceClientScriptSourceUrl: 'https://agent.example.test/client.js',
+                        // The agent is enabled only when every connection field is set.
+                        scrt2Url: 'https://agent.example.test/scrt2',
+                        salesforceOrgId: '00D000000000001',
+                        esDeveloperName: 'Example_Agent',
+                    },
+                },
+                serverExtension: {
+                    example: { csp: { 'script-src': ['https://extension.example.test'] } },
+                },
+            }),
+        }));
+        const { securityHeadersMiddleware: mw } = await import('./security-headers.server');
+        const { args } = makeArgs();
+        const response = await run(mw, args, (() => Promise.resolve(new Response('ok'))) as unknown as Next);
+        const csp = response.headers.get('content-security-policy');
+        for (const origin of ['https://agent.example.test', 'https://extension.example.test']) {
+            expect(csp).toContain(origin);
+        }
+    });
 });

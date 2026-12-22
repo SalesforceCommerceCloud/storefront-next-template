@@ -25,10 +25,7 @@ import {
     clearStoreLocatorSearchMemory,
     setStoreLocatorSearchMemory,
 } from '@/extensions/store-locator/stores/store-locator-search-memory';
-import type {
-    loader as searchStoresLoader,
-    SearchStoresResult,
-} from '@/extensions/store-locator/routes/resource.stores';
+import type { StoreSearchResult as SearchStoresResult } from '@/extensions/store-locator/stores/store-locator-store';
 
 export type { SearchStoresResult };
 
@@ -90,7 +87,7 @@ export function useStoreLocatorList() {
     const searchResult = useStoreLocator((s) => s.searchResult);
     const setSearchResult = useStoreLocator((s) => s.setSearchResult);
 
-    const fetcher = useFetcher<typeof searchStoresLoader>();
+    const fetcher = useFetcher<SearchStoresResult>();
     const [page, setPage] = useState<number>(1);
     const [hasSearched, setHasSearched] = useState<boolean>(false);
     // Own the full intentional request, including the idle frames before dispatch and result publication.

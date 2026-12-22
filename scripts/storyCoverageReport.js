@@ -210,6 +210,10 @@ const STORY_ALIASES = new Map([
     ['image-gallery/gallery-content', 'image-gallery'],
     // The public mega-menu stories exercise the extracted responsive navigation engine through its configured wrapper.
     ['navigation-menu-mega/responsive-navigation-menu', 'navigation-menu-mega'],
+    // The public Header, ProductTile and ProductView stories render these extracted implementations through their wrappers.
+    ['header/actions', 'header'],
+    ['product-tile/display', 'product-tile/product-tile'],
+    ['product-view/layout', 'product-view/product-view'],
     // Parent entry stories render the deferred implementations through the public feature-gated wrappers.
     ['store-locator/components/required-store-entry', 'store-locator/components/store-entry-gate'],
     [

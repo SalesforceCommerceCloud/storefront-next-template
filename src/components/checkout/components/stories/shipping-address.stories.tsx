@@ -167,8 +167,10 @@ const baseArgs = {
     isCompleted: false,
     isEditing: true,
     actionData: undefined,
+    // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
     enableMultiAddress: false,
     handleToggleShippingAddressMode: () => action('toggle-shipping-address-mode')(),
+    // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
 };
 
 export const EditView: Story = {

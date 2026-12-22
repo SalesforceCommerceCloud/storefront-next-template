@@ -11,6 +11,7 @@
         "skipLibCheck": true,
         "forceConsistentCasingInFileNames": true,
         "resolveJsonModule": true,
+        "allowImportingTsExtensions": true,
         "sourceMap": true,
         "types": ["codeceptjs", "@playwright/test", "node", "mocha", "chai"],
         "allowJs": false

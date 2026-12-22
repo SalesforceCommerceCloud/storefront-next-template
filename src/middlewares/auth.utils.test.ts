@@ -27,6 +27,7 @@ import {
     getPublicSessionData,
     hasUsableShopperSession,
     updateAuthStorageDataByTokenResponse,
+    // Used only by the publishRequestAuth tests, which are B2C only.
     authCacheContext,
     authContext,
     authRequestPolicyContext,

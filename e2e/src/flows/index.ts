@@ -24,6 +24,7 @@
  * 3. The flow will automatically be available via inject()
  */
 export const flows = {
+    b2bMockFlow: './src/mock-b2b/checkout.flow.ts',
     addToCartFlow: './src/flows/add-to-cart.flow.ts',
     apiCartSetupFlow: './src/flows/api-cart-setup.flow.ts',
     addToWishlistFlow: './src/flows/add-to-wishlist.flow.ts',

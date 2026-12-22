@@ -18,6 +18,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, mergeConfig, configDefaults, coverageConfigDefaults } from 'vitest/config';
 import viteConfig from './vite.config';
+import { excludedBackendTests } from './vite-plugins/commerce-backend';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -81,7 +82,13 @@ export default defineConfig((configEnv) =>
                 pool: process.platform === 'win32' ? 'forks' : 'threads',
                 setupFiles: ['./vitest.setup.ts'],
                 include: ['**/*.{test,spec}.{ts,tsx}'],
-                exclude: [...configDefaults.exclude, '.storybook/**/*', 'e2e/**/*', ...otherVerticalTestGlobs],
+                exclude: [
+                    ...configDefaults.exclude,
+                    '.storybook/**/*',
+                    'e2e/**/*',
+                    ...otherVerticalTestGlobs,
+                    ...excludedBackendTests(__dirname),
+                ],
                 // Windows CI runners are noticeably slower than macOS/Linux for tests with
                 // Suspense/lazy chunks. Bump the per-test timeout to absorb that variance
                 // without forcing every flaky test to opt in individually.

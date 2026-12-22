@@ -13,10 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { dirname, resolve } from 'node:path';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { fileURLToPath } from 'node:url';
-// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import storefrontNextSdk from '@salesforce/storefront-next-dev';
 // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { graphqlOperationsConfig } from './graphql-operations';

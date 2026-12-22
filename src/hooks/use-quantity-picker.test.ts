@@ -17,6 +17,7 @@
 import { renderHook, act } from '@testing-library/react';
 import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { useQuantityPicker } from './use-quantity-picker';
+import { MAX_LINE_QUANTITY } from '@/lib/product/quantity-limit';
 
 describe('useQuantityPicker', () => {
     const mockOnChange = vi.fn();
@@ -73,6 +74,28 @@ describe('useQuantityPicker', () => {
             );
 
             expect(result.current.isDecrementDisabled).toBe(true);
+        });
+    });
+
+    describe('minimum-relative quantity steps', () => {
+        test.each([
+            // Blur keeps an in-range off-step value for the caller's validation message.
+            { value: '3', min: 3, step: 5, max: 15, increment: 8, decrement: 3, blur: 3 },
+            { value: '9', min: 3, step: 5, max: 15, increment: 13, decrement: 8, blur: 9 },
+            { value: '14', min: 3, step: 5, max: 15, increment: 13, decrement: 13, blur: 14 },
+            { value: '5', min: 5, step: 5, max: 4, increment: 5, decrement: 5, blur: 5 },
+        ])('aligns $value to the grid starting at $min with step $step and max $max', (fixture) => {
+            const { result } = renderHook(() => useQuantityPicker({ ...fixture, onChange: mockOnChange }));
+            act(() => result.current.handleIncrement());
+            expect(result.current.inputValue).toBe(String(fixture.increment));
+            const { result: decrementResult } = renderHook(() =>
+                useQuantityPicker({ ...fixture, onChange: mockOnChange })
+            );
+            act(() => decrementResult.current.handleDecrement());
+            expect(decrementResult.current.inputValue).toBe(String(fixture.decrement));
+            const { result: blurResult } = renderHook(() => useQuantityPicker({ ...fixture, onChange: mockOnChange }));
+            act(() => blurResult.current.handleInputBlur({} as React.FocusEvent<HTMLInputElement>));
+            expect(blurResult.current.inputValue).toBe(String(fixture.blur));
         });
     });
 
@@ -762,10 +785,10 @@ describe('useQuantityPicker', () => {
             expect(mockOnChange).toHaveBeenCalledWith('1', 1);
         });
 
-        test('bounds large increments to the Shopper Baskets maximum', () => {
+        test('bounds large increments to the line quantity maximum', () => {
             const { result } = renderHook(() =>
                 useQuantityPicker({
-                    value: '999999',
+                    value: String(MAX_LINE_QUANTITY * 1000),
                     onChange: mockOnChange,
                 })
             );
@@ -774,7 +797,7 @@ describe('useQuantityPicker', () => {
                 result.current.handleIncrement();
             });
 
-            expect(mockOnChange).toHaveBeenCalledWith('999', 999);
+            expect(mockOnChange).toHaveBeenCalledWith(String(MAX_LINE_QUANTITY), MAX_LINE_QUANTITY);
         });
 
         test('handles zero minimum value', () => {

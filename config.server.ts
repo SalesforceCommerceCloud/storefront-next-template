@@ -326,6 +326,7 @@ export default defineConfig<Config>(
             auth: {
                 clientContextTokenEnabled: false,
                 otpLength: 6,
+                sessionTimeoutSeconds: 7200,
             },
             // Feature flags for enabling/disabling functionality
             // See CONFIG-OPTIONS.md#features for detailed documentation
@@ -350,16 +351,19 @@ export default defineConfig<Config>(
                 },
                 passwordlessLogin: {
                     enabled: false,
-                    mode: 'callback',
+                    ...{ mode: 'email' },
+                    ...{ mode: 'callback' },
                     callbackUri: '/passwordless-login-callback',
                     landingUri: '/login',
                 },
                 otpRequest: {
-                    mode: 'callback',
+                    ...{ mode: 'email' },
+                    ...{ mode: 'callback' },
                     callbackUri: '',
                 },
                 resetPassword: {
-                    mode: 'callback',
+                    ...{ mode: 'email' },
+                    ...{ mode: 'callback' },
                     callbackUri: '/reset-password-callback',
                     landingUri: '/reset-password',
                 },

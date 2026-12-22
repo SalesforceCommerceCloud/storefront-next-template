@@ -72,8 +72,8 @@ Claude.local.md
 dw.json
 
 # Generated per-vertical tsconfigs (see scripts/internal/generate-vertical-tsconfig.mjs).
-# tsconfig.json (fashion/default) is checked in; non-default verticals are
-# generated on demand by `typecheck:<vertical>`.
+# tsconfig.json is checked in for the IDE; every command-line vertical check
+# uses a generated config to isolate its own overlay, including fashion.
 /tsconfig.minimal.json
 /tsconfig.cosmetic.json
 /tsconfig.foundations.json
@@ -83,6 +83,7 @@ dw.json
 /tsconfig.grocery.json
 # Fashion uses the generated config to exclude inactive verticals consistently.
 /tsconfig.fashion.json
+/tsconfig.b2b.json
 .env.fashion
 .env.cosmetic
 .vercel

@@ -123,23 +123,12 @@ export type ShipmentDistribution = SingleShipmentDistribution &
  * ```
  */
 export function getShipmentDistribution(basket?: ShopperBasketsV2.schemas['Basket']): ShipmentDistribution {
-    // single distribution is trivial to compute so we do it even if we will discard it
-    let result: ShipmentDistribution = getSingleShipmentDistribution(basket) as ShipmentDistribution;
-    // now a series of overrides from whatever extensions are installed.
-    // these are more complex to compute so we just do one.
-    // @sfdc-extension-line SFDC_EXT_MULTISHIP
-    let assigned = false;
+    const distributions: Array<() => ShipmentDistribution> = [];
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
-    if (!assigned) {
-        result = getPickupShipmentDistribution(basket);
-        assigned = true;
-    }
+    distributions.push(() => getPickupShipmentDistribution(basket));
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
     // @sfdc-extension-block-start SFDC_EXT_MULTISHIP
-    if (!assigned) {
-        result = getMultiShipmentDistribution(basket) as ShipmentDistribution;
-        assigned = true;
-    }
+    distributions.push(() => getMultiShipmentDistribution(basket) as ShipmentDistribution);
     // @sfdc-extension-block-end SFDC_EXT_MULTISHIP
-    return result;
+    return distributions[0]?.() ?? (getSingleShipmentDistribution(basket) as ShipmentDistribution);
 }

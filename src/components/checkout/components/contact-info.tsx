@@ -19,6 +19,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useResolvedPath, useRevalidator } from 'react-router';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { ToggleCard, ToggleCardEdit, ToggleCardSummary } from '@/components/toggle-card';
+import CheckoutContactDetails from '@/components/checkout/contact-details';
+import { CheckoutContactFields } from '@/components/checkout/field-layouts';
 import { Button } from '@/components/ui/button';
 import { FormInput, FormNativeSelect } from '@/components/form-fields';
 import { Typography } from '@/components/typography';
@@ -683,142 +685,157 @@ export default function ContactInfo({
                             <fieldset
                                 className="flex flex-col gap-4 border-0 p-0 m-0 min-w-0"
                                 aria-labelledby="contact-info-heading">
-                                <FormField
-                                    control={form.control}
-                                    name="email"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>{t('contactInfo.emailLabel')}*</FormLabel>
-                                            <div className="relative">
-                                                <FormInput
-                                                    type="email"
-                                                    placeholder={t('contactInfo.emailPlaceholder')}
-                                                    // Opt the email field into WebAuthn conditional mediation
-                                                    // so a saved passkey can autofill during checkout sign-in.
-                                                    autoComplete="username webauthn"
-                                                    // oxlint-disable-next-line jsx-a11y/no-autofocus -- focus first field on toggle card edit mode (WCAG 2.4.3 focus order); expanding section is the exception the rule warns about
-                                                    autoFocus={isEditing}
-                                                    disabled={isSendingOtp}
-                                                    className="pr-12"
-                                                    {...field}
-                                                    onChange={(e) => {
-                                                        field.onChange(e);
-                                                        const next = (e.target.value ?? '').trim().toLowerCase();
-                                                        if (
-                                                            sessionVerifiedEmailRef.current &&
-                                                            next !== sessionVerifiedEmailRef.current
-                                                        ) {
-                                                            setTurnstileSessionVerified(false);
-                                                            sessionVerifiedEmailRef.current = null;
-                                                        }
-                                                    }}
-                                                    onFocus={handleEmailFocus}
-                                                    onBlur={(e) => handleEmailBlur(e, field.onBlur)}
-                                                />
-                                                {isSendingOtp && (
-                                                    <div
-                                                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-                                                        aria-hidden>
-                                                        <Spinner size="sm" className="text-muted-foreground" />
+                                <CheckoutContactFields
+                                    email={
+                                        <FormField
+                                            control={form.control}
+                                            name="email"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <FormLabel>{t('contactInfo.emailLabel')}*</FormLabel>
+                                                    <div className="relative">
+                                                        <FormInput
+                                                            type="email"
+                                                            placeholder={t('contactInfo.emailPlaceholder')}
+                                                            // Opt the email field into WebAuthn conditional mediation
+                                                            // so a saved passkey can autofill during checkout sign-in.
+                                                            autoComplete="username webauthn"
+                                                            // oxlint-disable-next-line jsx-a11y/no-autofocus -- focus first field on toggle card edit mode (WCAG 2.4.3 focus order); expanding section is the exception the rule warns about
+                                                            autoFocus={isEditing}
+                                                            disabled={isSendingOtp}
+                                                            className="pr-12"
+                                                            {...field}
+                                                            onChange={(e) => {
+                                                                field.onChange(e);
+                                                                const next = (e.target.value ?? '')
+                                                                    .trim()
+                                                                    .toLowerCase();
+                                                                if (
+                                                                    sessionVerifiedEmailRef.current &&
+                                                                    next !== sessionVerifiedEmailRef.current
+                                                                ) {
+                                                                    setTurnstileSessionVerified(false);
+                                                                    sessionVerifiedEmailRef.current = null;
+                                                                }
+                                                            }}
+                                                            onFocus={handleEmailFocus}
+                                                            onBlur={(e) => handleEmailBlur(e, field.onBlur)}
+                                                        />
+                                                        {isSendingOtp && (
+                                                            <div
+                                                                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                                                                aria-hidden>
+                                                                <Spinner size="sm" className="text-muted-foreground" />
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                )}
-                                            </div>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {turnstileEnabled && turnstileSiteKey && showTurnstile && !turnstileSessionVerified && (
-                                    <TurnstileWidget
-                                        key={turnstileWidgetKey}
-                                        siteKey={turnstileSiteKey}
-                                        onSuccess={handleTurnstileSuccess}
-                                        onError={handleTurnstileError}
-                                        onExpire={handleTurnstileExpire}
-                                        onTimeout={handleTurnstileTimeout}
-                                        onBypass={handleTurnstileBypass}
-                                        onRetryExhausted={handleTurnstileRetryExhausted}
-                                        enabled={turnstileEnabled}
-                                        mode={turnstileMode}
-                                        resetRef={turnstileResetRef}
-                                        executeRef={turnstileExecuteRef}
-                                    />
-                                )}
-
-                                {verificationError && (
-                                    <div
-                                        role="alert"
-                                        className="text-destructive text-sm"
-                                        data-testid="contact-info-verification-error">
-                                        {verificationError}
-                                    </div>
-                                )}
-
-                                <div className="flex items-start gap-2">
-                                    <FormField
-                                        control={form.control}
-                                        name="countryCode"
-                                        render={({ field }) => (
-                                            <FormItem className="w-20 [&_[data-slot=native-select-wrapper]]:w-full">
-                                                <FormLabel>{t('contactInfo.countryCodeLabel')}</FormLabel>
-                                                <FormNativeSelect
-                                                    aria-label={t('contactInfo.countryCodeLabel')}
-                                                    value={field.value}
-                                                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                                                        field.onChange(e.target.value)
-                                                    }>
-                                                    {countryCodeOptions}
-                                                </FormNativeSelect>
-                                                <FormMessage />
-                                            </FormItem>
-                                        )}
-                                    />
-                                    <FormField
-                                        control={form.control}
-                                        name="phone"
-                                        render={({ field }) => (
-                                            <FormItem className="flex-1">
-                                                <FormLabel>{t('contactInfo.phoneLabel')}*</FormLabel>
-                                                <FormDescription className="sr-only">
-                                                    {t('contactInfo.phoneFormatDescription')}
-                                                </FormDescription>
-                                                <div className="relative">
-                                                    <FormInputWithDescription
-                                                        type="tel"
-                                                        inputMode="numeric"
-                                                        autoComplete="tel-national"
-                                                        maxLength={14}
-                                                        {...field}
-                                                        onChange={(e) => {
-                                                            field.onChange(stripNonDigits(e.target.value).slice(0, 10));
-                                                        }}
-                                                        onBlur={(e) => {
-                                                            field.onBlur();
-                                                            // Skip reformat when the field is empty so we don't
-                                                            // fire an onChange that triggers required-phone
-                                                            // validation before the shopper has typed anything.
-                                                            if (e.target.value) {
-                                                                field.onChange(formatPhoneInput(e.target.value));
-                                                            }
-                                                        }}
-                                                        onFocus={(e) => {
-                                                            const digits = stripNonDigits(e.target.value);
-                                                            if (digits !== e.target.value) field.onChange(digits);
-                                                        }}
+                                                    <FormMessage />
+                                                </FormItem>
+                                            )}
+                                        />
+                                    }
+                                    afterEmail={
+                                        <>
+                                            {turnstileEnabled &&
+                                                turnstileSiteKey &&
+                                                showTurnstile &&
+                                                !turnstileSessionVerified && (
+                                                    <TurnstileWidget
+                                                        key={turnstileWidgetKey}
+                                                        siteKey={turnstileSiteKey}
+                                                        onSuccess={handleTurnstileSuccess}
+                                                        onError={handleTurnstileError}
+                                                        onExpire={handleTurnstileExpire}
+                                                        onTimeout={handleTurnstileTimeout}
+                                                        onBypass={handleTurnstileBypass}
+                                                        onRetryExhausted={handleTurnstileRetryExhausted}
+                                                        enabled={turnstileEnabled}
+                                                        mode={turnstileMode}
+                                                        resetRef={turnstileResetRef}
+                                                        executeRef={turnstileExecuteRef}
                                                     />
-                                                    {!field.value && (
-                                                        <span
-                                                            aria-hidden="true"
-                                                            className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-base text-muted-foreground md:text-sm">
-                                                            {t('contactInfo.phonePlaceholder')}
-                                                        </span>
-                                                    )}
+                                                )}
+
+                                            {verificationError && (
+                                                <div
+                                                    role="alert"
+                                                    className="text-destructive text-sm"
+                                                    data-testid="contact-info-verification-error">
+                                                    {verificationError}
                                                 </div>
-                                                <FormMessage />
-                                            </FormItem>
-                                        )}
-                                    />
-                                </div>
+                                            )}
+                                        </>
+                                    }
+                                    phoneCountryCode={
+                                        <FormField
+                                            control={form.control}
+                                            name="countryCode"
+                                            render={({ field }) => (
+                                                <FormItem className="w-20 [&_[data-slot=native-select-wrapper]]:w-full">
+                                                    <FormLabel>{t('contactInfo.countryCodeLabel')}</FormLabel>
+                                                    <FormNativeSelect
+                                                        aria-label={t('contactInfo.countryCodeLabel')}
+                                                        value={field.value}
+                                                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                                                            field.onChange(e.target.value)
+                                                        }>
+                                                        {countryCodeOptions}
+                                                    </FormNativeSelect>
+                                                    <FormMessage />
+                                                </FormItem>
+                                            )}
+                                        />
+                                    }
+                                    phone={
+                                        <FormField
+                                            control={form.control}
+                                            name="phone"
+                                            render={({ field }) => (
+                                                <FormItem className="flex-1">
+                                                    <FormLabel>{t('contactInfo.phoneLabel')}*</FormLabel>
+                                                    <FormDescription className="sr-only">
+                                                        {t('contactInfo.phoneFormatDescription')}
+                                                    </FormDescription>
+                                                    <div className="relative">
+                                                        <FormInputWithDescription
+                                                            type="tel"
+                                                            inputMode="numeric"
+                                                            autoComplete="tel-national"
+                                                            maxLength={14}
+                                                            {...field}
+                                                            onChange={(e) => {
+                                                                field.onChange(
+                                                                    stripNonDigits(e.target.value).slice(0, 10)
+                                                                );
+                                                            }}
+                                                            onBlur={(e) => {
+                                                                field.onBlur();
+                                                                // Skip reformat when the field is empty so we don't
+                                                                // fire an onChange that triggers required-phone
+                                                                // validation before the shopper has typed anything.
+                                                                if (e.target.value) {
+                                                                    field.onChange(formatPhoneInput(e.target.value));
+                                                                }
+                                                            }}
+                                                            onFocus={(e) => {
+                                                                const digits = stripNonDigits(e.target.value);
+                                                                if (digits !== e.target.value) field.onChange(digits);
+                                                            }}
+                                                        />
+                                                        {!field.value && (
+                                                            <span
+                                                                aria-hidden="true"
+                                                                className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-base text-muted-foreground md:text-sm">
+                                                                {t('contactInfo.phonePlaceholder')}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <FormMessage />
+                                                </FormItem>
+                                            )}
+                                        />
+                                    }
+                                />
                             </fieldset>
 
                             <div
@@ -841,15 +858,14 @@ export default function ContactInfo({
                 </ToggleCardEdit>
 
                 <ToggleCardSummary>
-                    <div className="text-sm font-normal leading-5 text-foreground">
-                        <p>
-                            {customerContactInfo.email ||
-                                cart?.customerInfo?.email ||
-                                (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('checkoutEmail')) ||
-                                t('contactInfo.notProvided')}
-                        </p>
-                        {summaryPhone && <p>{formatPhoneDisplay(summaryPhone, summaryCountryCode)}</p>}
-
+                    <CheckoutContactDetails
+                        email={
+                            customerContactInfo.email ||
+                            cart?.customerInfo?.email ||
+                            (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('checkoutEmail')) ||
+                            t('contactInfo.notProvided')
+                        }
+                        phone={summaryPhone ? formatPhoneDisplay(summaryPhone, summaryCountryCode) : undefined}>
                         {!customerProfile &&
                             loginSuggestion.shouldSuggestLogin &&
                             !suppressRegisteredEmailLoginHints && (
@@ -865,7 +881,7 @@ export default function ContactInfo({
                                 {t('contactInfo.usingRegisteredAccount')}
                             </Typography>
                         )}
-                    </div>
+                    </CheckoutContactDetails>
                 </ToggleCardSummary>
             </ToggleCard>
 

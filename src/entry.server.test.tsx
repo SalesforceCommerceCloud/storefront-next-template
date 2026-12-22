@@ -150,6 +150,21 @@ describe('entry.server', () => {
         expect(captured).toHaveLength(0);
     });
 
+    it('preserves auth privacy headers before the shared SSR handler returns a HEAD response', async () => {
+        const response = await handleRequest(
+            new Request('http://localhost/login/agent', { method: 'HEAD' }),
+            200,
+            new Headers({ 'Cache-Control': 'public, max-age=60' }),
+            fakeEntryContext,
+            makeRouterContext(null)
+        );
+
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(response.headers.get('CDN-Cache-Control')).toBe('no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('same-origin');
+        expect(captured).toHaveLength(0);
+    });
+
     it.each([
         ['bot request', new Request('http://localhost/', { headers: { 'user-agent': 'crawler' } }), false],
         ['SPA mode', new Request('http://localhost/'), true],

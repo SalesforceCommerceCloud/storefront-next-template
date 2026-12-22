@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { createContext, type RouterContextProvider } from 'react-router';
-import { createShopperContextHelpers, type ShopperContext as ShopperContextNamespace } from '@/scapi';
+import { createShopperContextHelpers, type ShopperContext as ShopperContextNamespace } from '@/scapi/transport';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';

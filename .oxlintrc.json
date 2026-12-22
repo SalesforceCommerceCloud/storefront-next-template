@@ -619,6 +619,12 @@
             }
         },
         {
+            "files": ["src/verticals/*/scapi/index.ts"],
+            "rules": {
+                "no-restricted-imports": "off"
+            }
+        },
+        {
             "files": ["src/**/*.{ts,tsx}"],
             "excludeFiles": [
                 "src/**/*.{test,spec}.{ts,tsx}",

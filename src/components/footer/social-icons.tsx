@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 import { type ReactElement } from 'react';
-import { SiFacebook, SiInstagram, SiX, SiYoutube } from '@icons-pack/react-simple-icons';
+import SiFacebook from '@icons-pack/react-simple-icons/icons/SiFacebook.mjs';
+import SiInstagram from '@icons-pack/react-simple-icons/icons/SiInstagram.mjs';
+import SiX from '@icons-pack/react-simple-icons/icons/SiX.mjs';
+import SiYoutube from '@icons-pack/react-simple-icons/icons/SiYoutube.mjs';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 

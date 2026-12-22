@@ -1205,7 +1205,7 @@ describe('createApiClients', () => {
 
             it('should preserve a pre-set Authorization header (service-account use case)', async () => {
                 const mockRequest = new Request(
-                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/sfnext-notify/v1/organizations/test/notify',
+                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/service/v1/organizations/test/operation',
                     {
                         headers: { Authorization: 'Bearer service-account-token' },
                     }
@@ -1228,7 +1228,7 @@ describe('createApiClients', () => {
 
             it('should not require a session when Authorization is already set', async () => {
                 const mockRequest = new Request(
-                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/sfnext-notify/v1/organizations/test/notify',
+                    'https://kv7kzm78.api.commercecloud.salesforce.com/custom/service/v1/organizations/test/operation',
                     {
                         headers: { Authorization: 'Bearer service-account-token' },
                     }

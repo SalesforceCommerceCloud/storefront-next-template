@@ -76,7 +76,6 @@ describe('ShareButton', () => {
         app: {
             features: {
                 passwordlessLogin: {
-                    callbackUri: '/passwordless-login-callback',
                     landingUri: '/passwordless-login-landing',
                 },
                 socialLogin: { enabled: true, callbackUri: '/social-callback', providers: ['Apple', 'Google'] },
@@ -339,7 +338,6 @@ describe('ShareButton', () => {
                 app: {
                     features: {
                         passwordlessLogin: {
-                            callbackUri: '/passwordless-login-callback',
                             landingUri: '/passwordless-login-landing',
                         },
                         socialLogin: { enabled: true, callbackUri: '/social-callback', providers: ['Apple', 'Google'] },
@@ -374,7 +372,6 @@ describe('ShareButton', () => {
                 app: {
                     features: {
                         passwordlessLogin: {
-                            callbackUri: '/passwordless-login-callback',
                             landingUri: '/passwordless-login-landing',
                         },
                         socialLogin: { enabled: true, callbackUri: '/social-callback', providers: ['Apple', 'Google'] },
@@ -485,7 +482,6 @@ describe('ShareButton', () => {
                 app: {
                     features: {
                         passwordlessLogin: {
-                            callbackUri: '/passwordless-login-callback',
                             landingUri: '/passwordless-login-landing',
                         },
                         socialLogin: { enabled: true, callbackUri: '/social-callback', providers: ['Apple', 'Google'] },

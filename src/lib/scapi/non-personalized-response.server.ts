@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { Middleware } from '@/scapi';
+import type { Middleware } from '@/scapi/transport';
 
 export type ScapiClientProvenance = 'built-in' | 'override' | 'custom';
 

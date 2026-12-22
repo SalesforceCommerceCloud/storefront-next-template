@@ -1,0 +1,42 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CheckoutContactDetails stories snapshot > Default story renders and matches snapshot 1`] = `
+<div
+  class="text-sm font-normal leading-5 text-foreground"
+>
+  <p>
+    shopper@example.com
+  </p>
+  <p>
+    +1 (415) 555-0100
+  </p>
+</div>
+`;
+
+exports[`CheckoutContactDetails stories snapshot > EmailOnly story renders and matches snapshot 1`] = `
+<div
+  class="text-sm font-normal leading-5 text-foreground"
+>
+  <p>
+    shopper@example.com
+  </p>
+</div>
+`;
+
+exports[`CheckoutContactDetails stories snapshot > WithHint story renders and matches snapshot 1`] = `
+<div
+  class="text-sm font-normal leading-5 text-foreground"
+>
+  <p>
+    shopper@example.com
+  </p>
+  <p>
+    +1 (415) 555-0100
+  </p>
+  <p
+    class="text-muted-foreground"
+  >
+    Your order updates go to this email.
+  </p>
+</div>
+`;

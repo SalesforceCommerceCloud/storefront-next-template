@@ -26,7 +26,7 @@ import ResponsiveNavigationMenu, {
     regionHasContent,
     resolveMegaMenuRegionId,
 } from './index';
-import type { ComponentWithComponentData } from '@/lib/page-designer/component-loader.server';
+import type { ComponentWithComponentData } from '@/lib/page-designer/types';
 import { getRegionDefinitions } from '@/lib/decorators/region-definition';
 import type { ShopperProducts } from '@/scapi';
 import { mockConfig, mockSiteObject } from '@/test-utils/config';

@@ -15,7 +15,16 @@
  */
 // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
 import { isStoreCartReviewEnabled } from '@/lib/shopper-context/store-change-policy';
-import { type PropsWithChildren, Suspense, lazy, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import {
+    type PropsWithChildren,
+    Suspense,
+    lazy,
+    useEffect,
+    useMemo,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    useRef,
+    useSyncExternalStore,
+} from 'react';
 
 // React Router
 import {
@@ -31,7 +40,6 @@ import {
     ScrollRestoration,
     useLocation,
     useHref,
-    useRevalidator,
     useRouteLoaderData,
 } from 'react-router';
 import type { Route } from './+types/root';
@@ -43,7 +51,13 @@ import { I18nextProvider, useTranslation, initReactI18next } from 'react-i18next
 import { createStorefrontStylesheetLink } from '@salesforce/storefront-next-runtime/design/react/preload';
 import { isDesignModeActive, isPreviewModeActive } from '@salesforce/storefront-next-runtime/design/mode';
 import { dataStoreMiddlewareLazy, sitesMiddlewareLazy } from '@salesforce/storefront-next-runtime/data-store';
-import { shopperConfigurationsLoaderMiddleware } from '@/middlewares/shopper-configurations-loader.server';
+import {
+    rootCommercePreferenceMiddlewares,
+    rootCommerceMiddlewares,
+    loadRootCommerceData,
+    type RootCommerceLoaderData,
+} from '@/lib/cart/root.server';
+import { RootCommerceProvider, RootCommerceEffects } from '@/lib/cart/root';
 import {
     buildUrl,
     SiteProvider,
@@ -62,13 +76,11 @@ import {
     getPublicSessionData,
 } from '@/middlewares/auth.utils';
 import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
-import createBasketMiddleware, { basketResourceContext } from '@/middlewares/basket.server';
-import type { BasketSnapshot } from '@/lib/basket/cookie';
 import { sharePreviewMiddleware } from '@/middlewares/share-preview.server';
+import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
 import { isPreviewActive, getPreviewExpiry } from '@salesforce/storefront-next-runtime/share-preview';
 import shopperContextMiddlewareServer from '@/middlewares/shopper-context.server';
 import { userTypeHintMiddleware } from '@/middlewares/user-type-hint.server';
-import { wishlistSessionMiddleware } from '@/middlewares/wishlist-session.server';
 import legacyRoutesMiddlewareClient from '@/middlewares/legacy-routes.client';
 import {
     performanceMetricsMiddlewareClient,
@@ -97,6 +109,7 @@ import { siteUrlConfigMiddleware } from '@/middlewares/site-url-config.server';
 import { modeDetectionMiddlewareServer, modeDetectionMiddlewareClient } from '@/middlewares/mode-detection';
 import { maintenanceMiddleware } from '@/middlewares/maintenance.server';
 import { securityHeadersMiddleware } from '@/middlewares/security-headers.server';
+import { routeAvailabilityMiddlewares } from '@/middlewares/route-availability.server';
 // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import { getSecurityNonce } from '@salesforce/storefront-next-runtime/security';
@@ -105,23 +118,19 @@ import { errorCacheControlMiddleware } from '@/middlewares/error-cache-control.s
 import { authPrivacyMiddleware } from '@/middlewares/auth-privacy.server';
 
 // Components
-import { CartMutationToastWatcher } from '@/components/cart/cart-mutation-toast-watcher';
 import TrustedAgentBanner, {
     AuthFailureObserver,
     AuthRecoveryCard,
     AuthRecoveryView,
 } from '@/components/trusted-agent/banner';
 import { getAuthRecovery, getServerAuthRecovery, subscribeAuthRecovery } from '@/lib/auth/recovery';
-import { BasketHandoffWarning } from '@/components/cart/basket-handoff-warning';
 
 // Providers
 import AuthProvider from '@/providers/auth';
 import { TrackingConsentProvider } from '@/providers/tracking-consent';
-import BasketProvider, { BasketCookieReconciler } from '@/providers/basket';
-import { HybridBasketReconciler } from '@/hooks/use-hybrid-basket-refresh';
 import { ComposeProviders } from '@/providers/compose-providers';
 import { CorrelationProvider } from '@/providers/correlation';
-import { PasskeyRegistrationProvider } from '@/providers/passkey-registration';
+import { RootAuthProvider, RootAuthEffects } from '@/lib/auth/root';
 import { correlationContext } from '@/lib/correlation';
 
 // Components
@@ -130,7 +139,6 @@ import { TrackingConsentBanner } from '@/components/tracking-consent-banner';
 import CimulateAgent, { isCimulateEnabled, resolveShopperAgentConfig } from '@/components/cimulate';
 
 // Hooks
-import { useExecutePendingAction } from '@/hooks/use-execute-pending-action';
 import { applyAttribution, useAttribution } from '@/hooks/use-attribution';
 import { useTrackingConsent } from '@/hooks/use-tracking-consent';
 import { useHistoryCacheInvalidation } from '@/hooks/use-history-cache-invalidation';
@@ -176,8 +184,6 @@ import { type Maintenance, maintenanceContext } from '@/lib/maintenance';
 import Logo from '@/components/logo';
 import { SkipLink } from '@/components/skip-link';
 
-const PasskeyRegistrationTrigger = lazy(() => import('@/components/passkey-registration-trigger'));
-
 // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 // Only fetched when a page renders degraded, so the common path ships none of the banner.
 const ContextDegradedBanner = lazy(() => import('@/extensions/store-locator/components/context-degraded-banner'));
@@ -216,6 +222,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     modeDetectionMiddlewareServer,
     appConfigMiddlewareServer,
     securityHeadersMiddleware,
+    ...routeAvailabilityMiddlewares,
     // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     graphqlGuardMiddleware,
     // Registers the lazy DAL sites loader, then (behind commerce.sitesFromDal) rewrites
@@ -225,7 +232,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     sitesConfigMiddleware,
     siteContextMiddleware, // Must run after appConfig, before i18next and currency
     ...dataStoreMiddlewareLazy,
-    shopperConfigurationsLoaderMiddleware, // Fallback source for dataStoreMiddlewareLazy preferences off Managed Runtime
+    ...rootCommercePreferenceMiddlewares,
     siteUrlConfigMiddleware, // Must run after siteContextMiddleware (entry key uses site id)
     i18nextMiddleware,
     pageDesignerResolutionMiddleware,
@@ -242,7 +249,7 @@ export const middleware: MiddlewareFunction<Response>[] = [
     shopperContextMiddlewareServer,
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     storeSelectionMiddleware,
-    createBasketMiddleware(),
+    ...rootCommerceMiddlewares,
     // Must run after authMiddlewareServer (reads the final session userType). Writes the JS-readable
     // `__sfdc_usertype` hint in its response phase so AuthProvider can restore the header auth state
     // under a cached app shell. Writes only the userType hint — never the httpOnly token cookies.
@@ -270,42 +277,43 @@ export { shouldRevalidate } from '@/lib/revalidation/routes/root';
 export const loader = async ({
     context,
     request,
-}: Route.LoaderArgs): Promise<{
-    // Public auth data - only non-sensitive fields, safe to serialize
-    clientAuth: PublicSessionData;
-    // Client-safe view: extractClientConfig strips app.serverExtension before this loader
-    // returns, since React Router serializes the loader return into the SSR hydration
-    // payload and reaches the browser. Server-only reads of those values still go through
-    // getConfig(context).serverExtension, which reads from appConfigContext (set by
-    // appConfigMiddlewareServer with the full AppConfig), not the loader return.
-    appConfig: ClientAppConfig;
-    basketSnapshot: BasketSnapshot | null;
-    maintenance: Maintenance;
-    locale: Locale;
-    site: Site;
-    currency: string;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    shoppingContext: PublicShoppingContext | null;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    selectedStoreResolution: Promise<SelectedStoreResolution>;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    homeStorePromptDismissed: boolean;
-    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
-    contextReadiness: PublicContextReadiness;
-    correlationId: string;
-    isSharePreviewActive: boolean;
-    sharePreviewExpiry: number | undefined;
-    pageDesignerMode: 'EDIT' | 'PREVIEW' | undefined;
-    // Pre-computed in the loader (server-only) so seo.ts stays out of the client bundle
-    seoMeta: MetaDescriptor[];
-    // Return as function to prevent i18next instance serialization
-    getI18next: () => i18n;
-    // Serialized error namespace for the active locale — used by ErrorBoundary on SSR/hydration
-    errorTranslations: Record<string, unknown>;
-    // CSP nonce for inline scripts; null when security headers middleware is disabled
-    nonce: string | null;
-    agentLifecycle?: boolean;
-}> => {
+}: Route.LoaderArgs): Promise<
+    RootCommerceLoaderData & {
+        // Public auth data - only non-sensitive fields, safe to serialize
+        clientAuth: PublicSessionData;
+        // Client-safe view: extractClientConfig strips app.serverExtension before this loader
+        // returns, since React Router serializes the loader return into the SSR hydration
+        // payload and reaches the browser. Server-only reads of those values still go through
+        // getConfig(context).serverExtension, which reads from appConfigContext (set by
+        // appConfigMiddlewareServer with the full AppConfig), not the loader return.
+        appConfig: ClientAppConfig;
+        maintenance: Maintenance;
+        locale: Locale;
+        site: Site;
+        currency: string;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        shoppingContext: PublicShoppingContext | null;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        selectedStoreResolution: Promise<SelectedStoreResolution>;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        homeStorePromptDismissed: boolean;
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextReadiness: PublicContextReadiness;
+        correlationId: string;
+        isSharePreviewActive: boolean;
+        sharePreviewExpiry: number | undefined;
+        pageDesignerMode: 'EDIT' | 'PREVIEW' | undefined;
+        // Pre-computed in the loader (server-only) so seo.ts stays out of the client bundle
+        seoMeta: MetaDescriptor[];
+        // Return as function to prevent i18next instance serialization
+        getI18next: () => i18n;
+        // Serialized error namespace for the active locale — used by ErrorBoundary on SSR/hydration
+        errorTranslations: Record<string, unknown>;
+        // CSP nonce for inline scripts; null when security headers middleware is disabled
+        nonce: string | null;
+        agentLifecycle?: boolean;
+    }
+> => {
     const session = getAuthServer(context);
 
     const appConfig = getConfig(context);
@@ -338,11 +346,6 @@ export const loader = async ({
     }
     const { locale, site, currency } = siteCtx;
 
-    // Load the application basket provider with the basket snapshot. We are actively not loading the basket, as
-    // we want to lazy load the basket when the basket is needed. This prevents low-engagement users from causing
-    // unnecessary resource usage in the form of basket creations.
-    const basketSnapshot = context.get(basketResourceContext)?.snapshot ?? null;
-
     // Get correlation ID from middleware for request tracing
     const correlationId = context.get(correlationContext);
 
@@ -374,7 +377,7 @@ export const loader = async ({
     // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
     const publicShoppingContext = toPublicShoppingContext(context.get(shoppingContext));
 
-    return {
+    return await Promise.resolve({
         // Read the precomputed client view from the context — `appConfigMiddlewareServer`
         // strips server-only namespaces once at module init and stashes the result, so this
         // is a zero-cost lookup, not a per-request allocation. The loader return is
@@ -382,7 +385,7 @@ export const loader = async ({
         // unconditionally; server-side reads of the stripped namespaces stay available
         // through getConfig(context), which reads the unstripped appConfigContext.
         appConfig: context.get(clientAppConfigContext) as ClientAppConfig,
-        basketSnapshot,
+        ...loadRootCommerceData(context),
         locale,
         site,
         currency,
@@ -405,7 +408,7 @@ export const loader = async ({
         pageDesignerMode: isDesignModeActive(request) ? 'EDIT' : isPreviewModeActive(request) ? 'PREVIEW' : undefined,
         nonce,
         ...(agentLifecycle && { agentLifecycle: true }),
-    };
+    });
 };
 
 // This creates a union type where properties unique to either loader are optional
@@ -494,12 +497,14 @@ export function Layout({ children }: PropsWithChildren) {
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <Meta />
                 <PageJsonLdHead nonce={nonce} />
-                <Links />
+                {/* Styles use style-src; opt out of ServerRouter's script nonce to avoid nonce-hiding mismatches. */}
+                <Links nonce="" />
             </head>
             <body className="antialiased flex flex-col min-h-screen">
                 <AuthProvider
                     value={data?.clientAuth}
                     siteId={data?.site?.id}
+                    // Client context tokens (CCT) and the analytics identity lookup are B2C only.
                     clientContextTokenEnabled={appConfig?.auth.clientContextTokenEnabled}
                     siteQueryParameter={appConfig?.siteDetectionConfig?.lookupQuerystring}
                     siteHeader={appConfig?.siteDetectionConfig?.lookupHeader}
@@ -965,10 +970,9 @@ function RootErrorContent({ error }: { error: unknown }) {
     );
 }
 
-export default function App({
-    loaderData: {
+export default function App({ loaderData }: { loaderData: LoaderData }) {
+    const {
         clientAuth,
-        basketSnapshot,
         getI18next,
         currency: loaderCurrency,
         correlationId,
@@ -984,10 +988,7 @@ export default function App({
         shoppingContext: committedShoppingContext,
         contextReadiness,
         // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-    },
-}: {
-    loaderData: LoaderData;
-}) {
+    } = loaderData;
     // Drops the history-cached listings when an ambient change (login, currency, ...) makes them stale.
     useHistoryCacheInvalidation();
 
@@ -1052,26 +1053,25 @@ export default function App({
                     },
                 ],
                 // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-                [BasketProvider, { snapshot: basketSnapshot }],
+                [RootCommerceProvider, { data: loaderData }],
             ] as const,
         [
             correlationId,
             i18next,
             appConfig,
             currency,
-            clientAuth,
-            basketSnapshot,
+            loaderData,
             site,
             locale,
             // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            // The store locator provider is the only provider here that reads clientAuth.
+            clientAuth,
             homeStorePromptDismissed,
             selectedStoreResolution,
             committedShoppingContext,
             // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
         ]
     );
-
-    const hybridEnabled = Boolean(appConfig?.hybrid?.enabled);
 
     const passkeyEnabled = Boolean(appConfig?.features?.passkey?.enabled);
 
@@ -1121,17 +1121,8 @@ export default function App({
             {(appConfig.features.trustedAgent?.enabled || clientAuth?.authContextVersion) && (
                 <AuthFailureObserver version={clientAuth?.authContextVersion} />
             )}
-            {!assisted && <AuthActionExecutor />}
-            <BasketCookieReconciler />
-            {hybridEnabled && <HybridBasketReconciler />}
-            <CartMutationToastWatcher />
-            <BasketHandoffWarning />
-            {passkeyEnabled && !assisted && (
-                <Suspense fallback={null}>
-                    <PasskeyRegistrationTrigger />
-                </Suspense>
-            )}
-            {hybridEnabled && <BackNavigationRevalidator />}
+            {!assisted && <RootAuthEffects passkeyEnabled={passkeyEnabled} />}
+            <RootCommerceEffects hybridEnabled={Boolean(appConfig.hybrid?.enabled)} />
             <PageDesignerRoot mode={pageDesignerMode}>
                 <Outlet />
             </PageDesignerRoot>
@@ -1147,10 +1138,8 @@ export default function App({
             providers={providers}>
             {agentLifecycle ? (
                 <Outlet />
-            ) : passkeyEnabled ? (
-                <PasskeyRegistrationProvider>{innerTree}</PasskeyRegistrationProvider>
             ) : (
-                innerTree
+                <RootAuthProvider passkeyEnabled={passkeyEnabled}>{innerTree}</RootAuthProvider>
             )}
             {!agentLifecycle && !assisted && shopperAgentEnabled && (
                 <CimulateAgent cimulateConfiguration={shopperAgent} disabled={shopperAgentDisabledByRoute} />
@@ -1163,15 +1152,6 @@ export default function App({
 }
 
 /**
- * Component that executes pending actions after authentication
- * This runs on every route to check if there are actions queued from auth interception
- */
-function AuthActionExecutor() {
-    useExecutePendingAction();
-    return null;
-}
-
-/**
  * Writes/clears the first-touch `dw_attribution` marketing cookie in the browser (W-23493124).
  * Client-only (mounted behind `typeof window`) — a CDN document-cache hit never runs the SSR
  * handler, so a server-written cookie would be lost on cached campaign landing pages; running in
@@ -1179,24 +1159,5 @@ function AuthActionExecutor() {
  */
 function AttributionCapture(): null {
     useAttribution();
-    return null;
-}
-
-/**
- * Revalidates loader data once on back/forward (e.g. back from SFRA). Mounted only when
- * hybrid is enabled; ensures UI is fresh after a full-page redirect. No-op when hybrid is off.
- */
-function BackNavigationRevalidator() {
-    const revalidator = useRevalidator();
-    const didRevalidateRef = useRef(false);
-    useEffect(() => {
-        if (didRevalidateRef.current) return;
-        const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-        if (nav?.type === 'back_forward' && revalidator.state === 'idle') {
-            didRevalidateRef.current = true;
-            void revalidator.revalidate();
-        }
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
     return null;
 }

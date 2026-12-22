@@ -30,7 +30,7 @@ import RefineDefault from './refine-default';
 import RefineColor from './refine-color';
 import RefineSize from './refine-size';
 import RefinePrice from './refine-price';
-import RefineCategory from './refine-cgid';
+import RefineCategory from '@/components/category-refinements/refine-cgid';
 import { useCategoryNavigation } from './use-category-navigation';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import RefineInventory from '@/extensions/bopis/components/refine-inventory';

@@ -47,7 +47,7 @@
  * open: forwarding is best-effort and must never break order placement.
  */
 import type { MiddlewareFunction } from 'react-router';
-import type { Middleware } from '@/scapi';
+import type { Middleware } from '@/scapi/transport';
 import { getScapiMiddlewareRegistry } from '@/lib/scapi-middleware';
 import { parseAllCookies } from '@/lib/cookie-utils.server';
 import { COOKIE_TRACKING_CONSENT } from '@/middlewares/auth.utils';

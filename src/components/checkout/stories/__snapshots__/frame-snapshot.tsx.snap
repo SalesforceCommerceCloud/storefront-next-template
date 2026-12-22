@@ -1,0 +1,67 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CheckoutFrame stories snapshot > Default story renders and matches snapshot 1`] = `
+<div
+  class="grid grid-cols-1 lg:grid-cols-3 gap-8"
+>
+  <div
+    class="space-y-6 md:order-2 lg:order-1 lg:col-span-2 [&_[data-slot=card-header].border-b]:pb-4"
+  >
+    <section
+      aria-label="Contact information"
+      class="rounded-ui border border-border-subtle p-4"
+    >
+      <h2
+        class="text-base font-semibold"
+      >
+        Contact information
+      </h2>
+    </section>
+    <section
+      aria-label="Shipping address"
+      class="rounded-ui border border-border-subtle p-4"
+    >
+      <h2
+        class="text-base font-semibold"
+      >
+        Shipping address
+      </h2>
+    </section>
+    <section
+      aria-label="Payment"
+      class="rounded-ui border border-border-subtle p-4"
+    >
+      <h2
+        class="text-base font-semibold"
+      >
+        Payment
+      </h2>
+    </section>
+  </div>
+  <div
+    class="hidden md:block md:order-1 lg:order-2 lg:col-span-1"
+    data-testid="checkout-order-summary-sidebar"
+  >
+    <section
+      aria-label="Order summary"
+      class="rounded-ui border border-border-subtle p-4"
+    >
+      <h2
+        class="text-base font-semibold"
+      >
+        Order summary
+      </h2>
+    </section>
+  </div>
+  <div
+    class="flex flex-col items-end gap-4 w-full md:order-3 lg:order-3 lg:col-start-1 lg:col-span-2 lg:-mt-4"
+  >
+    <button
+      class="rounded-ui bg-primary px-4 py-2 text-primary-foreground"
+      type="button"
+    >
+      Place order
+    </button>
+  </div>
+</div>
+`;

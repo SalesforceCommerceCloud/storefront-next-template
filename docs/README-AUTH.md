@@ -107,10 +107,17 @@ When a **registered** shopper's SLAS refresh token fails (SLAS returns a 400), t
 
 | Request | `returnUrl` | Status |
 | ------- | ----------- | ------ |
-| GET / HEAD | Requested path (site/locale prefix kept, MRT base path removed) | 307 |
+| GET / HEAD | Requested pathname without its query (site/locale prefix kept, MRT base path removed) | 307 |
+| Background basket refresh GET / HEAD | Validated same-origin document Referer, including its query; application root if unavailable | 307 |
 | Any other method | `/` — an action or resource endpoint is not a page to return to | 303, so the browser follows with GET instead of replaying the body against `/login` |
 
 A failed [preferred-store write](./README-PREFERRED-STORE.md#late-preferred-store-read-recovery) is the exception: it returns to its validated document (base path removed) with a 303. A fresh guest session is created in parallel so the application has a valid token while the redirect is processed. Stage 1 above uses the same redirect for registered shoppers.
+
+Custom authentication middleware can call `createSessionExpiredRedirect(request, context, { returnTo? })`
+from `@/lib/auth/session-expiry.server` to share this policy and the no-store recovery headers.
+An explicit destination defaults to 303; providers can pass `status` to preserve a different redirect status.
+Validate any explicit document destination first; the middleware remains responsible for its own
+credential cleanup and recovery-loop guard.
 
 If any guard stage is already set when this redirect would fire, the middleware falls through to the guest session rather than redirecting again.
 

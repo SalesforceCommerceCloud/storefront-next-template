@@ -21,7 +21,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { Region, type ComponentType } from './index';
 import { EmbeddedComponentRegion } from './embedded-component-region';
 import type { ShopperExperience } from '@/scapi';
-import type { ComponentWithComponentData } from '@/lib/page-designer/component-loader.server';
+import type { ComponentWithComponentData } from '@/lib/page-designer/types';
 import { registry } from '@/lib/page-designer/registry';
 import { registerServerRenderedComponentTypes } from '@/lib/page-designer/registry-components';
 import HeroCarousel, { HeroCarouselPlain } from '@/components/hero-carousel';

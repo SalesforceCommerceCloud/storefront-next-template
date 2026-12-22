@@ -20,12 +20,10 @@ import { isDesignModeActive, isPreviewModeActive, getUrlMode } from '@salesforce
 import { getLogger } from '@/lib/logger.server';
 import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 import { collectFromRegions } from './collect-component-data.server';
+import type { PageWithComponentData } from './types';
+export type { PageWithComponentData } from './types';
 
 export type Page = ShopperExperience.schemas['Page'];
-
-export type PageWithComponentData = Page & {
-    componentData?: Record<string, Promise<unknown>>;
-};
 
 /** Attach server component-loader promises to a resolved Page Designer page. */
 export function attachComponentData(args: LoaderFunctionArgs, page: Page): PageWithComponentData {

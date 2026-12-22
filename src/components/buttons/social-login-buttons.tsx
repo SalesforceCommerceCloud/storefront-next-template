@@ -18,7 +18,7 @@ import { Form } from '@/components/form';
 import { Button } from '@/components/ui/button';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
 import { useTranslation } from 'react-i18next';
-import { SiApple } from '@icons-pack/react-simple-icons';
+import SiApple from '@icons-pack/react-simple-icons/icons/SiApple.mjs';
 import { KeyRound } from 'lucide-react';
 import { GoogleIcon } from '@/components/icons';
 

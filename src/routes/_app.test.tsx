@@ -141,8 +141,15 @@ describe('_app.tsx - Default Layout Route', () => {
         { id: 'sub2', name: 'Sub Category 2' },
     ];
 
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.clearAllMocks();
+        // The real fetchers always return a promise; the loader now chains `.catch()` on the header
+        // and subcategory promises, so give the auto-mocks a default resolved value. Individual tests
+        // override these as needed.
+        const { fetchCategoriesByIds } = await import('@/lib/api/categories.server');
+        const { fetchComponentWithComponentData } = await import('@/lib/page-designer/component-loader.server');
+        vi.mocked(fetchComponentWithComponentData).mockResolvedValue(null as never);
+        vi.mocked(fetchCategoriesByIds).mockResolvedValue([]);
     });
 
     describe('rendering', () => {

@@ -1,0 +1,293 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CheckoutDeliveryOption stories snapshot > Default story renders and matches snapshot 1`] = `
+<div
+  aria-label="Delivery method"
+  aria-required="false"
+  class="flex max-w-md flex-col gap-4"
+  data-slot="radio-group"
+  dir="ltr"
+  role="radiogroup"
+  style="outline: none;"
+  tabindex="0"
+>
+  <label
+    class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
+    for="shipping-standard"
+  >
+    <div
+      class="flex items-center gap-2"
+    >
+      <button
+        aria-checked="true"
+        class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+        data-radix-collection-item=""
+        data-slot="radio-group-item"
+        data-state="checked"
+        id="shipping-standard"
+        role="radio"
+        tabindex="-1"
+        type="button"
+        value="standard"
+      >
+        <span
+          class="relative flex items-center justify-center"
+          data-slot="radio-group-indicator"
+          data-state="checked"
+        >
+          <svg
+            aria-hidden="true"
+            class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+            fill="none"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="24"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+            />
+          </svg>
+        </span>
+      </button>
+      <span
+        class="flex flex-1 items-center gap-2"
+      >
+        <span
+          class="flex-1 text-sm font-medium leading-none"
+        >
+          Standard
+        </span>
+        <span
+          class="sr-only"
+        >
+           —
+        </span>
+        <span
+          class="flex shrink-0 items-center gap-1.5"
+        >
+          $5.99
+        </span>
+      </span>
+    </div>
+  </label>
+</div>
+`;
+
+exports[`CheckoutDeliveryOption stories snapshot > SelectAnotherOption story renders and matches snapshot 1`] = `
+<div
+  aria-label="Delivery method"
+  aria-required="false"
+  class="flex max-w-md flex-col gap-4"
+  data-slot="radio-group"
+  dir="ltr"
+  role="radiogroup"
+  style="outline: none;"
+  tabindex="0"
+>
+  <label
+    class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
+    for="shipping-standard"
+  >
+    <div
+      class="flex items-center gap-2"
+    >
+      <button
+        aria-checked="true"
+        class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+        data-radix-collection-item=""
+        data-slot="radio-group-item"
+        data-state="checked"
+        id="shipping-standard"
+        role="radio"
+        tabindex="-1"
+        type="button"
+        value="standard"
+      >
+        <span
+          class="relative flex items-center justify-center"
+          data-slot="radio-group-indicator"
+          data-state="checked"
+        >
+          <svg
+            aria-hidden="true"
+            class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+            fill="none"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="24"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+            />
+          </svg>
+        </span>
+      </button>
+      <span
+        class="flex flex-1 items-center gap-2"
+      >
+        <span
+          class="flex-1 text-sm font-medium leading-none"
+        >
+          Standard
+        </span>
+        <span
+          class="sr-only"
+        >
+           —
+        </span>
+        <span
+          class="flex shrink-0 items-center gap-1.5"
+        >
+          $5.99
+        </span>
+      </span>
+    </div>
+  </label>
+  <label
+    class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
+    for="shipping-express"
+  >
+    <span
+      class="sr-only"
+    >
+      Express
+    </span>
+    <div
+      class="flex items-center gap-2"
+    >
+      <button
+        aria-checked="false"
+        class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+        data-radix-collection-item=""
+        data-slot="radio-group-item"
+        data-state="unchecked"
+        id="shipping-express"
+        role="radio"
+        tabindex="-1"
+        type="button"
+        value="express"
+      />
+      <span
+        class="flex flex-1 items-center gap-2"
+      >
+        <span
+          class="flex-1 text-sm font-medium leading-none"
+        >
+          Arrives tomorrow
+        </span>
+        <span
+          class="flex shrink-0 items-center gap-1.5"
+        >
+          $15.99
+        </span>
+      </span>
+    </div>
+    <span
+      aria-hidden="true"
+      class="pl-6 text-sm text-foreground"
+    >
+      Express
+    </span>
+  </label>
+</div>
+`;
+
+exports[`CheckoutDeliveryOption stories snapshot > WithDeliveryWindow story renders and matches snapshot 1`] = `
+<div
+  aria-label="Delivery method"
+  aria-required="false"
+  class="flex max-w-md flex-col gap-4"
+  data-slot="radio-group"
+  dir="ltr"
+  role="radiogroup"
+  style="outline: none;"
+  tabindex="0"
+>
+  <label
+    class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
+    for="shipping-standard"
+  >
+    <span
+      class="sr-only"
+    >
+      Standard
+    </span>
+    <div
+      class="flex items-center gap-2"
+    >
+      <button
+        aria-checked="true"
+        class="border-input text-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 aspect-square size-4 rounded-full border shadow-ui transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 shrink-0"
+        data-radix-collection-item=""
+        data-slot="radio-group-item"
+        data-state="checked"
+        id="shipping-standard"
+        role="radio"
+        tabindex="-1"
+        type="button"
+        value="standard"
+      >
+        <span
+          class="relative flex items-center justify-center"
+          data-slot="radio-group-indicator"
+          data-state="checked"
+        >
+          <svg
+            aria-hidden="true"
+            class="lucide lucide-circle fill-primary absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+            fill="none"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="24"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+            />
+          </svg>
+        </span>
+      </button>
+      <span
+        class="flex flex-1 items-center gap-2"
+      >
+        <span
+          class="flex-1 text-sm font-medium leading-none"
+        >
+          Arrives in 3–5 business days
+        </span>
+        <span
+          class="flex shrink-0 items-center gap-1.5"
+        >
+          Free
+        </span>
+      </span>
+    </div>
+    <span
+      aria-hidden="true"
+      class="pl-6 text-sm text-foreground"
+    >
+      Standard
+    </span>
+  </label>
+</div>
+`;

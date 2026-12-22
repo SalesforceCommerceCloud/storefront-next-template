@@ -68,6 +68,7 @@ export default defineConfig({
     ],
     resolve: {
         alias: {
+            '@/config/server': path.resolve(__dirname, '../config.server.ts'),
             // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
             'virtual:storefront-next/compiled-routes': path.resolve(__dirname, '../src/test-utils/__mocks__/compiled-routes.ts'),
             // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
@@ -85,6 +86,10 @@ export default defineConfig({
         // Define global variables for Storybook
         __TEST__: 'false',
     },
+    build: {
+        // Storybook's staticDirs owns public assets; avoid Vite copying them concurrently.
+        copyPublicDir: false,
+    },
     // Make PUBLIC_ prefixed env vars available in Storybook
     envPrefix: ['VITE_', 'PUBLIC_', 'PUBLIC__'],
     optimizeDeps: {
@@ -101,7 +106,7 @@ export default defineConfig({
         globals: true,
         environment: 'jsdom',
         setupFiles: ['./vitest.setup.ts'],
-        include: ['src/**/*-snapshot.tsx'],
+        include: ['src/**/*-snapshot.tsx', '.storybook/decorators/**/*.test.tsx'],
         coverage: {
             provider: 'v8',
             reporter: ['text', 'json', 'html', 'lcov', 'json-summary'], // `json-summary` and `json` are required for the CI

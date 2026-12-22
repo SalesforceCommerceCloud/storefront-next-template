@@ -79,19 +79,20 @@ export async function readLocalInventory(
 }
 
 /** Stock-only candidate read. Does not select a store or change native qualification. */
-export async function readCandidateStoreInventory(
+export function readCandidateStoreInventory(
     _context: Context,
     _storeId: string,
     _productIds: string[]
 ): Promise<Map<string, InventoryRecord> | null> {
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
     if (getConfig(_context).features?.localInventory?.enabled) {
-        const store = await validateSelectedStore(_context, { id: _storeId });
-        assertInventoryList(_context, store.inventoryId);
-        return readLocalInventory(_context, _productIds, { storeId: store.id, inventoryId: store.inventoryId });
+        return validateSelectedStore(_context, { id: _storeId }).then((store) => {
+            assertInventoryList(_context, store.inventoryId);
+            return readLocalInventory(_context, _productIds, { storeId: store.id, inventoryId: store.inventoryId });
+        });
     }
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
-    throw new LocalInventoryError('STORE_CONTEXT_REQUIRED');
+    return Promise.reject(new LocalInventoryError('STORE_CONTEXT_REQUIRED'));
 }
 
 /** Replace every availability signal with the explicit selected-list result, leaving prices/offers untouched. */

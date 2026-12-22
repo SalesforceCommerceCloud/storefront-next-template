@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 import { lazy, type ReactElement, type Ref, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Await, useLoaderData, useOutletContext, useRevalidator } from 'react-router';
+import {
+    Await,
+    useOutletContext,
+    useRevalidator,
+    // @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES
+    useLoaderData,
+} from 'react-router';
 import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 /** @sfdc-extension-line SFDC_EXT_CUSTOMER_PREFERENCES */
 import type { Route } from './+types/_app.account._index';
@@ -984,29 +990,31 @@ export default function AccountDetails(): ReactElement {
         };
     }
 
-    let content: ReactElement = (
-        <>
-            <SeoMeta title={t('meta.accountDetailsTitle', { defaultValue: 'Account Details' })} noIndex />
-            <Suspense fallback={<AccountDetailSkeleton />}>
-                <Await resolve={pinRef.current.combined}>
-                    {([customer, subscriptions]: [
-                        Customer | null,
-                        ShopperConsents.schemas['ConsentSubscriptionResponse'] | null,
-                    ]) => <AccountDetailsContent customer={customer} subscriptions={subscriptions} />}
-                </Await>
-            </Suspense>
-        </>
-    );
+    const page = {
+        content: (
+            <>
+                <SeoMeta title={t('meta.accountDetailsTitle', { defaultValue: 'Account Details' })} noIndex />
+                <Suspense fallback={<AccountDetailSkeleton />}>
+                    <Await resolve={pinRef.current.combined}>
+                        {([customer, subscriptions]: [
+                            Customer | null,
+                            ShopperConsents.schemas['ConsentSubscriptionResponse'] | null,
+                        ]) => <AccountDetailsContent customer={customer} subscriptions={subscriptions} />}
+                    </Await>
+                </Suspense>
+            </>
+        ),
+    };
 
     /** @sfdc-extension-block-start SFDC_EXT_CUSTOMER_PREFERENCES */
     if (loaderData?.customerPreferencesPromise) {
-        content = (
+        page.content = (
             <CustomerPreferencesProvider customerPreferencesPromise={loaderData.customerPreferencesPromise}>
-                {content}
+                {page.content}
             </CustomerPreferencesProvider>
         );
     }
     /** @sfdc-extension-block-end SFDC_EXT_CUSTOMER_PREFERENCES */
 
-    return content;
+    return page.content;
 }

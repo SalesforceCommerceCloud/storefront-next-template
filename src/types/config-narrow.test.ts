@@ -72,7 +72,11 @@ describe('useConfig() type narrow', () => {
         // A property-access test against a known AppConfig leaf — proves the narrow returned
         // the augmented shape (not the bare-SDK fallback) when reaching client modules.
         const config = {} as Config;
-        expectTypeOf(config.auth).toEqualTypeOf<{ otpLength: 6 | 8; clientContextTokenEnabled?: boolean }>();
+        expectTypeOf(config.auth).toEqualTypeOf<{
+            otpLength: 6 | 8;
+            clientContextTokenEnabled?: boolean;
+            sessionTimeoutSeconds?: number;
+        }>();
     });
 });
 
@@ -102,7 +106,11 @@ describe('getConfig() no-context type narrow', () => {
 
     it('flows the augmented AppConfig members through the narrow', () => {
         const config = {} as GetConfigResult;
-        expectTypeOf(config.auth).toEqualTypeOf<{ otpLength: 6 | 8; clientContextTokenEnabled?: boolean }>();
+        expectTypeOf(config.auth).toEqualTypeOf<{
+            otpLength: 6 | 8;
+            clientContextTokenEnabled?: boolean;
+            sessionTimeoutSeconds?: number;
+        }>();
     });
 });
 

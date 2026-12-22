@@ -41,6 +41,7 @@ import {
 } from '@/scapi';
 import type { SessionData as AuthData } from '@/lib/api/types';
 import { invalidateAuthenticatedCommerce } from '@/lib/auth/commerce-context.server';
+import { createSessionExpiredRedirect } from '@/lib/auth/session-expiry.server';
 import { clearStorage, type StorageErrorData, unpackStorage } from '@/lib/storage-map';
 import {
     authCacheContext,
@@ -83,6 +84,7 @@ import { isAbsoluteURL, getBasePath, getSafeReturnUrl } from '@/lib/utils';
 import { routes } from '@/route-paths';
 import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
+import { getSessionExpiredReturn as getDefaultSessionExpiredReturn } from '@salesforce/storefront-next-runtime/auth/session-expiry';
 import { getLogger } from '@/lib/logger.server';
 import { createApiClients, getSlasClientSecret } from '@/lib/api-clients.server';
 import { performanceTimerContext, PERFORMANCE_MARKS } from '@/middlewares/performance-metrics';
@@ -158,21 +160,12 @@ function getBasketRefreshReturn(request: Request): string {
     }
 }
 
-/**
- * Where to send a registered shopper whose session expired, and with which redirect status.
- * GET/HEAD return to the requested page; background basket reads use the same-origin document Referer.
- * Site/locale prefixes are kept and the MRT base path is removed because
- * `buildUrlFromContext` applies it. Any other method came from an action or resource endpoint that
- * is not a page, so go to the root and use 303 so the browser follows with GET instead of replaying
- * the request body against the login route.
- */
+/** Apply B2C background-basket destinations before the shared redirect builder normalizes the base path. */
 function getSessionExpiredReturn(request: Request): { path: string; status: 303 | 307 } {
-    if (request.method === 'GET' || request.method === 'HEAD') {
-        if (isBasketRefreshRequest(request))
-            return { path: stripMrtBasePathFromUrl(getBasketRefreshReturn(request)), status: 307 };
-        return { path: stripMrtBasePathFromUrl(new URL(request.url).pathname), status: 307 };
+    if ((request.method === 'GET' || request.method === 'HEAD') && isBasketRefreshRequest(request)) {
+        return { path: getBasketRefreshReturn(request), status: 307 };
     }
-    return { path: '/', status: 303 };
+    return getDefaultSessionExpiredReturn(request);
 }
 
 /**
@@ -1035,24 +1028,6 @@ const getRecoveryRequestTarget = (request: Request) => {
 };
 
 /**
- * Redirect a registered shopper who ended up signed out to login with a session_expired message.
- * @param loginReturn - The `returnUrl` path and redirect status; see `getSessionExpiredReturn`.
- */
-const buildSessionExpiredRedirect = (
-    context: Readonly<RouterContextProvider>,
-    loginReturn: { path: string; status: 303 | 307 }
-): Response =>
-    new Response(null, {
-        status: loginReturn.status,
-        headers: {
-            Location: getSafeReturnUrl(
-                `${buildUrlFromContext('/login', context)}?returnUrl=${encodeURIComponent(loginReturn.path)}&error=session_expired`
-            ),
-            'Cache-Control': 'no-store',
-        },
-    });
-
-/**
  * Recover from a 401 in two stages, then give up. Stages match the guard cookie value (see
  * `getAuthRecoveryStage`):
  * - Stage 0 (no guard): refresh (or guest login) and redirect to the same URL; sets guard 1.
@@ -1134,7 +1109,7 @@ const handleAuthTokenInvalidation = async ({
     // its validated document.
     const documentDestination = recoveryDestination ?? preferenceDestination;
     if (documentDestination !== null) {
-        loginReturn.path = stripMrtBasePathFromUrl(documentDestination);
+        loginReturn.path = documentDestination;
         loginReturn.status = 303;
     }
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
@@ -1179,7 +1154,10 @@ const handleAuthTokenInvalidation = async ({
             ...(api ? { api } : {}),
         });
         if (wasRegistered) {
-            const response = buildSessionExpiredRedirect(context, loginReturn);
+            const response = createSessionExpiredRedirect(request, context, {
+                returnTo: loginReturn.path,
+                status: loginReturn.status,
+            });
             response.headers.set('x-sfnext-auth-recovery', 'session-cleared');
             return { authRecoveryTriggered: true, response };
         }
@@ -1208,7 +1186,10 @@ const handleAuthTokenInvalidation = async ({
         if (authStorage.get('error') === SESSION_EXPIRED_REDIRECT) {
             authStorage.delete('error');
             logger.info('Auth: token invalidation recovery found no valid refresh token, redirecting to login');
-            const response = buildSessionExpiredRedirect(context, loginReturn);
+            const response = createSessionExpiredRedirect(request, context, {
+                returnTo: loginReturn.path,
+                status: loginReturn.status,
+            });
             response.headers.set('x-sfnext-auth-recovery', '1');
             return { authRecoveryTriggered: true, response };
         }
@@ -2082,7 +2063,10 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
                 returnPath: loginReturn.path,
             });
             authRecoveryTriggered = true;
-            response = buildSessionExpiredRedirect(context, loginReturn);
+            response = createSessionExpiredRedirect(request, context, {
+                returnTo: loginReturn.path,
+                status: loginReturn.status,
+            });
         }
     }
 

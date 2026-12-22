@@ -1504,6 +1504,39 @@ function assertConsistentExtensionStates(config) {
 }
 
 //#endregion
+//#region src/plugins/scanSource.ts
+const NAME = "storefront-next:scan-source";
+/**
+* Vite's dependency scanner reads source with esbuild and skips transform hooks, so plugins that remove code in
+* `transform` must also remove it for the scan, or the scan follows imports the build never makes. esbuild gives each
+* file to the first `onLoad` callback that returns contents, so one callback has to apply every plugin's selection.
+* Each plugin that needs it adds this esbuild plugin; only the first copy acts, and it applies the `selectScanSource`
+* of every plugin in `getPlugins()`, in Vite plugin order (the order their transforms run in).
+*/
+function scanSourcePlugin(getPlugins) {
+	const plugin = {
+		name: NAME,
+		setup(build) {
+			if (build.initialOptions.plugins?.find((candidate) => candidate.name === NAME) !== plugin) return;
+			build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
+				if (file.split(/[\\/]/).includes("node_modules")) return;
+				const selectors = (getPlugins() ?? []).map((candidate) => candidate.api?.selectScanSource).filter((select) => typeof select === "function");
+				if (selectors.length === 0) return;
+				const source$1 = readFileSync(file, "utf8");
+				const selected = selectors.reduce((current, select) => select(current, file), source$1);
+				if (selected === source$1) return;
+				return {
+					contents: selected,
+					loader: file.endsWith(".tsx") ? "tsx" : "ts",
+					resolveDir: dirname(file)
+				};
+			});
+		}
+	};
+	return plugin;
+}
+
+//#endregion
 //#region src/plugins/extensionGate.ts
 /**
 * Keeps disabled extensions out of the build. The registry (`src/extensions/config.json`) says which extensions are
@@ -1525,26 +1558,43 @@ function extensionGatePlugin() {
 	let extensionsDirectory = "";
 	let states = {};
 	let hasDisabled = false;
+	let loaded = false;
+	let plugins;
+	const loadStates = () => {
+		loaded = true;
+		const registry = readExtensionRegistrySync(extensionsDirectory);
+		states = {};
+		hasDisabled = false;
+		if (!registry) return;
+		assertConsistentExtensionStates(registry);
+		states = resolveExtensionStates(registry);
+		hasDisabled = Object.values(states).some((enabled) => !enabled);
+		if (hasDisabled) {
+			const disabled = Object.keys(states).filter((key) => !states[key]);
+			logger.debug(`Extensions kept out of the build: ${disabled.join(", ")}`);
+		}
+	};
 	return {
 		name: "storefront-next:extension-gate",
 		enforce: "pre",
+		api: { selectScanSource(source$1, file) {
+			if (!loaded) loadStates();
+			if (!hasDisabled || !source$1.includes(EXTENSION_MARKER)) return source$1;
+			const trimmed = trimSource(source$1, states, file);
+			return trimmed.removed ? source$1 : trimmed.source;
+		} },
+		config() {
+			return { optimizeDeps: { esbuildOptions: { plugins: [scanSourcePlugin(() => plugins)] } } };
+		},
 		configResolved(config) {
+			plugins = config.plugins;
+			loaded = false;
 			projectDirectory = config.root;
 			const sourceDirectory = config.resolve.alias.find((alias) => alias.find === "@")?.replacement || path.resolve(config.root, "src");
 			extensionsDirectory = path.join(sourceDirectory, "extensions");
 		},
 		buildStart() {
-			const registry = readExtensionRegistrySync(extensionsDirectory);
-			states = {};
-			hasDisabled = false;
-			if (!registry) return;
-			assertConsistentExtensionStates(registry);
-			states = resolveExtensionStates(registry);
-			hasDisabled = Object.values(states).some((enabled) => !enabled);
-			if (hasDisabled) {
-				const disabled = Object.keys(states).filter((key) => !states[key]);
-				logger.debug(`Extensions kept out of the build: ${disabled.join(", ")}`);
-			}
+			loadStates();
 		},
 		configureServer(server) {
 			const registryFiles = getExtensionRegistryFiles(extensionsDirectory);
@@ -3923,28 +3973,16 @@ function commerceBackendPlugin(options = {}) {
 		if (selected === null) throw new Error(`Cannot import ${file}: it is excluded from the ${backend.toUpperCase()} backend.`);
 		return selected;
 	};
-	const scanPlugin = {
-		name: "storefront-next:commerce-backend-scan",
-		setup(build) {
-			build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
-				if (!isProjectSource(file)) return;
-				const source$1 = readFileSync(file, "utf8");
-				if (!source$1.includes("@sfdc-backend-")) return;
-				return {
-					contents: select(source$1, file),
-					loader: file.endsWith(".tsx") ? "tsx" : "ts",
-					resolveDir: dirname(file)
-				};
-			});
-		}
-	};
+	let plugins;
 	return {
 		name: "storefront-next:commerce-backend",
 		enforce: "pre",
+		api: { selectScanSource: (source$1, file) => isProjectSource(file) && source$1.includes("@sfdc-backend-") ? select(source$1, file) : source$1 },
 		config() {
-			return { optimizeDeps: { esbuildOptions: { plugins: [scanPlugin] } } };
+			return { optimizeDeps: { esbuildOptions: { plugins: [scanSourcePlugin(() => plugins)] } } };
 		},
 		configResolved(config) {
+			plugins = config.plugins;
 			root = realpathSync.native(config.root);
 			const packagePath = resolve(root, "package.json");
 			const metadata = existsSync(packagePath) ? JSON.parse(readFileSync(packagePath, "utf8")).storefrontNext ?? {} : {};

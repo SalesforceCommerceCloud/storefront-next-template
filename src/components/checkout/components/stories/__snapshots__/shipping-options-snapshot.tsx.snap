@@ -89,7 +89,7 @@ exports[`ShippingOptions stories snapshot > EditView story renders and matches s
           >
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-ground"
               >
                 <span
@@ -177,7 +177,7 @@ exports[`ShippingOptions stories snapshot > EditView story renders and matches s
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-express"
               >
                 <span
@@ -238,7 +238,7 @@ exports[`ShippingOptions stories snapshot > EditView story renders and matches s
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-overnight"
               >
                 <span
@@ -366,7 +366,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithDeliveryWindow story ren
           >
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-ground"
               >
                 <span
@@ -454,7 +454,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithDeliveryWindow story ren
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-express"
               >
                 <span
@@ -582,7 +582,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithDiscountedShipping story
           >
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-ground"
               >
                 <span
@@ -670,7 +670,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithDiscountedShipping story
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-express"
               >
                 <span
@@ -731,7 +731,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithDiscountedShipping story
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-overnight"
               >
                 <span
@@ -859,7 +859,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithFreeShipping story rende
           >
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-free"
               >
                 <span
@@ -947,7 +947,7 @@ exports[`ShippingOptions stories snapshot > EditViewWithFreeShipping story rende
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-express"
               >
                 <span
@@ -1159,7 +1159,7 @@ exports[`ShippingOptions stories snapshot > SavingState story renders and matche
           >
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-ground"
               >
                 <span
@@ -1247,7 +1247,7 @@ exports[`ShippingOptions stories snapshot > SavingState story renders and matche
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-express"
               >
                 <span
@@ -1308,7 +1308,7 @@ exports[`ShippingOptions stories snapshot > SavingState story renders and matche
             </div>
             <div>
               <label
-                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground"
+                class="group flex cursor-pointer flex-col gap-1 rounded-ui border border-border-subtle p-4 transition-all duration-200 has-[[data-state=checked]]:border-foreground has-[:checked]:border-foreground"
                 for="shipping-overnight"
               >
                 <span

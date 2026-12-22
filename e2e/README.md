@@ -2,6 +2,8 @@
 
 End-to-end test suite for the storefront using [CodeceptJS](https://codecept.io/) and [Playwright](https://playwright.dev/).
 
+For B2B checkout tests without backend credentials, see [Backend-free B2B checkout tests](./docs/mock-b2b.md).
+
 ## Getting Started
 
 ### Prerequisites

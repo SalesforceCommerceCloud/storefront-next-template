@@ -15,13 +15,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
-import { AuthTokenInvalidError } from '@/scapi';
 import {
     _resetJwksCacheForTest,
+    validateSlasCallbackToken,
     _resetNotifyTokenCacheForTest,
     sendNotification,
-    validateSlasCallbackToken,
 } from './notify.server';
+import { AuthTokenInvalidError } from '@/scapi';
 
 // Hoist mock fns so they can be referenced inside vi.mock factories
 const {

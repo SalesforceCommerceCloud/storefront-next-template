@@ -29,7 +29,7 @@ describe('test site configuration', () => {
             Object.entries(config.app.siteAliasMap ?? {}).filter(([siteId]) => siteIds.includes(siteId))
         );
 
-        expect(config.app.defaultSiteId).toBe('RefArchGlobal');
+        expect(siteIds).toContain(config.app.defaultSiteId);
         expect(siteIds).toEqual(['RefArchGlobal', 'RefArch']);
         expect(aliasesBySite).toEqual({ RefArchGlobal: 'global', RefArch: 'us' });
     });

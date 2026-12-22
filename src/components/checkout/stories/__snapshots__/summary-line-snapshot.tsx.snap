@@ -1,0 +1,82 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CheckoutSummaryLine stories snapshot > Default story renders and matches snapshot 1`] = `
+<dl
+  class="grid max-w-sm grid-cols-2 gap-y-2 text-sm"
+>
+  <dt
+    class=""
+  >
+    Subtotal
+  </dt>
+  <dd
+    class="justify-self-end"
+  >
+    $42.00
+  </dd>
+</dl>
+`;
+
+exports[`CheckoutSummaryLine stories snapshot > SummaryList story renders and matches snapshot 1`] = `
+<dl
+  class="grid max-w-sm grid-cols-2 gap-y-2 text-sm"
+>
+  <dt
+    class=""
+  >
+    Subtotal
+  </dt>
+  <dd
+    class="justify-self-end"
+  >
+    $42.00
+  </dd>
+  <dt
+    class=""
+  >
+    Shipping
+  </dt>
+  <dd
+    class="justify-self-end"
+  >
+    $5.99
+  </dd>
+  <dt
+    class=""
+  >
+    Tax
+  </dt>
+  <dd
+    class="justify-self-end"
+  >
+    $0.00
+  </dd>
+  <dt
+    class="font-bold"
+  >
+    Order total
+  </dt>
+  <dd
+    class="justify-self-end font-bold"
+  >
+    $47.99
+  </dd>
+</dl>
+`;
+
+exports[`CheckoutSummaryLine stories snapshot > Total story renders and matches snapshot 1`] = `
+<dl
+  class="grid max-w-sm grid-cols-2 gap-y-2 text-sm"
+>
+  <dt
+    class="font-bold"
+  >
+    Order total
+  </dt>
+  <dd
+    class="justify-self-end font-bold"
+  >
+    $47.99
+  </dd>
+</dl>
+`;

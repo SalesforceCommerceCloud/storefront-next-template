@@ -45,6 +45,17 @@ describe('ProductQuantityPicker', () => {
         expect(productQuantityPicker).toHaveClass('custom-class');
     });
 
+    test('follows externally controlled quantity changes', () => {
+        const { rerender } = render(
+            <ProductQuantityPicker {...defaultProps} value="5" product={{ minOrderQuantity: 5, stepQuantity: 5 }} />
+        );
+        expect(screen.getByRole('spinbutton')).toHaveValue(5);
+        rerender(
+            <ProductQuantityPicker {...defaultProps} value="15" product={{ minOrderQuantity: 5, stepQuantity: 5 }} />
+        );
+        expect(screen.getByRole('spinbutton')).toHaveValue(15);
+    });
+
     test('calls onChange when quantity changes', async () => {
         const user = userEvent.setup();
         const mockOnChange = vi.fn();

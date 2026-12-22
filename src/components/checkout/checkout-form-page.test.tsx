@@ -1148,8 +1148,12 @@ describe('CheckoutFormPage', () => {
             expect(sidebar.className).toContain('lg:order-2');
             expect(sidebar.className).toContain('lg:col-span-1');
 
-            const mainContent = screen.getByTestId('express-payments').closest('div.space-y-6');
+            // The main column is the grid child that holds the checkout steps. Walk up from a known
+            // child instead of matching its classes, since verticals can override the steps' markup.
+            let mainContent: HTMLElement | null = screen.getByTestId('express-payments');
+            while (mainContent && mainContent.parentElement !== grid) mainContent = mainContent.parentElement;
             expect(mainContent).toBeInTheDocument();
+            expect(mainContent).not.toBe(sidebar);
             expect(mainContent?.className).toContain('md:order-2');
             expect(mainContent?.className).toContain('lg:order-1');
             expect(mainContent?.className).toContain('lg:col-span-2');

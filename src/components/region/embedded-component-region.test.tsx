@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { EmbeddedComponentRegion } from './embedded-component-region';
 import { ComponentDataProvider, useComponentData } from './component-data-context';
 import { useIsInCriticalRegion } from './critical-component-context';
-import type { ComponentWithComponentData } from '@/lib/page-designer/component-loader.server';
+import type { ComponentWithComponentData } from '@/lib/page-designer/types';
 import { prepareCriticalRegion } from '@/lib/page-designer/critical-region';
 
 // Mock the inner Component wrapper so the test focuses on Region+Embedded glue,

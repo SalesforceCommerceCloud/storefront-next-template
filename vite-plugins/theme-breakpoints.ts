@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { fileURLToPath } from 'node:url';
 import { __unstable__loadDesignSystem } from 'tailwindcss';
 import type { Plugin } from 'vite';
+import { resolveCommerceBackend } from './commerce-backend';
 
 export const THEME_BREAKPOINTS_MODULE_ID = 'virtual:storefront-next/theme-breakpoints';
 const RESOLVED_THEME_BREAKPOINTS_MODULE_ID = `\0${THEME_BREAKPOINTS_MODULE_ID}`;
@@ -27,7 +28,8 @@ const BREAKPOINT_NAMESPACE = '--breakpoint-';
  * Breakpoints the template's own code looks up by name: `md` (load-more batch size, return dialog) and `lg`
  * (`isDesktopViewport()`). Keep in sync with the `minWidthQuery('…')` calls under `src/`; a test enforces it.
  */
-export const DEFAULT_REQUIRED_BREAKPOINTS: readonly string[] = ['md', 'lg'];
+export const DEFAULT_REQUIRED_BREAKPOINTS: readonly string[] =
+    resolveCommerceBackend(dirname(dirname(fileURLToPath(import.meta.url)))) === 'b2b' ? ['lg'] : ['md', 'lg'];
 /** The only units the image sizing and `matchMedia` code understands. */
 const SUPPORTED_LENGTH = /^(?:\d+(?:\.\d+)?|\.\d+)(px|rem|em)$/;
 

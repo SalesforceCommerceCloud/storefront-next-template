@@ -33,7 +33,8 @@ import {
     DataStoreServiceError,
     supportsDataStore,
 } from '@salesforce/storefront-next-runtime/data-store';
-import type { ShopperExperience, Middleware, Clients } from '@/scapi';
+import type { ShopperExperience } from '@/scapi';
+import type { Middleware, Clients } from '@/scapi/transport';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getScapiMiddlewareRegistry } from '@/lib/scapi-middleware';

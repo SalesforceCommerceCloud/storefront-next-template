@@ -132,12 +132,17 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
 
 import { composeStories } from '@storybook/react-vite';
 
-import * as HeaderStories from './index.stories';
+import * as HeaderStories from '@/components/header/stories/index.stories';
 import { render, cleanup } from '@testing-library/react';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { mockConfig, mockLocale, mockSiteObject } from '@/test-utils/config';
 
 const composed = composeStories(HeaderStories);
+
+async function renderStory(Story: React.ComponentType) {
+    const content = <ConfigProvider config={mockConfig}><Story /></ConfigProvider>;
+    return render(content);
+}
 
 afterEach(() => {
     cleanup();
@@ -159,12 +164,8 @@ describe('Header stories snapshot', () => {
     }
 
     for (const [storyName, Story] of snapshotStories) {
-        test(`${storyName} story renders and matches snapshot`, () => {
-            const { container } = render(
-                <ConfigProvider config={mockConfig}>
-                    <Story />
-                </ConfigProvider>
-            );
+        test(`${storyName} story renders and matches snapshot`, async () => {
+            const { container } = await renderStory(Story);
             expect(container.firstChild).toMatchSnapshot();
         });
     }
