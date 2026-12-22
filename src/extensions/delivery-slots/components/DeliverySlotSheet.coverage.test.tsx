@@ -77,6 +77,186 @@ vi.mock('@/components/scheduler/SchedulerDateSlotPicker', () => ({
 }));
 
 describe('delivery slot coverage', () => {
+    it.each(['basket', 'store'] as const)('preserves a ZIP entered before the %s loads', async (late) => {
+        clearPreSelectedSlot();
+        writePreSelectedSlot(
+            'saved',
+            'window',
+            'method',
+            'deliver',
+            'store-a',
+            undefined,
+            undefined,
+            undefined,
+            '10001',
+            'basket-a'
+        );
+        const store = { id: 'store-a', name: 'Store A' };
+        const coverageRequests: string[] = [];
+        function Fixture() {
+            const [loaded, setLoaded] = useState(false);
+            const selectedStore = late === 'store' && !loaded ? { id: '', name: 'Loading store' } : store;
+            return (
+                <>
+                    <button onClick={() => setLoaded(true)}>Finish loading</button>
+                    <StoreLocatorProvider selectedStoreInfo={selectedStore}>
+                        <DeliverySlotSheet
+                            basketId={late === 'basket' && !loaded ? undefined : 'basket-a'}
+                            initialMode="deliver"
+                            storeOverride={selectedStore}
+                        />
+                    </StoreLocatorProvider>
+                </>
+            );
+        }
+        const router = createMemoryRouter([
+            {
+                path: '/',
+                element: (
+                    <AllProvidersWrapper config={mockConfig} currency="USD">
+                        <Fixture />
+                    </AllProvidersWrapper>
+                ),
+            },
+            {
+                path: '/resource/delivery-slots-coverage',
+                loader: ({ request }) => {
+                    const url = new URL(request.url);
+                    if (url.searchParams.get('mode') === 'deliver')
+                        coverageRequests.push(url.searchParams.get('postalCode') ?? '');
+                    return {
+                        success: true,
+                        territories: [{ id: 'territory-a', storeId: store.id, name: store.name }],
+                        workTypes: [],
+                    };
+                },
+            },
+            { path: '/resource/delivery-slot-pricing', loader: () => ({ success: true, prices: {} }) },
+            { path: '/resource/delivery-slots', loader: () => ({ success: true, slots: [] }) },
+        ]);
+        try {
+            render(<RouterProvider router={router} />);
+            fireEvent.change(screen.getByLabelText(/delivery (zip code|postcode)/i), { target: { value: '02116' } });
+            await userEvent.click(screen.getByRole('button', { name: 'Check delivery' }));
+            await userEvent.click(screen.getByRole('button', { name: 'Finish loading' }));
+            expect(screen.getByLabelText(/delivery (zip code|postcode)/i)).toHaveValue('02116');
+            await waitFor(() => expect(coverageRequests).toContain('02116'));
+        } finally {
+            clearPreSelectedSlot();
+            router.dispose();
+        }
+    });
+    it.each([
+        ['other basket', 'basket-b', 'store-a'],
+        ['other store', 'basket-a', 'store-b'],
+    ])('does not reuse a saved ZIP for an %s', (_label, basketId, storeId) => {
+        clearPreSelectedSlot();
+        writePreSelectedSlot(
+            'saved',
+            'window',
+            'method',
+            'deliver',
+            'store-a',
+            undefined,
+            undefined,
+            undefined,
+            '02116',
+            'basket-a'
+        );
+        const store = { id: storeId, name: 'Store' };
+        const router = createMemoryRouter([
+            {
+                path: '/',
+                element: (
+                    <AllProvidersWrapper config={mockConfig} currency="USD">
+                        <StoreLocatorProvider selectedStoreInfo={store}>
+                            <DeliverySlotSheet basketId={basketId} storeOverride={store} />
+                        </StoreLocatorProvider>
+                    </AllProvidersWrapper>
+                ),
+            },
+            {
+                path: '/resource/delivery-slots-coverage',
+                loader: () => ({ success: true, territories: [], workTypes: [] }),
+            },
+            { path: '/resource/delivery-slot-pricing', loader: () => ({ success: true, prices: {} }) },
+        ]);
+        try {
+            render(<RouterProvider router={router} />);
+            expect(screen.getByLabelText(/delivery (zip code|postcode)/i)).toHaveValue('');
+        } finally {
+            clearPreSelectedSlot();
+            router.dispose();
+        }
+    });
+    it('restores the booked delivery ZIP after the editor remounts', async () => {
+        clearPreSelectedSlot();
+        const store = { id: 'store-a', name: 'Store A' };
+        const territory = {
+            id: 'territory-a',
+            storeId: 'store-a',
+            name: 'Store A',
+            inventoryId: null,
+            allItemsInStock: null,
+        };
+        const onBooked = vi.fn();
+        const router = createMemoryRouter([
+            {
+                path: '/',
+                element: (
+                    <AllProvidersWrapper
+                        config={{
+                            ...mockConfig,
+                            deliverySlots: {
+                                enabled: true,
+                                provider: 'bff',
+                                mode: 'store',
+                                horizonDays: 14,
+                                holdDurationMinutes: 30,
+                                countdownThresholdMinutes: 5,
+                                maxBookingsPerCustomer: 2,
+                            },
+                        }}
+                        currency="USD">
+                        <StoreLocatorProvider selectedStoreInfo={store}>
+                            <DeliverySlotSheet
+                                basketId="basket-a"
+                                initialMode="deliver"
+                                storeOverride={store}
+                                onBooked={onBooked}
+                            />
+                        </StoreLocatorProvider>
+                    </AllProvidersWrapper>
+                ),
+            },
+            {
+                path: '/resource/delivery-slots-coverage',
+                loader: () => ({ success: true, territories: [territory], workTypes: [] }),
+            },
+            {
+                path: '/resource/delivery-slots',
+                loader: () => ({
+                    success: true,
+                    slots: [{ id: 'slot', startTime: '2030-06-05T10:00:00Z', endTime: '2030-06-05T12:00:00Z' }],
+                }),
+                action: () => ({ success: true, serviceAppointmentId: 'saved-hold' }),
+            },
+            { path: '/resource/delivery-slot-pricing', loader: () => ({ success: true, prices: {} }) },
+        ]);
+        try {
+            const first = render(<RouterProvider router={router} />);
+            fireEvent.change(screen.getByLabelText(/delivery (zip code|postcode)/i), { target: { value: '02116' } });
+            await userEvent.click(screen.getByRole('button', { name: 'Check delivery' }));
+            await userEvent.click(await screen.findByRole('button', { name: 'Book slot' }));
+            await waitFor(() => expect(onBooked).toHaveBeenCalledWith('saved-hold'));
+            first.unmount();
+            render(<RouterProvider router={router} />);
+            expect(screen.getByLabelText(/delivery (zip code|postcode)/i)).toHaveValue('02116');
+        } finally {
+            clearPreSelectedSlot();
+            router.dispose();
+        }
+    });
     it('refreshes prices for each basket and opening without showing the prior quote', async () => {
         const store = { id: 'store-a', name: 'Store A' };
         let resolvePrice!: (value: { success: boolean; prices: Record<string, number> }) => void;

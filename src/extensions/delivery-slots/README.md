@@ -11,6 +11,8 @@ Surfaces Salesforce Scheduler delivery and collect windows as a shipping-step se
 
 Configure via `app.deliverySlots.mode` (default `address`).
 
+After a successful delivery booking with a basket ID, the delivery postcode and basket ID are stored in JavaScript-readable, `SameSite=Strict` session cookies alongside the slot. The postcode is restored only for the same basket and store; these cookies are cleared when the booking is cleared or replaced by a collection booking.
+
 ## Core Scheduler data requirements
 
 Each Salesforce Core org used as the scheduler backend must have the following data provisioned.

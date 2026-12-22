@@ -64,4 +64,38 @@ describe('pre-selected-slot-cookie', () => {
         clearPreSelectedSlot();
         expect(readPreSelectedSlot()).toBeNull();
     });
+
+    it('keeps a delivery postcode with its basket and clears it for collection or a cleared booking', () => {
+        writePreSelectedSlot(
+            'sa',
+            'window',
+            'method',
+            'deliver',
+            'store',
+            undefined,
+            undefined,
+            undefined,
+            '02116',
+            'basket'
+        );
+        expect(readPreSelectedSlot()).toMatchObject({ postalCode: '02116', basketId: 'basket' });
+        writePreSelectedSlot('sa2', 'window', 'method', 'collect', 'store');
+        expect(readPreSelectedSlot()).not.toHaveProperty('postalCode');
+        expect(readPreSelectedSlot()).not.toHaveProperty('basketId');
+        writePreSelectedSlot(
+            'sa3',
+            'window',
+            'method',
+            'deliver',
+            'store',
+            undefined,
+            undefined,
+            undefined,
+            '02116',
+            'basket'
+        );
+        clearPreSelectedSlot();
+        expect(document.cookie).not.toContain('c_preSelectedDeliveryPostcode');
+        expect(document.cookie).not.toContain('c_preSelectedDeliveryBasketId');
+    });
 });

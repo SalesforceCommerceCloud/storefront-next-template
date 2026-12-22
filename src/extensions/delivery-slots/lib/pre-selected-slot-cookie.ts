@@ -23,6 +23,8 @@ export const PRE_SELECTED_STORE_ID_COOKIE = 'c_preSelectedStoreId';
 export const PRE_SELECTED_STORE_NAME_COOKIE = 'c_preSelectedStoreName';
 export const PRE_SELECTED_EXPIRY_COOKIE = 'c_preSelectedSlotExpiry';
 export const PRE_SELECTED_TIMEZONE_COOKIE = 'c_preSelectedTimezone';
+export const PRE_SELECTED_POSTCODE_COOKIE = 'c_preSelectedDeliveryPostcode';
+export const PRE_SELECTED_BASKET_COOKIE = 'c_preSelectedDeliveryBasketId';
 
 /** Persist a pre-checkout slot selection as session cookies (no max-age = tab-scoped). */
 export function writePreSelectedSlot(
@@ -33,7 +35,9 @@ export function writePreSelectedSlot(
     storeId?: string,
     holdExpiresAt?: string,
     storeName?: string,
-    timezone?: string
+    timezone?: string,
+    postalCode?: string,
+    basketId?: string
 ): void {
     document.cookie = `${PRE_SELECTED_SLOT_COOKIE}=${encodeURIComponent(slotId)}; path=/; SameSite=Strict`;
     document.cookie = `${PRE_SELECTED_WINDOW_COOKIE}=${encodeURIComponent(window)}; path=/; SameSite=Strict`;
@@ -44,6 +48,8 @@ export function writePreSelectedSlot(
         [PRE_SELECTED_STORE_NAME_COOKIE, storeName],
         [PRE_SELECTED_EXPIRY_COOKIE, holdExpiresAt],
         [PRE_SELECTED_TIMEZONE_COOKIE, timezone],
+        [PRE_SELECTED_POSTCODE_COOKIE, mode === 'deliver' && basketId ? postalCode : undefined],
+        [PRE_SELECTED_BASKET_COOKIE, mode === 'deliver' && postalCode ? basketId : undefined],
     ];
     for (const [name, value] of optionalCookies) {
         document.cookie = value
@@ -63,6 +69,8 @@ export function clearPreSelectedSlot(): void {
     document.cookie = `${PRE_SELECTED_STORE_NAME_COOKIE}=; ${past}`;
     document.cookie = `${PRE_SELECTED_EXPIRY_COOKIE}=; ${past}`;
     document.cookie = `${PRE_SELECTED_TIMEZONE_COOKIE}=; ${past}`;
+    document.cookie = `${PRE_SELECTED_POSTCODE_COOKIE}=; ${past}`;
+    document.cookie = `${PRE_SELECTED_BASKET_COOKIE}=; ${past}`;
 }
 
 /** Read a cookie value by name from document.cookie. */
@@ -123,6 +131,8 @@ export function readPreSelectedSlot(): {
     storeName?: string;
     holdExpiresAt?: string;
     timezone?: string;
+    postalCode?: string;
+    basketId?: string;
 } | null {
     const slotId = readCookie(PRE_SELECTED_SLOT_COOKIE);
     const window = readCookie(PRE_SELECTED_WINDOW_COOKIE);
@@ -141,6 +151,10 @@ export function readPreSelectedSlot(): {
     const holdExpiresAt = rawExpiry ? decodeURIComponent(rawExpiry) : undefined;
     const rawTimezone = readCookie(PRE_SELECTED_TIMEZONE_COOKIE);
     const timezone = rawTimezone ? decodeURIComponent(rawTimezone) : undefined;
+    const rawPostalCode = readCookie(PRE_SELECTED_POSTCODE_COOKIE);
+    const rawBasketId = readCookie(PRE_SELECTED_BASKET_COOKIE);
+    const postalCode = rawPostalCode ? decodeURIComponent(rawPostalCode) : undefined;
+    const basketId = rawBasketId ? decodeURIComponent(rawBasketId) : undefined;
     return {
         slotId: decodeURIComponent(slotId),
         window: decodeURIComponent(window),
@@ -150,5 +164,7 @@ export function readPreSelectedSlot(): {
         ...(storeName ? { storeName } : {}),
         ...(holdExpiresAt ? { holdExpiresAt } : {}),
         ...(timezone ? { timezone } : {}),
+        ...(postalCode ? { postalCode } : {}),
+        ...(basketId ? { basketId } : {}),
     };
 }

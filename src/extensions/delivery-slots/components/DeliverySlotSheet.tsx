@@ -133,6 +133,27 @@ export default function DeliverySlotSheet({
     const [selectedDate, setSelectedDate] = useState(() => initialSlot?.startTime?.slice(0, 10) ?? '');
     const [bookingError, setBookingError] = useState<string | null>(null);
     const [booked, setBooked] = useState(false);
+    const postcodeEdited = useRef(false);
+    const previousPostcodeScope = useRef({ basketId, storeId: selectedStoreInfo?.id });
+
+    useEffect(() => {
+        const previous = previousPostcodeScope.current;
+        const storeId = selectedStoreInfo?.id;
+        const changedScope = Boolean(
+            (previous.basketId && previous.basketId !== basketId) || (previous.storeId && previous.storeId !== storeId)
+        );
+        previousPostcodeScope.current = { basketId, storeId };
+        if (changedScope) postcodeEdited.current = false;
+        else if (postcodeEdited.current) return;
+
+        const saved = basketId && storeId ? readPreSelectedSlot() : null;
+        const savedPostalCode =
+            saved?.mode === 'deliver' && saved.basketId === basketId && saved.storeId === storeId
+                ? (saved.postalCode ?? '')
+                : '';
+        setEnteredPostalCode(savedPostalCode);
+        setSubmittedPostalCode(savedPostalCode);
+    }, [basketId, selectedStoreInfo?.id]);
 
     const coverageFetcher = useFetcher<DeliveryCoverageResult>();
     const collectCoverageFetcher = useFetcher<DeliveryCoverageResult>();
@@ -175,6 +196,8 @@ export default function DeliverySlotSheet({
         storeName?: string;
         shippingMethodId: string;
         timezone?: string;
+        postalCode?: string;
+        basketId?: string;
         previousData: DeliverySlotReserveResult | undefined;
         previousBooking: string;
         authVersion?: string;
@@ -497,7 +520,9 @@ export default function DeliverySlotSheet({
                 submitted.storeId,
                 reserveFetcher.data?.holdExpiresAt ?? undefined,
                 submitted.storeName,
-                submitted.timezone
+                submitted.timezone,
+                submitted.postalCode,
+                submitted.basketId
             );
             window.dispatchEvent(new CustomEvent('sfcc:delivery-slot-booked'));
             setBooked(true);
@@ -537,6 +562,8 @@ export default function DeliverySlotSheet({
                 storeName: selectedStoreInfo?.name,
                 shippingMethodId: workType?.shippingMethodId ?? '',
                 timezone: activeTimezone ?? undefined,
+                postalCode: mode === 'deliver' ? deliveryPostalCode : undefined,
+                basketId,
                 previousData: reserveFetcher.data,
                 previousBooking: JSON.stringify([readPreSelectedSlot(), getPreConfirmedCache()]),
                 authVersion,
@@ -578,6 +605,8 @@ export default function DeliverySlotSheet({
             coverageFetcher.data,
             collectCoverageFetcher.data,
             activeTimezone,
+            deliveryPostalCode,
+            basketId,
             authVersion,
             t,
             recoveryBlocked,
@@ -693,7 +722,10 @@ export default function DeliverySlotSheet({
                             <input
                                 className="min-w-0 flex-1 rounded-ui border border-border px-3 py-2"
                                 value={enteredPostalCode}
-                                onChange={(event) => setEnteredPostalCode(event.target.value)}
+                                onChange={(event) => {
+                                    postcodeEdited.current = true;
+                                    setEnteredPostalCode(event.target.value);
+                                }}
                                 autoComplete="postal-code"
                             />
                             <button
