@@ -102,6 +102,7 @@ describe('action.wishlist-remove', () => {
         };
 
         mockCreateApiClients.mockReturnValue({
+            auth: { normalizeUUID: vi.fn(() => 'cct-customer-id') },
             shopperCustomers: mockShopperCustomers,
         } as any);
     });
@@ -204,6 +205,39 @@ describe('action.wishlist-remove', () => {
             }
             expect(json.success).toBe(false);
             expect(json.error).toBeDefined();
+        });
+
+        test('removes an item as a CCT guest using the normalized verified USID', async () => {
+            mockGetAuth.mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified-usid' });
+            mockShopperCustomers.getCustomerProductLists.mockResolvedValue({
+                data: {
+                    data: [
+                        {
+                            id: 'list-1',
+                            type: 'wish_list',
+                            customerProductListItems: [{ id: 'item-1', productId: 'product-123' }],
+                        },
+                    ],
+                },
+            });
+            mockShopperCustomers.getCustomerProductList.mockResolvedValue({
+                data: { id: 'list-1', customerProductListItems: [] },
+            });
+            mockShopperCustomers.deleteCustomerProductListItem.mockResolvedValue({});
+            const request = createRequest('product-123');
+            const result = await action({
+                request,
+                context: mockContext,
+                params: {},
+                url: new URL(request.url),
+                pattern: 'action/wishlist-remove',
+            });
+            expect((await extractResponseData(result)).success).toBe(true);
+            expect(mockShopperCustomers.deleteCustomerProductListItem).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    params: { path: { customerId: 'cct-customer-id', listId: 'list-1', itemId: 'item-1' } },
+                })
+            );
         });
 
         test('should remove from wishlist as a guest user (gcid customerId)', async () => {

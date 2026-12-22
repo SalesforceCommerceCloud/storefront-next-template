@@ -29,9 +29,9 @@ const TRACKING_CONSENT_COOKIE_NAME = 'dw_dnt';
 /**
  * Apply the first-touch attribution decision for an already-resolved cookie `Domain`: clear the
  * cookie when the shopper has opted out (`dw_dnt=1` / {@link TrackingConsent.Declined}), otherwise
- * capture first touch. The DNT signal is read straight from the cookie so the decision is
- * independent of the `engagement.analytics.trackingConsent.enabled` config flag (matching the
- * removed server middleware).
+ * capture first touch. Effective local denial takes precedence over a stale cookie; the raw DNT
+ * cookie remains a fallback independent of the consent config flag (matching the removed server
+ * middleware).
  *
  * Shared by {@link useAttribution} (the normal App path) and `root.tsx`'s `ErrorBoundary`: a
  * campaign link that lands directly on a 404/route error renders the ErrorBoundary instead of App,
@@ -39,8 +39,11 @@ const TRACKING_CONSENT_COOKIE_NAME = 'dw_dnt';
  * cookie domain from loader data and calls this directly. Both callers invoke it from a
  * browser-only effect; `captureAttribution`/`clearAttribution` are themselves fail-open.
  */
-export function applyAttribution(cookieDomain: string | undefined): void {
-    if (Cookies.get(TRACKING_CONSENT_COOKIE_NAME) === TrackingConsent.Declined) {
+export function applyAttribution(cookieDomain: string | undefined, trackingConsent?: TrackingConsent): void {
+    if (
+        trackingConsent === TrackingConsent.Declined ||
+        Cookies.get(TRACKING_CONSENT_COOKIE_NAME) === TrackingConsent.Declined
+    ) {
         clearAttribution({ cookieDomain });
         return;
     }
@@ -52,19 +55,10 @@ export function applyAttribution(cookieDomain: string | undefined): void {
  * in the browser (W-23493124). Mount it once, high in the app tree, from a client-only component
  * (see `AttributionCapture` in `root.tsx`).
  *
- * On every consent state and on first mount it either captures first-touch attribution or clears
- * it:
- *  - If the shopper has opted out (`dw_dnt=1` / {@link TrackingConsent.Declined}), expire any
- *    existing `dw_attribution` cookie and capture nothing. An in-session opt-out sets `dw_dnt=1`
- *    via the server action and updates the auth context, so `trackingConsent` changes and this
- *    effect re-runs immediately — clearing the cookie without waiting for a full-page navigation.
- *  - Otherwise (consent accepted, or no consent recorded yet) write the first-touch cookie
- *    optimistically. Consent is recorded only *after* the landing request, by which point the
- *    campaign params are gone from the URL, so gating capture on an explicit `dw_dnt=0` would never
- *    capture first touch — an absent consent cookie therefore permits the write.
- *
- * The DNT decision reads `dw_dnt` straight from the cookie (config-flag independent); the reactive
- * `trackingConsent` value is used only as the effect trigger for an in-session consent change.
+ * On mount and effective-consent changes, clear attribution when local consent is Declined or
+ * `dw_dnt=1`. Local denial takes effect before persistence, even if the cookie still says Accepted.
+ * The cookie fallback preserves opt-out when consent controls are disabled. Otherwise capture
+ * first touch optimistically, including campaign landings before any consent is recorded.
  */
 export function useAttribution(): void {
     const { site } = useSite();
@@ -78,8 +72,6 @@ export function useAttribution(): void {
         // an opt-out clear.
         const cookieDomain = site.cookies?.domain || config.cookies?.domain;
 
-        applyAttribution(cookieDomain);
-        // `trackingConsent` is the reactive trigger: it flips when an in-session opt-out completes,
-        // re-running this effect so the cookie is cleared right away.
+        applyAttribution(cookieDomain, trackingConsent);
     }, [trackingConsent, site.cookies?.domain, config.cookies?.domain]);
 }

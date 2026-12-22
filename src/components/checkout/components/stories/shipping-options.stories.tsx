@@ -631,3 +631,15 @@ export const SummaryViewWithDeliveryWindow: Story = {
         await expect(canvas.getByText(/Ground/)).toBeInTheDocument();
     },
 };
+
+/** Same-recipient native groups can have individually valid but disjoint method lists. */
+export const NoAvailableMethods: Story = {
+    args: { ...baseArgs, shippingMethods: { applicableShippingMethods: [] } },
+    play: async ({ canvasElement }) => {
+        await waitForStorybookReady(canvasElement);
+        const canvas = within(canvasElement);
+        await expect(canvas.getByRole('alert')).toHaveTextContent('No shipping methods available');
+        await expect(canvas.getByRole('link', { name: /Review (cart|basket)/ })).toBeVisible();
+        await expect(canvas.getByRole('button', { name: /Continue to Payment/ })).toBeDisabled();
+    },
+};

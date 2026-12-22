@@ -13,6 +13,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { withCommerceResponse } from '@/extensions/store-locator/providers/commerce-response';
+
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { Suspense, use, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAsyncError, useLocation, useNavigation, useRouteLoaderData } from 'react-router';
 import type { loader as rootLoader } from '@/root';
@@ -20,6 +25,8 @@ import type { Route } from './+types/_app.c.$';
 import { ApiError, type ShopperProducts, type ShopperSearch } from '@/scapi';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { fetchCategory } from '@/lib/api/categories.server';
+import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { redirectLocalInventorySearch } from '@/lib/product/local-inventory-search.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
 import {
     applyCategoryRouteRefinement,
@@ -34,6 +41,9 @@ import CategoryBreadcrumbs from '@/components/category-breadcrumbs';
 import CategoryPagination from '@/components/category-pagination';
 import LoadMore from '@/components/product-grid/load-more';
 import { useLoadMoreProducts } from '@/hooks/use-load-more-products';
+import { useListingLoaderCache } from '@/hooks/use-listing-loader-cache';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
+import { createListingClientLoader } from '@/lib/product/listing-loader-cache';
 import type { CategoryProductsResult } from '@/routes/resource.category-products';
 import ActiveFilters from '@/components/category-refinements/active-filters';
 import FiltersButton from '@/components/category-refinements/filters-button';
@@ -51,7 +61,11 @@ import CategoryBanner from '@/components/category-banner';
 import CategoryBannerSkeleton from '@/components/category-banner/skeleton';
 import { JsonLd } from '@/components/json-ld';
 import { SeoMeta } from '@/components/seo-meta';
+import { resolveSeoDescription } from '@/utils/seo-description.server';
+import { loadPageSeo } from '@/lib/seo/page-meta-tags.server';
+import { buildPageSeoMeta, suppressGeneratedSchema, type PageSeoData } from '@/lib/seo/page-meta-tags';
 import { useTranslation } from 'react-i18next';
+import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { UITarget } from '@/targets/ui-target';
 import { generateCategorySchema } from '@/utils/category-schema';
 import { getAppOrigin } from '@/lib/origin';
@@ -68,6 +82,7 @@ import {
 } from '@/hooks/use-filters-panel-state';
 import { getLogger } from '@/lib/logger.server';
 import { uiConfig } from '@/lib/config.ui';
+import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 
 @PageType({
     name: 'Product Listing Page',
@@ -97,14 +112,20 @@ import { uiConfig } from '@/lib/config.ui';
 export class ProductListingPageMetadata {}
 
 type CategoryPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     category: ShopperProducts.schemas['Category'];
     searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     searchResultNonCritical: Promise<ShopperSearch.schemas['ProductSearchResult']>;
     page: Awaited<ReturnType<typeof fetchPageWithComponentData>>;
     categoryId: string;
     pageUrl: string;
+    /** Plain-text meta description, resolved in the loader so the HTML parser stays server-side. */
+    seoDescription?: string;
+    pageSeo?: PageSeoData;
     refine: string[];
     currency: string;
+    inventoryStore?: string;
     locale: string;
     initialFiltersOpen?: boolean;
     categorySchema: Promise<ReturnType<typeof generateCategorySchema> | null>;
@@ -135,6 +156,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
     const { context, request } = args;
     const requestUrl = new URL(request.url);
     redirectToCanonicalPath(requestUrl);
+    redirectLocalInventorySearch(context, requestUrl);
     const { searchParams } = requestUrl;
     const logger = getLogger(context);
     const config = getConfig(context);
@@ -169,7 +191,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
     // Pagination params. Which ones are honored depends on the merchant's pagination mode:
     // - `traditional`: `?offset=N` drives the numbered page window (existing behavior).
-    // - `load-more`: the client persists loaded count to sessionStorage for back-nav restoration;
+    // - `load-more`: the client keeps the loaded products in the history cache for back/forward restoration;
     //   `?page=N` is the crawler/no-JS fallback that server-renders a single traditional page window.
     const paginationConfig = uiConfig.pages.category.pagination;
     const isLoadMoreMode = paginationConfig.mode === 'load-more';
@@ -267,6 +289,26 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
             categoryId,
         });
     void pagePromise.catch(() => undefined);
+    const { t } = getTranslation(context);
+    const seoDescription = resolveSeoDescription([
+        categoryData.pageDescription,
+        categoryData.description,
+        t('common:seoDescriptionFallback', {
+            name: categoryData.name || categoryData.id,
+            siteName: t('common:defaultSiteName'),
+        }),
+    ]);
+
+    const pageSeoPromise = loadPageSeo(context, {
+        target: { scope: 'product_listing', categoryId },
+        page: pagePromise,
+        defaults: {
+            title: categoryData.name || categoryData.id,
+            description: seoDescription,
+            openGraph: { type: 'website', url: buildSeoPageUrl(context, requestUrl) },
+        },
+    });
+    void pageSeoPromise.catch(() => undefined);
 
     let searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     try {
@@ -284,8 +326,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
 
     const effectiveCriticalCount = searchResultCritical.hits?.length ?? 0;
     const searchResultNonCritical = fetchSearchProducts(context, {
-        // On a `?loaded=N` restoration this widens to N so the full run is server-rendered; otherwise
-        // it's the normal single-page window.
+        // The first-page window: the page limit minus the critical hits already fetched.
         limit: initialFetchLimit - effectiveCriticalCount,
         offset: offset + effectiveCriticalCount,
         sort,
@@ -358,25 +399,43 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
             return null;
         });
 
+    // Merchant copy can contain authored HTML, so resolve the meta description to plain text here,
+    // falling back to generated copy when the category has none.
+
+    const pageSeo = await pageSeoPromise;
     return {
+        pageSeo,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         category: categoryData,
         searchResultCritical,
         searchResultNonCritical,
         page: await pagePromise,
         categoryId,
         pageUrl,
+        seoDescription,
         refine: effectiveRefine,
+        inventoryStore: config.features?.localInventory?.enabled
+            ? (getLocalInventoryContext(context)?.storeId ?? '')
+            : undefined,
         currency,
         locale,
         initialFiltersOpen,
-        categorySchema: categorySchemaPromise,
+        categorySchema: categorySchemaPromise.then((schema) =>
+            suppressGeneratedSchema(schema, pageSeo.merchantSchemaTypes)
+        ),
         seoPagination,
-        initialCount: Math.min(initialFetchLimit, Math.max(0, (searchResultCritical.total ?? 0) - offset)),
+        initialCount: getFirstPageCount(initialFetchLimit, searchResultCritical.total, offset),
         offset,
     };
 }
 
 export { shouldRevalidate } from '@/lib/revalidation/routes/category';
+
+// Deliberate exception to the no-`clientLoader` rule: it only answers Back/Forward arrivals from the listing history
+// cache and otherwise defers to the server loader. See docs/README-DATA.md#listing-history-cache.
+// oxlint-disable-next-line no-restricted-exports
+export const clientLoader = createListingClientLoader<CategoryPageData>();
 
 /**
  * Category page component that displays a product category with filtering, sorting, and pagination.
@@ -415,14 +474,17 @@ function CategoryJsonLd({
     return categorySchema ? <JsonLd data={categorySchema} id="category-schema" nonce={nonce} /> : null;
 }
 
-export default function CategoryPage({
-    loaderData: {
+function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
+    useListingLoaderCache(loaderData);
+    const {
         category,
         searchResultCritical,
         searchResultNonCritical,
         page,
         categoryId,
         pageUrl,
+        seoDescription,
+        pageSeo,
         refine,
         locale,
         currency,
@@ -430,11 +492,9 @@ export default function CategoryPage({
         categorySchema,
         seoPagination,
         initialCount,
+        inventoryStore,
         offset = 0,
-    },
-}: {
-    loaderData: CategoryPageData;
-}) {
+    } = loaderData;
     const config = useConfig();
     const { site } = useSite();
     const { t } = useTranslation();
@@ -442,14 +502,10 @@ export default function CategoryPage({
     const [filtersOpen, toggleFiltersOpen] = useFiltersPanelState(initialFiltersOpen);
     const limit = config.search.products.hits.limit;
 
-    // Determine the maximum number of skeletons to display in the product grid.
-    // Out-of-the-box the idea is to not display more than 8 skeletons, i.e., two rows on a desktop device.
-    // Wrap in Math.max(0, ...) to prevent negative values when criticalCount is high(er).
-    const criticalCount = searchResultCritical.hits?.length ?? 0;
-    const nonCriticalCount = Math.max(
-        0,
-        Math.min(8, limit, searchResultCritical.total - searchResultCritical.offset) - criticalCount
-    );
+    // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
+    const nonCriticalCount = peekResolved(searchResultNonCritical)
+        ? 0
+        : getNonCriticalSkeletonCount(initialCount, searchResultCritical.hits?.length ?? 0);
 
     const analytics = useAnalytics();
     const analyticsRef = useRef(analytics);
@@ -466,7 +522,7 @@ export default function CategoryPage({
         (navigation.location.pathname !== location.pathname ||
             getSearchWithoutFiltersParam(navigation.location.search) !== searchWithoutFiltersParam);
     const pageIdentity = `${site.id}-${categoryId}-${currency}-${locale}`;
-    const productGridDataKey = `${pageIdentity}-${searchWithoutFiltersParam}`;
+    const productGridDataKey = `${pageIdentity}-${searchWithoutFiltersParam}-${inventoryStore ?? ''}`;
     const analyticsSequence = useMemo(() => {
         return {
             key: `${productGridDataKey}-${initialCount}-${offset}`,
@@ -483,7 +539,10 @@ export default function CategoryPage({
         };
     }, [analyticsSequence]);
     const selectedFiltersCount = useMemo(
-        () => new URLSearchParams(location.search).getAll('refine').length,
+        () =>
+            new URLSearchParams(location.search)
+                .getAll('refine')
+                .filter((value) => !value.startsWith('orderable_only=')).length,
         [location.search]
     );
 
@@ -513,10 +572,12 @@ export default function CategoryPage({
         );
     }, [location.search, navigation.location, navigation.state]);
 
-    const nonCriticalPromise = useMemo(
-        () => searchResultNonCritical.then((r) => r.hits ?? []),
-        [searchResultNonCritical]
-    );
+    // Data restored from the history cache is already settled: derive its hits as a settled promise so the
+    // grid renders them in the first frame instead of suspending on a fresh one.
+    const nonCriticalPromise = useMemo(() => {
+        const settled = peekResolved(searchResultNonCritical);
+        return settled ? resolvedPromise(settled.value.hits ?? []) : searchResultNonCritical.then((r) => r.hits ?? []);
+    }, [searchResultNonCritical]);
 
     // Pagination mode is merchant-configurable: `load-more` (button + infinite scroll, the default)
     // or `traditional` (numbered prev/next that navigates the URL offset). See @/lib/config.ui.
@@ -534,8 +595,8 @@ export default function CategoryPage({
 
     // "Load more" / infinite scroll: the loader renders the first page (`initialCount` products) and
     // this hook appends further pages via a non-navigating fetch, resetting whenever the underlying
-    // query changes (category / sort / refinements). On bfcache-miss back-nav, the hook reads
-    // `sfnextLoaded` from history.state and auto-fetches to restore the prior scroll depth.
+    // query changes (category / sort / refinements). On back/forward the hook restores the loaded
+    // products from the history cache (see `useListingLoaderCache`), so no catch-up request is made.
     const {
         appended,
         loadedCount,
@@ -543,13 +604,12 @@ export default function CategoryPage({
         hasMore,
         capReached,
         isLoading: isLoadingMore,
-        isRestoring,
-        restorationTarget,
         hasError: loadMoreError,
         firstNewIndex,
         loadMore,
     } = useLoadMoreProducts({
         refine,
+        inventoryStore,
         sort: searchResultCritical.selectedSortingOption,
         currency,
         initialCount,
@@ -579,32 +639,6 @@ export default function CategoryPage({
         node.addEventListener('blur', onBlur, { once: true });
         return () => node.removeEventListener('blur', onBlur);
     }, [focusTargetKey]);
-
-    // Persist loaded count in sessionStorage keyed by React Router's history key. React Router
-    // overwrites history.state with { key } on navigation, so history.state is not safe for custom
-    // data. sessionStorage survives SPA navigations and is the same mechanism React Router uses
-    // for its own scroll positions. URL stays clean — no params exposed to users.
-    const STORAGE_KEY = 'sfnext:loadMore';
-    useEffect(() => {
-        if (!isLoadMoreMode || typeof window === 'undefined' || isRestoring) {
-            return;
-        }
-        const historyKey = (window.history.state as { key?: string } | null)?.key;
-        if (!historyKey) return;
-        try {
-            if (loadedCount > initialCount) {
-                const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '{}');
-                stored[historyKey] = loadedCount;
-                sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-            } else {
-                const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '{}');
-                delete stored[historyKey];
-                sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-            }
-        } catch {
-            // sessionStorage full or unavailable — non-critical, skip
-        }
-    }, [isLoadMoreMode, isRestoring, loadedCount, initialCount]);
 
     // Compare on the meaningful search only. Opening/closing the filters panel writes a client-only
     // `filters` param (see use-filters-panel-state); that toggle must not steal focus up to the
@@ -746,14 +780,16 @@ export default function CategoryPage({
 
     return (
         <>
-            <SeoMeta
-                title={category.name || category.id}
-                description={category.pageDescription || category.description}
-                openGraph={{
-                    type: 'website',
-                    url: pageUrl,
-                }}
-            />
+            {!pageSeo && (
+                <SeoMeta
+                    title={category.name || category.id}
+                    description={seoDescription}
+                    openGraph={{
+                        type: 'website',
+                        url: pageUrl,
+                    }}
+                />
+            )}
             {/* SEO pagination hints: let crawlers walk the full result set via `?page=N` even though
                 shoppers use the JS "load more" flow. React 19 hoists these <link>s into <head>. */}
             {seoPagination?.prevUrl && <link rel="prev" href={seoPagination.prevUrl} />}
@@ -838,38 +874,26 @@ export default function CategoryPage({
 
                             <UITarget targetId="sfcc.plp.agent.categoryHelper" />
                             <UITarget targetId="sfcc.plp.search.results">
-                                {isRestoring ? (
-                                    <div
-                                        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-8"
-                                        aria-busy="true">
-                                        {Array.from({ length: restorationTarget }, (_, i) => (
-                                            <ProductTileSkeleton key={`restore-skeleton-${i}`} />
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <DeferredProductGrid
-                                        key={productGridDataKey}
-                                        critical={searchResultCritical.hits ?? []}
-                                        nonCritical={nonCriticalPromise}
-                                        appended={isLoadMoreMode ? appended : undefined}
-                                        firstNewIndex={isLoadMoreMode ? firstNewIndex : undefined}
-                                        firstNewItemRef={isLoadMoreMode ? firstNewItemRef : undefined}
-                                        appendPending={isLoadMoreMode ? isLoadingMore : undefined}
-                                        nonCriticalCount={nonCriticalCount}
-                                        hasRefinementsPanel={filtersOpen}
-                                        isLoading={isProductGridLoading}
-                                        handleProductClick={handleProductClick}
-                                        topCategoryName={
-                                            category.parentCategoryTree?.find((p) => p.id !== 'root')?.name ??
-                                            category.name
-                                        }
-                                        errorElement={<ProductGridError />}
-                                    />
-                                )}
+                                <DeferredProductGrid
+                                    key={productGridDataKey}
+                                    critical={searchResultCritical.hits ?? []}
+                                    nonCritical={nonCriticalPromise}
+                                    appended={isLoadMoreMode ? appended : undefined}
+                                    firstNewIndex={isLoadMoreMode ? firstNewIndex : undefined}
+                                    firstNewItemRef={isLoadMoreMode ? firstNewItemRef : undefined}
+                                    appendPending={isLoadMoreMode ? isLoadingMore : undefined}
+                                    nonCriticalCount={nonCriticalCount}
+                                    hasRefinementsPanel={filtersOpen}
+                                    isLoading={isProductGridLoading}
+                                    handleProductClick={handleProductClick}
+                                    topCategoryName={
+                                        category.parentCategoryTree?.find((p) => p.id !== 'root')?.name ?? category.name
+                                    }
+                                    errorElement={<ProductGridError />}
+                                />
                             </UITarget>
 
                             {!isProductGridLoading &&
-                                (!isRestoring || loadMoreError) &&
                                 (isLoadMoreMode ? (
                                     <div className="mt-10">
                                         <LoadMore
@@ -906,3 +930,12 @@ export default function CategoryPage({
         </>
     );
 }
+
+export const meta: Route.MetaFunction = ({ matches, loaderData, error }) =>
+    buildPageSeoMeta(matches, loaderData?.pageSeo, error);
+
+let ScopedPage = CategoryPage;
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+ScopedPage = withCommerceResponse(CategoryPage, <ProductTileSkeleton />);
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+export default ScopedPage;

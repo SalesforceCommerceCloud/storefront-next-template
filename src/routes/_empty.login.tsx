@@ -15,11 +15,17 @@
  */
 import { type ReactElement, useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from '@/hooks/use-navigate';
-import { data, Form, redirect, redirectDocument, useActionData } from 'react-router';
+import { data, redirect, redirectDocument, useActionData } from 'react-router';
+import { Form } from '@/components/form';
 import { usePasskeyLogin } from '@/hooks/use-passkey-login';
+import { useAuth } from '@/providers/auth';
+import { bindAuthContext } from '@/lib/auth/context-binding';
 import type { Route } from './+types/_empty.login';
 import { Link } from '@/components/link';
 import { Card } from '@/components/ui/card';
+import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
 import { routes } from '@/route-paths';
 import { SeoMeta } from '@/components/seo-meta';
 import { buildCanonicalUrl } from '@/utils/canonical-url';
@@ -42,12 +48,7 @@ import { FormSubmitButton } from '@/components/buttons/form-submit-button';
 import { getTurnstileSiteKey, getTurnstileMode, isTurnstileEnabled } from '@/lib/turnstile/utils';
 
 // services
-import {
-    getAuth,
-    authorizePasswordless,
-    getPasswordLessAccessToken,
-    updateAuth as updateAuthServer,
-} from '@/middlewares/auth.server';
+import { getAuth, authorizePasswordless, getPasswordLessAccessToken } from '@/middlewares/auth.server';
 import { loginRegisteredUser } from '@/lib/api/auth/standard-login.server';
 import { authorizeIDP } from '@/lib/api/auth/social-login.server';
 import { mergeBasket } from '@/lib/api/basket.server';
@@ -120,17 +121,13 @@ async function completePasswordlessLogin(
     guestWishlistSnapshot: Awaited<ReturnType<typeof captureGuestWishlistSnapshot>>
 ): Promise<Response> {
     const logger = getLogger(context);
-    const tokenResponse = await getPasswordLessAccessToken(context, token, loginId);
-
-    // Update session with auth data. userType, customerId, usid, and the refresh-token
-    // expiry cap all derive from the access-token JWT inside updateAuth; no follow-up
-    // call is needed.
-    updateAuthServer(context, tokenResponse);
+    await completeRegisteredLogin(context, () => getPasswordLessAccessToken(context, token, loginId));
 
     // Merge guest basket with registered user basket
     try {
         await mergeBasket(context);
     } catch (basketError) {
+        if (basketError instanceof CommerceContextError) throw basketError;
         logger.error('Login: basket merge failed during passwordless login', { error: basketError });
     }
 
@@ -152,7 +149,7 @@ async function completePasswordlessLogin(
         target = redirectUrl;
         headers.append('Set-Cookie', setCookie);
     }
-    return redirect(target, { headers });
+    return redirect(getSafeReturnUrl(target), { headers });
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -172,7 +169,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         customerId
     ) {
         logger.debug('Login: already authenticated, redirecting');
-        return redirect(buildUrlFromContext(returnUrl || routes.home, context));
+        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl || routes.home, context)));
     }
 
     const passwordlessSent = url.searchParams.get('passwordless') === 'sent';
@@ -189,7 +186,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const config = getConfig(context);
     // To enable passwordless login, the "Enable Email Verification" site preference under "Storefront Login Preferences" must be enabled.
     const { emailVerificationEnabled } = await getLoginPreferences(context);
-    const isPasswordlessLoginEnabled = Boolean(emailVerificationEnabled);
+    const isPasswordlessLoginEnabled = emailVerificationEnabled;
     const isSocialLoginEnabled = Boolean(config.features.socialLogin?.enabled);
 
     // Ignore `?mode` when passwordless is disabled - force standard password login so the
@@ -229,6 +226,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         try {
             return await completePasswordlessLogin(context, token, loginId, returnUrl, guestWishlistSnapshot);
         } catch (verifyError) {
+            // React Router renders thrown route Responses.
+            if (verifyError instanceof CommerceContextError)
+                throw commerceContextRecoveryResponse(verifyError, context);
             // Auto-verification failed - show error with OTP form
             logger.warn('Login: passwordless auto-verification failed');
             const errorMessage = extractErrorMessage(verifyError);
@@ -338,9 +338,16 @@ export async function action({
             const socialLoginRedirectURI = isAbsoluteURL(socialCallback)
                 ? socialCallback
                 : `${getAppOrigin(context)}${buildUrlFromContext(socialCallback, context)}`;
-            const finalRedirectURI = redirectPath
-                ? `${socialLoginRedirectURI}?redirectUrl=${redirectPath}`
-                : socialLoginRedirectURI;
+            // Preserve the registered callback's spelling (including explicit default ports).
+            // URL serialization here would differ from the callback used for token exchange.
+            let finalRedirectURI = socialLoginRedirectURI;
+            if (redirectPath) {
+                const hashIndex = socialLoginRedirectURI.indexOf('#');
+                const callback = hashIndex === -1 ? socialLoginRedirectURI : socialLoginRedirectURI.slice(0, hashIndex);
+                const fragment = hashIndex === -1 ? '' : socialLoginRedirectURI.slice(hashIndex);
+                const returnParam = new URLSearchParams({ redirectUrl: getSafeReturnUrl(redirectPath) });
+                finalRedirectURI = `${callback}${callback.includes('?') ? '&' : '?'}${returnParam}${fragment}`;
+            }
             const result = await authorizeIDP(context, {
                 hint: provider,
                 redirectURI: finalRedirectURI,
@@ -455,6 +462,7 @@ export async function action({
             try {
                 return await completePasswordlessLogin(context, token, email, returnUrl, guestWishlistSnapshot);
             } catch (error) {
+                if (error instanceof CommerceContextError) throw error;
                 logger.warn('Login: passwordless verification with confirmed email failed');
                 return { success: false, error: t(getPasswordlessErrorMessageKey(extractErrorMessage(error))) };
             }
@@ -480,6 +488,7 @@ export async function action({
                     updateBasketResource(context, mergedBasket);
                 }
             } catch (error) {
+                if (error instanceof CommerceContextError) throw error;
                 logger.error('Login: basket merge failed', { error });
             }
 
@@ -535,9 +544,9 @@ export async function action({
             const prepareRedirect = (target: string) => {
                 if (wishlistMergeResult) {
                     const { url, setCookie } = appendWishlistMergeFlag(context, target, wishlistMergeResult);
-                    return doRedirect(url, { headers: { 'Set-Cookie': setCookie } });
+                    return doRedirect(getSafeReturnUrl(url), { headers: { 'Set-Cookie': setCookie } });
                 }
-                return doRedirect(target);
+                return doRedirect(getSafeReturnUrl(target));
             };
 
             // Login successful - redirect to returnUrl if provided, otherwise home
@@ -577,12 +586,15 @@ export async function action({
 
             return prepareRedirect(buildUrlFromContext(routes.home, context));
         }
-    } catch {
+    } catch (error) {
+        // React Router renders thrown route Responses.
+        if (error instanceof CommerceContextError) throw commerceContextRecoveryResponse(error, context);
         return { success: false, error: genericError };
     }
 }
 
 export default function Login({ loaderData }: { loaderData: LoginLoaderData }): ReactElement {
+    const authContextVersion = useAuth()?.authContextVersion;
     const { t } = useTranslation('login');
     const actionData = useActionData<typeof action>();
     const navigate = useNavigate();
@@ -808,7 +820,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     window.location.reload();
                 }}
                 email={otpEmail || ''}
-                onSuccess={(_tokenResponse, meta) => {
+                onSuccess={(meta) => {
                     // Redirect to return URL or home after successful login.
                     // Forward the wishlist merge flag so the destination route can render a toast.
                     const target = returnUrl || routes.home;
@@ -829,7 +841,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     if (resendTurnstileToken) {
                         formData.append('turnstileToken', resendTurnstileToken);
                     }
-                    await fetch(window.location.pathname, {
+                    await fetch(bindAuthContext(window.location.pathname, authContextVersion), {
                         method: 'POST',
                         body: formData,
                     });

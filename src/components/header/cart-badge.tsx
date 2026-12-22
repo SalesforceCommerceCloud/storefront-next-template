@@ -21,12 +21,11 @@ import { setMiniCartOpen, useMiniCartStore } from '@/hooks/mini-cart-store';
 import CartBadgeIcon from './cart-badge-icon';
 import { useTranslation } from 'react-i18next';
 
-const CartSheet = lazy(() => import('./cart-sheet'));
+import { loadCartSheet } from '@/components/header/cart-sheet-loader';
+const CartSheet = lazy(loadCartSheet);
 
 /**
- * The cart badge defers the loading of the mini cart sheet until the very first user interaction
- * with the cart icon. The loading of the sheet component itself could in theory also happen earlier,
- * e.g. right after the initial load on the client. Subject for experiments...
+ * Hover/focus warms the drawer code and data without mounting it. The first click mounts the drawer.
  */
 export default function CartBadge(): ReactElement {
     const snapshot = useBasketSnapshot();
@@ -49,6 +48,7 @@ export default function CartBadge(): ReactElement {
         if (!hasBasketId || !hasItems) {
             return;
         }
+        void loadCartSheet().catch(() => undefined);
         loadMiniCartData();
     }, [hasBasketId, hasItems, loadMiniCartData]);
 

@@ -7,6 +7,8 @@
 
 The hybrid proxy lets you run Storefront Next and SFRA side-by-side in local development without any visible redirects. The Vite dev server silently proxies requests that belong to SFRA, so you can navigate between Storefront Next pages and SFRA pages at `http://localhost:5173` as if they were a single site.
 
+When hybrid mode is enabled, Storefront Next refreshes an existing basket on client entry and tab/browser return, updating the cart badge without opening the mini-cart. A missing basket snapshot does not create a basket. Changes made elsewhere while the tab stays continuously active are picked up on the next return.
+
 ## Features
 
 **Side-by-side local development**
@@ -227,7 +229,7 @@ These paths are never proxied to SFCC regardless of routing rules:
 - `/@*`, `/__*` — Vite virtual modules and dev server internals
 - `/src/*`, `/node_modules/*` — Source files served by Vite
 - `*.data` — React Router data requests
-- `/mobify/*` — SCAPI proxy paths (handled by React Router)
+- `/mobify/*` — MRT assets and reserved paths (handled by the storefront server)
 - Static asset extensions (`.js`, `.css`, `.png`, `.woff2`, etc.)
 
 SFRA static assets (`/on/demandware.static/*`, `/on/demandware.store/*`) are always proxied to SFCC and cannot be overridden.

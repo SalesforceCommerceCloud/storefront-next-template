@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import config from '@/config/server';
+
+afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+});
 
 describe('test site configuration', () => {
     it('keeps the RefArch test sites aligned with their URL aliases', () => {
@@ -29,3 +34,55 @@ describe('test site configuration', () => {
         expect(aliasesBySite).toEqual({ RefArchGlobal: 'global', RefArch: 'us' });
     });
 });
+
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+describe('deliverySlots.mode config', () => {
+    it('defaults to a valid mode when env var is not set', async () => {
+        const { default: freshConfig } = await import('@/config/server');
+        // Base config defaults to 'address'; vertical configs (e.g. grocery) may hardcode 'store'.
+        expect(['address', 'store']).toContain(freshConfig.app.deliverySlots?.mode);
+    });
+
+    it('is store when PUBLIC__app__deliverySlots__mode=store', async () => {
+        vi.stubEnv('PUBLIC__app__deliverySlots__mode', 'store');
+        const { default: freshConfig } = await import('@/config/server');
+        expect(freshConfig.app.deliverySlots?.mode).toBe('store');
+    });
+
+    it('is address when PUBLIC__app__deliverySlots__mode=address', async () => {
+        vi.stubEnv('PUBLIC__app__deliverySlots__mode', 'address');
+        const { default: freshConfig } = await import('@/config/server');
+        expect(freshConfig.app.deliverySlots?.mode).toBe('address');
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+describe('url.excludeRoutes', () => {
+    it('keeps every BFF endpoint out of the site/locale prefix', () => {
+        expect(config.app.url?.excludeRoutes).toEqual(
+            expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**', '/api/v1/sessions/**'])
+        );
+    });
+});
+
+describe('security-relevant config paths', () => {
+    it('refuses to let an environment variable decide whether /api/graphql accepts cookie sessions', async () => {
+        vi.stubEnv('PUBLIC__app__security__graphql__allowCookieSessions', 'true');
+        vi.resetModules();
+
+        await expect(import('../config.server')).rejects.toThrow(
+            /protected config path "app__security__graphql__allowCookieSessions"/
+        );
+    });
+
+    it('refuses to let an environment variable decide whether /api/graphiql answers', async () => {
+        vi.stubEnv('PUBLIC__app__security__graphql__allowGraphiql', 'true');
+        vi.resetModules();
+
+        await expect(import('../config.server')).rejects.toThrow(
+            /protected config path "app__security__graphql__allowGraphiql"/
+        );
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP

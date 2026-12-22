@@ -16,12 +16,9 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import { fetchPage, type PageDesignerPageModeParams, type PageDesignerPageParams } from '@/lib/api/page.server';
 import { ApiError, type ShopperExperience } from '@/scapi';
-import {
-    isDesignModeActive,
-    isPreviewModeActive,
-    type PageDesignerMode,
-} from '@salesforce/storefront-next-runtime/design/mode';
+import { isDesignModeActive, isPreviewModeActive, getUrlMode } from '@salesforce/storefront-next-runtime/design/mode';
 import { getLogger } from '@/lib/logger.server';
+import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 import { collectFromRegions } from './collect-component-data.server';
 
 export type Page = ShopperExperience.schemas['Page'];
@@ -49,7 +46,7 @@ export async function fetchPageFromLoader(
     }
 
     const pageDesignerParams: Partial<PageDesignerPageParams & PageDesignerPageModeParams> = {
-        mode: (url.searchParams.get('mode') as PageDesignerMode | null) || undefined,
+        mode: getUrlMode(url) || undefined,
         pdToken: url.searchParams.get('pdToken') || undefined,
         pageId: url.searchParams.get('pageId') || undefined,
     };
@@ -85,6 +82,9 @@ export async function fetchPageWithComponentData(
     args: LoaderFunctionArgs,
     params: PageDesignerPageParams & PageDesignerPageModeParams
 ): Promise<PageWithComponentData | null> {
+    // Page Designer data components may read store-dependent data. They are unavailable, not approximated, while
+    // native context reconciliation is down; callers already render their static fallback for a null page.
+    if (isContextDegraded(args.context)) return null;
     let page: ShopperExperience.schemas['Page'];
     try {
         page = await fetchPageFromLoader(args, params);

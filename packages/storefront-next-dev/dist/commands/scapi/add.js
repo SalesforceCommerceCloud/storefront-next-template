@@ -1,0 +1,338 @@
+import { a as isBuiltInClientKey, i as deriveClientKey, n as deriveApiType, r as deriveBasePath, s as writeSchemaMetadata, t as BUILT_IN_CLIENT_DEFAULTS } from "../../schema-utils.js";
+import { t as generateCustomClientsFile } from "../../generate-custom-clients.js";
+import { Args, Flags } from "@oclif/core";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import YAML, { parse } from "yaml";
+import { OAuthCommand } from "@salesforce/b2c-tooling-sdk/cli";
+import { createScapiSchemasClient, toOrganizationId } from "@salesforce/b2c-tooling-sdk/clients";
+
+//#region src/scapi/generate-operation-map.ts
+/**
+* Extract operation mappings from a generated TypeScript file.
+*
+* Parses the `paths` interface to find path strings, HTTP methods,
+* and operation references (e.g., operations["getCategories"]).
+*/
+function extractOperationMap(filePath) {
+	const content = readFileSync(filePath, "utf-8");
+	const operations = {};
+	const lines = content.split("\n");
+	let currentPath = null;
+	const validMethods = [
+		"get",
+		"post",
+		"put",
+		"patch",
+		"delete",
+		"head",
+		"options"
+	];
+	let insidePathsInterface = false;
+	for (const line of lines) {
+		if (line.match(/^export interface paths \{/)) {
+			insidePathsInterface = true;
+			continue;
+		}
+		if (insidePathsInterface && line.match(/^\}$/)) break;
+		if (!insidePathsInterface) continue;
+		const pathMatch = line.match(/^\s+"([^"]+)":\s*\{/);
+		if (pathMatch) {
+			currentPath = pathMatch[1];
+			continue;
+		}
+		const operationMatch = line.match(/^\s+(\w+):\s*operations\["([^"]+)"\];?/);
+		if (operationMatch && currentPath) {
+			const [, method, operationName] = operationMatch;
+			if (validMethods.includes(method.toLowerCase())) operations[operationName] = {
+				method: method.toUpperCase(),
+				path: currentPath
+			};
+		}
+		if (currentPath && line.match(/^\s{4}\};?\s*$/)) currentPath = null;
+	}
+	return operations;
+}
+/**
+* Find the longest common prefix for all paths.
+*/
+function findCommonBasePath(operations) {
+	const paths = Object.values(operations).map((op) => op.path);
+	if (paths.length === 0) return "";
+	if (paths.length === 1) {
+		const lastSlashIndex = paths[0].lastIndexOf("/");
+		return lastSlashIndex > 0 ? paths[0].substring(0, lastSlashIndex) : "";
+	}
+	let prefix = paths[0];
+	for (let i = 1; i < paths.length; i++) {
+		const current = paths[i];
+		let j = 0;
+		while (j < prefix.length && j < current.length && prefix[j] === current[j]) j++;
+		prefix = prefix.substring(0, j);
+		if (prefix.length === 0) return "";
+	}
+	const trimmed = prefix.replace(/\/+$/, "");
+	if (!trimmed || !trimmed.includes("/")) return "";
+	return trimmed;
+}
+/**
+* Convert an operation map to optimized format with abbreviated keys.
+*/
+function convertToOptimizedOperations(operations, basePath) {
+	const optimizedOperations = {};
+	for (const [name, { method, path: opPath }] of Object.entries(operations)) optimizedOperations[name] = {
+		m: method,
+		b: basePath,
+		s: opPath.startsWith(basePath) ? opPath.substring(basePath.length) : opPath
+	};
+	return optimizedOperations;
+}
+/**
+* Generate an operation map file from a generated TypeScript types file.
+*
+* @param inputFile - Path to the openapi-typescript generated .ts file
+* @param outputFile - Path for the output .operations.ts file (defaults to same dir as input)
+* @returns The output file path
+*/
+function generateOperationFile(inputFile, outputFile, schemaFile) {
+	const operations = extractOperationMap(inputFile);
+	const baseName = basename(inputFile, ".ts");
+	if (!outputFile) outputFile = join(dirname(inputFile), `${baseName}.operations.ts`);
+	if (Object.keys(operations).length === 0) throw new Error(`No operations found in ${baseName}.ts`);
+	const basePath = findCommonBasePath(operations);
+	const optimizedOps = convertToOptimizedOperations(operations, basePath);
+	if (schemaFile) {
+		const document = parse(readFileSync(schemaFile, "utf8"));
+		if (!isRecord(document) || !isRecord(document.paths)) throw new Error("OpenAPI document paths must be an object");
+		for (const [name, operation] of Object.entries(operations)) {
+			const pathItem = document.paths[operation.path];
+			const definition = isRecord(pathItem) ? pathItem[operation.method.toLowerCase()] : void 0;
+			if (!isRecord(definition) || definition.operationId !== name) throw new Error(`OpenAPI operation is missing for ${name}`);
+			const security = Object.hasOwn(definition, "security") ? definition.security : document.security;
+			if (security === void 0) optimizedOps[name].a = null;
+			else if (Array.isArray(security) && security.every(isRecord)) optimizedOps[name].a = security.map((requirement) => Object.keys(requirement));
+			else throw new Error(`Invalid OpenAPI security declaration for ${name}`);
+		}
+	}
+	const output = `/**
+ * Auto-generated operation map for ${baseName}
+ *
+ * Generated by sfnext scapi — do not edit manually.
+ *
+ * Property abbreviations:
+ * - m: HTTP method (GET, POST, PUT, PATCH, DELETE, etc.)
+ * - b: Base path shared across operations
+ * - s: Suffix path unique to this operation
+ * - a: OpenAPI security alternatives (scheme names only)
+ */
+
+export const BASE_PATH = '${basePath}' as const;
+
+export const operations = {
+${Object.entries(optimizedOps).map(([name, { m, s, a }]) => `  ${name}: { m: '${m}' as const, b: BASE_PATH, s: '${s}'${a === void 0 ? "" : `, a: ${JSON.stringify(a)}`} }`).join(",\n")}
+} as const;
+`;
+	writeFileSync(outputFile, output, "utf-8");
+	return outputFile;
+}
+function isRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+//#endregion
+//#region src/scapi/generate-types.ts
+/**
+* Generate TypeScript types and operation map from an OpenAPI schema file.
+*
+* @param schemaPath - Absolute path to the OAS YAML/JSON schema
+* @param outputDir - Directory where generated files will be written
+* @param baseName - Base name for the generated files (e.g., "shopper-products-v1")
+* @returns Object with paths to the generated types and operations files
+*/
+async function generateFromSchema(schemaPath, outputDir, baseName) {
+	const openapiTS = await import("openapi-typescript");
+	const schemaUrl = new URL(`file://${schemaPath}`);
+	const ast = await openapiTS.default(schemaUrl);
+	const output = openapiTS.astToString(ast);
+	mkdirSync(outputDir, { recursive: true });
+	const typesFile = join(outputDir, `${baseName}.ts`);
+	writeFileSync(typesFile, output, "utf-8");
+	return {
+		typesFile,
+		operationsFile: generateOperationFile(typesFile, void 0, schemaPath)
+	};
+}
+
+//#endregion
+//#region src/commands/scapi/add.ts
+/**
+* Add a SCAPI client — either an override of a built-in SDK client (e.g., shopperProducts
+* with a richer schema that types `c_*` custom attributes) or a new custom API.
+*
+* Override vs custom is detected automatically from the derived `clientKey`: if it matches
+* a built-in client name (shopperProducts, shopperBaskets*, etc.), the entry overrides the
+* SDK client; otherwise it's added as a new custom API. Both flows generate the same files
+* and use the same registry — only the messaging and downstream type substitution differ.
+*
+* Supports two modes:
+* 1. **Local schema**: Provide `--schema` to generate from a local OpenAPI schema file.
+* 2. **Pull from API**: Provide positional args `<apiFamily> <apiName> <apiVersion>` to
+*    fetch the schema from the SCAPI Schemas API (requires OAuth credentials).
+*
+* @example
+* ```bash
+* # Override the built-in shopperProducts client with a schema that includes c_* attributes
+* sfnext scapi add --schema ./shopper-products-v1.yaml --name shopperProducts
+*
+* # Add a new custom API from a local schema file
+* sfnext scapi add --schema ./my-schemas/loyalty-api.yaml --name loyalty --base-path /custom/loyalty/v1
+*
+* # Pull from the SCAPI Schemas API
+* sfnext scapi add custom loyalty v1
+* ```
+*
+* @env SFCC_SHORTCODE - SCAPI short code (for API pull mode)
+* @env SFCC_TENANT_ID - Tenant ID (for API pull mode)
+* @env SFCC_OAUTH_CLIENT_ID - OAuth client ID (for API pull mode)
+* @env SFCC_OAUTH_CLIENT_SECRET - OAuth client secret (for API pull mode)
+*/
+var Add = class Add extends OAuthCommand {
+	static description = "Add a SCAPI client override or a custom API, from a local schema or the SCAPI Schemas API";
+	static examples = [
+		"<%= config.bin %> <%= command.id %> --schema ./shopper-products-v1.yaml --name shopperProducts",
+		"<%= config.bin %> <%= command.id %> --schema ./custom-api.yaml --name myCustomApi --base-path /custom/my-api/v1",
+		"<%= config.bin %> <%= command.id %> custom loyalty v1",
+		"<%= config.bin %> <%= command.id %> custom loyalty v1 --expand-custom-properties"
+	];
+	static args = {
+		apiFamily: Args.string({
+			description: "API family (e.g., custom) — for pulling from the SCAPI Schemas API",
+			required: false
+		}),
+		apiName: Args.string({
+			description: "API name (e.g., loyalty, store-inventory)",
+			required: false
+		}),
+		apiVersion: Args.string({
+			description: "API version (e.g., v1)",
+			required: false
+		})
+	};
+	static flags = {
+		...OAuthCommand.baseFlags,
+		schema: Flags.string({
+			description: "Path to a local OpenAPI schema file (YAML or JSON)",
+			exclusive: ["expand-custom-properties"]
+		}),
+		name: Flags.string({ description: "Client key name (e.g., \"loyalty\", \"storeInventory\"). Defaults to camelCase of apiName when pulling." }),
+		"base-path": Flags.string({ description: "SCAPI base path prefix (auto-derived from schema if not provided)" }),
+		"supports-locale": Flags.boolean({
+			description: "Whether this API supports the locale query parameter",
+			allowNo: true
+		}),
+		"expand-custom-properties": Flags.boolean({
+			description: "Include custom properties (c_*) in the schema (API pull only)",
+			default: true,
+			allowNo: true
+		})
+	};
+	async run() {
+		const { args, flags } = await this.parse(Add);
+		const projectDir = flags["project-directory"] ?? process.cwd();
+		const isPull = !flags.schema;
+		if (isPull) {
+			if (!args.apiFamily || !args.apiName || !args.apiVersion) this.error("Provide either --schema for a local file, or <apiFamily> <apiName> <apiVersion> to pull from the API.");
+		}
+		let schemaPath;
+		let schemaName;
+		let clientKey;
+		if (isPull) {
+			const { apiFamily, apiName, apiVersion } = args;
+			clientKey = flags.name ?? deriveClientKey(apiName, apiVersion);
+			const { shortCode, tenantId } = this.resolvedConfig.values;
+			if (!shortCode) this.error("SCAPI short code required. Provide --short-code, set SFCC_SHORTCODE, or configure short-code in dw.json.");
+			if (!tenantId) this.error("tenant-id is required. Provide via --tenant-id flag, SFCC_TENANT_ID env var, or tenant-id in dw.json.");
+			const organizationId = toOrganizationId(tenantId);
+			const oauthStrategy = this.getOAuthStrategy();
+			const client = createScapiSchemasClient({
+				shortCode,
+				tenantId
+			}, oauthStrategy);
+			this.log(`Fetching schema: ${apiFamily}/${apiName}/${apiVersion}...`);
+			const { data, error, response } = await client.GET("/organizations/{organizationId}/schemas/{apiFamily}/{apiName}/{apiVersion}", { params: {
+				path: {
+					organizationId,
+					apiFamily,
+					apiName,
+					apiVersion
+				},
+				query: flags["expand-custom-properties"] ? { expand: "custom_properties" } : {}
+			} });
+			if (error || !data) this.error(`Failed to fetch schema: ${response.status} ${response.statusText}`);
+			const schemasDir = join(join(projectDir, "src", "scapi"), "schemas");
+			mkdirSync(schemasDir, { recursive: true });
+			schemaName = `${apiName}-${apiVersion}`;
+			schemaPath = join(schemasDir, `${schemaName}.yaml`);
+			writeFileSync(schemaPath, YAML.stringify(data), "utf-8");
+			this.log(`Saved schema to ${relative(projectDir, schemaPath)}`);
+		} else {
+			const schemaFlag = flags.schema;
+			if (!schemaFlag) throw new TypeError("Expected --schema when running in local schema mode.");
+			const schemaInput = resolve(projectDir, schemaFlag);
+			if (!existsSync(schemaInput)) this.error(`Schema file not found: ${schemaInput}`);
+			if (!flags.name) this.error("--name is required when using --schema (e.g., --name loyalty)");
+			clientKey = flags.name;
+			const ext = extname(schemaInput);
+			schemaName = basename(schemaInput, ext);
+			const schemasDir = join(join(projectDir, "src", "scapi"), "schemas");
+			mkdirSync(schemasDir, { recursive: true });
+			schemaPath = join(schemasDir, `${schemaName}${ext}`);
+			copyFileSync(schemaInput, schemaPath);
+			this.log(`Copied schema to ${relative(projectDir, schemaPath)}`);
+		}
+		const scapiDir = join(projectDir, "src", "scapi");
+		const generatedDir = join(scapiDir, "generated");
+		mkdirSync(generatedDir, { recursive: true });
+		let basePath = flags["base-path"];
+		if (!basePath) {
+			basePath = deriveBasePath(schemaPath);
+			if (!basePath) if (isPull) {
+				const { apiFamily, apiName, apiVersion } = args;
+				basePath = `/${apiFamily}/${apiName}/${apiVersion}`;
+				this.log(`Constructed base path from API coordinates: ${basePath}`);
+			} else this.error("Could not derive base path from schema. Please provide --base-path explicitly.");
+			else this.log(`Derived base path from schema: ${basePath}`);
+		}
+		const kind = isBuiltInClientKey(clientKey) ? "override" : "custom";
+		const builtInDefaults = isBuiltInClientKey(clientKey) ? BUILT_IN_CLIENT_DEFAULTS[clientKey] : void 0;
+		const supportsLocale = flags["supports-locale"] ?? builtInDefaults?.supportsLocale ?? false;
+		const apiType = deriveApiType(basePath);
+		const orgPrefix = builtInDefaults || apiType === "slas" ? false : true;
+		if (kind === "override") {
+			this.log(`Registering override for built-in client: ${clientKey}`);
+			this.log(`  Inheriting SDK defaults: supportsLocale=${supportsLocale}, orgPrefix=${orgPrefix}`);
+		} else this.log(`Registering custom client: ${clientKey}`);
+		writeSchemaMetadata(join(scapiDir, "schemas"), schemaName, {
+			clientKey,
+			basePath,
+			supportsLocale,
+			orgPrefix,
+			apiType,
+			kind
+		});
+		this.log("Generating TypeScript types...");
+		const { typesFile, operationsFile } = await generateFromSchema(schemaPath, generatedDir, schemaName);
+		this.log(`Generated types: ${relative(projectDir, typesFile)}`);
+		this.log(`Generated operations: ${relative(projectDir, operationsFile)}`);
+		generateCustomClientsFile(scapiDir);
+		this.log(`Updated ${relative(projectDir, join(scapiDir, "custom-clients.ts"))}`);
+		this.log(`Updated ${relative(projectDir, join(scapiDir, "index.ts"))}`);
+		if (kind === "override") {
+			this.log(`\nDone! Override for "${clientKey}" is ready.`);
+			this.log("Files importing SCAPI types from \"@/scapi\" will now see your schema. Any file still importing from \"@salesforce/storefront-next-runtime/scapi\" will continue to use the SDK schema; update the import to \"@/scapi\" to pick up the override.");
+		} else this.log(`\nDone! Custom client "${clientKey}" is ready.`);
+	}
+};
+
+//#endregion
+export { Add as default };

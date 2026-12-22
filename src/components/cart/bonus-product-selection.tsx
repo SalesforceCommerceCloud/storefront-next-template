@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 import { type ReactElement, type ReactNode, Suspense, useMemo, useEffect, useRef } from 'react';
-import { Await, useFetcher } from 'react-router';
+import { Await } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import type { ShopperBasketsV2, ShopperProducts, ShopperSearch } from '@/scapi';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -26,8 +27,7 @@ import { useBasketUpdater } from '@/providers/basket';
 import type { BasketActionResponse } from '@/routes/types/action-responses';
 import { getBonusProductCountsForPromotion } from '@/lib/cart/bonus-product-utils';
 import { requiresVariantSelection, getPrimaryProductImageUrl, isRuleBasedPromotion } from '@/lib/product/product-utils';
-import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { toImageUrl } from '@/lib/images/dynamic-image';
+import DynamicImage from '@/components/dynamic-image';
 import { formatCurrency } from '@/lib/currency';
 import { useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getPriceData } from '@/components/product-price/utils';
@@ -69,7 +69,6 @@ export default function BonusProductSelection({
     const { addToast } = useToast();
     const updateBasket = useBasketUpdater();
     const { t, i18n } = useTranslation();
-    const config = useConfig();
     const { currency } = useSite();
 
     // Track processed fetcher data to prevent duplicate toasts
@@ -121,7 +120,7 @@ export default function BonusProductSelection({
             if (processedDataRef.current !== addToCartFetcher.data) {
                 processedDataRef.current = addToCartFetcher.data;
 
-                if (addToCartFetcher.data.success) {
+                if (addToCartFetcher.data.success || addToCartFetcher.data.basketRefreshed) {
                     // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
                     // mutation handlers. Dedups by `lastModified`. Shape-safe: no basket read or mutation sets
                     // `expand`, so every response carries the SCAPI default and can't down-shape provider consumers.
@@ -129,7 +128,8 @@ export default function BonusProductSelection({
                     if (responseBasket) {
                         updateBasket(responseBasket);
                     }
-                } else {
+                }
+                if (!addToCartFetcher.data.success) {
                     addToast(
                         t('product:bonusProducts.failedToAdd', {
                             error: addToCartFetcher.data.error?.message || t('product:unknownError'),
@@ -225,18 +225,24 @@ export default function BonusProductSelection({
                             <div className="bg-muted/30 border border-border overflow-hidden">
                                 <div className="h-36 w-full relative">
                                     {item.imageUrl ? (
-                                        <img
-                                            src={toImageUrl({ src: item.imageUrl, config }) ?? item.imageUrl}
+                                        <DynamicImage
+                                            src={item.imageUrl}
                                             alt={
                                                 item.imageAlt ||
                                                 item.productName ||
                                                 t('common:productImageAlt') ||
                                                 'Product Image'
                                             }
+                                            // Literal CSS box width: the 220px card minus its `pl-3`, `px-4`
+                                            // and borders. The source is the `large` (800px) view type.
+                                            widths={[172]}
                                             loading="lazy"
-                                            className="absolute inset-0 h-full w-full object-cover"
-                                            onError={(e) => {
-                                                e.currentTarget.style.display = 'none';
+                                            className="absolute inset-0 h-full w-full"
+                                            imageProps={{
+                                                className: 'h-full w-full object-cover',
+                                                onError: (e) => {
+                                                    e.currentTarget.style.display = 'none';
+                                                },
                                             }}
                                         />
                                     ) : (
@@ -260,8 +266,8 @@ export default function BonusProductSelection({
                                     {t('cart:bonusProducts.freeBadge')}
                                 </Badge>
                                 {(() => {
-                                    const { currentPrice } = getPriceData(item.product);
-                                    return currentPrice > 0 ? (
+                                    const { currentPrice, hasPrice } = getPriceData(item.product);
+                                    return hasPrice && currentPrice > 0 ? (
                                         <span className="text-sm text-muted-foreground line-through">
                                             {formatCurrency(currentPrice, i18n.language, currency)}
                                         </span>

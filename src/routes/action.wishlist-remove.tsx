@@ -16,11 +16,16 @@
 import type { Route } from './+types/action.wishlist-remove';
 import { type ShopperCustomers } from '@/scapi';
 import { data } from 'react-router';
-import { getAuth } from '@/middlewares/auth.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { getWishlist, type WishlistActionResponse } from '@/lib/api/wishlist.server';
-import { createActionError } from '@/lib/action-error-helpers.server';
+import {
+    getWishlist,
+    getWishlistCustomerId,
+    hasStaleWishlistSession,
+    type WishlistActionResponse,
+} from '@/lib/api/wishlist.server';
+import { createActionError, httpStatusForErrorCode } from '@/lib/action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
+import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getLogger } from '@/lib/logger.server';
 
 type CustomerProductList = ShopperCustomers.schemas['CustomerProductList'];
@@ -54,8 +59,8 @@ async function removeFromWishlist(
         };
     }
 
-    const session = getAuth(context);
-    if (!session.customerId) {
+    const customerId = getWishlistCustomerId(context);
+    if (!customerId) {
         return {
             success: false,
             error: createActionError({ code: ErrorCode.NOT_AUTHENTICATED, message: 'Session expired' }),
@@ -63,7 +68,6 @@ async function removeFromWishlist(
     }
 
     try {
-        const customerId = session.customerId;
         const clients = createApiClients(context);
 
         const { wishlist, items, id: listId } = await getWishlist(context, customerId);
@@ -133,7 +137,10 @@ async function removeFromWishlist(
             productList: updatedList ?? undefined,
         };
     } catch (error) {
-        return { success: false, error: createActionError({ error }) };
+        return {
+            success: false,
+            error: createActionError({ error: error instanceof NormalizedApiError ? error.cause : error }),
+        };
     }
 }
 
@@ -161,6 +168,17 @@ export async function action({
     }
 
     try {
+        if (await hasStaleWishlistSession(request, context)) {
+            return data(
+                {
+                    success: false,
+                    sessionChanged: true,
+                    error: createActionError({ code: ErrorCode.CONFLICT, message: 'Wishlist session changed' }),
+                },
+                { status: 409 }
+            );
+        }
+
         const formData = await request.formData();
 
         // Extract both itemId and productId (at least one is required)
@@ -213,7 +231,7 @@ export async function action({
         }
 
         logger.warn('WishlistRemove: operation returned failure', { itemId, productId, error: result.error });
-        return data(result, { status: 500 });
+        return data(result, { status: httpStatusForErrorCode(result.error?.code ?? ErrorCode.UNKNOWN) });
     } catch (error) {
         logger.error('WishlistRemove: failed', { error });
         return data({ success: false, error: createActionError({ error }) }, { status: 500 });

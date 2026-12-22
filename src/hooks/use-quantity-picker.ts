@@ -16,6 +16,7 @@
 
 // React
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { getNextQuantity, normalizeQuantity } from '@/lib/product/quantity';
 
 interface UseQuantityPickerProps {
     /** Current quantity value as string */
@@ -28,6 +29,10 @@ interface UseQuantityPickerProps {
     min?: number;
     /** Maximum quantity allowed (for bonus products, etc.) */
     max?: number;
+    /** Native quantity increment. */
+    step?: number;
+    /** Reconcile authoritative basket changes without discarding a numerically equivalent input draft. */
+    syncExternalValue?: boolean;
 }
 
 interface UseQuantityPickerReturn {
@@ -61,7 +66,7 @@ interface UseQuantityPickerReturn {
  * This hook provides:
  * - Input value synchronization with external value prop
  * - Increment/decrement logic with minimum value constraints
- * - Input validation (integers only)
+ * - Input validation using the configured native minimum and step
  * - Focus management and text selection
  * - Keyboard navigation support
  * - Auto-correction of invalid values on blur (only when no custom onBlur handler is provided)
@@ -95,67 +100,74 @@ export function useQuantityPicker({
     onBlur,
     min = 0,
     max,
+    step = 1,
+    syncExternalValue = false,
 }: UseQuantityPickerProps): UseQuantityPickerReturn {
     const [inputValue, setInputValue] = useState(value);
     const [isFocused, setIsFocused] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    const draftRef = useRef(inputValue);
+    useEffect(() => {
+        draftRef.current = inputValue;
+    }, [inputValue]);
+    const rules = useMemo(() => ({ min, step, max: max ?? 999 }), [min, step, max]);
+    const allowsDecimals = !Number.isInteger(step) || !Number.isInteger(min);
 
     // Sync input value with prop changes
     useEffect(() => {
-        if (!isFocused) {
+        const draft = draftRef.current;
+        if (
+            !isFocused ||
+            (syncExternalValue && draft !== '' && value !== '' && Number(draft.replace(',', '.')) !== Number(value))
+        ) {
             setInputValue(value);
         }
-    }, [value, isFocused]);
+    }, [value, isFocused, syncExternalValue]);
 
     // Handle increment button - constrain to max
     const handleIncrement = useCallback(() => {
-        const currentValue = parseInt(value, 10) || 0;
-        let newValue = currentValue + 1;
-
-        // Constrain to max if provided
-        if (max != null) {
-            newValue = Math.min(newValue, max);
-        }
+        const currentValue = Number(value) || 0;
+        const newValue = getNextQuantity(currentValue, rules, 1);
 
         if (newValue !== currentValue) {
             // Force input value update immediately for button clicks
             setInputValue(newValue.toString());
             onChange(newValue.toString(), newValue);
         }
-    }, [value, max, onChange]);
+    }, [value, rules, onChange]);
 
     // Handle decrement button
     const handleDecrement = useCallback(() => {
-        const currentValue = parseInt(value, 10) || 0;
-        const newValue = Math.max(currentValue - 1, min);
+        const currentValue = Number(value) || 0;
+        const newValue = getNextQuantity(currentValue, rules, -1);
 
         if (newValue !== currentValue) {
             // Force input value update immediately for button clicks
             setInputValue(newValue.toString());
             onChange(newValue.toString(), newValue);
         }
-    }, [value, min, onChange]);
+    }, [value, rules, onChange]);
 
-    // Handle input change - only allow integers
+    // Allow fractional input only for products with fractional native order rules.
     const handleInputChange = useCallback(
         (event: React.ChangeEvent<HTMLInputElement>) => {
             const newValue = event.target.value;
 
-            // Only allow digits and empty string
-            if (newValue === '' || /^\d+$/.test(newValue)) {
+            // Preserve an editable decimal string until the user completes their input.
+            if (newValue === '' || (allowsDecimals ? /^\d*(?:[.,]\d*)?$/.test(newValue) : /^\d+$/.test(newValue))) {
                 setInputValue(newValue);
 
                 if (newValue === '') {
                     // Allow empty input for user to clear and type new value
                     onChange(newValue, 0);
                 } else {
-                    // Parse as integer
-                    const numValue = parseInt(newValue, 10);
-                    onChange(newValue, numValue);
+                    const canonicalValue = newValue.replace(',', '.');
+                    const numValue = Number(canonicalValue);
+                    if (Number.isFinite(numValue)) onChange(canonicalValue, numValue);
                 }
             }
         },
-        [onChange]
+        [onChange, allowsDecimals]
     );
 
     // Handle input focus
@@ -176,24 +188,17 @@ export function useQuantityPicker({
             // Auto-correct invalid values to min/max only if no custom onBlur handler
             // This allows custom handlers to override the auto-correction behavior
             if (!onBlur) {
-                const numValue = parseInt(inputValue, 10);
-                // Check both min and max
-                if (isNaN(numValue) || numValue < min || (max !== undefined && numValue > max)) {
-                    // Clamp between min and max
-                    let clampedValue = min;
-                    if (!isNaN(numValue)) {
-                        // User typed a valid number, clamp it
-                        clampedValue = Math.max(min, numValue); // First, ensure >= min
-                        if (max !== undefined) {
-                            clampedValue = Math.min(clampedValue, max); // Then, ensure <= max
-                        }
-                    }
-                    setInputValue(clampedValue.toString());
-                    onChange(clampedValue.toString(), clampedValue);
+                const numValue = Number(inputValue.replace(',', '.'));
+                const normalized = normalizeQuantity(inputValue === '' ? Number.NaN : numValue, rules);
+                // Leave an in-range, off-step draft visible for the caller's validation message. Silently
+                // increasing a shopper's requested weight here would hide a change in the estimate.
+                if (inputValue === '' || !Number.isFinite(numValue) || numValue < min || numValue > rules.max) {
+                    setInputValue(normalized.toString());
+                    onChange(normalized.toString(), normalized);
                 }
             }
         },
-        [inputValue, min, max, onChange, onBlur]
+        [inputValue, min, rules, onChange, onBlur]
     );
 
     // Handle keyboard navigation and input filtering
@@ -218,12 +223,13 @@ export function useQuantityPicker({
 
             // Allow digits (0-9)
             const isDigit = /^[0-9]$/.test(event.key);
+            const isDecimalSeparator = allowsDecimals && (event.key === '.' || event.key === ',');
 
             // Allow Ctrl/Cmd combinations (copy, paste, select all, etc.)
             const isCtrlCmd = event.ctrlKey || event.metaKey;
 
-            // Block non-integer characters
-            if (!allowedKeys.includes(event.key) && !isDigit && !isCtrlCmd) {
+            // Block characters that cannot form a quantity.
+            if (!allowedKeys.includes(event.key) && !isDigit && !isDecimalSeparator && !isCtrlCmd) {
                 event.preventDefault();
                 return;
             }
@@ -247,30 +253,25 @@ export function useQuantityPicker({
                     break;
             }
         },
-        [handleIncrement, handleDecrement]
+        [handleIncrement, handleDecrement, allowsDecimals]
     );
 
     // Memoize decrement button disabled state to prevent unnecessary re-renders
     const isDecrementDisabled = useMemo(() => {
-        const currentValue = parseInt(value, 10) || 0;
-        const disabled = value !== '' && value !== '0' && currentValue === 1;
+        const currentValue = Number(value) || 0;
+        const disabled = value !== '' && value !== '0' && currentValue <= (min > 0 ? min : step);
 
         return disabled;
-    }, [value]);
+    }, [value, min, step]);
 
     // Memoize increment button disabled state to prevent unnecessary re-renders
     const isIncrementDisabled = useMemo(() => {
-        // If no max, never disable increment
-        if (max == null) {
-            return false;
-        }
-
-        const currentValue = parseInt(value, 10) || 0;
+        const currentValue = Number(value) || 0;
         // Disable if current value has reached or exceeded max
-        const disabled = currentValue >= max;
+        const disabled = getNextQuantity(currentValue, rules, 1) <= currentValue;
 
         return disabled;
-    }, [value, max]);
+    }, [value, rules]);
 
     return {
         inputValue,

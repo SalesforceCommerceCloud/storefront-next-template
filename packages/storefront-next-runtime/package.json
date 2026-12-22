@@ -1,0 +1,364 @@
+{
+  "name": "@salesforce/storefront-next-runtime",
+  "version": "1.6.0-dev",
+  "description": "Runtime agnostic libraries for SFCC Storefront Next",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/commerce-emu/storefront-next.git",
+    "directory": "packages/storefront-next-runtime"
+  },
+  "type": "module",
+  "exports": {
+    "./auth/session-expiry": {
+      "import": {
+        "types": "./dist/auth-session-expiry.d.ts",
+        "default": "./dist/auth-session-expiry.js"
+      }
+    },
+    "./scapi/inventory": {
+      "import": {
+        "types": "./dist/scapi-inventory.d.ts",
+        "default": "./dist/scapi-inventory.js"
+      }
+    },
+    "./design": {
+      "import": {
+        "types": "./dist/design.d.ts",
+        "default": "./dist/design.js"
+      }
+    },
+    "./design/preload": {
+      "import": {
+        "types": "./dist/design-preload.d.ts",
+        "default": "./dist/design-preload.js"
+      }
+    },
+    "./design/data": {
+      "import": {
+        "types": "./dist/design-data.d.ts",
+        "default": "./dist/design-data.js"
+      }
+    },
+    "./design/messaging": {
+      "import": {
+        "types": "./dist/design-messaging.d.ts",
+        "default": "./dist/design-messaging.js"
+      }
+    },
+    "./design/react": {
+      "import": {
+        "types": "./dist/design-react.d.ts",
+        "default": "./dist/design-react.js"
+      }
+    },
+    "./design/react/preload": {
+      "import": {
+        "types": "./dist/design-react-preload.d.ts",
+        "default": "./dist/design-react-preload.js"
+      }
+    },
+    "./design/react/core": {
+      "import": {
+        "types": "./dist/design-react-core.d.ts",
+        "default": "./dist/design-react-core.js"
+      }
+    },
+    "./design/mode": {
+      "import": {
+        "types": "./dist/design-mode.d.ts",
+        "default": "./dist/design-mode.js"
+      }
+    },
+    "./design/styles.css": {
+      "import": "./dist/design-styles.css",
+      "require": "./dist/design-styles.css"
+    },
+    "./config": {
+      "import": {
+        "types": "./dist/config.d.ts",
+        "default": "./dist/config.js"
+      }
+    },
+    "./config/load-config": {
+      "import": {
+        "types": "./dist/config-load.d.ts",
+        "default": "./dist/config-load.js"
+      }
+    },
+    "./config/integrations": {
+      "import": {
+        "types": "./dist/config-integrations.d.ts",
+        "default": "./dist/config-integrations.js"
+      }
+    },
+    "./env": {
+      "import": {
+        "types": "./dist/env.d.ts",
+        "default": "./dist/env.js"
+      }
+    },
+    "./cookie-domain": {
+      "import": {
+        "types": "./dist/cookie-domain.d.ts",
+        "default": "./dist/cookie-domain.js"
+      }
+    },
+    "./assets": {
+      "import": {
+        "types": "./dist/assets.d.ts",
+        "default": "./dist/assets.js"
+      }
+    },
+    "./events": {
+      "import": {
+        "types": "./dist/events.d.ts",
+        "default": "./dist/events.js"
+      }
+    },
+    "./logger": {
+      "import": {
+        "types": "./dist/logger.d.ts",
+        "default": "./dist/logger.js"
+      }
+    },
+    "./data-store": {
+      "import": {
+        "types": "./dist/data-store.d.ts",
+        "default": "./dist/data-store.js"
+      }
+    },
+    "./site-context": {
+      "import": {
+        "types": "./dist/site-context.d.ts",
+        "default": "./dist/site-context.js"
+      }
+    },
+    "./scapi": {
+      "import": {
+        "types": "./dist/scapi.d.ts",
+        "default": "./dist/scapi.js"
+      }
+    },
+    "./extensions": {
+      "import": {
+        "types": "./dist/extensions.d.ts",
+        "default": "./dist/extensions.js"
+      }
+    },
+    "./routing": {
+      "import": {
+        "types": "./dist/routing.d.ts",
+        "default": "./dist/routing.js"
+      }
+    },
+    "./routing/app-wrapper": {
+      "import": {
+        "types": "./dist/routing-app-wrapper.d.ts",
+        "default": "./dist/routing-app-wrapper.js"
+      }
+    },
+    "./routing/compiled-routes": {
+      "import": {
+        "types": "./dist/routing-compiled-routes.d.ts",
+        "default": "./dist/routing-compiled-routes.js"
+      }
+    },
+    "./workspace": {
+      "import": {
+        "types": "./dist/workspace.d.ts",
+        "default": "./dist/workspace.js"
+      }
+    },
+    "./i18n": {
+      "import": {
+        "types": "./dist/i18n.d.ts",
+        "default": "./dist/i18n.js"
+      }
+    },
+    "./i18n/client": {
+      "import": {
+        "types": "./dist/i18n-client.d.ts",
+        "default": "./dist/i18n-client.js"
+      }
+    },
+    "./graphql": {
+      "import": {
+        "types": "./dist/graphql.d.ts",
+        "default": "./dist/graphql.js"
+      }
+    },
+    "./graphql/assert": {
+      "import": {
+        "types": "./dist/graphql-assert.d.ts",
+        "default": "./dist/graphql-assert.js"
+      }
+    },
+    "./security": {
+      "import": {
+        "types": "./dist/security.d.ts",
+        "default": "./dist/security.js"
+      }
+    },
+    "./security/react": {
+      "import": {
+        "types": "./dist/security-react.d.ts",
+        "default": "./dist/security-react.js"
+      }
+    },
+    "./runtime": {
+      "import": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      }
+    },
+    "./cloudflare": {
+      "import": {
+        "types": "./dist/cloudflare.d.ts",
+        "default": "./dist/cloudflare.js"
+      }
+    },
+    "./share-preview": {
+      "import": {
+        "types": "./dist/share-preview.d.ts",
+        "default": "./dist/share-preview.js"
+      }
+    },
+    "./otel": {
+      "import": {
+        "types": "./dist/otel.d.ts",
+        "default": "./dist/otel.js"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown && shx cp src/design/styles/base.css dist/design-styles.css",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm typecheck && pnpm test:unit",
+    "test:unit": "vitest --run --coverage",
+    "lint": "oxlint src --type-aware --report-unused-disable-directives --max-warnings 0 && pnpm format:check",
+    "lint:fix": "oxlint src --type-aware --fix && pnpm format",
+    "format": "biome format --write src",
+    "format:check": "biome format src",
+    "clean": "shx rm -rf dist",
+    "scapi:generate-types": "openapi-typescript -c ./openapi-specs/redocly.yaml",
+    "scapi:generate-operations": "pnpm dlx tsx scripts/generate-operation-maps.ts",
+    "scapi:generate": "pnpm scapi:generate-types && pnpm scapi:generate-operations",
+    "scapi:update-specs": "node --env-file-if-exists=.env scripts/update-scapi-specs.ts"
+  },
+  "keywords": [
+    "salesforce",
+    "storefront-next",
+    "commerce-cloud",
+    "runtime"
+  ],
+  "author": "cc-pwa-kit@salesforce.com",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@salesforce/mrt-utilities": "0.3.4",
+    "jiti": "^2.6.1",
+    "jose": "6.1.0",
+    "openapi-fetch": "0.15.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260418.0",
+    "@graphql-hive/core": "0.24.0",
+    "@graphql-hive/gateway-runtime": "3.0.0",
+    "@graphql-hive/logger": "1.2.0",
+    "@graphql-hive/yoga": "0.50.2",
+    "@graphql-mesh/cache-inmemory-lru": "0.11.3",
+    "@graphql-mesh/graphql": "0.107.3",
+    "@graphql-mesh/merger-bare": "0.108.3",
+    "@graphql-mesh/runtime": "0.109.3",
+    "@graphql-mesh/store": "0.107.3",
+    "@graphql-mesh/transport-http": "2.0.0",
+    "@graphql-mesh/utils": "0.107.3",
+    "@graphql-tools/federation": "5.0.0",
+    "@graphql-tools/schema": "11.0.9",
+    "@graphql-tools/stitch": "11.0.0",
+    "@graphql-tools/stitching-directives": "5.0.0",
+    "@graphql-tools/utils": "13.2.2",
+    "@graphql-yoga/plugin-persisted-operations": "4.1.1",
+    "@react-router/dev": "7.18.5",
+    "@react-router/fs-routes": "7.18.5",
+    "@testing-library/react": "^16.1.0",
+    "@theguild/federation-composition": "0.27.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/semver": "^7.5.8",
+    "@vitejs/plugin-react": "5.0.3",
+    "@vitest/coverage-v8": "4.1.11",
+    "graphql": "17.1.0",
+    "graphql-yoga": "6.1.1",
+    "happy-dom": "21.0.4",
+    "i18next": "25.5.3",
+    "i18next-browser-languagedetector": "8.2.0",
+    "openapi-typescript": "7.10.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-i18next": "16.0.0",
+    "react-router": "7.18.5",
+    "remix-i18next": "7.4.2",
+    "shx": "^0.4.0",
+    "sofa-api": "0.18.10",
+    "tsdown": "^0.15.4",
+    "typescript": "^5.6.0",
+    "vitest": "4.1.11",
+    "yaml": "2.9.0"
+  },
+  "peerDependencies": {
+    "@graphql-tools/schema": ">=11.0.0",
+    "@graphql-tools/utils": ">=13.0.0",
+    "@react-router/dev": ">=7.18.5",
+    "@react-router/fs-routes": ">=7.18.5",
+    "graphql": ">=17.0.0",
+    "i18next": ">=25.0.0",
+    "i18next-browser-languagedetector": ">=8.0.0",
+    "react": ">=19.0.0",
+    "react-dom": ">=19.0.0",
+    "react-i18next": ">=16.0.0",
+    "react-router": ">=7.18.5",
+    "remix-i18next": ">=7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@graphql-tools/schema": {
+      "optional": true
+    },
+    "@graphql-tools/utils": {
+      "optional": true
+    },
+    "@react-router/dev": {
+      "optional": true
+    },
+    "@react-router/fs-routes": {
+      "optional": true
+    },
+    "graphql": {
+      "optional": true
+    },
+    "i18next": {
+      "optional": true
+    },
+    "i18next-browser-languagedetector": {
+      "optional": true
+    },
+    "react-i18next": {
+      "optional": true
+    },
+    "remix-i18next": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

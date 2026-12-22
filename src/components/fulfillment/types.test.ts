@@ -15,11 +15,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { FULFILLMENT_OPTION_IDS, createFulfillmentSelection, serializeFulfillmentSelection } from './types';
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
+import { createFulfillmentSelection, serializeFulfillmentSelection } from '@/components/fulfillment/types';
 
 describe('fulfillment contract', () => {
     it('keeps the existing delivery and pickup payload IDs', () => {
-        expect(FULFILLMENT_OPTION_IDS).toEqual({
+        expect(FULFILLMENT_OPTION_IDS).toMatchObject({
             DELIVERY: 'delivery',
             PICKUP: 'pickup',
         });

@@ -51,6 +51,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "產品推薦"
+        },
+        "contentCarousel": {
+            "label": "內容輪播",
+            "emptyLabel": "內容輪播",
+            "play": "播放投影片",
+            "pause": "暫停投影片",
+            "position": "第 {{current}} 項，共 {{count}} 項"
         }
     },
     "search": {
@@ -94,6 +101,7 @@
         "title": "編輯購物車項目",
         "quickAddTitle": "快速新增",
         "loadError": "無法載入產品詳細資料。請再試一次。",
+        "degradedLoadError": "目前無法使用產品詳細資料。",
         "retry": "重試",
         "loadingProduct": "正在載入…"
     },
@@ -330,6 +338,10 @@
         "insufficientStock": "庫存不足"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "您可能也喜歡"
+        },
+        "handoffWarning": "您已登入，但我們無法確認購物車是否已轉移。請在結帳前檢查購物車。",
         "title": "購物車",
         "delivery": {
             "heading": "運送 - {{totalCount}} 個項目中的 {{deliveryCount}} 個",
@@ -1468,6 +1480,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "出了點問題",
+        "defaultDescription": "發生了錯誤",
+        "goToHomepage": "前往首頁"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1692,5 +1709,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "無法啟動助理工作階段，請再試一次。",
+        "headerText": "購物助理",
+        "disclaimerMarkdown": "AI 生成的回覆可能不準確，請核實重要資訊。"
     }
 }

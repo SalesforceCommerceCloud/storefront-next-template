@@ -18,6 +18,43 @@ import type { AppConfig } from '@/types/config';
 import { extractClientConfig, SERVER_ONLY_NAMESPACES } from './app-config-client';
 
 describe('extractClientConfig', () => {
+    it('keeps the inventory registry private without mutating server configuration', () => {
+        const localInventory = {
+            enabled: true,
+            nativeSearchVerified: true,
+            inventoryListsBySite: { GroceryNext: ['private-list'] },
+        };
+        const input = { features: { localInventory } } as unknown as AppConfig;
+        const client = extractClientConfig(input);
+        expect(client.features.localInventory).toEqual({ enabled: true, nativeSearchVerified: true });
+        expect(JSON.stringify(client)).not.toContain('private-list');
+        expect(input.features.localInventory).toBe(localInventory);
+        expect(input.features.localInventory?.inventoryListsBySite).toEqual({ GroceryNext: ['private-list'] });
+    });
+
+    it('keeps store-selection mappings and cleanup policy on the server at large store counts', () => {
+        const stores = Object.fromEntries(
+            Array.from({ length: 4000 }, (_, i) => [
+                `store-${i}`,
+                { inventoryId: `inventory-${i}`, assignmentQualifiers: { store: `store-${i}` } },
+            ])
+        );
+        const storeSelection = { storesBySite: { GroceryNext: stores }, qualifierKeys: ['store'], cleanup: false };
+        const input = {
+            features: {
+                guestCheckout: true,
+                shopperContext: { enabled: true, storeSelectionEnabled: true, storeSelection },
+            },
+        } as unknown as AppConfig;
+        const client = extractClientConfig(input);
+        expect(client.features.shopperContext).toEqual({ enabled: true, storeSelectionEnabled: true });
+        expect(client.features.guestCheckout).toBe(true);
+        expect(JSON.stringify(client)).not.toContain('inventory-3999');
+        expect(input.features.shopperContext.storeSelection).toBe(storeSelection);
+        expect(client.features.shopperContext.storeSelectionEnabled).toBe(true);
+        expect(Object.keys(stores)).toHaveLength(4000);
+    });
+
     it('strips every namespace listed in SERVER_ONLY_NAMESPACES', () => {
         // The list is the load-bearing contract the build-time guard also reads. If a future
         // namespace is added (or removed) it must be reflected here so the runtime stripping
@@ -69,4 +106,29 @@ describe('extractClientConfig', () => {
 
         expect(stripped.extension).toEqual({ vendorOne: { apiKey: '' } });
     });
+});
+
+it('exposes only the opt-in confirmed-switch flag, never its native shipping policy', () => {
+    const input = {
+        pages: { cart: { allowMixedFulfillment: false } },
+        features: {
+            localInventory: { enabled: true },
+            storeEntry: { enabled: true },
+            shopperContext: {
+                enabled: true,
+                storeSelectionEnabled: true,
+                storeSelection: {
+                    confirmedChanges: {
+                        strategy: 'recoverable-sequential',
+                        shippingMethodsByCurrency: { GBP: { pickup: 'merchant-private-method' } },
+                    },
+                },
+            },
+        },
+    } as unknown as AppConfig;
+    const client = extractClientConfig(input);
+    expect(client.features.shopperContext.confirmedChangesEnabled).toBe(true);
+    expect(JSON.stringify(client)).not.toContain('merchant-private-method');
+    input.features.shopperContext.enabled = false;
+    expect(extractClientConfig(input).features.shopperContext.confirmedChangesEnabled).toBe(false);
 });

@@ -76,7 +76,7 @@ export const signInButtonRecipe: HealingRecipe = {
         '[data-testid*="login"]', // Alternative test ID
         'form button[type="button"]', // Form button (fallback)
     ],
-    context: 'Submit button on login form to authenticate',
+    context: 'Submit button on login form to authenticate; wait for validation or navigation after submitting',
     fallbackStrategy: 'Look for submit button or button with signin/login text',
 };
 

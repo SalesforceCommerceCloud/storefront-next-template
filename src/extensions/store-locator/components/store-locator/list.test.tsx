@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+const featureConfig = vi.hoisted(() => ({ features: { storeEntry: { enabled: false } } }));
+vi.mock('@salesforce/storefront-next-runtime/config', () => ({ useConfig: () => featureConfig }));
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import StoreLocatorList from './list';
 import { useStoreLocatorList } from '@/extensions/store-locator/hooks/use-store-locator-list';
@@ -36,6 +39,7 @@ const baseState = {
     hasSearched: true,
     hasError: false,
     isLoading: false,
+    isSelecting: false,
     stores: [
         {
             id: 'a',
@@ -93,7 +97,123 @@ vi.mock('@/extensions/store-locator/hooks/use-store-locator-list', () => ({
 }));
 
 describe('StoreLocatorList', () => {
+    test('shows the map image only for stores that provide one, keeping the radios selectable', () => {
+        const withImage = { ...baseState.storesPaginated[0], image: 'https://example.com/maps/a.png' };
+        const state = {
+            ...baseState,
+            selectionPending: false,
+            selectionBlocked: false,
+            chooserStoreInfo: null,
+            storesPaginated: [withImage, baseState.storesPaginated[1]],
+        };
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => state as unknown as ReturnType<typeof useStoreLocatorList>
+        );
+        render(<StoreLocatorList />);
+
+        const images = document.querySelectorAll('img');
+        expect(images).toHaveLength(1);
+        expect(images[0]).toHaveAttribute('src', 'https://example.com/maps/a.png');
+        expect(screen.getAllByRole('radio')).toHaveLength(2);
+    });
+
+    test('retains focus while saving, guards click/space/arrow selection, then restores Radix keyboard selection', async () => {
+        const state = {
+            ...baseState,
+            selectionPending: false,
+            selectionBlocked: false,
+            chooserStoreInfo: baseState.storesPaginated[0],
+        };
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => state as unknown as ReturnType<typeof useStoreLocatorList>
+        );
+        const { rerender } = render(<StoreLocatorList />);
+        const radios = screen.getAllByRole('radio');
+        act(() => radios[0].focus());
+        state.selectionPending = true;
+        state.selectionBlocked = true;
+        rerender(<StoreLocatorList />);
+        expect(radios[0]).toHaveFocus();
+        expect(radios[0]).not.toBeDisabled();
+        expect(radios[0]).toHaveAttribute('aria-disabled', 'true');
+        await userEvent.click(radios[0]);
+        await userEvent.keyboard(' {ArrowDown}');
+        expect(baseState.setSelectedStoreInfo).not.toHaveBeenCalled();
+        state.selectionPending = false;
+        state.selectionBlocked = false;
+        rerender(<StoreLocatorList />);
+        act(() => radios[1].focus());
+        await userEvent.keyboard(' ');
+        await waitFor(() => expect(baseState.setSelectedStoreInfo).toHaveBeenCalledWith(baseState.storesPaginated[1]));
+    });
+    test('shows the requested radio while saving and returns to the confirmed choice after failure', () => {
+        const state = {
+            ...baseState,
+            chooserStoreInfo: baseState.storesPaginated[0],
+            selectedStoreInfo: baseState.storesPaginated[0],
+            selectionPending: true,
+            selectionBlocked: true,
+            pendingSelection: { storeId: 'b', generation: 0, session: 1 },
+        };
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => state as unknown as ReturnType<typeof useStoreLocatorList>
+        );
+        const { rerender } = render(<StoreLocatorList />);
+        expect(screen.getAllByRole('radio')[1]).toBeChecked();
+        expect(screen.getAllByRole('radio')[0]).not.toBeChecked();
+        expect(state.selectedStoreInfo.id).toBe('a');
+        expect(state.setSelectedStoreInfo).not.toHaveBeenCalled();
+        state.selectionPending = false;
+        state.selectionBlocked = false;
+        rerender(<StoreLocatorList />);
+        expect(screen.getAllByRole('radio')[0]).toBeChecked();
+        expect(screen.getAllByRole('radio')[1]).not.toBeChecked();
+    });
+    test('shows the server-confirmed choice after a successful pending selection', () => {
+        const state = {
+            ...baseState,
+            chooserStoreInfo: baseState.storesPaginated[0],
+            selectionPending: true,
+            selectionBlocked: true,
+            pendingSelection: { storeId: 'b', generation: 0, session: 1 },
+        };
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => state as unknown as ReturnType<typeof useStoreLocatorList>
+        );
+        const { rerender } = render(<StoreLocatorList />);
+        expect(screen.getAllByRole('radio')[1]).toBeChecked();
+        state.selectionPending = false;
+        state.selectionBlocked = false;
+        state.chooserStoreInfo = baseState.storesPaginated[1];
+        rerender(<StoreLocatorList />);
+        expect(screen.getAllByRole('radio')[1]).toBeChecked();
+    });
+    test('lets every eligible radio retry after an uncertain result, including the checked choice', async () => {
+        const state = {
+            ...baseState,
+            chooserStoreInfo: baseState.storesPaginated[0],
+            selectedStoreInfo: baseState.storesPaginated[0],
+            selectionPending: false,
+            selectionBlocked: false,
+        };
+        vi.mocked(useStoreLocatorList).mockReturnValue(state as unknown as ReturnType<typeof useStoreLocatorList>);
+        render(<StoreLocatorList />);
+        expect(screen.getAllByRole('radio')[0]).toBeChecked();
+        for (const index of [0, 1, 0]) await userEvent.click(screen.getAllByRole('radio')[index]);
+        expect(state.setSelectedStoreInfo.mock.calls.map(([store]) => store.id)).toEqual(['a', 'b', 'a']);
+    });
+    test('honors a blocked legacy or in-flight selection', async () => {
+        const state = { ...baseState, selectionPending: false, selectionBlocked: true };
+        vi.mocked(useStoreLocatorList).mockReturnValue(state as unknown as ReturnType<typeof useStoreLocatorList>);
+        render(<StoreLocatorList />);
+        expect(screen.getByRole('radiogroup')).toHaveAttribute('aria-disabled', 'true');
+        await userEvent.click(screen.getAllByRole('radio')[0]);
+        expect(state.setSelectedStoreInfo).not.toHaveBeenCalled();
+    });
     beforeEach(() => {
+        vi.mocked(useStoreLocatorList).mockImplementation(
+            () => baseState as unknown as ReturnType<typeof useStoreLocatorList>
+        );
         baseState.setSelectedStoreInfo.mockClear();
         baseState.setPage.mockClear();
     });
@@ -130,6 +250,18 @@ describe('StoreLocatorList', () => {
         );
     });
 
+    test('marks the cookie-selected store in the rendered results', () => {
+        const state = {
+            ...baseState,
+            selectedStoreInfo: { id: 'b', name: 'B', inventoryId: 'inv-b' },
+        };
+        vi.mocked(useStoreLocatorList).mockReturnValueOnce(state as any);
+
+        render(<StoreLocatorList />);
+
+        expect(screen.getByRole('radio', { name: /B/i })).toBeChecked();
+    });
+
     test('clicking Load More requests next page', async () => {
         render(<StoreLocatorList />);
         await userEvent.click(
@@ -144,6 +276,19 @@ describe('StoreLocatorList', () => {
 
         const { container } = render(<StoreLocatorList />);
         expect(container.firstChild).toBeNull();
+    });
+
+    test.each([
+        false,
+        true,
+    ])('keeps empty/error feedback hidden while a search is pending (prior error: %s)', (hasError) => {
+        const state = { ...baseState, isLoading: true, hasError, stores: [], storesPaginated: [] };
+        vi.mocked(useStoreLocatorList).mockReturnValue(state as unknown as ReturnType<typeof useStoreLocatorList>);
+        render(<StoreLocatorList />);
+        expect(screen.getByRole('status')).toHaveTextContent('Searching for stores…');
+        expect(screen.getByLabelText('loading store results')).toBeInTheDocument();
+        expect(screen.queryByText(t('extStoreLocator:storeLocator.list.noResults'))).not.toBeInTheDocument();
+        expect(screen.queryByText(t('extStoreLocator:storeLocator.list.fetchError'))).not.toBeInTheDocument();
     });
 
     test('renders loading skeleton when isLoading is true', () => {
@@ -211,4 +356,21 @@ describe('StoreLocatorList', () => {
         expect(radios.at(0)).not.toBeDisabled();
         expect(radios.at(-1)).toBeDisabled();
     });
+});
+
+test('store entry keeps eligible store choices enabled', () => {
+    featureConfig.features.storeEntry.enabled = true;
+    try {
+        const state = {
+            ...baseState,
+            fulfillmentMode: 'pickup',
+            eligibility: { a: { eligible: true }, b: { eligible: true } },
+        };
+        vi.mocked(useStoreLocatorList).mockReturnValue(state as unknown as ReturnType<typeof useStoreLocatorList>);
+        render(<RouterProvider router={createMemoryRouter([{ path: '/', element: <StoreLocatorList /> }])} />);
+        expect(screen.getAllByRole('radio')).toHaveLength(2);
+        expect(screen.getAllByRole('radio').every((radio) => !radio.hasAttribute('disabled'))).toBe(true);
+    } finally {
+        featureConfig.features.storeEntry.enabled = false;
+    }
 });

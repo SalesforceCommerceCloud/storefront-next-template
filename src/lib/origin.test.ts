@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { resolveRequestOrigin, getAppOrigin } from './origin';
+import {
+    resolveRequestOrigin,
+    getAppOrigin,
+    getTrustedProxyPublicOrigin,
+    isSameOrigin,
+    isTrustedSameOrigin,
+} from './origin';
 import { getRequestFromContext } from '@/middlewares/request-origin';
 
 vi.mock('@/middlewares/request-origin', () => ({
@@ -25,6 +31,32 @@ const mockGetRequestFromContext = vi.mocked(getRequestFromContext);
 
 const buildRequest = (headers: Record<string, string> = {}, url = 'http://internal.lambda/path'): Request =>
     new Request(url, { headers });
+
+describe('trusted proxy public origin', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    it('uses ingress-stripped production headers', () => {
+        vi.stubEnv('NODE_ENV', 'production');
+        expect(getTrustedProxyPublicOrigin(buildRequest({ 'x-forwarded-host': 'shop.example.com' }))).toBe(
+            'https://shop.example.com'
+        );
+    });
+    it('pins local proxy compatibility and ignores arbitrary hosts and protocols', () => {
+        vi.stubEnv('NODE_ENV', 'development');
+        vi.stubEnv('EXTERNAL_DOMAIN_NAME', 'localhost:5174');
+        expect(
+            getTrustedProxyPublicOrigin(
+                buildRequest({ 'x-forwarded-host': 'localhost:5174', 'x-forwarded-proto': 'https' })
+            )
+        ).toBe('http://localhost:5174');
+        expect(getTrustedProxyPublicOrigin(buildRequest({ 'x-forwarded-host': 'foreign.example' }))).toBeNull();
+        vi.stubEnv('EXTERNAL_DOMAIN_NAME', 'proxy.example.com');
+        expect(
+            getTrustedProxyPublicOrigin(
+                buildRequest({ 'x-forwarded-host': 'proxy.example.com', 'x-forwarded-proto': 'http' })
+            )
+        ).toBe('https://proxy.example.com');
+    });
+});
 
 describe('resolveRequestOrigin', () => {
     describe('x-forwarded-host', () => {
@@ -235,5 +267,64 @@ describe('getAppOrigin', () => {
             delete process.env.EXTERNAL_DOMAIN_NAME;
             expect(getAppOrigin()).toBe('http://localhost:5173');
         });
+    });
+});
+
+describe('isSameOrigin', () => {
+    const buildReq = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers });
+
+    it('returns true when Origin header matches the server origin', () => {
+        const request = buildReq('http://shop.example.com/resource/ordered-products', {
+            'x-forwarded-host': 'shop.example.com',
+            'x-forwarded-proto': 'https',
+            origin: 'https://shop.example.com',
+        });
+        expect(isSameOrigin(request)).toBe(true);
+    });
+
+    it('returns false when Origin header is a different domain', () => {
+        const request = buildReq('http://shop.example.com/resource/ordered-products', {
+            'x-forwarded-host': 'shop.example.com',
+            'x-forwarded-proto': 'https',
+            origin: 'https://evil.example.com',
+        });
+        expect(isSameOrigin(request)).toBe(false);
+    });
+
+    it('returns true when Referer matches (no Origin header)', () => {
+        const request = buildReq('http://shop.example.com/resource/ordered-products', {
+            'x-forwarded-host': 'shop.example.com',
+            'x-forwarded-proto': 'https',
+            referer: 'https://shop.example.com/buy-it-again',
+        });
+        expect(isSameOrigin(request)).toBe(true);
+    });
+
+    it('returns false when neither Origin nor Referer is present', () => {
+        const request = buildReq('http://shop.example.com/resource/ordered-products', {
+            'x-forwarded-host': 'shop.example.com',
+            'x-forwarded-proto': 'https',
+        });
+        expect(isSameOrigin(request)).toBe(false);
+    });
+
+    it('returns true when Origin matches the request URL origin (no forwarded headers)', () => {
+        const request = buildReq('https://shop.example.com/resource/ordered-products', {
+            origin: 'https://shop.example.com',
+        });
+        expect(isSameOrigin(request)).toBe(true);
+    });
+});
+
+describe('strict same-origin mutations', () => {
+    afterEach(() => vi.unstubAllEnvs());
+    it.each([
+        [{ Origin: 'https://store.example' }, true],
+        [{ Referer: 'https://store.example/cart' }, true],
+        [{ Origin: 'null' }, false],
+        [{ Origin: 'https://attacker.example', 'X-Forwarded-Host': 'attacker.example' }, false],
+    ] as const)('checks the trusted public request origin: %j', (headers, expected) => {
+        vi.stubEnv('NODE_ENV', 'development');
+        expect(isTrustedSameOrigin(new Request('https://store.example/action/test', { headers }))).toBe(expected);
     });
 });

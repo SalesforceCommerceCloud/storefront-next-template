@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Recomendações de produtos"
+        },
+        "contentCarousel": {
+            "label": "Carrossel de conteúdo",
+            "emptyLabel": "Carrossel de conteúdo",
+            "play": "Reproduzir apresentação",
+            "pause": "Pausar apresentação",
+            "position": "Item {{current}} de {{count}}"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "Editar item do carrinho",
         "quickAddTitle": "Adição rápida",
         "loadError": "Falha ao carregar detalhes do produto. Tente novamente.",
+        "degradedLoadError": "Os detalhes do produto não estão disponíveis neste momento.",
         "retry": "Tentar novamente",
         "loadingProduct": "Carregando..."
     },
@@ -328,6 +336,10 @@
         "insufficientStock": "Estoque insuficiente"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Talvez você também queira"
+        },
+        "handoffWarning": "Sessão iniciada, mas não foi possível confirmar a transferência do carrinho. Verifique o carrinho antes de pagar.",
         "title": "Carrinho",
         "delivery": {
             "heading": "Entrega - {{deliveryCount}} dentre {{totalCount}} itens",
@@ -1425,6 +1437,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Algo correu mal",
+        "defaultDescription": "Ocorreu um erro",
+        "goToHomepage": "Ir para a página inicial"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1649,5 +1666,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Não foi possível iniciar a sessão com o assistente. Tente novamente.",
+        "headerText": "Assistente de compras",
+        "disclaimerMarkdown": "As respostas geradas por IA podem ser imprecisas. Verifique as informações importantes."
     }
 }

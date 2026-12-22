@@ -18,7 +18,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FulfillmentOptionDropdown } from './fulfillment-option-dropdown';
-import { FULFILLMENT_OPTION_IDS } from './types';
+import { FULFILLMENT_OPTION_IDS } from '@/types/fulfillment';
 
 const options = [
     {

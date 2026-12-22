@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { useState } from 'react';
@@ -28,7 +28,11 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { CartItemModal } from './index';
 
 // Mock data
-import { masterProduct, variantProduct } from '@/components/__mocks__/master-variant-product';
+import {
+    variantProduct,
+    // @sfdc-extension-line SFDC_EXT_BOPIS
+    masterProduct,
+} from '@/components/__mocks__/master-variant-product';
 import { bundleProd } from '@/components/__mocks__/bundle-product';
 import { setProduct } from '@/components/__mocks__/set-product';
 
@@ -54,6 +58,7 @@ vi.mock('@/components/product-view/child-products', () => ({
 
 // Mock useScapiFetcher to prevent actual API calls
 const mockLoad = vi.fn().mockResolvedValue(undefined);
+// @sfdc-extension-line SFDC_EXT_BOPIS
 let selectedStoreInventoryId = 'inventory-store-123';
 
 const mockUseScapiFetcher = vi.fn(
@@ -65,6 +70,7 @@ const mockUseScapiFetcher = vi.fn(
         errors?: string[];
         state: string;
         success: boolean;
+        qualificationPending?: boolean;
     } => ({
         load: mockLoad,
         data: variantProduct,
@@ -72,6 +78,8 @@ const mockUseScapiFetcher = vi.fn(
         success: true,
     })
 );
+const degradedState = vi.hoisted(() => ({ value: false }));
+vi.mock('@/hooks/use-context-degraded', () => ({ useContextDegraded: () => degradedState.value }));
 vi.mock('@/hooks/use-scapi-fetcher', () => ({
     useScapiFetcher: (...args: unknown[]) => mockUseScapiFetcher(...args),
 }));
@@ -132,6 +140,7 @@ const renderCartItemModal = (props: React.ComponentProps<typeof CartItemModal>) 
 describe('CartItemModal', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-line SFDC_EXT_BOPIS
         selectedStoreInventoryId = 'inventory-store-123';
         capturedImageGalleryProps.last = null;
     });
@@ -143,6 +152,49 @@ describe('CartItemModal', () => {
         initialQuantity: 1,
         itemId: 'test-item-id',
     };
+
+    test('keeps the action subtree mounted but hides it while catalog data is requalified', async () => {
+        let refresh!: () => void;
+        let qualifying = false;
+        mockUseScapiFetcher.mockImplementation(() => ({
+            load: mockLoad,
+            data: qualifying ? undefined : variantProduct,
+            state: 'idle',
+            success: !qualifying,
+            qualificationPending: qualifying,
+        }));
+        function Harness() {
+            const [, setTick] = useState(0);
+            refresh = () => setTick((tick) => tick + 1);
+            return <CartItemModal open productId={variantProduct.id} />;
+        }
+        const router = createMemoryRouter([
+            {
+                path: '/',
+                element: (
+                    <AllProvidersWrapper>
+                        <Harness />
+                    </AllProvidersWrapper>
+                ),
+            },
+        ]);
+        render(<RouterProvider router={router} />);
+        const action = await screen.findByTestId('add-to-cart');
+        qualifying = true;
+        act(() => refresh());
+        expect(action).toBeInTheDocument();
+        expect(action).not.toBeVisible();
+        qualifying = false;
+        act(() => refresh());
+        expect(screen.getByTestId('add-to-cart')).toBe(action);
+        expect(action).toBeVisible();
+        mockUseScapiFetcher.mockImplementation(() => ({
+            load: mockLoad,
+            data: variantProduct,
+            state: 'idle',
+            success: true,
+        }));
+    });
 
     test('renders modal when open is true', () => {
         renderCartItemModal(defaultProps);
@@ -208,6 +260,7 @@ describe('CartItemModal', () => {
 describe('CartItemModal — add mode', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-line SFDC_EXT_BOPIS
         selectedStoreInventoryId = 'inventory-store-123';
         // Default: fetcher returns data immediately (product loaded)
         mockUseScapiFetcher.mockReturnValue({
@@ -217,6 +270,39 @@ describe('CartItemModal — add mode', () => {
             success: true,
         });
     });
+
+    test.each([
+        { initialQuantity: undefined, expected: 0.75 },
+        { initialQuantity: 1.37, expected: 1.37 },
+    ])('uses native minimum unless a requested amount is supplied: $expected', ({ initialQuantity, expected }) => {
+        const product = {
+            ...variantProduct,
+            type: { item: true },
+            unit: 'lb',
+            minOrderQuantity: 0.75,
+            stepQuantity: 0.01,
+            variationAttributes: [],
+            variants: undefined,
+        };
+        mockUseScapiFetcher.mockReturnValue({ load: mockLoad, data: product, state: 'idle', success: true });
+        renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: product.id, initialQuantity });
+        const quantity = screen.getByRole('dialog').querySelector('input[inputmode]');
+        expect(quantity).toHaveValue(expected);
+    });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('does not start or replay a product read while selection qualification is unsettled', () => {
+        mockUseScapiFetcher.mockReturnValue({
+            load: mockLoad,
+            data: undefined,
+            state: 'idle',
+            success: false,
+            qualificationPending: true,
+        });
+        renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: 'test-product' });
+        expect(mockLoad).not.toHaveBeenCalled();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('renders quickAddTitle when no itemId is provided', () => {
         renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: 'test-product' });
@@ -360,6 +446,26 @@ describe('CartItemModal — add mode', () => {
 
         expect(screen.getByText(t('editItem:loadError'))).toBeInTheDocument();
         expect(screen.getByRole('button', { name: t('editItem:retry') })).toBeInTheDocument();
+    });
+
+    test('says details are unavailable and keeps Retry available while store context is degraded', () => {
+        mockUseScapiFetcher.mockReturnValue({
+            load: mockLoad,
+            data: undefined,
+            errors: ['CONTEXT_DEGRADED'],
+            state: 'idle' as const,
+            success: false,
+        });
+        degradedState.value = true;
+        try {
+            renderCartItemModal({ open: true, onOpenChange: vi.fn(), productId: 'any-id' });
+            expect(screen.getByText(t('editItem:degradedLoadError'))).toBeInTheDocument();
+            expect(screen.queryByText(t('editItem:loadError'))).not.toBeInTheDocument();
+            // A transient outage can recover, and Retry re-runs the reconcile, so the button stays.
+            expect(screen.getByRole('button', { name: t('editItem:retry') })).toBeInTheDocument();
+        } finally {
+            degradedState.value = false;
+        }
     });
 
     test('calls onBuyNow when provided to the modal', async () => {

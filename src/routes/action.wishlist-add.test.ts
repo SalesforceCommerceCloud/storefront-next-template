@@ -20,6 +20,7 @@ import { action } from './action.wishlist-add';
 import { createTestContext, expectStatus } from '@/lib/test-utils';
 import { createFormDataRequest } from '@/test-utils/request-helpers';
 import { resourceRoutes } from '@/route-paths';
+import { ApiError } from '@/scapi';
 
 // Mock dependencies
 const mockGetAuth = vi.fn();
@@ -107,6 +108,10 @@ describe('action.wishlist-add', () => {
 
         // Ensure createApiClients returns the mocked client
         mockCreateApiClients.mockReturnValue({
+            auth: {
+                normalizeUUID: vi.fn(() => 'cct-customer-id'),
+                createSessionKey: vi.fn(() => Promise.resolve('opaque-key')),
+            },
             shopperCustomers: mockShopperCustomers,
         } as any);
     });
@@ -125,6 +130,42 @@ describe('action.wishlist-add', () => {
             }
             return createFormDataRequest(`http://localhost${resourceRoutes.wishlistAdd}`, 'POST', data);
         };
+
+        test('returns a structured error if the session check fails', async () => {
+            mockGetAuth.mockReturnValue({ authMode: 'client-context-token', userType: 'guest', usid: 'verified' });
+            mockCreateApiClients.mockReturnValue({
+                auth: { createSessionKey: vi.fn().mockRejectedValue(new Error('key unavailable')) },
+            });
+            const request = createRequest('sku-1');
+            request.headers.set('X-Wishlist-Session', 'existing-key');
+            const result = await action({
+                request,
+                context: mockContext,
+                params: {},
+                url: new URL(request.url),
+                pattern: 'action/wishlist-add',
+            } as ActionFunctionArgs);
+            expectStatus(result, 500);
+        });
+
+        test('rejects a stale CCT wishlist key before calling SCAPI', async () => {
+            mockGetAuth.mockReturnValue({
+                authMode: 'client-context-token',
+                userType: 'guest',
+                usid: 'verified',
+            } as any);
+            const request = createRequest('sku-1');
+            request.headers.set('X-Wishlist-Session', 'stale-id');
+            const result = await action({
+                request,
+                context: mockContext,
+                params: {},
+                url: new URL(request.url),
+                pattern: 'action/wishlist-add',
+            } as ActionFunctionArgs);
+            expectStatus(result, 409);
+            expect(mockShopperCustomers.getCustomerProductLists).not.toHaveBeenCalled();
+        });
 
         test('should return error for non-POST requests', async () => {
             const request = new Request(`http://localhost${resourceRoutes.wishlistAdd}`, {
@@ -210,6 +251,54 @@ describe('action.wishlist-add', () => {
             }
             expect(json.success).toBe(false);
             expect(json.error).toBeDefined();
+        });
+
+        test('adds as a CCT guest using the normalized verified USID', async () => {
+            mockGetAuth.mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified-usid' });
+            mockShopperCustomers.getCustomerProductLists.mockResolvedValue({
+                data: { data: [{ id: 'list-1', type: 'wish_list' }] },
+            });
+            mockShopperCustomers.getCustomerProductList.mockResolvedValue({
+                data: { id: 'list-1', type: 'wish_list' },
+            });
+            mockShopperCustomers.createCustomerProductListItem.mockResolvedValue({});
+            const request = createRequest('product-123');
+            const result = await action({
+                request,
+                context: mockContext,
+                params: {},
+                url: new URL(request.url),
+                pattern: 'action/wishlist-add',
+            });
+            expect((await extractResponseData(result)).success).toBe(true);
+            expect(mockShopperCustomers.createCustomerProductListItem).toHaveBeenCalledWith(
+                expect.objectContaining({ params: { path: { customerId: 'cct-customer-id', listId: 'list-1' } } })
+            );
+        });
+
+        test('returns the authorization status when SCAPI rejects a CCT wishlist read', async () => {
+            mockGetAuth.mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified-usid' });
+            mockShopperCustomers.getCustomerProductLists.mockRejectedValue(
+                new ApiError({
+                    status: 403,
+                    statusText: 'Forbidden',
+                    headers: new Headers(),
+                    body: { type: 'Forbidden', title: 'Forbidden', detail: 'Missing scope' },
+                    rawBody: '',
+                    url: 'https://example.com',
+                    method: 'GET',
+                })
+            );
+            const request = createRequest('product-123');
+            const result = await action({
+                request,
+                context: mockContext,
+                params: {},
+                url: new URL(request.url),
+                pattern: 'action/wishlist-add',
+            });
+            expectStatus(result, 403);
+            expect(mockShopperCustomers.getCustomerProductLists).toHaveBeenCalledTimes(1);
         });
 
         test('should add to wishlist as a guest user (gcid customerId)', async () => {

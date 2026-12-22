@@ -14,11 +14,19 @@
  * limitations under the License.
  */
 /** @sfdc-extension-file SFDC_EXT_SHIPPING_DELIVERY */
-import { act, render, screen } from '@testing-library/react';
+import {
+    act,
+    render,
+    screen,
+    // @sfdc-extension-line SFDC_EXT_BOPIS
+    within,
+} from '@testing-library/react';
 import { useLayoutEffect } from 'react';
+// @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import userEvent from '@testing-library/user-event';
+// @sfdc-extension-block-end SFDC_EXT_BOPIS
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     ShippingDeliveryProvider,
@@ -29,8 +37,16 @@ import { useAuth } from '@/providers/auth';
 import { useOptionalProductView } from '@/providers/product-view';
 import { resourceRoutes } from '@/route-paths';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { mockConfig } from '@/test-utils/config';
+import {
+    StoreLocatorStateProvider,
+    useStoreLocatorApi,
+    type StoreLocatorStoreApi,
+} from '@/extensions/store-locator/providers/store-locator';
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import DeliveryOptions from '@/components/fulfillment/delivery-options';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import DeliveryEstimateCalculatorTarget from './delivery-estimate-calculator-target';
 
 const useDeliveryDestination = vi.hoisted(() => vi.fn());
@@ -53,6 +69,7 @@ vi.mock('@/providers/auth', () => ({ useAuth: vi.fn() }));
 vi.mock('react-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('react-router')>()),
     useFetcher,
+    useFormAction: () => '.',
 }));
 
 vi.mock('@/extensions/shipping-delivery/lib/api/use-delivery-destination', () => ({ useDeliveryDestination }));
@@ -177,6 +194,43 @@ describe('DeliveryEstimateCalculatorTarget', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test('hides delivery estimates for whole-basket collection and reveals them after committing delivery', async () => {
+        vi.mocked(useOptionalProductView).mockReturnValue(null);
+        let api!: StoreLocatorStoreApi;
+        function Capture() {
+            api = useStoreLocatorApi();
+            return <DeliveryEstimateCalculatorTarget displayStyle="summary" />;
+        }
+        const config = {
+            ...mockConfig,
+            pages: { ...mockConfig.pages, cart: { ...mockConfig.pages.cart, allowMixedFulfillment: false } },
+            features: {
+                ...mockConfig.features,
+                storeEntry: {
+                    enabled: true,
+                    fulfillmentModes: ['pickup', 'delivery'] as ('pickup' | 'delivery')[],
+                },
+            },
+        };
+        render(
+            <AllProvidersWrapper config={config}>
+                <StoreLocatorStateProvider
+                    selectedStoreInfo={{ id: 'A', inventoryId: 'stock-A', fulfillmentMode: 'pickup' }}>
+                    <ShippingDeliveryProvider productId="product-1">
+                        <Capture />
+                    </ShippingDeliveryProvider>
+                </StoreLocatorStateProvider>
+            </AllProvidersWrapper>
+        );
+        expect(screen.queryByTestId('delivery-estimate-calculator')).not.toBeInTheDocument();
+        act(() =>
+            api.getState().setSelectedStoreInfo({ id: 'A', inventoryId: 'stock-A', fulfillmentMode: 'delivery' })
+        );
+        expect(await screen.findByTestId('delivery-estimate-calculator')).toBeVisible();
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('passes the product and saved postal code to the live calculator', async () => {
         vi.mocked(useOptionalProductView).mockReturnValue(null);
@@ -376,7 +430,7 @@ describe('DeliveryEstimateCalculatorTarget', () => {
         expect(
             screen.queryByRole('button', { name: 'Enter a postal code to get a delivery estimate' })
         ).not.toBeInTheDocument();
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('standalone-target')).queryByRole('status')).not.toBeInTheDocument();
 
         await user.click(screen.getByRole('radio', { name: 'Delivery' }));
 
@@ -431,7 +485,7 @@ describe('DeliveryEstimateCalculatorTarget', () => {
         );
 
         expect(await screen.findByTestId('delivery-estimate-calculator')).toBeInTheDocument();
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('standalone-target')).queryByRole('status')).not.toBeInTheDocument();
     });
 
     test('defers saved-destination presentation until the hosted calculator target is visible', async () => {

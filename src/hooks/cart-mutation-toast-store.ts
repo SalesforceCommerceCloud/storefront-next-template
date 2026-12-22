@@ -30,12 +30,12 @@
  * Same idiom as {@link ./mini-cart-store}: a leaf module (imports only `react`) exposing plain writers for
  * callers outside the React tree plus a `useSyncExternalStore` selector for the reactive reader. Basket sync
  * on success is NOT this module's concern — `BasketCookieReconciler` already advances the in-memory basket
- * off the `__sfdc_basket` cookie for any successful mutation; this registry carries only the toast.
+ * off the `__sfdc_basket` cookie for any successful mutation; this registry carries confirmation. A resumed add also publishes its returned basket and opens the mini cart.
  */
 import { useSyncExternalStore } from 'react';
 
 /** Which toast a handed-off mutation should fire when it settles. */
-export type CartMutationKind = 'quantity-update' | 'remove';
+export type CartMutationKind = 'quantity-update' | 'remove' | 'resumed-add';
 
 /** A mutation handed off to the root watcher, addressed by its React Router fetcher key. */
 export interface PendingCartMutation {
@@ -43,9 +43,15 @@ export interface PendingCartMutation {
     key: string;
     /** Which resolver the watcher applies to the settled response. */
     kind: CartMutationKind;
+    /** Ignore the response retained before a resumed add starts. */
+    previousData?: unknown;
+    /** Keep delayed add feedback bound to its original shopper session. */
+    authContextVersion?: string;
+    /** Notify the original add control after the watcher settles the response. */
+    onComplete?: (success: boolean) => void;
 }
 
-const pending = new Map<string, CartMutationKind>();
+const pending = new Map<string, Omit<PendingCartMutation, 'key'>>();
 
 // Stable snapshot for useSyncExternalStore: rebuilt only on a real change so getSnapshot returns the same
 // reference across renders that don't mutate the registry (Object.is comparison would otherwise loop).
@@ -55,7 +61,7 @@ let snapshot: PendingCartMutation[] = EMPTY;
 const listeners = new Set<() => void>();
 
 const rebuildSnapshot = (): void => {
-    snapshot = pending.size === 0 ? EMPTY : Array.from(pending, ([key, kind]) => ({ key, kind }));
+    snapshot = pending.size === 0 ? EMPTY : Array.from(pending, ([key, entry]) => ({ key, ...entry }));
 };
 
 const notify = (): void => {
@@ -68,11 +74,24 @@ const notify = (): void => {
  * Records a mutation whose owning line item is unmounting before the request settled, so the root watcher
  * can still fire its toast. Callable from anywhere — a component's unmount cleanup runs outside render.
  * An empty key is ignored (a fetcher with no stable key can't be re-observed), and a repeat of the same
- * (key, kind) is idempotent so a double unmount can't wake subscribers twice.
+ * (key, kind) is idempotent so a double unmount can't wake subscribers twice. Resumed adds register before
+ * submission with their previous response and shopper binding so completion survives a replaced listing tile.
  */
-export const registerPendingCartMutation = (key: string, kind: CartMutationKind): void => {
-    if (!key || pending.get(key) === kind) return;
-    pending.set(key, kind);
+export const registerPendingCartMutation = (
+    key: string,
+    kind: CartMutationKind,
+    options?: Pick<PendingCartMutation, 'previousData' | 'authContextVersion' | 'onComplete'>
+): void => {
+    const previous = pending.get(key);
+    if (
+        !key ||
+        (previous?.kind === kind &&
+            previous.previousData === options?.previousData &&
+            previous.authContextVersion === options?.authContextVersion &&
+            previous.onComplete === options?.onComplete)
+    )
+        return;
+    pending.set(key, { kind, ...options });
     rebuildSnapshot();
     notify();
 };

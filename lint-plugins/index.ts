@@ -29,7 +29,7 @@
  * rule now lives in `packages/template/lint-plugins/` (scoped to that package).
  *
  * Note: `clientAction`/`clientLoader` route exports are blocked by the built-in
- * `no-restricted-exports` rule (scoped to `**​/routes/**` in `.oxlintrc.json`),
+ * `no-restricted-exports` rule (scoped to route files in `.oxlintrc.json`),
  * not a custom rule.
  */
 import { colorLinterRule } from './rules/color-linter.ts';

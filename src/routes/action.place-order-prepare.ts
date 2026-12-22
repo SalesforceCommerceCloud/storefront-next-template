@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { assertStoreCartCheckout } from '@/extensions/store-locator/lib/store-cart-review/checkout.server';
+import { InventoryQuantityError } from '@/scapi';
+import { LocalInventoryError } from '@/lib/product/local-inventory.server';
 import type { ActionFunctionArgs } from 'react-router';
 import { getBasket } from '@/middlewares/basket.server';
 // @sfdc-extension-line SFDC_EXT_MULTISHIP
@@ -50,6 +55,9 @@ export async function action({ request, context }: ActionFunctionArgs): Promise<
             return validation.response;
         }
 
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        await assertStoreCartCheckout(context, validation.basket.basketId, request.signal);
+
         // @sfdc-extension-line SFDC_EXT_MULTISHIP
         await resolveEmptyShipments(context, validation.basket);
 
@@ -64,17 +72,31 @@ export async function action({ request, context }: ActionFunctionArgs): Promise<
         });
         return Response.json({ success: true });
     } catch (error) {
+        if (error instanceof Response) return error;
         logger.error('[Checkout] place-order-prepare: unexpected error', { error });
+        const status =
+            error instanceof CommerceContextError || error instanceof LocalInventoryError
+                ? error.status
+                : error instanceof InventoryQuantityError
+                  ? 400
+                  : 500;
         return Response.json(
             {
                 success: false,
-                error: createActionError({
-                    code: ErrorCode.OPERATION_FAILED,
-                    message: 'Failed to prepare order',
-                }),
+                ...(error instanceof CommerceContextError && (error.change ?? { code: error.code })),
+                error: createActionError(
+                    {
+                        error,
+                        code:
+                            error instanceof LocalInventoryError && error.status === 422
+                                ? ErrorCode.OUT_OF_STOCK
+                                : ErrorCode.OPERATION_FAILED,
+                    },
+                    context
+                ),
                 step: 'placeOrder',
             },
-            { status: 500 }
+            { status, headers: { 'Cache-Control': 'private, no-store' } }
         );
     }
 }

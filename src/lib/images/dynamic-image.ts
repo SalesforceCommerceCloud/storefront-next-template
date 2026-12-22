@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import defaultTheme from 'tailwindcss/defaultTheme';
+import { breakpoints as themeBreakpointValues, warnUnknownBreakpoints } from '@/lib/theme/breakpoints';
 import type { AppConfig } from '@/types/config';
 import { createLogger } from '@/lib/logger';
 
@@ -235,6 +235,54 @@ function isDISCapableHost(url: URL, config?: AppConfig): boolean {
     return isSfccHost;
 }
 
+/** Matches Commerce Cloud static asset paths, the URLs DIS needs a realm to resize. */
+const STATIC_ASSET_PATH_REGEX = /\/on\/demandware\.static\//i;
+
+/** Hosts already warned about. Bounded so a stream of unique hosts cannot grow it without limit. */
+const warnedUnresolvedRealmHosts = new Set<string>();
+const MAX_WARNED_HOSTS = 50;
+let capNoticeLogged = false;
+
+/** Clears the warned-host state. Test-only. */
+export function resetUnresolvedRealmWarnings(): void {
+    warnedUnresolvedRealmHosts.clear();
+    capNoticeLogged = false;
+}
+
+/**
+ * Warns once per host when a Commerce Cloud static image on a custom (vanity) host cannot be
+ * rewritten to DIS because no realm resolves for it. The image then ships as a full-resolution
+ * original instead of a resized variant. Quiet when DIS is disabled, no DIS host is configured, or
+ * the URL is not a Commerce Cloud static asset (for example a third-party CDN image). Logs the host
+ * name only, never the full URL or query string.
+ */
+function warnUnresolvedRealm(url: URL, disHost: string | undefined, config?: AppConfig): void {
+    if (!disHost || config?.images?.enableDis === false || !STATIC_ASSET_PATH_REGEX.test(url.pathname)) {
+        return;
+    }
+    const host = url.hostname.toLowerCase();
+    if (warnedUnresolvedRealmHosts.has(host)) {
+        return;
+    }
+    if (warnedUnresolvedRealmHosts.size >= MAX_WARNED_HOSTS) {
+        if (!capNoticeLogged) {
+            capNoticeLogged = true;
+            logger.warn(
+                `DIS realm warnings are suppressed for further hosts after ${MAX_WARNED_HOSTS} distinct hosts. ` +
+                    `Check images.realmHostMappings for your storefront domain.`
+            );
+        }
+        return;
+    }
+    warnedUnresolvedRealmHosts.add(host);
+    logger.warn(
+        'DIS realm could not be resolved for image host, so its images are served at full resolution instead of ' +
+            'DIS-resized variants. Add an entry for this host to images.realmHostMappings, for example ' +
+            "{ hostSuffix: '<host>', realm: '<your realm>' }.",
+        { host }
+    );
+}
+
 /**
  * Shared parsing step for the DIS URL helpers. Extracts placeholders, parses the URL, and resolves
  * the effective `disHost`, `realm`, and `normalizedPathname`. Returns `undefined` only when the URL
@@ -265,12 +313,17 @@ function parseDisUrlParts(
         const placeholders = src.match(PLACEHOLDER_REGEX) || [];
         const cleanUrl = src.replace(PLACEHOLDER_REGEX, '');
         const url = new URL(cleanUrl);
+        const disHost = options.disHost || config?.images?.host;
+        const realm = getRealm(url, config);
+        if (!realm) {
+            warnUnresolvedRealm(url, disHost, config);
+        }
         return {
             placeholders,
             cleanUrl,
             url,
-            disHost: options.disHost || config?.images?.host,
-            realm: getRealm(url, config),
+            disHost,
+            realm,
             normalizedPathname: stripDisPath(url.pathname),
         };
     } catch {
@@ -544,11 +597,12 @@ export const isDynamicImageSource = (src: string | undefined): boolean => {
     return imageExtensions.test(src);
 };
 
-// Tailwind CSS default breakpoints (converted from rem to px)
+// The active theme's Tailwind breakpoints (`--breakpoint-*`), converted from rem to px. `base` is the implicit
+// zero-width breakpoint below the first one.
 const defaultBreakpoints = {
     base: '0px',
     ...Object.fromEntries(
-        Object.entries(defaultTheme.screens).map(([key, value]) => [
+        Object.entries(themeBreakpointValues).map(([key, value]) => [
             key,
             remValue.test(value) ? `${parseFloat(value) * 16}px` : value,
         ])
@@ -558,9 +612,12 @@ const defaultBreakpoints = {
 type Breakpoints = typeof defaultBreakpoints;
 type BreakpointKey = keyof Breakpoints;
 
+// Sorts by width in px, so a theme mixing `em` with `px`/`rem` still orders its breakpoints by actual width.
+const pxEquivalent = (value: string): number => parseFloat(value) * (emValue.test(value) ? 16 : 1);
+
 const getBreakpointLabels = (breakpoints: Record<string, string>): string[] =>
     Object.entries(breakpoints)
-        .sort((a, b) => parseFloat(a[1]) - parseFloat(b[1]))
+        .sort((a, b) => pxEquivalent(a[1]) - pxEquivalent(b[1]))
         .map(([key]) => key);
 
 let themeBreakpoints = defaultBreakpoints;
@@ -604,6 +661,7 @@ const isObject = (o: unknown): o is Record<string, unknown> =>
  * widthsAsArray({base: 10, lg: 50})
  */
 const widthsAsArray = (widths: Record<string, number | string>): Array<number | string> => {
+    warnUnknownBreakpoints(Object.keys(widths), breakpointLabels);
     const biggestBreakpoint = breakpointLabels.filter((bp) => Boolean(widths[bp])).pop();
 
     if (!biggestBreakpoint) {
@@ -627,11 +685,11 @@ const widthsAsArray = (widths: Record<string, number | string>): Array<number | 
 const emToPx = (em: number, browserDefaultFontSize = 16): number => Math.round(em * browserDefaultFontSize);
 
 const vwToPx = (vw: number, breakpoint: string): number => {
-    const result = (vw / 100) * parseFloat(themeBreakpoints[breakpoint as BreakpointKey]);
-    const breakpointsDefinedInPx = Object.values(themeBreakpoints).some((val) => pxValue.test(val));
+    const value = themeBreakpoints[breakpoint as BreakpointKey];
+    const result = (vw / 100) * parseFloat(value);
 
-    // Assumes theme's breakpoints are defined in either em or px
-    return breakpointsDefinedInPx ? result : emToPx(result);
+    // The breakpoint is either px (rem is converted to px up front) or em; only em needs converting.
+    return emValue.test(value) ? emToPx(result) : result;
 };
 
 /** Anchored DIS path check — the `/dw/image/v\d+/` prefix must be at the START of `url.pathname`. */

@@ -13,25 +13,29 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getProductIdBatches } from './product-batches';
+export { SCAPI_GET_PRODUCTS_MAX_IDS } from './product-batches';
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperProducts } from '@/scapi';
-import { createApiClients } from '@/lib/api-clients.server';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { createApiClients, type ApiClientOptions } from '@/lib/api-clients.server';
 import { getLogger } from '@/lib/logger.server';
+import { applyLocalInventory, getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { isDegradedCatalogRead, safeProductQuery, projectDegradedProduct } from '@/lib/api/degraded-catalog.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 
 type GetProductsQuery = ShopperProducts.operations['getProducts']['parameters']['query'];
 type GetProductQuery = ShopperProducts.operations['getProduct']['parameters']['query'];
-type ProductExpand = NonNullable<GetProductsQuery['expand']>[number];
+export type ProductExpand = NonNullable<GetProductsQuery['expand']>[number];
 
 export type FetchProductsByIdsOptions = Partial<Omit<GetProductsQuery, 'ids' | 'siteId'>>;
+export type ProductReadOptions = ApiClientOptions & {
+    /** Cancel native product and selected-store inventory reads together. */
+    signal?: AbortSignal;
+    /** Native line/shipment inventory reads must not be projected onto the browsing store. */
+    inventorySource?: 'selected-store' | 'native';
+};
 export type FetchProductByIdOptions = Partial<Omit<GetProductQuery, 'siteId'>>;
-
-/**
- * SCAPI's `shopperProducts.getProducts` caps the `ids` query parameter at 24 IDs. Requests with
- * more are rejected with `'ids' violates the value constraint. The expected value is between '(0..24)'`.
- * Larger ID lists (e.g. a cart with 25+ distinct products) must be split into chunks of this size.
- */
-export const SCAPI_GET_PRODUCTS_MAX_IDS = 24;
 
 /**
  * Expansions SCAPI applies when `expand` is omitted. Use this helper when adding an expansion to a
@@ -69,12 +73,14 @@ export function getDefaultProductExpansions(...additionalExpansions: ProductExpa
  * @param context - Router context
  * @param ids - Array of product IDs (will be deduplicated and trimmed)
  * @param options - Additional query parameters
+ * @param clientOptions - Optional request read-cache and native/selected-store inventory projection policy.
  * @throws {NormalizedApiError} When the API request fails (including 404s, auth failures, network errors)
  */
 export async function fetchProductsByIds(
     context: LoaderFunctionArgs['context'],
     ids: string[],
-    options: FetchProductsByIdsOptions = {}
+    options: FetchProductsByIdsOptions = {},
+    clientOptions: ProductReadOptions = {}
 ): Promise<ShopperProducts.schemas['Product'][]> {
     const normalizedIds = Array.from(
         new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim()))
@@ -84,32 +90,48 @@ export async function fetchProductsByIds(
         return [];
     }
 
+    clientOptions.signal?.throwIfAborted();
+    const degraded = isDegradedCatalogRead(context);
+    const local = degraded || clientOptions.inventorySource === 'native' ? null : getLocalInventoryContext(context);
+    if (local)
+        options = {
+            ...options,
+            inventoryIds: [local.inventoryId],
+            expand: [...new Set([...(options.expand ?? getDefaultProductExpansions()), 'availability' as const])],
+        };
+    if (degraded) options = safeProductQuery(options) as FetchProductsByIdsOptions;
     const logger = getLogger(context);
-    const clients = createApiClients(context);
+    const clients = createApiClients(context, clientOptions);
 
     // Split into SCAPI-sized batches. A single chunk (the common case) issues exactly one request,
     // preserving prior behavior; larger lists fan out and merge.
-    const idChunks: string[][] = [];
-    for (let i = 0; i < normalizedIds.length; i += SCAPI_GET_PRODUCTS_MAX_IDS) {
-        idChunks.push(normalizedIds.slice(i, i + SCAPI_GET_PRODUCTS_MAX_IDS));
-    }
-
     try {
         const responses = await Promise.all(
-            idChunks.map((chunk) =>
+            getProductIdBatches(normalizedIds).map((chunk) =>
                 clients.shopperProducts.getProducts({
+                    signal: clientOptions.signal,
                     params: {
                         query: {
                             ids: chunk,
                             ...options,
+                            currency: options.currency ?? context.get(siteContext)?.currency,
                         },
                     },
                 })
             )
         );
 
-        return responses.flatMap(({ data }) => data?.data ?? []);
+        // SCAPI returns results in arbitrary order within each batch; restore the
+        // caller's input order so callers that sort by ID position get correct results.
+        const productMap = new Map(responses.flatMap(({ data }) => data?.data ?? []).map((p) => [p.id, p]));
+        const products = normalizedIds.flatMap((id) => {
+            const product = productMap.get(id);
+            return product ? [product] : local ? [{ id, name: id }] : [];
+        });
+        if (degraded) return products.map(projectDegradedProduct);
+        return local ? applyLocalInventory(context, products, clientOptions) : products;
     } catch (error) {
+        clientOptions.signal?.throwIfAborted();
         logger.error('shopperProducts.getProducts failed', { ids: normalizedIds });
         throw new NormalizedApiError(error);
     }
@@ -140,6 +162,15 @@ export async function fetchProductById(
         return null;
     }
 
+    const degraded = isDegradedCatalogRead(context);
+    const local = degraded ? null : getLocalInventoryContext(context);
+    if (local)
+        options = {
+            ...options,
+            inventoryIds: [local.inventoryId],
+            expand: [...new Set([...(options.expand ?? getDefaultProductExpansions()), 'availability' as const])],
+        };
+    if (degraded) options = safeProductQuery(options) as FetchProductByIdOptions;
     const logger = getLogger(context);
     const clients = createApiClients(context);
     const trimmedId = id.trim();
@@ -148,10 +179,11 @@ export async function fetchProductById(
         const { data } = await clients.shopperProducts.getProduct({
             params: {
                 path: { id: trimmedId },
-                query: { ...options },
+                query: { ...options, currency: options.currency ?? context.get(siteContext)?.currency },
             },
         });
-        return data ?? null;
+        if (degraded) return data ? projectDegradedProduct(data) : null;
+        return data ? (await applyLocalInventory(context, [data]))[0] : null;
     } catch (error) {
         logger.error('shopperProducts.getProduct failed', { productId: trimmedId });
         throw new NormalizedApiError(error);

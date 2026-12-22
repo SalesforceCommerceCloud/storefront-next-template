@@ -16,19 +16,30 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createCookie, RouterContextProvider, type MiddlewareFunction } from 'react-router';
 import { createLoaderArgs, createTestContext } from '@/lib/test-utils';
-import { ApiError } from '@/scapi';
+import { ApiError, AuthTokenInvalidError, createBasketHelpers } from '@/scapi';
+import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
+import { getAuth } from '@/middlewares/auth.server';
+import { selectRegisteredBasket } from '@/lib/auth/trusted-agent/basket.server';
+import { invalidateAuthenticatedCommerce } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getCookieConfig } from '@/lib/cookie-utils.server';
-import { validateBasketSnapshot } from '@/lib/basket/cookie';
+import {
+    BASKET_COOKIE_RESPONSE_HEADER,
+    parseBasketCookie,
+    validateBasketSnapshot,
+    type BasketSnapshot,
+} from '@/lib/basket/cookie';
 import createBasketMiddleware, {
     basketMetadataContext,
     basketResourceContext,
     defaultCreateSnapshot,
+    deferBasketCookieContext,
     destroyBasket,
     getBasket,
     getBasketSnapshot,
-    type BasketSnapshot,
+    updateBasketResource,
+    refreshBasket,
 } from './basket.server';
 
 // SCAPI ApiError fixture for hydration-failure tests. The middleware's missing-basket gate
@@ -59,6 +70,7 @@ vi.mock('@/lib/logger.server', () => ({
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(),
 }));
+vi.mock('@/middlewares/auth.server', () => ({ getAuth: vi.fn() }));
 
 vi.mock('@/lib/cookie-utils.server', () => ({
     getCookieConfig: vi.fn(() => ({
@@ -87,6 +99,182 @@ describe('basket.server middleware', () => {
         >[1];
     });
 
+    function assist() {
+        mockContext.set(trustedAgentContext, { lifecycle: { mode: 'active' }, lifecycleRoute: false } as never);
+        vi.mocked(getAuth).mockReturnValue({
+            authMode: 'trusted-agent',
+            customerId: 'represented',
+            authGeneration: 'context-current',
+        });
+    }
+
+    test('selects the most recently modified eligible registered basket with deterministic ties', () => {
+        const baskets = [
+            { basketId: 'temporary', temporaryBasket: true, lastModified: '2026-10-28T12:00:00Z' },
+            {
+                basketId: 'wrong-owner',
+                customerInfo: { customerId: 'other', email: 'other@example.com' },
+                lastModified: '2026-10-28T12:00:00Z',
+            },
+            { basketId: 'b', lastModified: '2026-10-28T11:00:00Z' },
+            { basketId: 'a', lastModified: '2026-10-28T11:00:00Z' },
+            { basketId: 'older', lastModified: '2026-10-27T11:00:00Z' },
+        ];
+        expect(selectRegisteredBasket(baskets, 'represented')).toBe('a');
+        expect(selectRegisteredBasket(baskets.reverse(), 'represented')).toBe('a');
+        expect(selectRegisteredBasket(baskets.slice(-2), 'represented')).toBeUndefined();
+    });
+
+    test('discards the previous shopper snapshot and resolves the represented basket without merging or creating', async () => {
+        assist();
+        const cookie = createCookie('__sfdc_basket');
+        const previous = { ...defaultCreateSnapshot({ basketId: 'previous' }), authContextVersion: 'old-context' };
+        const req = new Request('https://example.com/cart', { headers: { Cookie: await cookie.serialize(previous) } });
+        const basket = { basketId: 'represented-basket', customerInfo: { customerId: 'represented' }, currency: 'GBP' };
+        const getCustomerBaskets = vi.fn().mockResolvedValue({ data: { baskets: [basket] } });
+        const getBasketApi = vi.fn().mockResolvedValue({ data: basket });
+        const createOrMerge = vi.fn();
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperCustomers: { getCustomerBaskets },
+            shopperBasketsV2: { getBasket: getBasketApi },
+            basket: { getOrCreateBasket: createOrMerge },
+        } as never);
+        const response = (await createBasketMiddleware()(createArgs(req, mockContext), mockNext)) as Response;
+        expect(getCustomerBaskets).toHaveBeenCalledWith({ params: { path: { customerId: 'represented' } } });
+        expect(getBasketApi).toHaveBeenCalledOnce();
+        expect(mockContext.get(basketResourceContext)?.current?.basketId).toBe('represented-basket');
+        expect(await cookie.parse(response.headers.get('Set-Cookie'))).toMatchObject({
+            authContextVersion: 'context-current',
+        });
+        expect(createOrMerge).not.toHaveBeenCalled();
+    });
+
+    test.each(['GET', 'POST'])('keeps absent assisted baskets lazy until a shopping mutation (%s)', async (method) => {
+        assist();
+        const getOrCreateBasket = vi.fn().mockResolvedValue({ basketId: 'created', currency: 'GBP' });
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperCustomers: { getCustomerBaskets: vi.fn().mockResolvedValue({ data: { baskets: [] } }) },
+            basket: { getOrCreateBasket },
+        } as never);
+        const req = new Request('https://example.com/cart', { method });
+        const next = vi.fn(async () => {
+            await getBasket(mockContext);
+            return new Response();
+        });
+        await createBasketMiddleware()(createArgs(req, mockContext), next);
+        expect(getOrCreateBasket).toHaveBeenCalledTimes(method === 'GET' ? 0 : 1);
+    });
+
+    test('remembers that the represented shopper has no basket so later requests skip the lookup', async () => {
+        assist();
+        const getCustomerBaskets = vi.fn().mockResolvedValue({ data: { baskets: [] } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperCustomers: { getCustomerBaskets } } as never);
+        const first = (await createBasketMiddleware()(
+            createArgs(new Request('https://example.com/p/1'), mockContext),
+            mockNext
+        )) as Response;
+        expect(getCustomerBaskets).toHaveBeenCalledOnce();
+        const marker = first.headers.get('Set-Cookie');
+        expect(marker).toContain('HttpOnly');
+        expect(marker).toContain('__sfdc_basket_none=');
+
+        const followUp = new Request('https://example.com/p/1', {
+            headers: { Cookie: marker?.split(';')[0] ?? '' },
+        });
+        await createBasketMiddleware()(createArgs(followUp, mockContext), mockNext);
+        expect(getCustomerBaskets).toHaveBeenCalledOnce();
+    });
+
+    test('looks the basket up on a mutation even when the no-basket marker is current', async () => {
+        assist();
+        const getCustomerBaskets = vi.fn().mockResolvedValue({ data: { baskets: [] } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperCustomers: { getCustomerBaskets } } as never);
+        const first = (await createBasketMiddleware()(
+            createArgs(new Request('https://example.com/p/1'), mockContext),
+            mockNext
+        )) as Response;
+        const marker = first.headers.get('Set-Cookie')?.split(';')[0] ?? '';
+
+        const mutation = new Request('https://example.com/action/cart-item-add', {
+            method: 'POST',
+            headers: { Cookie: marker },
+        });
+        await createBasketMiddleware()(createArgs(mutation, mockContext), mockNext);
+        expect(getCustomerBaskets).toHaveBeenCalledTimes(2);
+    });
+
+    test('looks the basket up again when the no-basket marker belongs to an earlier agent context', async () => {
+        assist();
+        const getCustomerBaskets = vi.fn().mockResolvedValue({ data: { baskets: [] } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperCustomers: { getCustomerBaskets } } as never);
+        const stale = new Request('https://example.com/p/1', {
+            headers: {
+                Cookie: `__sfdc_basket_none=${Buffer.from(JSON.stringify('context-earlier')).toString('base64')}`,
+            },
+        });
+        await createBasketMiddleware()(createArgs(stale, mockContext), mockNext);
+        expect(getCustomerBaskets).toHaveBeenCalledOnce();
+    });
+
+    test('expires a prior shopper snapshot when the represented shopper has no basket', async () => {
+        assist();
+        const cookie = createCookie('__sfdc_basket');
+        const req = new Request('https://example.com/cart', {
+            headers: { Cookie: await cookie.serialize(defaultCreateSnapshot({ basketId: 'previous-shopper' })) },
+        });
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperCustomers: { getCustomerBaskets: vi.fn().mockResolvedValue({ data: { baskets: [] } }) },
+        } as never);
+        const response = (await createBasketMiddleware()(createArgs(req, mockContext), mockNext)) as Response;
+        expect(response.headers.get('Set-Cookie')).toContain('Expires=Thu, 01 Jan 1970');
+        expect(getBasketSnapshot(mockContext)).toBeNull();
+    });
+
+    test.each([
+        new AuthTokenInvalidError(),
+        createApiError(401),
+        createApiError(404),
+    ])('does not create another basket after an assisted read failure ($name)', async (failure) => {
+        mockContext.set(basketResourceContext, {
+            snapshot: defaultCreateSnapshot({ basketId: 'represented-basket' }),
+            current: null,
+            hydrated: false,
+        });
+        mockContext.set(basketMetadataContext, {
+            assisted: true,
+            allowCreation: true,
+            currency: 'GBP',
+            basketMarkedForDeletion: false,
+        });
+        const getOrCreateBasket = vi.fn();
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperBasketsV2: { getBasket: vi.fn().mockRejectedValue(failure) },
+            basket: { getOrCreateBasket },
+        } as never);
+        await expect(getBasket(mockContext)).rejects.toThrow();
+        expect(getOrCreateBasket).not.toHaveBeenCalled();
+        expect(mockContext.get(basketMetadataContext)?.basketMarkedForDeletion).toBe(
+            failure instanceof ApiError && failure.status === 404
+        );
+    });
+
+    test('writes a replacement resource after destroy without retaining the deletion flag', () => {
+        mockContext.set(basketMetadataContext, {
+            assisted: true,
+            allowCreation: false,
+            currency: 'GBP',
+            basketMarkedForDeletion: false,
+        });
+        destroyBasket(mockContext);
+        updateBasketResource(mockContext, { basketId: 'replacement' });
+        expect(getBasketSnapshot(mockContext)?.basketId).toBe('replacement');
+        expect(mockContext.get(basketMetadataContext)).toMatchObject({
+            assisted: true,
+            allowCreation: false,
+            basketMarkedForDeletion: false,
+        });
+    });
+
     test('lazy mode does not load basket or set cookie by default', async () => {
         const middleware = createBasketMiddleware({ mode: 'lazy' });
         const response = (await middleware(createArgs(mockRequest, mockContext), mockNext)) as Response;
@@ -97,6 +285,119 @@ describe('basket.server middleware', () => {
         expect(basketResource?.hydrated).toBe(false);
         expect(response.headers.get('Set-Cookie')).toBeNull();
     });
+
+    test.each([
+        'lazy',
+        'eager',
+    ] as const)('%s mode reauthorizes the inherited basket after authentication without creating an empty replacement', async (mode) => {
+        const cookie = createCookie('__sfdc_basket', getCookieConfig({}, mockContext));
+        const cookieHeader = await cookie.serialize({
+            basketId: 'inherited-basket',
+            totalItemCount: 2,
+            uniqueProductCount: 1,
+            lastModified: '',
+        });
+        mockRequest = new Request('https://example.com', { headers: { Cookie: cookieHeader } });
+        let registered = false;
+        const read = vi.fn().mockImplementation(() =>
+            Promise.resolve({
+                data: {
+                    basketId: 'inherited-basket',
+                    currency: 'GBP',
+                    orderTotal: registered ? 80 : 100,
+                    productItems: [{ productId: 'sku', quantity: 2 }],
+                },
+            })
+        );
+        const create = vi.fn().mockResolvedValue({ data: { basketId: 'empty-replacement', currency: 'GBP' } });
+        const basket = createBasketHelpers({ shopperBasketsClient: { getBasket: read, createBasket: create } as any });
+        vi.mocked(createApiClients).mockReturnValue({ basket, shopperBasketsV2: { getBasket: read } } as any);
+        const middleware = createBasketMiddleware({ mode, currency: 'GBP' });
+        const response = (await middleware(createArgs(mockRequest, mockContext), async () => {
+            registered = true;
+            invalidateAuthenticatedCommerce(mockContext);
+            expect(mockContext.get(basketResourceContext)).toMatchObject({
+                snapshot: null,
+                current: null,
+                hydrated: false,
+            });
+            expect(getBasketSnapshot(mockContext)).toBeNull();
+            // Repeated invalidation, such as another auth update, must retain only the lookup hint.
+            invalidateAuthenticatedCommerce(mockContext);
+            const fresh = await getBasket(mockContext);
+            expect(fresh.current).toMatchObject({ basketId: 'inherited-basket', orderTotal: 80 });
+            return new Response('ok');
+        })) as Response;
+        expect(create).not.toHaveBeenCalled();
+        expect(read).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                params: expect.objectContaining({ path: { basketId: 'inherited-basket' } }),
+            })
+        );
+        const saved = await cookie.parse(response.headers.get('Set-Cookie')?.split(';')[0] ?? '');
+        expect(saved.basketId).toBe('inherited-basket');
+        expect(saved.totalItemCount).toBe(2);
+    });
+
+    test('does not expose the old snapshot or create a basket when the new identity cannot authorize its lookup', async () => {
+        const cookie = createCookie('__sfdc_basket', getCookieConfig({}, mockContext));
+        const header = await cookie.serialize({
+            basketId: 'old-basket',
+            totalItemCount: 2,
+            uniqueProductCount: 1,
+            lastModified: '',
+        });
+        mockRequest = new Request('https://example.com', { headers: { Cookie: header } });
+        const read = vi.fn().mockRejectedValue(createApiError(403));
+        const create = vi.fn();
+        const basket = createBasketHelpers({ shopperBasketsClient: { getBasket: read, createBasket: create } as any });
+        vi.mocked(createApiClients).mockReturnValue({ basket, shopperBasketsV2: { getBasket: read } } as any);
+        const middleware = createBasketMiddleware({ mode: 'lazy' });
+        const response = (await middleware(createArgs(mockRequest, mockContext), async () => {
+            invalidateAuthenticatedCommerce(mockContext);
+            await expect(getBasket(mockContext)).rejects.toBeInstanceOf(NormalizedApiError);
+            expect(getBasketSnapshot(mockContext)).toBeNull();
+            expect(mockContext.get(basketResourceContext)?.current).toBeNull();
+            return new Response('unavailable', { status: 503 });
+        })) as Response;
+        expect(read).toHaveBeenCalledOnce();
+        expect(create).not.toHaveBeenCalled();
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+    });
+
+    test('logout destruction clears the lookup hint across further authentication changes', async () => {
+        const cookie = createCookie('__sfdc_basket', getCookieConfig({}, mockContext));
+        const header = await cookie.serialize({
+            basketId: 'old-basket',
+            totalItemCount: 2,
+            uniqueProductCount: 1,
+            lastModified: '',
+        });
+        mockRequest = new Request('https://example.com', { headers: { Cookie: header } });
+        const middleware = createBasketMiddleware({ mode: 'lazy' });
+        const response = (await middleware(createArgs(mockRequest, mockContext), async () => {
+            invalidateAuthenticatedCommerce(mockContext);
+            destroyBasket(mockContext);
+            invalidateAuthenticatedCommerce(mockContext);
+            expect(mockContext.get(basketMetadataContext)?.lookupBasketId).toBeUndefined();
+            expect((await getBasket(mockContext, { ensureBasket: 'read' })).current).toBeNull();
+            return new Response('signed out');
+        })) as Response;
+        expect(createApiClients).not.toHaveBeenCalled();
+        expect(response.headers.get('Set-Cookie')).toContain('Expires=Thu, 01 Jan 1970');
+    });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    test.each([false, true])('keeps review resources read-only with eager mode and assisted=%s', async (assisted) => {
+        if (assisted) assist();
+        const request = new Request('https://example.com/resource/store-cart-review');
+        const middleware = createBasketMiddleware({ mode: 'eager' });
+        const response = await middleware(createArgs(request, mockContext), mockNext);
+        expect(createApiClients).not.toHaveBeenCalled();
+        expect(mockNext).toHaveBeenCalledOnce();
+        expect(response?.headers.has('Set-Cookie')).toBe(false);
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     test('eager mode loads basket and sets cookie', async () => {
         const basket = {
@@ -118,6 +419,66 @@ describe('basket.server middleware', () => {
         const basketResource = await getBasket(mockContext);
         expect(basketResource.current).toEqual(basket);
         expect(response.headers.get('Set-Cookie')).toContain('__sfdc_basket=');
+    });
+
+    test('defers the basket cookie until the client verifies the response still belongs to its shopper', async () => {
+        const middleware = createBasketMiddleware();
+        const response = await middleware(createArgs(mockRequest, mockContext), () => {
+            mockContext.set(deferBasketCookieContext, true);
+            updateBasketResource(mockContext, { basketId: 'basket', productItems: [{ quantity: 2 }] });
+            return Promise.resolve(new Response('ok'));
+        });
+        expect(response?.headers.get('Set-Cookie')).toBeNull();
+        expect(parseBasketCookie(response?.headers.get(BASKET_COOKIE_RESPONSE_HEADER) ?? '')).toMatchObject({
+            basketId: 'basket',
+            totalItemCount: 2,
+        });
+    });
+
+    describe('basket cookie expiration', () => {
+        const dayInMs = 24 * 60 * 60 * 1000;
+
+        const cases = [
+            ['guest with customerId', { customerId: 'guest-id' }, {}, 7],
+            ['guest with empty customerNo', { customerId: 'guest-id', customerNo: '' }, {}, 7],
+            ['registered shopper', { customerId: 'registered-id', customerNo: '1' }, {}, 30],
+            ['registered with customerNo only', { customerNo: '1' }, {}, 30],
+            ['missing customerInfo', undefined, {}, 7],
+            [
+                'guest with configured durations',
+                { customerId: 'guest-id' },
+                { cookieDurationGuest: 2 * dayInMs, cookieDurationRegistered: 10 * dayInMs },
+                2,
+            ],
+            [
+                'registered with configured durations',
+                { customerId: 'registered-id', customerNo: '1' },
+                { cookieDurationGuest: 2 * dayInMs, cookieDurationRegistered: 10 * dayInMs },
+                10,
+            ],
+            ['guest with zero duration', { customerId: 'guest-id' }, { cookieDurationGuest: 0 }, 0],
+            ['guest with invalid duration', { customerId: 'guest-id' }, { cookieDurationGuest: -1 }, 7],
+        ] as const;
+
+        test.each(cases)('%s', async (_shopper, customerInfo, config, expectedDays) => {
+            const lastModified = '2026-11-17T12:00:00.000Z';
+            const basket = {
+                basketId: 'basket-expiry',
+                currency: 'GBP',
+                productItems: [],
+                customerInfo: customerInfo ? { email: 'shopper@example.com', ...customerInfo } : undefined,
+                lastModified,
+            };
+            vi.mocked(createApiClients).mockReturnValue({
+                basket: { getOrCreateBasket: vi.fn().mockResolvedValue(basket) },
+            } as any);
+
+            const middleware = createBasketMiddleware({ mode: 'eager', ...config });
+            const response = (await middleware(createArgs(mockRequest, mockContext), mockNext)) as Response;
+            const expectedExpiry = new Date(Date.parse(lastModified) + expectedDays * dayInMs);
+
+            expect(response.headers.get('Set-Cookie')).toContain(`Expires=${expectedExpiry.toUTCString()}`);
+        });
     });
 
     test('default (create) branch forwards expand=approaching_discounts to getOrCreateBasket (AC1/AC10)', async () => {
@@ -883,5 +1244,60 @@ describe('basket.server middleware', () => {
         const setCookie = response.headers.get('Set-Cookie');
         expect(setCookie).toContain('__sfdc_basket=');
         expect(setCookie).not.toContain('Expires=Thu, 01 Jan 1970');
+    });
+});
+
+describe('background refresh cookie response isolation', () => {
+    test.each(['eager', 'assisted'])('skips pre-loader commerce work in %s mode', async (mode) => {
+        vi.mocked(createApiClients).mockClear();
+        const ctx = createTestContext();
+        const original = { basketId: 'b1', totalItemCount: 1, uniqueProductCount: 1, authContextVersion: 'old' };
+        if (mode === 'assisted') {
+            ctx.set(trustedAgentContext, { lifecycle: { mode: 'active' }, lifecycleRoute: false } as never);
+            vi.mocked(getAuth).mockReturnValue({ customerId: 'represented', authGeneration: 'new' });
+        }
+        const read = vi.fn().mockResolvedValue({ data: { basketId: 'b1', productItems: [] } });
+        vi.mocked(createApiClients).mockReturnValue({ shopperBasketsV2: { getBasket: read } } as never);
+        const request = new Request('https://example.com/RefArchGlobal/en-GB/resource/basket-refresh.data', {
+            headers: { Cookie: `__sfdc_basket=${btoa(JSON.stringify(original))}` },
+        });
+        let result: Awaited<ReturnType<typeof refreshBasket>> | undefined;
+        const response = await createBasketMiddleware({ mode: 'eager' })(
+            { request, context: ctx, params: {}, unstable_pattern: '/resource/basket-refresh' } as never,
+            async () => {
+                expect(createApiClients).not.toHaveBeenCalled();
+                result = await refreshBasket(ctx);
+                return new Response('ok');
+            }
+        );
+        if (!response) throw new Error('Expected a middleware response');
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+        expect(read).toHaveBeenCalledTimes(mode === 'assisted' ? 0 : 1);
+        expect(result).toMatchObject({ success: true });
+    });
+
+    test('returns the calculated cookie without applying it to the HTTP response', async () => {
+        const ctx = createTestContext();
+        const original = { basketId: 'b1', totalItemCount: 1, uniqueProductCount: 1, lastModified: 'old' };
+        const basket = { basketId: 'b1', productItems: [{ quantity: 2 }], lastModified: '2026-11-26T12:00:00Z' };
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperBasketsV2: { getBasket: vi.fn().mockResolvedValue({ data: basket }) },
+        } as never);
+        const request = new Request('https://example.com/resource/basket-refresh', {
+            headers: { Cookie: `__sfdc_basket=${btoa(JSON.stringify(original))}` },
+        });
+        const middleware = createBasketMiddleware({ calculateBasketSnapshot: () => ({ custom: 'kept' }) });
+        let result: Awaited<ReturnType<typeof refreshBasket>> | undefined;
+        const response = await middleware(
+            { request, context: ctx, params: {}, unstable_pattern: '/resource/basket-refresh' } as never,
+            async () => {
+                result = await refreshBasket(ctx);
+                return new Response('ok');
+            }
+        );
+        if (!response) throw new Error('Expected a middleware response');
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+        expect(result).toMatchObject({ success: true, snapshot: { totalItemCount: 2, custom: 'kept' } });
+        if (result?.success) expect(result.cookie).toContain('__sfdc_basket=');
     });
 });

@@ -21,6 +21,12 @@ import { getFallbackDeliveryDescription, getShippingEstimates } from './shipping
 
 const logger = vi.hoisted(() => ({ warn: vi.fn() }));
 
+vi.mock('@salesforce/storefront-next-runtime/config', async () => {
+    const actual = await vi.importActual<typeof import('@salesforce/storefront-next-runtime/config')>(
+        '@salesforce/storefront-next-runtime/config'
+    );
+    return { ...actual, getConfig: vi.fn() };
+});
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(),
 }));
@@ -32,11 +38,15 @@ vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
     getTranslation: vi.fn(),
 }));
 
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+
 const getDeliveryEstimates = vi.fn();
 
-function createContext(localeId?: string) {
+function createContext(localeId?: string, defaultLocale = localeId) {
     return {
-        get: vi.fn((key: unknown) => (key === siteContext && localeId ? { locale: { id: localeId } } : null)),
+        get: vi.fn((key: unknown) =>
+            key === siteContext && localeId ? { locale: { id: localeId }, site: { defaultLocale } } : null
+        ),
     } as never;
 }
 
@@ -89,6 +99,16 @@ describe('getShippingEstimates', () => {
         expect(getDeliveryEstimates).toHaveBeenCalledWith({
             params: {
                 query: { productIds: ['product-1'], postalCode: '90210', countryCode: 'US' },
+            },
+        });
+    });
+
+    it('uses the site default country when the commerce locale is regionless', async () => {
+        await getShippingEstimates(createContext('default', 'en-GB'), 'product-1', 'SW1A 1AA');
+
+        expect(getDeliveryEstimates).toHaveBeenCalledWith({
+            params: {
+                query: { productIds: ['product-1'], postalCode: 'SW1A 1AA', countryCode: 'GB' },
             },
         });
     });
@@ -493,6 +513,7 @@ describe('getShippingEstimates', () => {
 describe('getFallbackDeliveryDescription', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(getConfig).mockReturnValue({ commerce: { perCurrencyShippingMethodIds: false } } as never);
     });
 
     it('returns the first merchant-authored delivery-method description', async () => {
@@ -523,5 +544,22 @@ describe('getFallbackDeliveryDescription', () => {
         vi.mocked(fetchProductById).mockRejectedValue(new Error('Catalog unavailable'));
 
         await expect(getFallbackDeliveryDescription(createContext(), 'product-1')).resolves.toBeUndefined();
+    });
+
+    it('excludes currency-suffixed pickup methods when flag is ON', async () => {
+        vi.mocked(getConfig).mockReturnValue({ commerce: { perCurrencyShippingMethodIds: true } } as never);
+        const mockContext = {
+            get: vi.fn().mockReturnValue({ site: { supportedCurrencies: ['USD', 'GBP'] } }),
+        } as never;
+        vi.mocked(fetchProductById).mockResolvedValue({
+            shippingMethods: [
+                { id: '005-gbp', description: 'Store Pickup GBP' },
+                { id: 'standard', description: 'Standard delivery in 3-5 business days' },
+            ],
+        } as never);
+
+        await expect(getFallbackDeliveryDescription(mockContext, 'product-1')).resolves.toBe(
+            'Standard delivery in 3-5 business days'
+        );
     });
 });

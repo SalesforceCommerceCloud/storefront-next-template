@@ -40,6 +40,7 @@ describe('cart shouldRevalidate', () => {
         test.each([
             ['cart-item-add', resourceRoutes.cartItemAdd],
             ['cart-item-remove', resourceRoutes.cartItemRemove],
+            ['cart-items-remove', resourceRoutes.cartItemsRemove],
             ['cart-item-update', resourceRoutes.cartItemUpdate],
             ['cart-bundle-add', resourceRoutes.cartBundleAdd],
             ['cart-bundle-update', resourceRoutes.cartBundleUpdate],
@@ -118,4 +119,28 @@ describe('cart shouldRevalidate', () => {
             expect(shouldRevalidate(buildArgs({ formAction: undefined }))).toBe(true);
         });
     });
+});
+
+test('rereads after substitution errors even when status-based default skips loaders', () => {
+    expect(
+        shouldRevalidate(
+            buildArgs({
+                formAction: resourceRoutes.cartItemSubstitute,
+                actionStatus: 502,
+                defaultShouldRevalidate: false,
+            })
+        )
+    ).toBe(true);
+});
+
+test('rereads after a prefixed replacement loses its response', () => {
+    expect(
+        shouldRevalidate(
+            buildArgs({
+                formAction: '/shop/en-GB/action/cart-item-substitute?__authContext=v1',
+                actionStatus: 502,
+                defaultShouldRevalidate: false,
+            })
+        )
+    ).toBe(true);
 });

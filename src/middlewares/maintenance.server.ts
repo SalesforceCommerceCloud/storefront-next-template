@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 import { type MiddlewareFunction, redirect } from 'react-router';
-import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
+import { createMaintenance, maintenanceResponseContext, maintenanceContext } from '@/lib/maintenance';
 import { getLogger } from '@/lib/logger.server';
 import { buildUrlFromContext } from '@/lib/url.server';
 import { routes } from '@/route-paths';
@@ -30,14 +31,16 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
     const maintenance = createMaintenance();
     context.set(maintenanceContext, maintenance);
     const response = await next();
+    const respond = context.get(maintenanceResponseContext);
     let redirectHome = false;
 
     try {
         const handledCriticalData = await maintenance.promise;
         redirectHome = handledCriticalData && pattern === 'maintenance';
     } catch (e) {
-        // 503 Error -> Redirect to maintenance page
-        if (e instanceof Response && e.status === 503 && pattern !== 'maintenance') {
+        // 503 Error -> Redirect to maintenance page. API clients cannot follow a redirect to a page; they are
+        // given a response below.
+        if (e instanceof Response && e.status === 503 && pattern !== 'maintenance' && !respond) {
             logger.info('Maintenance: redirecting to maintenance page');
             // Preserve the `returnPath` and filter out internal/PII parameters
             const url = new URL(request.url);
@@ -45,8 +48,21 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
             url.searchParams.delete('email');
             const returnPath = `${url.pathname}${url.search}`;
             // oxlint-disable-next-line @typescript-eslint/only-throw-error
-            throw redirect(`${routes.maintenance}?returnTo=${encodeURIComponent(returnPath)}`);
+            throw redirect(getSafeReturnUrl(`${routes.maintenance}?returnTo=${encodeURIComponent(returnPath)}`));
         }
+    }
+
+    // `maintenance.promise` only carries the signal until the first SCAPI response arrives, which a route that awaits
+    // its upstream calls has long seen. The request's flag stays.
+    if (respond && maintenance.detected) {
+        logger.info('Maintenance: responding to API request with 503');
+        const unavailable = respond();
+        // The replaced response may be an open stream (`@defer`/`@stream`); nothing reads it from here on. A body that
+        // is already locked or closed rejects the cancel, which leaves nothing to release.
+        response.body?.cancel().catch(() => undefined);
+        // Cookies the inner middlewares set (token refresh, consent) are session state: they outlive the replaced response.
+        for (const cookie of response.headers.getSetCookie()) unavailable.headers.append('Set-Cookie', cookie);
+        return unavailable;
     }
 
     // Redirect to the initial page, or home, when the maintenance page is refreshed
@@ -57,18 +73,8 @@ export const maintenanceMiddleware: MiddlewareFunction<Response> = async ({ cont
         const returnTo = url.searchParams.get('returnTo');
         if (returnTo) {
             logger.info('Maintenance: redirecting back from maintenance page', { returnTo });
-            // Validate same-origin by resolving against the request URL — this rejects
-            // absolute URLs, protocol-relative paths (//evil.com), and backslash-based
-            // bypasses (/\evil.com) that browsers normalize to external origins.
-            let isSafeReturnTo = false;
-            try {
-                const resolved = new URL(returnTo, request.url);
-                isSafeReturnTo = resolved.origin === new URL(request.url).origin;
-            } catch {
-                // returnTo could not be parsed as a URL — reject it
-            }
-            // oxlint-disable-next-line @typescript-eslint/only-throw-error
-            throw redirect(isSafeReturnTo ? returnTo : buildUrlFromContext('/', context));
+            // oxlint-disable-next-line @typescript-eslint/only-throw-error -- React Router expects a thrown redirect Response.
+            throw redirect(getSafeReturnUrl(returnTo, buildUrlFromContext(routes.home, context)));
         }
     }
 

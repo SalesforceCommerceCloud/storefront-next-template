@@ -13,14 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { type ReactElement, Suspense, useState } from 'react';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-review/load.server';
+import type { CartReviewResponse } from '@/extensions/store-locator/providers/cart-review-context';
+import { CartReviewProvider } from '@/extensions/store-locator/providers/cart-review';
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
+import { useCommerceResponseCurrent } from '@/extensions/store-locator/providers/commerce-response';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+import { type ReactElement, lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 
 // React Router
-import { Await, useLoaderData } from 'react-router';
+import { Await, useLoaderData, useRouteLoaderData } from 'react-router';
+import type { loader as appLoader } from '@/routes/_app';
 import type { Route } from './+types/_app.cart';
 
 // Revalidation policy — see lib/revalidation/routes/cart.ts.
 export { shouldRevalidate } from '@/lib/revalidation/routes/cart';
+export { default as ErrorBoundary } from '@/components/cart/cart-mutation-error';
 
 // Commerce SDK
 import {
@@ -33,7 +42,8 @@ import {
 } from '@/scapi';
 
 // Middlewares
-import { getBasket, getBasketSnapshot, type BasketSnapshot } from '@/middlewares/basket.server';
+import { getBasket, getBasketSnapshot } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 
 // Cart orchestrators
 import { fetchProductsInBasket } from '@/lib/cart/basket-products.server';
@@ -41,25 +51,46 @@ import { fetchPromotionsForBasket } from '@/lib/cart/basket-promotions.server';
 import { fetchWishlistProductIdsForCart } from '@/lib/cart/cart-wishlist.server';
 import { fetchRuleBasedBonusProductsForBasket } from '@/lib/cart/rule-based-bonus.server';
 import { fetchProductRecommendations } from '@/lib/product/recommendations.server';
+import { filterCartRecommendations } from '@/lib/cart/filter-cart-recommendations';
 import { EINSTEIN_RECOMMENDERS } from '@/lib/product/einstein-recommenders';
 import { uiConfig } from '@/lib/config.ui';
-import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import {
+    getConfig,
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    useConfig,
+} from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+// @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+import type { AppConfig } from '@/types/config';
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+import CartSlotBridge from '@/components/cart/cart-slot-bridge';
+import type { CartBookedSlot } from '@/components/cart/slot-card';
+import { readCartSlotFromCookieHeader } from '@/lib/cart/cart-slot-context';
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+import type { CartFulfillmentContext } from '@/components/cart/cart-fulfillment-summary';
 import type { Recommendation } from '@/hooks/recommenders/use-recommenders';
 
 // Components
 import CartSkeleton from '@/components/cart/cart-skeleton';
-import CartContent from '@/components/cart/cart-content';
+import CartEmpty from '@/components/cart/cart-empty';
+import { useBasketUpdater } from '@/providers/basket';
 import { CartLoadError } from '@/components/cart/cart-load-error';
 import { SeoMeta } from '@/components/seo-meta';
 import DeferredProductRecommendations from '@/components/product-recommendations/deferred';
 import { ProductRecommendationSkeleton } from '@/components/product/skeletons';
 import { buildCanonicalUrl } from '@/utils/canonical-url';
 import { useTranslation } from 'react-i18next';
+import { useCartFulfillmentTranslation } from '@/lib/cart/use-cart-fulfillment-translation';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
 import { fetchStoresForBasket } from '@/extensions/bopis/lib/api/stores.server';
 import PickupProvider from '@/extensions/bopis/context/pickup-context';
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+const CartContent = lazy(() => import('@/components/cart/cart-content'));
+
+// Three skeleton rows already fill the first viewport on mobile and desktop; rows beyond that sit below the
+// fold, so a larger cart would only add placeholder height that the resolved content then replaces.
+const MAX_SKELETON_ITEM_ROWS = 3;
 
 /**
  * Page-level UI config read from the route handle. `hasTopPadding` adds extra
@@ -76,6 +107,12 @@ export const handle = {
 };
 
 /**
+ * Replaces root's request-derived canonical and hreflang links: the cart is `noindex`, so it must not
+ * also advertise itself as a canonical URL. `SeoMeta` below renders the title, description and robots tags.
+ */
+export const meta: Route.MetaFunction = () => [];
+
+/**
  * Data structure returned by the cart loader.
  *
  * `basketDataPromise` is a single deferred promise: when any of basket, products, promotions,
@@ -86,11 +123,17 @@ export const handle = {
  * When BOPIS is stripped, `storesByStoreId` is always `{}`.
  */
 type CartPageData = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    contextRevision?: string;
     basketDataPromise: Promise<{
         basket: ShopperBasketsV2.schemas['Basket'];
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        storeCartReview?: Promise<CartReviewResponse | undefined>;
         productsByItemId: Record<string, ShopperProducts.schemas['Product']>;
         bonusProductsById: Record<string, ShopperProducts.schemas['Product']>;
         promotions: Record<string, ShopperPromotions.schemas['Promotion']>;
+        // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+        initialSlot?: CartBookedSlot | null;
         // @sfdc-extension-block-start SFDC_EXT_BOPIS
         storesByStoreId: Record<string, ShopperStores.schemas['Store']>;
         // @sfdc-extension-block-end SFDC_EXT_BOPIS
@@ -122,6 +165,21 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         const basketResource = await getBasket(context, { ensureBasket: true });
         const basket = basketResource.current ?? ({} as ShopperBasketsV2.schemas['Basket']);
 
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+        let initialSlot: CartBookedSlot | null = null;
+        {
+            const deliverySlotsCfg = (getConfig(context) as AppConfig).deliverySlots;
+            const isStoreMode = deliverySlotsCfg?.enabled && (deliverySlotsCfg?.mode ?? 'address') === 'store';
+            initialSlot = isStoreMode ? readCartSlotFromCookieHeader(request.headers.get('Cookie')) : null;
+        }
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+        // Review streams independently; unresolved stock keeps checkout guarded without delaying cart items.
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const storeCartReview = basket.productItems?.length ? loadStoreCartReview(context, request.signal) : undefined;
+        // Observe early rejection while other cart reads run; preserve the original promise for router error handling.
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        void storeCartReview?.catch(() => undefined);
         const [
             { productsByItemId, bonusProductsById },
             promotions,
@@ -136,9 +194,13 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
 
         return {
             basket,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            storeCartReview,
             productsByItemId,
             bonusProductsById,
             promotions,
+            // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+            initialSlot,
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             storesByStoreId:
                 storesByStoreIdRaw instanceof Map ? Object.fromEntries(storesByStoreIdRaw) : (storesByStoreIdRaw ?? {}),
@@ -177,6 +239,7 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
                       }
                   );
               })
+              .then(filterCartRecommendations)
               .catch((): Recommendation => ({}))
         : Promise.resolve<Recommendation>({});
 
@@ -185,7 +248,7 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         ? fetchProductRecommendations(
               { context, request },
               { name: EINSTEIN_RECOMMENDERS.CART_RECENTLY_VIEWED, ...(currency ? { currency } : {}) }
-          )
+          ).then(filterCartRecommendations)
         : Promise.resolve<Recommendation>({});
 
     // Rule-based bonus carousels live below the fold. Defer them so the cart shell paints without waiting on N
@@ -202,6 +265,8 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
         .catch((): Record<string, ShopperSearch.schemas['ProductSearchHit'][]> => ({}));
 
     return {
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        contextRevision: context.get(shoppingContext)?.contextRevision,
         basketDataPromise,
         wishlistProductIdsPromise,
         cartMayAlsoLikePromise,
@@ -221,18 +286,19 @@ export const loader = ({ context, request }: Route.LoaderArgs): CartPageData => 
  *
  *   - Outer: `basketDataPromise`. On rejection, `<CartLoadError/>` renders an in-page error
  *     with retry. HTTP status stays 200.
- *   - Inner (over wishlist seed): `<CartBody>` is rendered identically in both the Suspense
- *     fallback (with `wishlistProductIds={[]}`) and the resolved branch (with the real ids),
- *     so the cart appears immediately and React reconciles the same `<CartBody>` tree without
- *     unmounting/remounting when wishlist resolves. The wishlist promise is pinned via lazy
- *     `useState` so cart-mutating revalidations cannot re-suspend this Await.
+ *   - Wishlist controls suspend independently, so deferred wishlist data cannot remount
+ *     the cart or replace a shopper's action with an older initial snapshot.
  *
  * Wishlist failure silently degrades — `errorElement` renders `<CartBody>` with `[]`.
  */
 export default function Cart(): ReactElement {
     const { t } = useTranslation('cart');
+    const tFulfillment = useCartFulfillmentTranslation();
     const { t: tProduct } = useTranslation('product');
     const pageData = useLoaderData<typeof loader>();
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    const commerceCurrent = useCommerceResponseCurrent(pageData.contextRevision, pageData);
+    const navigationRoot = useRouteLoaderData<typeof appLoader>('routes/_app')?.root;
 
     // Pin the wishlist promise to its first reference for the lifetime of this component
     // instance. The wishlist seed is a one-shot init value (cart-line wishlist hooks track
@@ -255,7 +321,7 @@ export default function Cart(): ReactElement {
     // shape under the basket-loading skeleton (gate A) and under the rec Suspense fallbacks.
     // Recommendations gated per-vertical (see loader). When off, both the reserved-space skeleton
     // and the live slot are undefined so CartContent / CartSkeleton render no recommendation region.
-    const mayAlsoLikeTitle = tProduct('recommendations.youMightAlsoLike');
+    const mayAlsoLikeTitle = tFulfillment('recommendations.youMightAlsoLike');
     const recentlyViewedTitle = tProduct('recommendations.recentlyViewed');
     const recommendationsSkeleton = uiConfig.pages.cart.showRecommendations ? (
         <div className="mt-16 space-y-16">
@@ -280,6 +346,24 @@ export default function Cart(): ReactElement {
         </div>
     ) : undefined;
 
+    // The basket cookie is the only signal available before the basket loads. When it says the cart is
+    // empty, the empty state is the page's largest content and needs no basket data, so paint it with the
+    // first HTML instead of a skeleton. Without the cookie, the shopper (guest or registered) may still have
+    // a server basket, so they keep the skeleton rather than a false "cart is empty" message.
+    const { basketSnapshot } = pageData;
+    const likelyEmpty = basketSnapshot?.uniqueProductCount === 0;
+    const basketLoadingFallback = likelyEmpty ? (
+        <CartEmpty />
+    ) : (
+        <CartSkeleton
+            productItemCount={Math.min(basketSnapshot?.uniqueProductCount ?? 1, MAX_SKELETON_ITEM_ROWS)}
+            recommendationsSlot={recommendationsSkeleton}
+        />
+    );
+
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    if (!commerceCurrent) return basketLoadingFallback;
+
     return (
         <>
             <SeoMeta
@@ -287,46 +371,21 @@ export default function Cart(): ReactElement {
                 description={t('meta.description', {
                     defaultValue: 'Review the items in your shopping cart and continue to checkout.',
                 })}
+                // The cart is shopper-specific and transactional, so it's never a search landing page.
+                noIndex
+                noFollow
                 openGraph={{ type: 'website', url: pageData.pageUrl }}
             />
-            <Suspense
-                fallback={
-                    <CartSkeleton
-                        productItemCount={pageData.basketSnapshot?.uniqueProductCount ?? 0}
-                        recommendationsSlot={recommendationsSkeleton}
-                    />
-                }>
+            <Suspense fallback={basketLoadingFallback}>
                 <Await resolve={pageData.basketDataPromise} errorElement={<CartLoadError />}>
                     {(basketData) => (
-                        <Suspense
-                            fallback={
-                                <CartBody
-                                    basketData={basketData}
-                                    wishlistProductIds={[]}
-                                    recommendationsSlot={recommendationsSlot}
-                                    ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                />
-                            }>
-                            <Await
-                                resolve={pinnedWishlistPromise}
-                                errorElement={
-                                    <CartBody
-                                        basketData={basketData}
-                                        wishlistProductIds={[]}
-                                        recommendationsSlot={recommendationsSlot}
-                                        ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                    />
-                                }>
-                                {(wishlistProductIds: string[]) => (
-                                    <CartBody
-                                        basketData={basketData}
-                                        wishlistProductIds={wishlistProductIds}
-                                        recommendationsSlot={recommendationsSlot}
-                                        ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
-                                    />
-                                )}
-                            </Await>
-                        </Suspense>
+                        <CartBody
+                            navigationRoot={navigationRoot}
+                            basketData={basketData}
+                            wishlistProductIdsPromise={pinnedWishlistPromise}
+                            recommendationsSlot={recommendationsSlot}
+                            ruleBasedBonusProductsPromise={pageData.ruleBasedBonusProductsPromise}
+                        />
                     )}
                 </Await>
             </Suspense>
@@ -340,29 +399,61 @@ export default function Cart(): ReactElement {
  * and stripped-BOPIS code paths.
  */
 function CartBody({
+    navigationRoot,
     basketData,
-    wishlistProductIds,
+    wishlistProductIdsPromise,
     recommendationsSlot,
     ruleBasedBonusProductsPromise,
 }: {
+    navigationRoot?: Promise<ShopperProducts.schemas['Category'] | undefined>;
     basketData: Awaited<CartPageData['basketDataPromise']>;
-    wishlistProductIds: string[];
+    wishlistProductIdsPromise: Promise<string[]>;
     recommendationsSlot?: ReactElement;
     ruleBasedBonusProductsPromise: CartPageData['ruleBasedBonusProductsPromise'];
 }): ReactElement {
-    const content = (
+    const { basket } = basketData;
+    const isEmpty = !basket.productItems?.length;
+    const updateBasket = useBasketUpdater();
+    const emptyHeading = useRef<HTMLDivElement>(null);
+    const wasPopulated = useRef(!isEmpty);
+
+    // Populated carts sync in CartContent. The empty path still publishes the basket
+    // when the last item is removed, so the header and mini cart can reconcile.
+    useLayoutEffect(() => {
+        if (isEmpty && basket.basketId) updateBasket(basket);
+        if (isEmpty && wasPopulated.current && document.activeElement === document.body) emptyHeading.current?.focus();
+        wasPopulated.current = !isEmpty;
+    }, [basket, isEmpty, updateBasket]);
+
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    const deliverySlotConfig = (useConfig() as AppConfig).deliverySlots;
+    const slotsEnabled = deliverySlotConfig?.enabled === true && deliverySlotConfig.mode === 'store';
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+    if (isEmpty) return <CartEmpty headingRef={emptyHeading} />;
+
+    const renderContent = (fulfillmentContext?: CartFulfillmentContext): ReactElement => (
         <CartContent
+            navigationRoot={navigationRoot}
             basket={basketData.basket}
             productsByItemId={basketData.productsByItemId}
             bonusProductsById={basketData.bonusProductsById}
             promotions={basketData.promotions}
-            wishlistProductIds={wishlistProductIds}
+            wishlistProductIdsPromise={wishlistProductIdsPromise}
             recommendationsSlot={recommendationsSlot}
             ruleBasedBonusProductsPromise={ruleBasedBonusProductsPromise}
+            fulfillmentContext={fulfillmentContext}
         />
     );
 
     const wrappers: ((children: ReactElement) => ReactElement)[] = [(children) => children];
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    wrappers.push((children) => (
+        <CartReviewProvider basket={basketData.basket} initialReviewPromise={basketData.storeCartReview}>
+            {children}
+        </CartReviewProvider>
+    ));
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     // @sfdc-extension-block-start SFDC_EXT_BOPIS
     wrappers.push((children) => (
         <PickupProvider
@@ -377,5 +468,28 @@ function CartBody({
     ));
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
-    return wrappers.reduceRight((children, wrap) => wrap(children), content);
+    // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+    if (slotsEnabled)
+        wrappers.push(() => (
+            <CartSlotBridge
+                initialSlot={basketData.initialSlot}
+                basketId={basketData.basket.basketId}
+                postalCode={basketData.basket.shipments?.[0]?.shippingAddress?.postalCode}
+                shippingMethodId={basketData.basket.shipments?.[0]?.shippingMethod?.id}>
+                {renderContent}
+            </CartSlotBridge>
+        ));
+    // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
+    return (
+        <Suspense
+            fallback={
+                <CartSkeleton
+                    productItemCount={Math.min(basket.productItems?.length ?? 1, MAX_SKELETON_ITEM_ROWS)}
+                    recommendationsSlot={recommendationsSlot}
+                />
+            }>
+            {wrappers.reduceRight((children, wrap) => wrap(children), renderContent())}
+        </Suspense>
+    );
 }

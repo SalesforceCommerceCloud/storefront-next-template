@@ -15,7 +15,7 @@
  */
 import { useState, useEffect, useMemo, useCallback, type ReactElement } from 'react';
 import type { ShopperProducts } from '@/scapi';
-import { useFetcher } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useTranslation } from 'react-i18next';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -90,11 +90,11 @@ export function BonusProductModal({
     // auto-retry on reopen (user must click the Retry button). Per-open-session retry is
     // tracked as a follow-up.
     useEffect(() => {
-        if (open && fetcher.state === 'idle' && !fetcher.success && !fetcher.errors) {
+        if (open && fetcher.state === 'idle' && !fetcher.qualificationPending && !fetcher.success && !fetcher.errors) {
             void fetcher.load();
         }
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, fetcher.state, fetcher.success, fetcher.errors]);
+    }, [open, fetcher.state, fetcher.success, fetcher.errors, fetcher.qualificationPending]);
 
     // Derive the current product from fetcher.data. useScapiFetcher keys the fetcher on the
     // encoded productId, so when productId changes mid-session the fetcher resets and this
@@ -122,6 +122,9 @@ export function BonusProductModal({
         }
 
         if (addToCartFetcher.state === 'idle' && addToCartFetcher.data) {
+            if (addToCartFetcher.data.basketRefreshed && addToCartFetcher.data.basket) {
+                updateBasket(addToCartFetcher.data.basket);
+            }
             if (addToCartFetcher.data.success && addToCartFetcher.data.basket) {
                 // Publish the new revision so useBasket() consumers stay in sync, matching the other basket
                 // mutation handlers. Dedups by `lastModified`. Shape-safe: no basket read or mutation sets
@@ -239,8 +242,13 @@ export function BonusProductModal({
             </Button>
         );
     };
-    const isLoading = !currentProduct && fetcher.state !== 'idle';
-    const fetcherErrored = !currentProduct && fetcher.state === 'idle' && !fetcher.success && fetcher.errors != null;
+    const isLoading = !currentProduct && (fetcher.state !== 'idle' || fetcher.qualificationPending === true);
+    const fetcherErrored =
+        !currentProduct &&
+        !fetcher.qualificationPending &&
+        fetcher.state === 'idle' &&
+        !fetcher.success &&
+        fetcher.errors != null;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "おすすめ商品"
+        },
+        "contentCarousel": {
+            "label": "コンテンツカルーセル",
+            "emptyLabel": "コンテンツカルーセル",
+            "play": "スライドショーを再生",
+            "pause": "スライドショーを一時停止",
+            "position": "{{count}}件中{{current}}件目"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "買い物カゴの商品を編集",
         "quickAddTitle": "クイック追加",
         "loadError": "商品詳細を読み込めませんでした。もう一度お試しください。",
+        "degradedLoadError": "現在、商品詳細を表示できません。",
         "retry": "再試行",
         "loadingProduct": "読み込み中..."
     },
@@ -329,6 +337,10 @@
         "insufficientStock": "在庫が不足しています。"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "こちらもどうぞ"
+        },
+        "handoffWarning": "ログインしましたが、カートの移行を確認できませんでした。お支払い前にカートをご確認ください。",
         "title": "買い物カゴ",
         "delivery": {
             "heading": "配送 - {{totalCount}} 点中 {{deliveryCount}} 点",
@@ -1467,6 +1479,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "問題が発生しました",
+        "defaultDescription": "エラーが発生しました",
+        "goToHomepage": "ホームページへ"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1691,5 +1708,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "アシスタントセッションを開始できませんでした。もう一度お試しください。",
+        "headerText": "ショッピングアシスタント",
+        "disclaimerMarkdown": "AI が生成した回答は不正確な場合があります。重要な情報はご確認ください。"
     }
 }

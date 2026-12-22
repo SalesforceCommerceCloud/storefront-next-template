@@ -25,14 +25,19 @@
      * Matches the header's measured height so keyboard navigation and anchor links scroll the
      * target element clear of the header. (WCAG 2.1 SC 2.4.7 Focus Visible) */
     html {
-        scroll-padding-top: var(--header-height, 145px);
+        scroll-padding-top: calc(var(--header-height, 145px) + var(--agent-banner-height, 0px));
         scrollbar-gutter: stable;
     }
 
     @media (min-width: 64rem) {
         html {
-            scroll-padding-top: var(--header-height, 105px);
+            scroll-padding-top: calc(var(--header-height, 105px) + var(--agent-banner-height, 0px));
         }
+    }
+
+    /* Header controls are already visible; reserving header space makes caret scrolling move the page. */
+    html:has(header :focus) {
+        scroll-padding-top: 0;
     }
 
     /* Cursor pointer for all interactive elements */

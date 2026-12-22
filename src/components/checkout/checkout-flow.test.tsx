@@ -18,7 +18,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setupServer } from 'msw/node';
 import { http, HttpResponse } from 'msw';
-import { mockAltSiteObject } from '@/test-utils/config';
+import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import { useCheckoutContext } from '@/hooks/use-checkout';
 import CheckoutFormPage from './checkout-form-page';
 import { resourceRoutes } from '@/route-paths';
@@ -262,6 +262,16 @@ const mockUseNavigation = vi.fn();
 const mockUseFetcher = vi.fn();
 const mockUseSearchParams = vi.fn();
 
+// @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useOptionalStoreLocatorApi: () => undefined,
+    useSelectedStoreSource: () => undefined,
+    useStoreLocator: (
+        selector: (s: { setSelectedStoreInfo: ReturnType<typeof vi.fn>; selectedStoreInfo: null }) => unknown
+    ) => selector({ setSelectedStoreInfo: vi.fn(), selectedStoreInfo: null }),
+}));
+// @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
 vi.mock('react-router', async () => {
     const actual = await vi.importActual('react-router');
     const React = await import('react');
@@ -276,6 +286,7 @@ vi.mock('react-router', async () => {
         useLoaderData: () => mockUseLoaderData(),
         useNavigation: () => mockUseNavigation(),
         useFetcher: () => mockUseFetcher(),
+        useFormAction: () => '.',
         useSearchParams: () => mockUseSearchParams(),
     };
 });
@@ -293,6 +304,7 @@ vi.mock('@/providers/basket', () => ({
         paymentInstruments: [],
     }),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => vi.fn(),
 }));
 
 vi.mock('@/providers/auth', () => ({
@@ -343,6 +355,9 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({
                 einstein: { enabled: true },
             },
         },
+        commerce: {
+            perCurrencyShippingMethodIds: false,
+        },
     })),
 }));
 
@@ -352,6 +367,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
         ...actual,
         useSite: vi.fn(() => ({
             site: { id: mockAltSiteObject.id, defaultLocale: mockAltSiteObject.defaultLocale },
+            locale: mockAltLocale,
             language: mockAltSiteObject.defaultLocale,
             currency: mockAltSiteObject.defaultCurrency,
         })),

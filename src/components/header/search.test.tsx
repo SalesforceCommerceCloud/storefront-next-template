@@ -78,14 +78,14 @@ const mockUseTransformSearchSuggestions = vi.mocked(useTransformSearchSuggestion
 
 // --- Helpers ---
 
-const renderSearchBar = (config: AppConfig = mockConfig) => {
+const renderSearchBar = (config: AppConfig = mockConfig, variant: 'default' | 'filled' = 'default') => {
     const router = createMemoryRouter(
         [
             {
                 path: '*',
                 element: (
                     <AllProvidersWrapper config={config}>
-                        <SearchBar />
+                        <SearchBar variant={variant} />
                     </AllProvidersWrapper>
                 ),
             },
@@ -110,6 +110,14 @@ describe('SearchBar Component', () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    test('filled search keeps the labelled combobox and uses semantic surface utilities', () => {
+        renderSearchBar(mockConfig, 'filled');
+        const search = screen.getByRole('combobox');
+        expect(search).toHaveAccessibleName();
+        expect(search).toHaveClass('bg-muted', 'text-foreground', 'border-transparent', 'h-12');
+        expect(search.closest('form')).toHaveClass('w-full');
     });
 
     describe('Basic Rendering', () => {
@@ -332,6 +340,30 @@ describe('SearchBar Component', () => {
             fireEvent.mouseDown(item);
 
             expect(mockNavigate).toHaveBeenCalledWith('/test-link');
+        });
+
+        it('opens the suggestions panel below the agent banner as well as the header', () => {
+            mockUseSearchSuggestions.mockReturnValue({
+                data: { suggestions: [{ value: 'test' }] },
+                refetch: mockRefetch,
+            } as any);
+            mockUseTransformSearchSuggestions.mockReturnValue({
+                categorySuggestions: [{ name: 'Test Category', link: '/test-link' }],
+                productSuggestions: [],
+            } as any);
+
+            renderSearchBar();
+
+            const input = screen.getByRole('combobox');
+            fireEvent.change(input, { target: { value: 'test query' } });
+            fireEvent.focus(input);
+            act(() => {
+                vi.runAllTimers();
+            });
+
+            const panel = screen.getByRole('dialog');
+            expect(panel.style.top).toBe('calc(var(--header-height) + var(--agent-banner-height, 0px))');
+            expect(panel.style.maxHeight).toContain('- var(--agent-banner-height, 0px)');
         });
 
         it('should not show "No suggestions found" when no suggestions available', () => {

@@ -19,7 +19,8 @@ import { action as actionImpl } from './action.cart-pickup-store-update';
 
 const action = actionImpl as unknown as (args: any) => ReturnType<typeof actionImpl>;
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
-import { updateShipmentForPickup } from '@/extensions/bopis/lib/api/shipment.server';
+import { preparePickupDestination } from '@/extensions/bopis/lib/api/pickup-destination.server';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
 import { isStoreOutOfStock } from '@/lib/product/inventory-utils';
 import { getPickupShipment, getPickupProductItemsForStore } from '@/extensions/bopis/lib/basket-utils';
 import { getStoreInventoryId } from '@/extensions/bopis/lib/api/stores.server';
@@ -27,8 +28,33 @@ import { createApiClients } from '@/lib/api-clients.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import type { ShopperBasketsV2, ShopperProducts } from '@/scapi';
 
+const nativeMode = vi.hoisted(() => ({ enabled: false, storeSelectionEnabled: true }));
+const confirmed = vi.hoisted(() => ({ enabled: false }));
+vi.mock('@salesforce/storefront-next-runtime/config', async (original) => ({
+    ...(await original<typeof import('@salesforce/storefront-next-runtime/config')>()),
+    getConfig: () => ({
+        pages: { cart: { allowMixedFulfillment: false } },
+        features: {
+            storeEntry: { enabled: true },
+            localInventory: { enabled: false },
+            shopperContext: {
+                ...nativeMode,
+                storeSelection: {
+                    confirmedChanges: confirmed.enabled
+                        ? {
+                              strategy: 'recoverable-sequential',
+                              shippingMethodsByCurrency: { USD: { pickup: 'pickup' } },
+                          }
+                        : undefined,
+                },
+            },
+        },
+    }),
+}));
+vi.mock('@/middlewares/auth.server', () => ({ getAuth: () => ({ customerId: 'test-customer' }) }));
 vi.mock('@/middlewares/basket.server');
-vi.mock('@/extensions/bopis/lib/api/shipment.server');
+vi.mock('@/extensions/bopis/lib/api/pickup-destination.server');
+vi.mock('@/lib/cart/fulfillment-change.server');
 vi.mock('@/lib/product/inventory-utils');
 vi.mock('@/extensions/bopis/lib/basket-utils');
 vi.mock('@/extensions/bopis/lib/api/stores.server', () => ({
@@ -153,24 +179,37 @@ describe('action.cart-pickup-store-update', () => {
     } as unknown as Readonly<RouterContextProvider>;
 
     beforeEach(() => {
+        nativeMode.enabled = false;
+        confirmed.enabled = false;
         vi.clearAllMocks();
         vi.mocked(getBasket).mockResolvedValue(
             createBasketResource(mockBasketWithPickupItems as ShopperBasketsV2.schemas['Basket']) as any
         );
-        vi.mocked(updateShipmentForPickup).mockResolvedValue(mockUpdatedBasket);
+        vi.mocked(preparePickupDestination).mockResolvedValue({
+            shipmentId: 'me',
+            attributes: { c_fromStoreId: mockStoreId },
+            shippingAddress: { address1: 'New store address' },
+            shippingMethodId: 'pickup',
+        });
+        vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+            basket: mockUpdatedBasket,
+            calculation: 'verified',
+        });
         vi.mocked(isStoreOutOfStock).mockReturnValue(false);
         vi.mocked(getPickupShipment).mockReturnValue({
             shipmentId: 'me',
             c_fromStoreId: 'old-store-123',
         } as ShopperBasketsV2.schemas['Shipment']);
-        vi.mocked(getPickupProductItemsForStore).mockImplementation((basket, storeId) => {
-            if (!basket?.productItems || !basket?.shipments) return [];
-            // Return items that belong to shipments with the matching storeId
-            const shipmentIds = basket.shipments
-                .filter((s) => s.shipmentId && s.c_fromStoreId === storeId)
-                .map((s) => s.shipmentId);
-            return basket.productItems.filter((item) => item.shipmentId && shipmentIds.includes(item.shipmentId));
-        });
+        vi.mocked(getPickupProductItemsForStore)
+            .mockReset()
+            .mockImplementation((basket, storeId) => {
+                if (!basket?.productItems || !basket?.shipments) return [];
+                // Return items that belong to shipments with the matching storeId
+                const shipmentIds = basket.shipments
+                    .filter((s) => s.shipmentId && s.c_fromStoreId === storeId)
+                    .map((s) => s.shipmentId);
+                return basket.productItems.filter((item) => item.shipmentId && shipmentIds.includes(item.shipmentId));
+            });
         vi.mocked(getStoreInventoryId).mockResolvedValue(mockInventoryId);
         vi.mocked(createApiClients).mockReturnValue(mockApiClients as any);
         mockShopperBasketsV2.getBasket.mockResolvedValue({
@@ -180,6 +219,17 @@ describe('action.cart-pickup-store-update', () => {
     });
 
     describe('action', () => {
+        test('requires confirmation only when the whole-basket integration is explicitly enabled', async () => {
+            nativeMode.enabled = true;
+            confirmed.enabled = true;
+            const request = new Request(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, { method: 'PATCH' });
+            const result = await action({ request, context: mockContext });
+            expectStatus(result, 409);
+            expect(result.data.success).toBe(false);
+            expect(getBasket).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
+        });
+
         test('returns error for non-PATCH requests', async () => {
             const request = new Request(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, {
                 method: 'POST',
@@ -264,7 +314,7 @@ describe('action.cart-pickup-store-update', () => {
             const json = response.data;
             expect(json.success).toBe(false);
             expect(json.error?.message).toBe('No pickup shipment found. Cannot change pickup store.');
-            expect(updateShipmentForPickup).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
         });
 
         test('returns error when store and inventory IDs do not match', async () => {
@@ -278,20 +328,13 @@ describe('action.cart-pickup-store-update', () => {
             const response = await action({ request, context: mockContext, params: {} });
             expectStatus(response, 400);
             expect(response.data.error?.message).toBe('Pickup store and inventory do not match');
-            expect(updateShipmentForPickup).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
         });
 
         test('successfully updates pickup store when no pickup items exist', async () => {
             const basketWithoutPickup: Partial<ShopperBasketsV2.schemas['Basket']> = {
                 basketId: mockBasketId,
-                productItems: [
-                    {
-                        itemId: 'item-1',
-                        productId: 'product-1',
-                        quantity: 1,
-                        shipmentId: 'me',
-                    },
-                ],
+                productItems: [],
                 shipments: [
                     {
                         shipmentId: 'me',
@@ -304,15 +347,6 @@ describe('action.cart-pickup-store-update', () => {
                 createBasketResource(basketWithoutPickup as ShopperBasketsV2.schemas['Basket']) as any
             );
             vi.mocked(getPickupProductItemsForStore).mockReturnValue([]); // No pickup items
-            vi.mocked(updateShipmentForPickup).mockResolvedValue({
-                ...basketWithoutPickup,
-                shipments: [
-                    {
-                        shipmentId: 'me',
-                        c_fromStoreId: mockStoreId,
-                    },
-                ],
-            } as ShopperBasketsV2.schemas['Basket']);
 
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
@@ -327,11 +361,16 @@ describe('action.cart-pickup-store-update', () => {
             expectStatus(response, 200);
             const json = response.data;
             expect(json.success).toBe(true);
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', mockStoreId);
+            expect(preparePickupDestination).toHaveBeenCalledWith(mockContext, {
+                basket: expect.objectContaining({ basketId: mockBasketId }),
+                storeId: mockStoreId,
+                shipmentId: 'me',
+                signal: request.signal,
+            });
             expect(updateBasketResource).toHaveBeenCalled();
         });
 
-        test('successfully updates pickup store when all items are in stock', async () => {
+        test('successfully updates an in-stock pickup group without native context', async () => {
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
                 inventoryId: mockInventoryId,
@@ -366,36 +405,36 @@ describe('action.cart-pickup-store-update', () => {
             expect(isStoreOutOfStock).toHaveBeenCalledWith(mockProduct2, mockInventoryId, 1);
 
             // Verify shipment was updated
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', mockStoreId);
+            expect(preparePickupDestination).toHaveBeenCalledWith(mockContext, {
+                basket: expect.objectContaining({ basketId: mockBasketId }),
+                storeId: mockStoreId,
+                shipmentId: 'me',
+                signal: request.signal,
+            });
 
             // Verify items were updated with new inventory ID
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: mockBasketId },
-                },
-                body: expect.arrayContaining([
-                    expect.objectContaining({
-                        itemId: 'item-1',
-                        productId: 'product-1',
-                        quantity: 2,
-                        inventoryId: mockInventoryId,
-                    }),
-                    expect.objectContaining({
-                        itemId: 'item-2',
-                        productId: 'product-2',
-                        quantity: 1,
-                        inventoryId: mockInventoryId,
-                    }),
-                ]),
-            });
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: expect.arrayContaining([
+                        expect.objectContaining({
+                            itemId: 'item-1',
+                            productId: 'product-1',
+                            quantity: 2,
+                            inventoryId: mockInventoryId,
+                        }),
+                        expect.objectContaining({
+                            itemId: 'item-2',
+                            productId: 'product-2',
+                            quantity: 1,
+                            inventoryId: mockInventoryId,
+                        }),
+                    ]),
+                })
+            );
 
-            // Verify basket was refreshed using new API clients
-            expect(createApiClients).toHaveBeenCalledWith(mockContext);
-            expect(mockShopperBasketsV2.getBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: mockBasketId },
-                },
-            });
+            // The executor result is the only basket published after verification.
+            expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
 
             expect(updateBasketResource).toHaveBeenCalled();
         });
@@ -466,7 +505,7 @@ describe('action.cart-pickup-store-update', () => {
             expect(json.error?.message).toContain('out of stock');
 
             // Verify shipment was NOT updated
-            expect(updateShipmentForPickup).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
             expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
         });
 
@@ -566,6 +605,29 @@ describe('action.cart-pickup-store-update', () => {
             });
         });
 
+        test('rejects leaving an occupied pickup group at another store', async () => {
+            vi.mocked(getBasket).mockResolvedValue(
+                createBasketResource({
+                    ...mockBasketWithPickupItems,
+                    shipments: [
+                        ...(mockBasketWithPickupItems.shipments ?? []),
+                        { shipmentId: 'other-pickup', c_fromStoreId: 'another-store' },
+                    ],
+                    productItems: [
+                        ...(mockBasketWithPickupItems.productItems ?? []),
+                        { itemId: 'other-line', productId: 'product-3', quantity: 1, shipmentId: 'other-pickup' },
+                    ],
+                }) as any
+            );
+            const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
+                storeId: mockStoreId,
+                inventoryId: mockInventoryId,
+            });
+            const response = await action({ request, context: mockContext, params: {} });
+            expectStatus(response, 409);
+            expect(preparePickupDestination).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
+        });
         test('handles duplicate product IDs correctly', async () => {
             const basketWithDuplicates: Partial<ShopperBasketsV2.schemas['Basket']> = {
                 basketId: mockBasketId,
@@ -606,6 +668,8 @@ describe('action.cart-pickup-store-update', () => {
                 params: {},
             });
 
+            expect(isStoreOutOfStock).toHaveBeenCalledWith(mockProduct1, mockInventoryId, 3);
+
             // Should only fetch product-1 once (duplicates removed)
             expect(mockShopperProducts.getProducts).toHaveBeenCalledWith({
                 params: {
@@ -620,6 +684,25 @@ describe('action.cart-pickup-store-update', () => {
             });
         });
 
+        test('rejects duplicate SKU demand that exceeds total destination stock before preparing the group', async () => {
+            const basket = {
+                ...mockBasketWithPickupItems,
+                productItems: [
+                    { itemId: 'one', productId: 'product-1', quantity: 2, shipmentId: 'me' },
+                    { itemId: 'two', productId: 'product-1', quantity: 2, shipmentId: 'me' },
+                ],
+            };
+            vi.mocked(getBasket).mockResolvedValue(createBasketResource(basket) as any);
+            vi.mocked(isStoreOutOfStock).mockImplementation((_product, _inventoryId, quantity = 1) => quantity > 3);
+            const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
+                storeId: mockStoreId,
+                inventoryId: mockInventoryId,
+            });
+            const response = await action({ request, context: mockContext, params: {} });
+            expectStatus(response, 422);
+            expect(preparePickupDestination).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
+        });
         test('handles empty products response gracefully', async () => {
             mockShopperProducts.getProducts.mockResolvedValue({ data: { data: undefined } });
 
@@ -638,12 +721,12 @@ describe('action.cart-pickup-store-update', () => {
             expectStatus(response, 200);
             const json = response.data;
             expect(json.success).toBe(true);
-            expect(updateShipmentForPickup).toHaveBeenCalled();
+            expect(preparePickupDestination).toHaveBeenCalled();
         });
 
         test('handles API errors during update', async () => {
             const mockError = new Error('API Error');
-            mockShopperBasketsV2.updateItemsInBasket.mockRejectedValue(mockError);
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(mockError);
 
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
@@ -663,7 +746,7 @@ describe('action.cart-pickup-store-update', () => {
 
         test('handles errors during shipment update', async () => {
             const mockError = new Error('Shipment update failed');
-            vi.mocked(updateShipmentForPickup).mockRejectedValue(mockError);
+            vi.mocked(preparePickupDestination).mockRejectedValue(mockError);
 
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
@@ -681,71 +764,32 @@ describe('action.cart-pickup-store-update', () => {
             expect(json.error?.message).toBe('Shipment update failed');
         });
 
-        test('rolls back shipment update when error occurs after shipment update', async () => {
-            const originalStoreId = 'old-store-123';
-            const mockError = new Error('Item update failed');
-
-            // Mock successful shipment update, but item update fails
-            vi.mocked(updateShipmentForPickup)
-                .mockResolvedValueOnce(mockUpdatedBasket) // First call succeeds
-                .mockResolvedValueOnce(mockBasketWithPickupItems); // Rollback succeeds
-
-            mockShopperBasketsV2.updateItemsInBasket.mockRejectedValue(mockError);
-
+        test('does not roll back or replay after an uncertain assignment response', async () => {
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new Error('Item update failed'));
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
                 inventoryId: mockInventoryId,
             });
-
-            const response = await action({
-                request,
-                context: mockContext,
-                params: {},
-            });
+            const response = await action({ request, context: mockContext, params: {} });
             expectStatus(response, 500);
-            const json = response.data;
-            expect(json.success).toBe(false);
-            expect(json.error?.message).toBe('Item update failed');
-
-            // Verify shipment was updated first
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', mockStoreId);
-
-            // Verify rollback was called with original store ID
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', originalStoreId);
-            expect(updateShipmentForPickup).toHaveBeenCalledTimes(2);
+            expect(response.data.success).toBe(false);
+            expect(response.data.error?.message).toBe('Item update failed');
+            expect(applyFulfillmentAssignments).toHaveBeenCalledTimes(1);
+            expect(preparePickupDestination).toHaveBeenCalledTimes(1);
+            expect(updateBasketResource).not.toHaveBeenCalled();
         });
 
-        test('handles rollback failure gracefully', async () => {
-            const originalStoreId = 'old-store-123';
-            const mockError = new Error('Item update failed');
-            const rollbackError = new Error('Rollback failed');
-
-            // Mock successful shipment update, item update fails, and rollback also fails
-            vi.mocked(updateShipmentForPickup)
-                .mockResolvedValueOnce(mockUpdatedBasket as any) // First call succeeds
-                .mockRejectedValueOnce(rollbackError); // Rollback fails
-
-            mockShopperBasketsV2.updateItemsInBasket.mockRejectedValue(mockError);
-
+        test('does not publish an unverified executor result', async () => {
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new Error('Verification failed'));
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
                 inventoryId: mockInventoryId,
             });
-
-            const response = await action({
-                request,
-                context: mockContext,
-                params: {},
-            });
-
-            // Should still return the original error, not the rollback error
+            const response = await action({ request, context: mockContext, params: {} });
             expectStatus(response, 500);
-            const json = response.data;
-            expect(json.success).toBe(false);
-            expect(json.error?.message).toBe('Item update failed');
-
-            // Verify rollback was attempted
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', originalStoreId);
+            expect(response.data.success).toBe(false);
+            expect(response.data.error?.message).toBe('Verification failed');
+            expect(updateBasketResource).not.toHaveBeenCalled();
         });
 
         test('does not rollback when shipment was not updated', async () => {
@@ -767,7 +811,7 @@ describe('action.cart-pickup-store-update', () => {
             expect(json.error?.message).toContain('out of stock');
 
             // Verify shipment was NOT updated (error occurred before update)
-            expect(updateShipmentForPickup).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
         });
 
         test('does not rollback when original store ID is missing', async () => {
@@ -811,137 +855,56 @@ describe('action.cart-pickup-store-update', () => {
             expect(json.error?.message).toBe('No pickup shipment found. Cannot change pickup store.');
 
             // Verify shipment was NOT updated (error occurred before update)
-            expect(updateShipmentForPickup).not.toHaveBeenCalled();
+            expect(preparePickupDestination).not.toHaveBeenCalled();
         });
 
-        test('rolls back when error occurs during basket retrieval after item update', async () => {
-            const originalStoreId = 'old-store-123';
-            const mockError = new Error('Basket retrieval failed');
-
-            // Mock successful shipment update and item update, but basket retrieval fails
-            vi.mocked(updateShipmentForPickup)
-                .mockResolvedValueOnce(mockUpdatedBasket) // First call succeeds
-                .mockResolvedValueOnce(mockBasketWithPickupItems); // Rollback succeeds
-
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({} as any);
-            mockShopperBasketsV2.getBasket.mockRejectedValue(mockError);
-
+        test('does not restore the previous store when final basket read fails', async () => {
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new Error('Basket retrieval failed'));
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
                 inventoryId: mockInventoryId,
             });
-
-            const response = await action({
-                request,
-                context: mockContext,
-                params: {},
-            });
+            const response = await action({ request, context: mockContext, params: {} });
             expectStatus(response, 500);
-            const json = response.data;
-            expect(json.success).toBe(false);
-            expect(json.error?.message).toBe('Basket retrieval failed');
-
-            // Verify rollback was called
-            expect(updateShipmentForPickup).toHaveBeenCalledWith(mockContext, mockBasketId, 'me', originalStoreId);
-            expect(updateShipmentForPickup).toHaveBeenCalledTimes(2);
-        });
-
-        test('skips item update when no pickup items found after shipment update', async () => {
-            const basketAfterUpdate: Partial<ShopperBasketsV2.schemas['Basket']> = {
-                basketId: mockBasketId,
-                productItems: [
-                    {
-                        itemId: 'item-1',
-                        productId: 'product-1',
-                        quantity: 1,
-                        shipmentId: 'me',
-                    },
-                ],
-                shipments: [
-                    {
-                        shipmentId: 'me',
-                        c_fromStoreId: mockStoreId,
-                    },
-                ],
-            };
-
-            // Mock that after shipment update, getPickupProductItemsForStore returns empty array
-            vi.mocked(updateShipmentForPickup).mockResolvedValue(basketAfterUpdate);
-            vi.mocked(getPickupProductItemsForStore).mockReturnValueOnce(mockBasketWithPickupItems.productItems || []); // First call for validation
-            vi.mocked(getPickupProductItemsForStore).mockReturnValueOnce([]); // Second call after update returns empty
-
-            const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
-                storeId: mockStoreId,
-                inventoryId: mockInventoryId,
-            });
-
-            const response = await action({
-                request,
-                context: mockContext,
-                params: {},
-            });
-            expectStatus(response, 200);
-            const json = response.data;
-            expect(json.success).toBe(true);
-            // Should not update items if none match the new store
+            expect(response.data.success).toBe(false);
+            expect(response.data.error?.message).toBe('Basket retrieval failed');
+            expect(preparePickupDestination).toHaveBeenCalledTimes(1);
             expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
         });
 
-        test('handles items with missing itemId - API call fails and error is returned to user', async () => {
-            const basketWithMissingItemId: Partial<ShopperBasketsV2.schemas['Basket']> = {
-                basketId: mockBasketId,
-                productItems: [
-                    {
-                        // Missing itemId
-                        productId: 'product-1',
-                        quantity: 1,
-                        shipmentId: 'me',
-                    },
-                ],
-                shipments: [
-                    {
-                        shipmentId: 'me',
-                        c_fromStoreId: mockStoreId,
-                    },
-                ],
-            };
-
-            vi.mocked(updateShipmentForPickup).mockResolvedValue(basketWithMissingItemId);
-
-            const mockError = new Error('API Error: itemId is required');
-            mockShopperBasketsV2.updateItemsInBasket.mockRejectedValue(mockError);
-
+        test('plans assignments from original pickup membership before retargeting the group', async () => {
+            vi.mocked(getPickupProductItemsForStore)
+                .mockReturnValueOnce(mockBasketWithPickupItems.productItems || [])
+                .mockReturnValueOnce([]);
             const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
                 storeId: mockStoreId,
                 inventoryId: mockInventoryId,
             });
+            const response = await action({ request, context: mockContext, params: {} });
+            expectStatus(response, 200);
+            expect(getPickupProductItemsForStore).toHaveBeenCalledTimes(1);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: expect.arrayContaining([
+                        expect.objectContaining({ itemId: 'item-1', inventoryId: mockInventoryId }),
+                        expect.objectContaining({ itemId: 'item-2', inventoryId: mockInventoryId }),
+                    ]),
+                })
+            );
+        });
 
-            const response = await action({
-                request,
-                context: mockContext,
-                params: {},
+        test('returns executor validation errors without publishing a basket', async () => {
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new Error('Invalid assignment'));
+            const request = createFormDataRequest(`http://localhost${resourceRoutes.cartPickupStoreUpdate}`, 'PATCH', {
+                storeId: mockStoreId,
+                inventoryId: mockInventoryId,
             });
-
-            // API should be called with undefined itemId, which will fail
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: mockBasketId },
-                },
-                body: [
-                    {
-                        itemId: undefined,
-                        productId: 'product-1',
-                        quantity: 1,
-                        inventoryId: mockInventoryId,
-                    },
-                ],
-            });
-
-            // Error should be returned to user
+            const response = await action({ request, context: mockContext, params: {} });
             expectStatus(response, 500);
-            const json = response.data;
-            expect(json.success).toBe(false);
-            expect(json.error).toBeDefined();
+            expect(response.data.success).toBe(false);
+            expect(response.data.error?.message).toBe('Invalid assignment');
+            expect(updateBasketResource).not.toHaveBeenCalled();
         });
     });
 });

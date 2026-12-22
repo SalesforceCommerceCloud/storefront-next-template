@@ -881,6 +881,19 @@ describe('generateProductSchema', () => {
 });
 
 describe('deepMerge', () => {
+    it('preserves authored property names without merging into inherited prototypes', () => {
+        const override = JSON.parse(
+            '{"__proto__":{"pmtPrototypeProbe":true},"constructor":{"prototype":{"pmtPrototypeProbe":true}}}'
+        );
+        try {
+            const result = deepMerge({}, override);
+            expect(({} as Record<string, unknown>).pmtPrototypeProbe).toBeUndefined();
+            expect(Object.hasOwn(result, '__proto__')).toBe(true);
+            expect(JSON.parse(JSON.stringify(result))).toEqual(override);
+        } finally {
+            delete (Object.prototype as Record<string, unknown>).pmtPrototypeProbe;
+        }
+    });
     it('should return base unchanged when override is empty', () => {
         const base = { name: 'Product', price: '10' };
         const result = deepMerge(base, {});

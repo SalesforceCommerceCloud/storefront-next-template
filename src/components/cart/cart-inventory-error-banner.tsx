@@ -24,6 +24,7 @@ interface CartInventoryErrorBannerProps {
     issues: CartInventoryIssue[];
     className?: string;
     id?: string;
+    message?: string;
 }
 
 /**
@@ -40,6 +41,7 @@ export function CartInventoryErrorBanner({
     issues,
     className,
     id = 'cart-inventory-error',
+    message,
 }: CartInventoryErrorBannerProps): ReactElement | null {
     const { t } = useTranslation('cart');
 
@@ -48,7 +50,7 @@ export function CartInventoryErrorBanner({
     return (
         <Alert variant="destructive" className={className} id={id} role="alert" aria-live="polite">
             <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{t('inventory.blockMessage')}</AlertDescription>
+            <AlertDescription>{message ?? t('inventory.blockMessage')}</AlertDescription>
         </Alert>
     );
 }

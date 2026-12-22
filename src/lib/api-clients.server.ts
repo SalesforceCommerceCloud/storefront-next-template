@@ -13,42 +13,73 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { registerCommerceGuards } from '@/lib/scapi/commerce-guards.server';
 import type { RouterContextProvider } from 'react-router';
 import {
     createCommerceApiClients,
-    createClient,
     createOpenApiFetchClient,
     createAuthHelpers,
+    createTrustedAgentHelpers,
     createBasketHelpers,
     defaultQuerySerializer,
     BUILT_IN_CLIENT_DEFAULTS,
+    wrapPlatformFetch,
+    abortable,
     SLAS_AUTH_ENDPOINTS,
     type OperationMap,
     type Middleware,
+    AuthTokenInvalidError,
 } from '@salesforce/storefront-next-runtime/scapi';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
-import { AUTH_TOKEN_INVALID_ERROR, authContext, authStorageContext } from '@/middlewares/auth.utils';
+import {
+    AUTH_TOKEN_INVALID_ERROR,
+    authContext,
+    authStorageContext,
+    authTokenInvalidApiContext,
+    completedLoginRecoveryContext,
+    getScapiApiName,
+    scapiAuthenticationContext,
+    supersededCredentialsContext,
+    uncertainBasketHandoffContext,
+} from '@/middlewares/auth.utils';
 import { correlationContext } from '@/lib/correlation';
 import { getLogger } from '@/lib/logger.server';
 import { maintenanceContext } from '@/lib/maintenance';
+import {
+    getPageMetaTagsRemainingMs,
+    getPageMetaTagsSignal,
+    isPageMetaTagsRequest,
+} from '@/lib/seo/page-meta-tags-policy';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getScapiBaseUrl, isAbsoluteURL } from '@/lib/utils';
+import { maskSensitivePath } from '@/lib/utils.server';
 import { getAppOrigin } from '@/lib/origin';
-import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { customClients, type AppClients } from '@/scapi/custom-clients';
 import { scapiMiddlewareContext } from '@/lib/scapi-middleware';
+import { getApiClientStats, type ApiClientStats } from '@/lib/api-clients.stats.server';
 import {
     createNonPersonalizedResponseMiddleware,
     type ScapiClientProvenance,
 } from '@/lib/scapi/non-personalized-response.server';
+import { contextDegradedError, isContextDegraded } from '@/lib/auth/context-readiness.server';
+import { hasContextDependentExpansion } from '@/lib/api/degraded-catalog.server';
 import { defaultNonPersonalizedResponseClassifier } from '@/lib/scapi/non-personalized-response-policy.server';
+import {
+    getTrustedAgentSettings,
+    trustedAgentContext,
+    requireTrustedAgentReauthorization,
+} from '@/lib/auth/trusted-agent/session.server';
+import { onAuthenticationChange } from '@/lib/auth/commerce-context.server';
+import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
 
 type CustomClientConfigEntry = {
     key: string;
+    apiType?: 'scapi' | 'slas';
     basePath: string;
     ops: OperationMap;
     locale: boolean;
     orgPrefix: boolean;
+    serviceAccount?: boolean;
 };
 
 type ActiveClient = {
@@ -61,11 +92,17 @@ type ActiveClient = {
 
 type ContextLike = RouterContextProvider | Readonly<RouterContextProvider>;
 
+export type ApiClientOptions = {
+    /** Bypass the request-local GET/HEAD registry for authoritative rereads. Not a native writer fence. */
+    readCache?: 'request' | 'bypass';
+};
+
 /** Header name for SFCC Session ID */
 const DWSID_HEADER = 'sfdc_dwsid';
 
 /** Module-local registry. See `createApiClients` for lifetime/TTL semantics. */
 const REGISTRIES = new WeakMap<ContextLike, Map<string, Promise<Response>>>();
+const AUTH_INVALIDATION_REGISTERED = new WeakSet<ContextLike>();
 
 /**
  * Query keys whose values are global SCAPI request parameters (site/locale routing). They are not PII or secrets and
@@ -75,6 +112,22 @@ const REGISTRIES = new WeakMap<ContextLike, Map<string, Promise<Response>>>();
 const UNMASKED_QUERY_KEYS = new Set(['locale', 'siteId']);
 
 const LOGGER_PREFIX = '[ApiClients]';
+
+/** Authentication must keep working while degraded so existing credentials are never dropped. */
+const DEGRADED_EXEMPT_CLIENT = 'shopperLogin';
+
+/**
+ * Clients whose responses are store-dependent by purpose (inventory, promotions). The reviewed classifier accepts
+ * them as non-personalized, but safe browsing must not read them, so they are refused while degraded.
+ */
+const DEGRADED_BLOCKED_CLIENTS: ReadonlySet<string> = new Set(['shopperAvailability', 'shopperPromotions']);
+
+/**
+ * Search suggestions carry prices and personalized phrases, and the classifier approves them whatever they expand.
+ * The header stops requesting them only when the page loaded degraded, so a first failure on the suggestions fetch
+ * itself must be refused here.
+ */
+const SEARCH_SUGGESTIONS_PATH = /\/search-suggestions(\/|$)/;
 
 /**
  * Per-request marker for "we've already warned about an invalid `MRT_REQUEST_TIMEOUT` in this request", so multiple
@@ -103,37 +156,6 @@ function buildDedupeKey(method: string, url: string): string {
 }
 
 /**
- * Race `promise` against `signal`'s abort event. If the signal aborts first, the returned promise rejects with
- * an `AbortError` and `promise` is left to settle on its own; if `promise` settles first, the abort listener is
- * removed.
- *
- * Used by `createDedupedFetch` so each caller can abort their own `await` without cascading the abort to the
- * shared underlying fetch (which other callers are also awaiting).
- */
-async function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
-    if (!signal) {
-        return promise;
-    }
-    if (signal.aborted) {
-        throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-    }
-    return new Promise<T>((resolve, reject) => {
-        const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-        signal.addEventListener('abort', onAbort, { once: true });
-        promise.then(
-            (value) => {
-                signal.removeEventListener('abort', onAbort);
-                resolve(value);
-            },
-            (error) => {
-                signal.removeEventListener('abort', onAbort);
-                reject(error);
-            }
-        );
-    });
-}
-
-/**
  * Render a URL for logging: pathname + sorted query parameter keys with values masked. Preserves enough structure to
  * diagnose cache behavior (which endpoint, which params were sent) without leaking values that may include access
  * tokens, basket IDs, customer IDs, or other PII/secrets.
@@ -146,14 +168,15 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | un
  */
 function maskUrl(url: string): string {
     const parsed = new URL(url);
+    const pathname = maskSensitivePath(parsed.pathname);
     const keys = [...parsed.searchParams.keys()].sort();
     if (!keys.length) {
-        return parsed.pathname;
+        return pathname;
     }
     const masked = [...new Set(keys)]
         .map((k) => (UNMASKED_QUERY_KEYS.has(k) ? `${k}=${parsed.searchParams.get(k) ?? ''}` : `${k}=*`))
         .join('&');
-    return `${parsed.pathname}?${masked}`;
+    return `${pathname}?${masked}`;
 }
 
 /**
@@ -174,9 +197,10 @@ export function getMrtRequestTimeoutMs(): number | null {
 
 /**
  * Wrap a base `fetch` so SCAPI requests within a single React Router request share fetches and invalidate on
- * mutation. Pass the result as the `fetch` option to `createCommerceApiClients` and to `createOpenApiFetchClient`
- * for any custom clients so every SCAPI call routes through this wrapper, including those issued via the SDK's
- * `clients.auth.*` and `clients.basket.*` helpers.
+ * mutation. Build the `fetch` option of `createCommerceApiClients` and `createOpenApiFetchClient` with the SDK's
+ * `wrapPlatformFetch` around this wrapper, as `createApiClients` does, so every SCAPI call routes through it, including
+ * those issued via the SDK's `clients.auth.*` and `clients.basket.*` helpers. On Cloudflare a `fetch` not built by
+ * `wrapPlatformFetch` is replaced by the platform's `fetchScapi`, and this wrapper with it.
  *
  * # Behavior
  *
@@ -186,19 +210,21 @@ export function getMrtRequestTimeoutMs(): number | null {
  * - **Mutations (POST/PUT/PATCH/DELETE)**: never cached. On settle (success or failure) they clear the entire
  *   registry so any subsequent read re-fetches. Concurrent in-flight reads are unaffected — they complete
  *   against their pre-mutation snapshot.
- * - **Rejections**: cached read entries are evicted on rejection so transient failures don't poison the cache.
+ * - **Rejections and 401 responses**: cached read entries are evicted so transient failures and rejected
+ *   credentials don't poison a subsequent retry.
  *
  * # Cache scope
  *
  * The registry is `WeakMap<RouterContextProvider, Map>`. Two requests cannot share entries even when their
  * URLs are byte-identical, and the per-request Map is dropped at end-of-request when the context is GC'd.
  *
- * # Cache key — what is keyed and what is not
+ * # Cache key
  *
- * The key is `METHOD URL` with sorted query params. It does **not** include request headers or request body.
- * That is safe for this template because every header that varies between callers is derived from per-request context
- * inside `openapi-fetch` middleware, not from per-call state. Two concurrent calls under the same context produce
- * identical headers, and collapsing them into one network call doesn't change semantics.
+ * Reads vary by method, URL and the current server-side authentication tuple
+ * (access token, customer ID and user type). A login, logout or refresh inside
+ * one BFF request cannot reuse reads authorized by the previous credential.
+ * Request bodies and other headers are not included. Middleware-derived headers
+ * must otherwise remain consistent for callers under the same authentication.
  *
  * Customer extensions that add headers via custom middleware MUST follow the same discipline: derive header
  * values from `context`, not from per-call arguments. A header derived from per-call state (e.g. a multi-tenant
@@ -251,8 +277,17 @@ export function getMrtRequestTimeoutMs(): number | null {
  *
  * @param context - React Router request context, used as the per-request cache key (WeakMap).
  * @param baseFetch - The underlying `fetch` implementation to call when a cache miss occurs.
+ * @param options - `readCache: 'bypass'` skips both settled and in-flight read entries and requests no HTTP caching.
  */
-export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch): typeof fetch {
+export function createDedupedFetch(
+    context: ContextLike,
+    baseFetch: typeof fetch,
+    { readCache = 'request' }: ApiClientOptions = {}
+): typeof fetch {
+    if (!AUTH_INVALIDATION_REGISTERED.has(context)) {
+        AUTH_INVALIDATION_REGISTERED.add(context);
+        onAuthenticationChange(context, () => REGISTRIES.delete(context));
+    }
     return async (input, init) => {
         const isRequest = input instanceof Request;
         const method = (init?.method ?? (isRequest ? input.method : 'GET')).toString().toUpperCase();
@@ -263,6 +298,8 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
         // fetch that other callers are still awaiting. Each caller awaits its own copy via `abortable(...)`.
         // `init.signal` takes precedence over a Request-borne signal, mirroring the Fetch spec.
         const callerSignal = init?.signal ?? (isRequest ? input.signal : null) ?? null;
+        // Like native `fetch`, send nothing when the caller has already aborted: no request, no registry entry.
+        callerSignal?.throwIfAborted();
         let effectiveInput: typeof input = input;
         let effectiveInit: typeof init = init;
         if (isRequest) {
@@ -286,8 +323,25 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
             return abortable(result, callerSignal);
         }
 
+        // Authoritative rereads must neither reuse nor populate the shared request snapshot.
+        // Keep the same authentication, platform transport, timeout and health-observation layers.
+        if (readCache === 'bypass') {
+            return abortable(baseFetch(effectiveInput, { ...effectiveInit, cache: 'no-store' }), callerSignal);
+        }
+
         const map = getRegistry(context);
-        const key = buildDedupeKey(method, url);
+        // Authentication can change inside a single action (including with the
+        // same USID). Never reuse a guest/previous-account response afterwards.
+        const storage = context.get(authStorageContext);
+        const headers = new Headers(init?.headers ?? (isRequest ? input.headers : undefined));
+        const key = JSON.stringify([
+            storage?.get('accessToken'),
+            storage?.get('customerId'),
+            storage?.get('userType'),
+            headers.get('Authorization'),
+            headers.get(DWSID_HEADER),
+            buildDedupeKey(method, url),
+        ]);
 
         const cached = map.get(key);
         if (cached) {
@@ -297,42 +351,58 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
 
         const promise = baseFetch(effectiveInput, effectiveInit);
         map.set(key, promise);
-        // Evict on rejection so transient failures don't poison subsequent identical reads. Concurrent callers
-        // awaiting this same promise still observe the rejection; only *new* calls after rejection retry.
-        promise.catch(() => map.delete(key));
+        // Evict on rejection so transient failures don't poison subsequent identical reads. A resolved 401 must
+        // also be evicted: CCT recovery retries the same operation with a replacement credential, and this
+        // request-scoped cache key intentionally does not include credentials. Concurrent callers awaiting this
+        // promise still observe its response; only *new* calls after eviction retry.
+        const evictIfCurrent = () => {
+            if (map.get(key) === promise) {
+                map.delete(key);
+            }
+        };
+        void promise.then((response) => {
+            if (response.status === 401) {
+                evictIfCurrent();
+            }
+        }, evictIfCurrent);
         return (await abortable(promise, callerSignal)).clone();
     };
 }
 
 /**
- * Wrap a base `fetch` with a hard timeout. When `timeoutMs` is `null`, returns `baseFetch` unchanged so the
- * wrapper has zero overhead and zero behavior change for environments that don't opt in. When `timeoutMs` is a
- * positive number, every call gets a fresh `AbortController` whose signal is forwarded to `baseFetch`; if the
- * timer fires before the fetch settles, the controller aborts the underlying network request with a
+ * Wrap a base `fetch` with a hard timeout. Without a global or request-specific budget, returns `baseFetch`
+ * unchanged. Each timed call gets a fresh `AbortController` whose signal is forwarded to `baseFetch`.
+ * Request-specific budgets cover headers and body; global-only budgets retain header-time behavior.
+ * If the timer fires before completion, the controller aborts with a
  * `DOMException('fetch timed out after Nms', 'TimeoutError')`.
  *
  * # Why "hard"
  *
- * Aborting the underlying fetch — not just the caller's `await` — is deliberate. With this layered *under* the
+ * The abort is delivered to `baseFetch`, not just to the caller's `await`. With this layered *under* the
  * dedupe wrapper (see `createApiClients`), the abort propagates: the shared promise stored in the dedupe registry
  * rejects, the registry entry is evicted, and every caller awaiting that same promise (via `abortable(...)`)
- * rejects with the same `TimeoutError`. No orphaned in-flight fetch survives the timeout, and a subsequent call
- * to the same URL starts fresh.
+ * rejects with the same `TimeoutError`. A subsequent call to the same URL starts fresh. Whether the network
+ * request itself is cancelled depends on the `baseFetch`: see below.
  *
  * # Composition with `createDedupedFetch`
  *
- * Wrap `globalThis.fetch` with this helper, then pass the result into `createDedupedFetch`. That ordering means
+ * Wrap the transport with this helper, then pass the result into `createDedupedFetch`. That ordering means
  * **one timer per real network call**, not per caller — N concurrent callers colliding on the same dedupe key
- * share one timeout, and on expiry all N reject together. Reversing the order (dedupe inside, timeout outside)
+ * share one timeout, and on expiry all N reject together. A supplied shared metadata signal instead owns one
+ * deadline across its participating transports. Reversing the order (dedupe inside, timeout outside)
  * would arm a fresh timer for every caller of a deduped fetch, which is wasteful and produces N log lines per
  * underlying timeout event.
+ *
+ * Applies on every runtime. Where the underlying call can be cancelled (MRT's `fetch`), the timeout aborts it. Where it
+ * cannot (Cloudflare's `fetchScapi` RPC), the SCAPI adapter releases the caller on abort and the call finishes in the
+ * background, so the rejection and the log line are the same on both.
  *
  * # Logging
  *
  * On timeout, emits exactly one `warn`-level log via the request-scoped logger:
  *
- *     [ApiClients] fetch timeout {METHOD} {maskedUrl}
- *         timeoutMs: 15000
+ *     [ApiClients] fetch timeout
+ *         method: GET, url: /masked/path, timeoutMs: 15000
  *
  * The URL is masked via `maskUrl()` so query values are not leaked. The existing `loggingMiddleware.onResponse`
  * inside `createApiClients` doesn't fire on timeout (no `Response` object), so this log line is the only
@@ -342,8 +412,8 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * # Signal handling
  *
  * The caller's `AbortSignal` (from `init.signal`, or carried on a `Request` input per the fetch spec) is merged
- * with the timeout controller's signal via `AbortSignal.any`, so an abort from either source aborts the
- * underlying fetch. Whichever fires first wins; the rejection carries that source's reason
+ * with the timeout controller's signal via `AbortSignal.any`, so an abort from either source is delivered to
+ * `baseFetch` (which cancels the network request where it can; see above). Whichever fires first wins; the rejection carries that source's reason
  * (`TimeoutError` for the timer, the caller's reason for an external abort).
  *
  * When this wrapper is composed *under* `createDedupedFetch` (the wired-in case for `createApiClients`), the
@@ -351,22 +421,29 @@ export function createDedupedFetch(context: ContextLike, baseFetch: typeof fetch
  * a no-op signal. So the merge is functionally just the controller's signal, and caller aborts are still raced
  * against each caller's `await` separately by the dedupe wrapper. This means caller aborts never tear down the
  * underlying fetch in the dedupe-composed case, which is intentional: shared fetches must outlive any single
- * caller's abort. In standalone use (no dedupe), the merge ensures caller aborts reach the network.
+ * caller's abort. In standalone use (no dedupe), the merge ensures caller aborts reach `baseFetch`.
  *
  * @param context - Used for the request-scoped logger. Not used as a cache or registry key.
  * @param baseFetch - The underlying `fetch` to invoke and time out.
  * @param timeoutMs - Hard timeout in milliseconds. Pass `null` (or any non-positive / non-Integer value) to
- * disable (returns `baseFetch` unchanged).
+ * disable the global deadline. Without a request-specific budget, returns `baseFetch` unchanged.
+ * @param requestTimeoutMs - Optional request-specific deadline; the smaller valid budget wins. Responses with
+ * a request-specific budget are buffered through a clone before returning so the deadline includes the body.
+ * @param requestSignal - Optional shared cancellation owner for selected requests, composed below deduplication.
+ * When supplied with a request-specific budget, it owns that deadline; a shorter global cap still applies.
  */
 export function createTimeoutFetch(
     context: ContextLike,
     baseFetch: typeof fetch,
-    timeoutMs: number | null
+    timeoutMs: number | null,
+    requestTimeoutMs?: (url: string) => number | null,
+    requestSignal?: (url: string) => AbortSignal | undefined
 ): typeof fetch {
-    if (timeoutMs == null) {
+    if (timeoutMs == null && !requestTimeoutMs && !requestSignal) {
         return baseFetch;
     }
-    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+    const validTimeoutMs = timeoutMs !== null && Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : null;
+    if (timeoutMs !== null && validTimeoutMs === null) {
         if (!MRT_TIMEOUT_WARNED.has(context)) {
             MRT_TIMEOUT_WARNED.add(context);
             getLogger(context).warn(
@@ -374,22 +451,91 @@ export function createTimeoutFetch(
                 { timeoutMs }
             );
         }
-        return baseFetch;
+        if (!requestTimeoutMs && !requestSignal) return baseFetch;
     }
     return async (input, init) => {
         const controller = new AbortController();
         const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toString().toUpperCase();
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const requestedBudget = requestTimeoutMs?.(url);
+        if (requestedBudget === 0) throw new DOMException('Request deadline expired', 'TimeoutError');
+        const perRequestBudget =
+            requestedBudget != null && Number.isSafeInteger(requestedBudget) && requestedBudget > 0
+                ? requestedBudget
+                : null;
+        const sharedSignal = requestSignal?.(url);
+        sharedSignal?.throwIfAborted();
+        const budgets = [validTimeoutMs, perRequestBudget].filter((value): value is number => value !== null);
+        if (budgets.length === 0 && !sharedSignal) return baseFetch(input, init);
+        // An active shared metadata signal owns its deadline; keep a separate timer only for a shorter global cap.
+        const budget =
+            sharedSignal && perRequestBudget !== null && (validTimeoutMs === null || perRequestBudget <= validTimeoutMs)
+                ? null
+                : budgets.length
+                  ? Math.min(...budgets)
+                  : null;
         // `init.signal` takes precedence over a Request-borne signal, mirroring the Fetch spec.
         const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : null);
-        const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal;
-        const timer = setTimeout(() => {
-            controller.abort(new DOMException(`fetch timed out after ${timeoutMs}ms`, 'TimeoutError'));
-            getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout ${method} ${maskUrl(url)}`, { timeoutMs });
-        }, timeoutMs);
+        const signals = [callerSignal, sharedSignal, controller.signal].filter(
+            (value): value is AbortSignal => !!value
+        );
+        const signal = signals.length === 1 ? controller.signal : AbortSignal.any(signals);
+        const timer =
+            budget === null
+                ? undefined
+                : setTimeout(() => {
+                      controller.abort(new DOMException(`fetch timed out after ${budget}ms`, 'TimeoutError'));
+                      getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout`, {
+                          method,
+                          url: maskUrl(url),
+                          timeoutMs: budget,
+                      });
+                  }, budget);
+        let response: Response | undefined;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let cancelled = false;
+        const cancelBody = (reason: unknown) => {
+            if (cancelled || !response) return;
+            cancelled = true;
+            // Initiate both tee cancellations synchronously; awaiting them could block fallback indefinitely.
+            void reader?.cancel(reason).catch(() => undefined);
+            void response.body?.cancel(reason).catch(() => undefined);
+        };
+        const onAbort = () => {
+            cancelBody(signal.reason);
+            if (sharedSignal?.aborted && signal.reason === sharedSignal.reason)
+                getLogger(context).warn(`${LOGGER_PREFIX} fetch timeout`, {
+                    method,
+                    url: maskUrl(url),
+                    timeoutMs: perRequestBudget,
+                });
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
         try {
-            return await baseFetch(input, { ...init, signal });
+            signal.throwIfAborted();
+            const pending = baseFetch(input, { ...init, signal });
+            // A transport that ignores abort may deliver headers later. Its unused body still needs closing.
+            void pending.then(
+                (late) => {
+                    if (signal.aborted) void late.body?.cancel(signal.reason).catch(() => undefined);
+                },
+                () => undefined
+            );
+            response = await abortable(pending, signal);
+            // Drain only optional metadata through a clone; leave the original response readable for the SDK.
+            reader = perRequestBudget !== null ? response.clone().body?.getReader() : undefined;
+            if (reader) {
+                while (!(await abortable(reader.read(), signal)).done) {
+                    // The unread original branch retains the bytes for SDK parsing.
+                }
+            }
+            return response;
+        } catch (error) {
+            cancelBody(error);
+            throw error;
         } finally {
+            signal.removeEventListener('abort', onAbort);
+            reader?.releaseLock();
             clearTimeout(timer);
         }
     };
@@ -405,14 +551,14 @@ export function createTimeoutFetch(
  *   https://developer.salesforce.com/docs/commerce/commerce-api/guide/throttle-rates.html:
  *   - `sfdc_load` — system capacity in use, integer 0–100 (percent). Present only on origin-backed responses.
  *   - `sfdc_load_status` — `WARN` at 80% capacity, `THROTTLE` at 90%. Present on both the advertised (still-served)
- *     responses and the synthetic 503 the edge worker returns when it actually sheds a request.
+ *     responses and the synthetic 503 the Cloudflare worker returns when it actually sheds a request.
  *
  *   The log **level is driven by HTTP status, not the header value**: a load signal on a served response (non-503)
  *   logs at `warn` (the request still succeeded); the shed `503` logs at `error`. On the shed 503 `sfdc_load` is
  *   absent (the worker generates the 503 itself and has no origin load value to copy through), so `load` is `null`.
  *
  *   Load shedding is **per-realm** and is **not applied** to checkout (Shopper Baskets/Orders) or OCI. `shopper/auth`
- *   (SLAS) does participate in edge load shedding and can emit `WARN`/`THROTTLE`; SLAS additionally has its own
+ *   (SLAS) does participate in Cloudflare load shedding and can emit `WARN`/`THROTTLE`; SLAS additionally has its own
  *   per-tenant token rate limits with no advance signal.
  *
  * - **Rate limiting** (resolve path). An HTTP `429` logs at `warn`, with the raw `Retry-After` header value recorded
@@ -420,7 +566,7 @@ export function createTimeoutFetch(
  *
  * # Composition order
  *
- * Designed to sit *innermost* (closest to `globalThis.fetch`) so every real network response is observed once. Cache
+ * Designed to sit *innermost* (closest to the network fetch) so every real network response is observed once. Cache
  * hits served from `createDedupedFetch` do **not** re-emit a log — observation happens once per actual fetch.
  *
  * # Logging
@@ -468,14 +614,47 @@ export function createHealthObserverFetch(context: ContextLike, baseFetch: typeo
 /**
  * Get the SLAS client secret from environment variable.
  * Only returns the secret on the server - client secrets must never reach client code.
+ *
+ * @env COMMERCE_API_SLAS_SECRET - optional. SLAS private-client secret. Unset means a public SLAS client.
+ *   Example: `'s3cr3t-value'`.
  */
-const getSlasClientSecret = (): string | undefined => {
+export const getSlasClientSecret = (): string | undefined => {
     // Only access process.env on the server to avoid "process is not defined" on client
     if (typeof window !== 'undefined') {
         return undefined;
     }
     return process.env.COMMERCE_API_SLAS_SECRET;
 };
+
+/** The context headers a bearer client may forward to SCAPI. */
+export const BEARER_CONTEXT_HEADERS = ['sfdc_usid', 'sfdc_dw_dnt', 'sfdc_shopper_context'] as const;
+
+/**
+ * Where the credentials of outgoing SCAPI requests come from. Set by the edge of a request (`publishRequestAuth`),
+ * never by a caller of `createApiClients`:
+ * - `session`: the storefront session in the router context (cookie-backed). The default.
+ * - `bearer`: only the given SLAS access token, plus the listed context headers. The session's `sfdc_dwsid` is never
+ *   sent, SLAS auth endpoints (login, token exchange) carry neither the token nor the headers, and a trusted agent
+ *   session is refused (the two never combine).
+ *
+ * This is a different axis than `authMode` (whose identity the session carries).
+ */
+export type ScapiAuthentication =
+    | { type: 'session' }
+    | {
+          type: 'bearer';
+          token: string;
+          contextHeaders?: Readonly<Partial<Record<(typeof BEARER_CONTEXT_HEADERS)[number], string>>>;
+      };
+
+/** The clients of one request, with the statistics of the calls they send to the network. */
+export type ApiClients = AppClients & { stats: ApiClientStats };
+
+/** Options that configure the clients and their outgoing SCAPI requests. */
+export interface ScapiRequestOptions extends ApiClientOptions {
+    /** Parent request signal. Aborting it aborts every network call the clients make. */
+    signal?: AbortSignal;
+}
 
 /**
  * Create Commerce API clients with authentication middleware.
@@ -489,21 +668,30 @@ const getSlasClientSecret = (): string | undefined => {
  * GET/HEAD calls within the same request share one underlying fetch promise, and any mutation
  * (POST/PUT/PATCH/DELETE) clears the registry on settle. This is an opinionated optimization that ships with the
  * storefront template — customers are free to keep, modify, replace, or remove it entirely (different cache scope,
- * eviction strategy, observability hooks, alternative key construction, etc.). The only SDK surface it consumes is
- * the standard `fetch` injection point, which is openapi-fetch's public API.
+ * eviction strategy, observability hooks, alternative key construction, etc.). The SDK surfaces it consumes are
+ * the standard `fetch` injection point, which is openapi-fetch's public API, and `wrapPlatformFetch`, which keeps
+ * a replacement on the platform transport on Cloudflare.
  *
  * Because the wrapper sits at the `fetch` layer, it covers every SCAPI request — including those issued via the
  * SDK's `clients.auth.*` and `clients.basket.*` helpers. See `createDedupedFetch` for the full behavior, including
- * caveats around middleware on cache hits.
+ * caveats around middleware on cache hits. Successful reads remain cached for this request, not just while in flight.
+ * Use `{readCache: 'bypass'}` for authoritative basket/context/inventory rereads: every GET/HEAD reaches the
+ * underlying transport without reading or populating the registry, with the same middleware and no-store fetch
+ * policy. This does not override backend cache policy, establish an atomic snapshot or protect a later write.
  *
  * # Hard timeout (opt-in)
  *
  * When the `MRT_REQUEST_TIMEOUT` environment variable is set (Managed Runtime provides this to communicate the
- * platform's per-request budget), every outgoing SCAPI fetch is bracketed with a hard timeout sourced from
- * that value. The timeout layer sits *under* the dedupe layer, so one timer governs each real network call: on
- * expiry the underlying fetch aborts, the dedupe registry evicts the entry, and every caller awaiting the same
- * deduped promise rejects with a `TimeoutError`. When the env var is unset (or invalid) the wrapper is a no-op.
- * See `createTimeoutFetch`.
+ * platform's per-request budget), every outgoing SCAPI fetch is bracketed with a hard timeout sourced from that
+ * value. The timeout layer sits *under* the dedupe layer, so one timer governs each real network call: on expiry
+ * the dedupe registry evicts the entry and every caller awaiting the same deduped promise rejects with a
+ * `TimeoutError`. When the env var is unset (or invalid) the wrapper is a no-op. See `createTimeoutFetch`.
+ *
+ * # Cloudflare routing
+ *
+ * The transport is the SDK's (`wrapPlatformFetch`): the platform's `fetchScapi` where one is registered,
+ * `globalThis.fetch` otherwise. The hard timeout applies on both. Both apply to built-in and
+ * custom-API clients alike.
  *
  * ## Lifetime
  *
@@ -526,20 +714,30 @@ const getSlasClientSecret = (): string | undefined => {
  * for cacheable endpoints. The two layers are complementary, not substitutes: this one does nothing for cross-request
  * load, and SCAPI's cache does nothing for the N loaders/components in one render that all need the same basket.
  *
+ * Every request the clients make must target the configured SCAPI origin (the SCAPI host, or `SCAPI_PROXY_HOST` when
+ * set); a request to any other origin is rejected before it is sent.
+ *
  * @param context - React Router context provider
- * @returns Configured commerce API clients
+ * @param requestOptions - Transport options applied to every SCAPI operation issued by the created clients
+ * @param requestOptions.readCache - Set to 'bypass' for authoritative rereads.
+ * @param requestOptions.signal - Parent request signal. Aborting it aborts every network call the clients make
+ * @returns Configured commerce API clients, with `stats` for the calls they send to the network
  */
-export function createApiClients(context: RouterContextProvider | Readonly<RouterContextProvider>): AppClients {
+export function createApiClients(
+    context: RouterContextProvider | Readonly<RouterContextProvider>,
+    requestOptions: ScapiRequestOptions = {}
+): ApiClients {
     const appOrigin = getAppOrigin(context);
     const config = getConfig(context);
     const { shortCode, callback, organizationId, clientId } = config.commerce.api;
 
-    // Site ID is always resolved by site context middleware
+    // Site and locale are always resolved by site context middleware.
     const siteCtx = context.get(siteContext);
-    if (!siteCtx?.site?.id) {
+    if (!siteCtx?.site?.id || !siteCtx.locale?.id) {
         throw new Error('Site context not initialized. Ensure site context middleware is configured.');
     }
     const siteId = siteCtx.site.id;
+    const locale = siteCtx.locale.id;
     const scapiProxyHost = typeof window === 'undefined' ? process.env.SCAPI_PROXY_HOST : undefined;
 
     const baseUrl = scapiProxyHost || getScapiBaseUrl(shortCode);
@@ -547,43 +745,100 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     // Use absolute URL if provided, otherwise construct from app origin
     const redirectUri = callback && isAbsoluteURL(callback) ? callback : `${appOrigin}${callback || ''}`;
 
-    // Get current locale from i18next context
-    const { i18next } = getTranslation(context);
-    const locale = i18next.language ?? config.i18n.fallbackLng;
-
-    const onAuthTokenInvalid = () => {
+    const responseCredentials = new WeakMap<Response, string | null>();
+    // `response` is absent when the failure is detected before a request is sent (no access token in the
+    // session); `url` then names the request that would have been sent.
+    const onAuthTokenInvalid = (response: Response | undefined, url: string | undefined = response?.url) => {
+        if (context.get(trustedAgentContext)?.lifecycle.mode === 'active') requireTrustedAgentReauthorization(context);
+        const failedCredential = response ? responseCredentials.get(response) : undefined;
+        // Storage is cleared during refresh; credential hashes remain request-scoped.
+        const recovery = context.get(completedLoginRecoveryContext);
+        if (
+            recovery?.refresh &&
+            !recovery.failed &&
+            failedCredential &&
+            failedCredential === recovery.supersededCredential &&
+            failedCredential !== recovery.recoveredCredential
+        )
+            return;
+        // A loader still in flight with a token that recovery already replaced is expected to fail; flagging
+        // it would make the recovery rethrow even though its refresh succeeded.
+        if (failedCredential && context.get(supersededCredentialsContext).includes(failedCredential)) return;
         try {
             const authStorage = context.get(authStorageContext);
             if (authStorage && !authStorage.has('error')) {
                 authStorage.set('error', AUTH_TOKEN_INVALID_ERROR);
+                // Recorded for the recovery audit log; the API name only, never the path (it carries IDs).
+                if (!context.get(authTokenInvalidApiContext)) {
+                    context.set(authTokenInvalidApiContext, url ? getScapiApiName(url) : null);
+                }
             }
         } catch {
             // Intentionally ignore if auth storage is unavailable (client-side)
         }
     };
 
-    const originBoundFetch: typeof globalThis.fetch = (input, init) => {
-        const requestUrl = input instanceof Request ? input.url : input instanceof URL ? input.href : String(input);
-        if (new URL(requestUrl).origin !== scapiOrigin) {
-            return Promise.reject(new Error('SCAPI request origin does not match the configured origin'));
-        }
-        return globalThis.fetch(input, init);
+    const getRequestAuth = async () => {
+        const session = await context.get(authContext).ref;
+        return clients.auth.resolveSCAPIRequestAuth({
+            session,
+            trackingConsent: session?.trackingConsent,
+        });
     };
 
-    // Wrap the base fetch so every SCAPI request participates in request-scoped GET/HEAD deduplication and
-    // mutation invalidation. Layer order is `dedupe(timeout(healthObserver(globalThis.fetch)))`:
-    //   - SCAPI health observer innermost: every real network response is inspected so we log SCAPI's
+    // The statistics belong to the request signal the clients are bound to (the operation that runs inside the request)
+    // or, without one, to the router context: clients of the same scope share them. The calls of an operation also
+    // count in the statistics of the router context, the request's own.
+    const { stats, count } = getApiClientStats(requestOptions.signal ?? context, context);
+
+    // The fetch layers around the transport the SDK hands in (see `wrapPlatformFetch`): the
+    // platform's `fetchScapi` where one is registered, else `globalThis.fetch` (read at call time, so late
+    // stubs/polyfills are honored). Layer order is `dedupe(timeout(healthObserver(originBound(count(transport)))))`:
+    //   - count innermost: `stats` counts each call that is sent and lets its guards refuse one first, so a refused call
+    //     is never sent, a call the origin check rejects is not counted, and a read the dedupe collapses counts once.
+    //   - origin-bound fetch next: rejects a non-SCAPI origin, merges the request signal and calls the counted transport.
+    //   - SCAPI health observer next: every real network response is inspected so we log SCAPI's
     //     `sfdc_load_status` capacity pressure and HTTP 429 rate limiting once per actual fetch (not once per
     //     deduped caller). Detection/logging only — no retry.
-    //   - timeout in the middle: one timer governs EACH real network call — the deadline comes from the
+    //   - timeout next: one timer governs EACH real network call — the deadline comes from the
     //     MRT-provided `MRT_REQUEST_TIMEOUT` env var.
     //   - dedupe outermost: identical concurrent reads collapse to one underlying fetch and one timer, then
-    //     receive cloned copies of the resolved response.
-    // See `createHealthObserverFetch`, `createTimeoutFetch`, and `createDedupedFetch`.
-    const dedupedFetch = createDedupedFetch(
-        context,
-        createTimeoutFetch(context, createHealthObserverFetch(context, originBoundFetch), getMrtRequestTimeoutMs())
-    );
+    //     receive cloned copies of the resolved response. It wraps every SCAPI request for request-scoped GET/HEAD
+    //     deduplication and mutation invalidation.
+    // See `getApiClientStats`, `createHealthObserverFetch`, `createTimeoutFetch`, and `createDedupedFetch`.
+    const layerFetch = (transport: typeof globalThis.fetch): typeof globalThis.fetch => {
+        const countedTransport = count(transport);
+        const originBoundFetch: typeof globalThis.fetch = (input, init) => {
+            const requestUrl = input instanceof Request ? input.url : input instanceof URL ? input.href : String(input);
+            if (new URL(requestUrl).origin !== scapiOrigin) {
+                return Promise.reject(new Error('SCAPI request origin does not match the configured origin'));
+            }
+            const { signal } = requestOptions;
+            if (!signal) return countedTransport(input, init);
+            // The timeout wrapper hands down its own signal (timeout plus the caller's); the request signal is added to
+            // it so that aborting the request and the fetch timeout both cancel the network call.
+            return countedTransport(input, {
+                ...init,
+                signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+            });
+        };
+        return createDedupedFetch(
+            context,
+            createTimeoutFetch(
+                context,
+                createHealthObserverFetch(context, originBoundFetch),
+                getMrtRequestTimeoutMs(),
+                (url) =>
+                    isPageMetaTagsRequest(url)
+                        ? getPageMetaTagsRemainingMs(context, config.features?.pageMetaTags?.timeoutMs)
+                        : null,
+                (url) => (isPageMetaTagsRequest(url) ? getPageMetaTagsSignal(context) : undefined)
+            ),
+            requestOptions
+        );
+    };
+    // The custom-API clients below use the very fetch the built-ins use.
+    const dedupedFetch = wrapPlatformFetch(layerFetch);
 
     // Note: Currency is NOT passed as a global parameter because not all Shopper* APIs support it.
     // Each caller should read currency from context and pass it in their specific API calls.
@@ -594,13 +849,16 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
         locale,
         clientId,
         clientSecret: getSlasClientSecret(),
+        clientContextTokenEnabled: config.auth?.clientContextTokenEnabled ?? false,
+        authLogger: getLogger(context),
+        getRequestAuth,
         redirectUri,
         onAuthTokenInvalid,
         proxyHost: scapiProxyHost, // SDK handles org ID rewriting and auth flow selection internally
         fetch: dedupedFetch,
-    } as Parameters<typeof createCommerceApiClients>[0]);
+    });
 
-    // Add authentication middleware - inject Bearer token and sfdc_dwsid from auth context
+    // Keep DWSID session bridging in the template while runtime owns SCAPI authorization headers.
     const authMiddleware: Middleware = {
         async onRequest({ request }) {
             const url = new URL(request.url);
@@ -608,10 +866,52 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                 throw new Error('SCAPI request origin does not match the configured origin');
             }
             const isSlasAuthEndpoint = SLAS_AUTH_ENDPOINTS.some((path) => url.pathname.includes(path));
+            if (!isSlasAuthEndpoint && context.get(completedLoginRecoveryContext)?.failed)
+                throw new AuthTokenInvalidError();
+            if (
+                context.get(uncertainBasketHandoffContext) &&
+                (url.pathname.includes('/baskets') || (request.method !== 'GET' && request.method !== 'HEAD'))
+            ) {
+                throw new Error('Login basket handoff remains uncertain');
+            }
+
+            // Read per request, not when the clients are created: a request that changes identity
+            // publishes the new source before its next SCAPI call.
+            const authentication = context.get(scapiAuthenticationContext);
+            if (authentication.type === 'bearer') {
+                request.headers.delete(DWSID_HEADER);
+                // SLAS authenticates its own calls (credential login, token exchange): they carry neither the bearer
+                // token nor the context headers. A bearer request signs in through them (password change).
+                if (isSlasAuthEndpoint) return request;
+                // A bearer token and a trusted agent session are different credential models. Whatever publishes
+                // both on one request has a bug; refuse rather than send one identity with the other's credentials.
+                if ((await context.get(authContext).ref)?.authMode === 'trusted-agent') {
+                    throw new Error('Bearer authentication cannot carry a trusted agent session');
+                }
+                request.headers.set('Authorization', `Bearer ${authentication.token}`);
+                for (const name of BEARER_CONTEXT_HEADERS) {
+                    const value = authentication.contextHeaders?.[name];
+                    if (value !== undefined) request.headers.set(name, value);
+                    else request.headers.delete(name);
+                }
+                return request;
+            }
 
             // Get the auth session from context
             const authPromise = context.get(authContext);
             const session = await authPromise.ref;
+            if (
+                !isSlasAuthEndpoint &&
+                session?.authMode === 'trusted-agent' &&
+                (context.get(trustedAgentContext)?.lifecycle.mode !== 'active' ||
+                    context.get(trustedAgentContext)?.invalidated ||
+                    !session.accessToken ||
+                    !session.accessTokenExpiry ||
+                    session.accessTokenExpiry <= Date.now())
+            ) {
+                requireTrustedAgentReauthorization(context);
+                throw new AuthTokenInvalidError();
+            }
 
             // Inject sfdc_dwsid when available:
             // - For SCAPI endpoints: always send it (maintains app-server affinity)
@@ -632,15 +932,25 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                 }
             }
 
-            // SLAS auth endpoints handle their own Authorization header (Basic auth or PKCE)
-            if (!isSlasAuthEndpoint) {
-                if (!session) {
-                    throw new Error('No session found');
+            // CCT guests receive authorization from the runtime immediately before dispatch.
+            if (
+                !isSlasAuthEndpoint &&
+                session &&
+                session.authMode !== 'client-context-token' &&
+                !request.headers.has('Authorization')
+            ) {
+                if (!session.accessToken) {
+                    onAuthTokenInvalid(undefined, request.url);
+                    throw new AuthTokenInvalidError('No access token in session');
                 }
-                request.headers.set('Authorization', `Bearer ${session.accessToken}`);
             }
 
             return request;
+        },
+        async onResponse({ request, response }) {
+            const credential = request.headers.get('Authorization');
+            responseCredentials.set(response, credential ? await fingerprintCredential(credential) : null);
+            return response;
         },
     };
 
@@ -671,6 +981,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     const requestMap = new Map<string, [Request, (...args: unknown[]) => void, (reason?: unknown) => void]>();
     const maintenanceMiddleware: Middleware = {
         onRequest({ request, id }) {
+            if (isPageMetaTagsRequest(request.url)) return request;
             // oxlint-disable-next-line @typescript-eslint/no-empty-function
             let requestResolver: (...args: unknown[]) => void = () => {};
             // oxlint-disable-next-line @typescript-eslint/no-empty-function
@@ -690,6 +1001,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             return request;
         },
         onResponse({ response, id }) {
+            if (!requestMap.has(id)) return response;
             const maintenanceHeader = response.headers.get('sfdc_maintenance');
             const maintenance = context.get(maintenanceContext);
             const [originalRequest, requestResolver, requestRejecter] = requestMap.get(id) ?? [];
@@ -701,6 +1013,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             ) {
                 // This will be handled by the middleware, which is waiting for the first promise to resolve
                 requestRejecter?.(new Response('Maintenance', { status: 503 }));
+                maintenance.detect();
             } else {
                 requestResolver?.(response);
             }
@@ -751,15 +1064,17 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
                 status: response.status,
                 ...(duration != null && { duration }),
             };
-            const apiParams = Object.fromEntries(
-                [...new Set(url.searchParams.keys())].map((key) => {
-                    const values = url.searchParams.getAll(key);
-                    return [key, values.length === 1 ? values[0] : values];
-                })
-            );
+            const apiParams = url.pathname.includes('/oauth2/trusted-agent')
+                ? {}
+                : Object.fromEntries(
+                      [...new Set(url.searchParams.keys())].map((key) => {
+                          const values = url.searchParams.getAll(key);
+                          return [key, values.length === 1 ? values[0] : values];
+                      })
+                  );
             const personalizationMode = personalizationModes.get(id) ?? 'absent';
             personalizationModes.delete(id);
-            const message = `${LOGGER_PREFIX} fetch ${request.method} ${url.pathname}`;
+            const message = `${LOGGER_PREFIX} fetch ${request.method} ${maskSensitivePath(url.pathname)}`;
             if (response.status >= 400) {
                 logger.error(message, metadata);
             }
@@ -794,20 +1109,36 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     let shopperLoginOverridden = false;
     let shopperBasketsV2Overridden = false;
 
+    // Each custom key becomes a property on the returned clients object, so keys must be unique.
+    const seenKeys = new Set<string>();
+    for (const { key } of customClients as readonly CustomClientConfigEntry[]) {
+        if (seenKeys.has(key)) {
+            throw new Error(`Duplicate custom client key '${key}' in customClients registry.`);
+        }
+        seenKeys.add(key);
+    }
+
     for (const {
         key,
+        apiType,
         basePath,
         ops,
         locale: supportsLocale,
         orgPrefix,
+        serviceAccount,
     } of customClients as readonly CustomClientConfigEntry[]) {
         const orgPath = orgPrefix ? `/organizations/${organizationId}` : '';
         const expectedBaseUrl = `${baseUrl}${basePath}${orgPath}`;
-        const c = createClient(
+        // Older generated registries do not include apiType. Preserve their behavior
+        // by recognizing the canonical SLAS endpoint while new registries persist it.
+        const resolvedApiType =
+            apiType ?? (key === 'shopperLogin' || basePath === '/shopper/auth/v1' ? 'slas' : 'scapi');
+        const createCustomClient = resolvedApiType === 'slas' ? clients.createSLASClient : clients.createSCAPIClient;
+        const c = createCustomClient(
             createOpenApiFetchClient({ baseUrl: expectedBaseUrl, ...clientOptions }),
             ops,
             supportsLocale ? globalParams : globalParamsWithoutLocale,
-            { onAuthTokenInvalid }
+            { serviceAccount }
         );
 
         if (key in BUILT_IN_CLIENT_DEFAULTS) {
@@ -842,6 +1173,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             shopperLoginClient: clients.shopperLogin as any,
             clientId,
             clientSecret: getSlasClientSecret(),
+            logger: getLogger(context),
             redirectUri,
             organizationId,
             siteId,
@@ -859,7 +1191,7 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
         activeClients.forEach(({ client }) => client.use(mw));
     };
 
-    const appClients = { ...clients, ...additionEntries, use: applyToAllClients } as AppClients;
+    const appClients = { ...clients, ...additionEntries, use: applyToAllClients, stats } as ApiClients;
 
     // Apply context-registered SCAPI middleware factories. The context
     // default is `null` — only middleware that actually registered
@@ -875,6 +1207,14 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             if ((entry.mayReturnResponse === true) !== selectsSyntheticResponses) continue;
             const middleware = entry.factory(context, appClients);
             if (!middleware) continue;
+            // A synthetic response ends the chain, so it would skip the final degraded check below. Refuse it up front.
+            if (selectsSyntheticResponses && middleware.onRequest) {
+                const onRequest = middleware.onRequest.bind(middleware);
+                middleware.onRequest = (args) => {
+                    if (isContextDegraded(context)) throw contextDegradedError();
+                    return onRequest(args);
+                };
+            }
 
             if (entry.clients) {
                 for (const clientName of entry.clients) {
@@ -885,6 +1225,14 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
             }
         }
     };
+
+    // A host owns commerce policy; the transport preserves its early-rejection ordering.
+    registerCommerceGuards(context, activeClients, async (basketId, signal) => {
+        const { data: basket } = await createApiClients(context, {
+            readCache: 'bypass',
+        }).shopperBasketsV2.getBasket({ params: { path: { basketId } }, signal });
+        return basket;
+    });
 
     // Synthetic Page Designer responses must run before middleware that creates response cleanup state.
     applyRegistryPhase('synthetic');
@@ -901,24 +1249,78 @@ export function createApiClients(context: RouterContextProvider | Readonly<Route
     // Classification must observe the final request after all template-owned global request shaping. Register it last
     // so its detached snapshot includes effective destinations, query values, and response-affecting headers.
     for (const activeClient of activeClients) {
-        activeClient.client.use(
-            createNonPersonalizedResponseMiddleware({
-                client: activeClient.key,
-                provenance: activeClient.provenance,
-                clientBasePath: activeClient.basePath,
-                expectedBaseUrl: activeClient.expectedBaseUrl,
-                classifier: defaultNonPersonalizedResponseClassifier,
-                onError(_error, metadata) {
-                    getLogger(context).error(`${LOGGER_PREFIX} non-personalized response classification failed`, {
-                        ...metadata,
-                    });
-                },
-                onPersonalization(id, mode) {
-                    personalizationModes.set(id, mode);
-                },
-            })
-        );
+        const classification = createNonPersonalizedResponseMiddleware({
+            client: activeClient.key,
+            provenance: activeClient.provenance,
+            clientBasePath: activeClient.basePath,
+            expectedBaseUrl: activeClient.expectedBaseUrl,
+            classifier: defaultNonPersonalizedResponseClassifier,
+            onError(_error, metadata) {
+                getLogger(context).error(`${LOGGER_PREFIX} non-personalized response classification failed`, {
+                    ...metadata,
+                });
+            },
+            onPersonalization(id, mode) {
+                personalizationModes.set(id, mode);
+            },
+        });
+        // Invariant: every request path must pass through one of the two degraded checks, this classification
+        // `onRequest` or the synthetic-response wrapper in `applyRegistryPhase`. A new middleware kind that returns
+        // a response or skips `onRequest` would bypass the guard, so extend a check before adding one.
+        // Fail closed while native context reconciliation is unavailable: after every request-shaping middleware,
+        // only requests the reviewed classifier marked `personalized=none` may proceed. A caller-supplied
+        // `personalized` value does not count, and non-GET or unreviewed operations are never classified.
+        const classify = classification.onRequest?.bind(classification);
+        if (classify) {
+            classification.onRequest = (args) => {
+                const result = classify(args);
+                if (
+                    isContextDegraded(context) &&
+                    activeClient.key !== DEGRADED_EXEMPT_CLIENT &&
+                    (DEGRADED_BLOCKED_CLIENTS.has(activeClient.key) ||
+                        hasContextDependentExpansion(args.request.url) ||
+                        (activeClient.key === 'shopperSearch' && SEARCH_SUGGESTIONS_PATH.test(args.schemaPath)) ||
+                        (personalizationModes.get(args.id) !== 'automatic-none' &&
+                            !isExplicitNonPersonalizedCategoryRead(activeClient, args.request, args.schemaPath)))
+                ) {
+                    personalizationModes.delete(args.id);
+                    throw contextDegradedError();
+                }
+                return result;
+            };
+        }
+        activeClient.client.use(classification);
     }
 
     return appClients;
+}
+
+/**
+ * Navigation reads category trees with an explicit `personalized=none`. Category payloads carry no price,
+ * promotion or inventory data, so that one reviewed shape stays available while context is degraded. It applies only
+ * to the built-in Shopper Products transport (never an override or custom client), and only when the final request,
+ * after all middleware, still targets the category operation on the expected SCAPI host.
+ */
+function isExplicitNonPersonalizedCategoryRead(
+    client: Pick<ActiveClient, 'key' | 'provenance' | 'basePath' | 'expectedBaseUrl'>,
+    request: Request,
+    schemaPath: string
+): boolean {
+    if (client.key !== 'shopperProducts' || client.provenance !== 'built-in') return false;
+    if (request.method !== 'GET' || !/\/categories(\/|$)/.test(schemaPath)) return false;
+    const url = new URL(request.url);
+    return (
+        url.origin === new URL(client.expectedBaseUrl).origin &&
+        url.pathname.startsWith(`${client.basePath}/organizations/`) &&
+        /\/categories(\/|$)/.test(url.pathname) &&
+        url.searchParams.getAll('personalized').join() === 'none'
+    );
+}
+
+/** Bind to the final merchant-configured ShopperLogin client, including overrides and transport middleware. */
+export function createTrustedAgentClient(context: Readonly<RouterContextProvider>) {
+    return createTrustedAgentHelpers({
+        ...getTrustedAgentSettings(context),
+        shopperLoginClient: createApiClients(context).shopperLogin,
+    });
 }

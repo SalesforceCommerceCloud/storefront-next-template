@@ -15,10 +15,22 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApiClients } from '@/lib/api-clients.server';
-import { createTestContext } from '@/lib/test-utils';
+import { createTestContext as createBaseTestContext } from '@/lib/test-utils';
+import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { fetchSearchProducts } from './search.server';
 import { ApiError } from '@/scapi';
 import { NormalizedApiError } from './normalized-api-error';
+
+// These cases cover site search defaults; local-inventory.server.test.ts covers selected-store scoping.
+function createTestContext(...args: Parameters<typeof createBaseTestContext>) {
+    const context = createBaseTestContext(...args);
+    const config = context.get(appConfigContext);
+    context.set(appConfigContext, {
+        ...config,
+        features: { ...config.features, localInventory: { enabled: false } },
+    });
+    return context;
+}
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(),
@@ -71,17 +83,68 @@ describe('', () => {
                         sort: 'best-matches',
                         limit: 24,
                         offset: 0,
-                        expand: ['promotions', 'variations', 'prices', 'images', 'page_meta_tags', 'custom_properties'],
+                        expand: ['promotions', 'variations', 'prices', 'images', 'custom_properties'],
                         refine: ['orderable_only=true'],
                         currency: 'EUR',
                         allImages: true,
                         allVariationProperties: true,
-                        perPricebook: true,
                         imgTypes: 'medium,swatch',
                     }),
                 },
             });
+            expect(mockProductSearch.mock.calls[0][0].params.query).not.toHaveProperty('perPricebook');
             expect(result).toEqual(mockResult);
+        });
+
+        it('requests per-price-book data and page meta tags only when configured', async () => {
+            const mockContext = createTestContext({
+                currency: 'GBP',
+                appConfig: { search: { products: { perPricebook: true, pageMetaTags: true } } } as never,
+            });
+            mockProductSearch.mockResolvedValue({ data: { hits: [], total: 0 } });
+
+            await fetchSearchProducts(mockContext, { q: 'shirt' });
+
+            const query = mockProductSearch.mock.calls[0][0].params.query;
+            expect(query.perPricebook).toBe(true);
+            expect(query.expand).toContain('page_meta_tags');
+        });
+
+        it('lets a single call opt back into per-price-book data via parameters', async () => {
+            const mockContext = createTestContext({ currency: 'GBP' });
+            mockProductSearch.mockResolvedValue({ data: { hits: [], total: 0 } });
+
+            await fetchSearchProducts(mockContext, { q: 'shirt', perPricebook: true });
+
+            expect(mockProductSearch.mock.calls[0][0].params.query.perPricebook).toBe(true);
+        });
+
+        it('retains native tier and price-book metadata for downstream consumers when enabled', async () => {
+            const mockContext = createTestContext({
+                currency: 'GBP',
+                appConfig: { search: { products: { perPricebook: true } } } as never,
+            });
+            const nativeHit = {
+                productId: 'native-variant',
+                price: 10,
+                tieredPrices: [
+                    { quantity: 1, price: 10, pricebook: 'qualified-gbp' },
+                    { quantity: 5, price: 8, pricebook: 'qualified-gbp' },
+                ],
+                priceRanges: [{ minPrice: 8, maxPrice: 10, pricebook: 'qualified-gbp' }],
+                productPromotions: [{ promotionId: 'native-offer', promotionalPrice: 9 }],
+            };
+            mockProductSearch.mockResolvedValue({ data: { hits: [nativeHit], total: 1, currency: 'GBP' } });
+
+            const result = await fetchSearchProducts(mockContext, { q: 'native' });
+
+            expect(mockProductSearch).toHaveBeenCalledWith({
+                params: { query: expect.objectContaining({ perPricebook: true, currency: 'GBP' }) },
+            });
+            expect(result.hits?.[0]).toBe(nativeHit);
+            expect(result.hits?.[0].tieredPrices).toBe(nativeHit.tieredPrices);
+            expect(result.hits?.[0].priceRanges).toBe(nativeHit.priceRanges);
+            expect(result.hits?.[0].productPromotions).toBe(nativeHit.productPromotions);
         });
 
         it('should build refine without duplicates', async () => {

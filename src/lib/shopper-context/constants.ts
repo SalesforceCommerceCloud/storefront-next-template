@@ -117,6 +117,13 @@ export const SHOPPER_CONTEXT_COOKIE_NAME_BASE = 'storefront-next-context';
 export const SOURCE_CODE_COOKIE_NAME_BASE = 'dwsourcecode';
 
 /**
+ * Script-readable companion of the two httpOnly context cookies above. Its value is an opaque digest of the
+ * effective context (no qualifier values), so client code can notice that the context changed - also when a URL
+ * qualifier changed it without any form submission - without being able to read it.
+ */
+export const SHOPPER_CONTEXT_REVISION_COOKIE_NAME = '__sfdc_context_rev';
+
+/**
  * Server action name for updating shopper context (route path segment).
  */
 export const SHOPPER_CONTEXT_ACTION_NAME = 'update-shopper-context';

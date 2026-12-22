@@ -16,6 +16,7 @@ exports[`QuantityPicker stories snapshot > AtMaximum story renders and matches s
   <input
     aria-label="Quantity"
     class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+    inputmode="numeric"
     max="5"
     min="0"
     step="1"
@@ -50,6 +51,7 @@ exports[`QuantityPicker stories snapshot > Default story renders and matches sna
   <input
     aria-label="Quantity"
     class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+    inputmode="numeric"
     min="0"
     step="1"
     type="number"
@@ -83,6 +85,7 @@ exports[`QuantityPicker stories snapshot > Disabled story renders and matches sn
     aria-label="Quantity"
     class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
     disabled=""
+    inputmode="numeric"
     min="0"
     step="1"
     type="number"
@@ -115,6 +118,7 @@ exports[`QuantityPicker stories snapshot > Interactive story renders and matches
   <input
     aria-label="Quantity"
     class="w-9 min-w-[2ch] text-center text-sm font-semibold leading-normal text-foreground border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] disabled:opacity-50 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+    inputmode="numeric"
     min="0"
     step="1"
     type="number"

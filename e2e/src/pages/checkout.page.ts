@@ -77,7 +77,13 @@ function extractCustomerIdAndUsidFromJwt(
  * 4. Payment
  * 5. Review & Place Order
  */
+const ERROR_TOAST_SELECTOR = '[data-sonner-toast][data-type="error"]';
+
 class CheckoutPage {
+    // Error toasts on screen when Place Order was clicked. Recorded before the click so a rejection
+    // toast that renders right away is still counted as new by waitForOrderConfirmation.
+    private errorToastCountBeforePlaceOrder: number | undefined;
+
     locators = {
         checkoutContainer: locate('main').as('Checkout Container'),
         emailInput: locate('[data-testid="sf-toggle-card-contact-info"] input[type="email"]').as('Email Input'),
@@ -156,7 +162,7 @@ class CheckoutPage {
         submitButton: locate('button[type="submit"]').as('Submit Button'),
         shippingAddressEditButton: locate('[data-testid="sf-toggle-card-shipping-address"]')
             .find('button')
-            .withText('Edit')
+            .withTextEquals('Edit')
             .as('Shipping Address Edit Button'),
         shippingOptionsEditButton: locate('[data-testid="sf-toggle-card-shipping-options"]')
             .find('button')
@@ -193,16 +199,16 @@ class CheckoutPage {
             '[data-testid="sf-toggle-card-shipping-address"] [role="radiogroup"] [role="radio"]'
         ).as('Saved Address Card'),
         addNewAddressButton: locate('[data-testid="sf-toggle-card-shipping-address"] button')
-            .withText('Add new address')
+            .withText('Add New Address')
             .as('Add New Address Button'),
         editAddressLink: locate('[data-testid="sf-toggle-card-shipping-address"] button')
             .withText('Edit Address')
             .as('Edit Address Link'),
         viewAllButton: locate('[data-testid="sf-toggle-card-shipping-address"] button')
-            .withText('View all')
+            .withText('View All')
             .as('View All Button'),
         viewLessButton: locate('[data-testid="sf-toggle-card-shipping-address"] button')
-            .withText('View less')
+            .withText('View Less')
             .as('View Less Button'),
         continueToShippingOptionsButton: locate('[data-testid="sf-toggle-card-shipping-address"] button')
             .withText('Continue to Shipping Method')
@@ -385,7 +391,9 @@ class CheckoutPage {
         I.click(this.locators.shippingAddressSubmitButton);
 
         I.waitForElement(this.locators.shippingAddressEditButton);
-        I.waitForElement(this.locators.shippingMethodOption, 30);
+        // Shipping options may auto-advance to review (Edit button) or stay open (radio visible) —
+        // wait for any button in the shipping options card rather than requiring the radio.
+        I.waitForElement(locate('[data-testid="sf-toggle-card-shipping-options"]').find('button'), 30);
     }
 
     /**
@@ -435,6 +443,39 @@ class CheckoutPage {
             // and Playwright cannot click hidden elements
             I.click(this.locators.shippingMethodLabelFirst.first());
         }
+    }
+
+    /**
+     * Select a shipping method by its visible label text.
+     * If the shipping options card is collapsed (review mode), clicks Edit first.
+     */
+    async selectShippingMethodByLabel(labelText: string): Promise<void> {
+        // If the card is in preview (Edit button visible, radios hidden), open it first.
+        const editVisible = await I.grabNumberOfVisibleElements(this.locators.shippingOptionsEditButton);
+        if (editVisible > 0) {
+            I.click(this.locators.shippingOptionsEditButton);
+        }
+        const label = locate('[data-testid="sf-toggle-card-shipping-options"] label')
+            .withText(labelText)
+            .as(`Shipping Method: ${labelText}`);
+        I.waitForElement(label, 15);
+        I.click(label);
+    }
+
+    /** Whether the Contact Info "Continue to Shipping" button is visible (step is open). */
+    async isContinueToShippingVisible(): Promise<boolean> {
+        return (await I.grabNumberOfVisibleElements(this.locators.continueToShippingButton)) > 0;
+    }
+
+    /** Click the Contact Info step's submit button to advance to Shipping Address. */
+    clickContinueToShipping(): void {
+        I.click(this.locators.continueToShippingButton);
+    }
+
+    /** Assert the Payment step card is expanded and visible. */
+    validatePaymentStepVisible(): void {
+        I.waitForElement('[data-testid="sf-toggle-card-payment-content"]', 15);
+        I.seeElement('[data-testid="sf-toggle-card-payment-content"]');
     }
 
     /** Click "Continue to Payment" from shipping options step. */
@@ -502,8 +543,31 @@ class CheckoutPage {
     }
 
     waitForOrderConfirmation(timeout: number = 60): void {
-        // Wait for redirect to order confirmation page or confirmation message
-        I.waitForURL(/\/order-confirmation\//, timeout);
+        // Race the redirect against an error toast so a rejected payment or order reports the
+        // server's message immediately instead of a bare 60s URL timeout.
+        I.usePlaywrightTo('wait for order confirmation or an error toast', async ({ page }) => {
+            // Toasts from earlier steps can still be on screen (they last about 5s); only a new one counts.
+            const errorToastsBefore =
+                this.errorToastCountBeforePlaceOrder ?? (await page.locator(ERROR_TOAST_SELECTOR).count());
+            this.errorToastCountBeforePlaceOrder = undefined;
+            const confirmation = page.waitForURL(/\/order-confirmation\//, { timeout: timeout * 1000 });
+            const errorToast = page
+                .waitForFunction(
+                    ({ selector, before }: { selector: string; before: number }) =>
+                        document.querySelectorAll(selector).length > before,
+                    { selector: ERROR_TOAST_SELECTOR, before: errorToastsBefore },
+                    { timeout: timeout * 1000 }
+                )
+                .then(async () => {
+                    const message = await page.locator(ERROR_TOAST_SELECTOR).last().innerText();
+                    throw new Error(`Checkout showed an error toast instead of confirming the order: ${message}`);
+                });
+            // The race loser keeps running and rejects later (page closes or its timeout fires);
+            // a no-op handler keeps that from surfacing as an unhandled rejection.
+            confirmation.catch(() => undefined);
+            errorToast.catch(() => undefined);
+            await Promise.race([confirmation, errorToast]);
+        });
         I.waitForElement(this.locators.confirmationMessage);
     }
 
@@ -515,6 +579,22 @@ class CheckoutPage {
     validateOrderConfirmation(): void {
         I.seeElement(this.locators.confirmationMessage);
         I.seeElement(this.locators.orderNumberText);
+    }
+
+    /** Return the shipping method name shown on the order confirmation page. */
+    async getConfirmedShippingMethodName(): Promise<string> {
+        const el = locate('[data-testid="order-confirmation-shipping-method"]').as('Confirmed Shipping Method');
+        I.waitForElement(el, 5);
+        const text = await I.grabTextFrom(el);
+        return text.trim();
+    }
+
+    /** Grab the shipping total text from the order confirmation summary (e.g. "$15.00" or "Free"). */
+    async getConfirmedShippingTotal(): Promise<string> {
+        const el = locate('[data-testid="order-confirmation-shipping-total"]').as('Confirmed Shipping Total');
+        I.waitForElement(el, 5);
+        const text = await I.grabTextFrom(el);
+        return text.trim();
     }
 
     /**
@@ -649,6 +729,9 @@ class CheckoutPage {
         const placeOrderLocator = locate('button[type="submit"]').withText('Place Order');
         I.waitForElement(placeOrderLocator, 10);
         I.scrollTo(placeOrderLocator);
+        I.usePlaywrightTo('record error toasts before placing the order', async ({ page }) => {
+            this.errorToastCountBeforePlaceOrder = await page.locator(ERROR_TOAST_SELECTOR).count();
+        });
         I.click(placeOrderLocator);
     }
 
@@ -863,21 +946,23 @@ class CheckoutPage {
     }
 
     /**
-     * Click "View all" to expand the saved addresses list
+     * Click "View All" to expand the saved addresses list
      */
     clickViewAllAddresses(): void {
         I.click(this.locators.viewAllButton);
+        I.waitForElement(this.locators.viewLessButton, 10);
     }
 
     /**
-     * Click "View less" to collapse the saved addresses list
+     * Click "View Less" to collapse the saved addresses list
      */
     clickViewLessAddresses(): void {
         I.click(this.locators.viewLessButton);
+        I.waitForElement(this.locators.viewAllButton, 10);
     }
 
     /**
-     * Check if "View all" button is visible
+     * Check if "View All" button is visible
      */
     async isViewAllVisible(): Promise<boolean> {
         const count = await I.grabNumberOfVisibleElements(this.locators.viewAllButton);
@@ -885,7 +970,7 @@ class CheckoutPage {
     }
 
     /**
-     * Check if "View less" button is visible
+     * Check if "View Less" button is visible
      */
     async isViewLessVisible(): Promise<boolean> {
         const count = await I.grabNumberOfVisibleElements(this.locators.viewLessButton);
@@ -913,10 +998,24 @@ class CheckoutPage {
     }
 
     /**
-     * Expand shipping address step into edit mode (click Edit button)
+     * Expand shipping address step into edit mode (click Edit button if in preview).
+     * No-ops if the form is already open (fresh session / no saved address).
      */
-    expandShippingAddressStep(): void {
-        I.click(this.locators.shippingAddressEditButton);
+    async expandShippingAddressStep(): Promise<void> {
+        const editVisible = await I.grabNumberOfVisibleElements(this.locators.shippingAddressEditButton);
+        if (editVisible > 0) {
+            I.click(this.locators.shippingAddressEditButton);
+            // Wait for the toggle card to expand. Two states are possible after clicking Edit:
+            // - Shopper with no saved address: inline form with firstName input appears
+            // - Registered shopper with saved addresses: radio group appears (not the inline form)
+            I.waitForElement(
+                locate(
+                    '[data-testid="sf-toggle-card-shipping-address"] input[name="firstName"], ' +
+                        '[data-testid="sf-toggle-card-shipping-address"] [role="radiogroup"]'
+                ).as('Shipping Address Expanded'),
+                10
+            );
+        }
     }
 
     /**
@@ -928,7 +1027,7 @@ class CheckoutPage {
         this.validatePageLoaded();
         const shippingInPreview = await this.isShippingAddressInPreviewMode();
         if (shippingInPreview) {
-            this.expandShippingAddressStep();
+            await this.expandShippingAddressStep();
         }
     }
 
@@ -1090,7 +1189,7 @@ class CheckoutPage {
 
     /**
      * Check if the billing address form inputs are visible (not the dropdown, but the actual form fields).
-     * Returns true only when the address form is rendered (e.g. when "Add new address" is selected).
+     * Returns true only when the address form is rendered (e.g. when "Add New Address" is selected).
      */
     async isBillingAddressFormVisible(): Promise<boolean> {
         return (await I.grabNumberOfVisibleElements(this.locators.billingFirstNameInput)) > 0;
@@ -1174,7 +1273,7 @@ class CheckoutPage {
     /**
      * Fill billing address fields (when "Use a different billing address" is checked).
      * For registered shoppers with saved addresses, opens the billing dropdown and
-     * selects "Add new address" to reveal blank form fields first.
+     * selects "Add New Address" to reveal blank form fields first.
      */
     async fillBillingAddress(address: {
         firstName: string;
@@ -1203,7 +1302,7 @@ class CheckoutPage {
     }
 
     /**
-     * Open the billing address dropdown and select "Add new address" to show blank form fields.
+     * Open the billing address dropdown and select "Add New Address" to show blank form fields.
      * Only applicable for registered shoppers with saved addresses.
      */
     private async selectNewBillingAddressFromDropdown(): Promise<void> {
@@ -1215,7 +1314,7 @@ class CheckoutPage {
             await dropdownTrigger.first().waitFor({ state: 'visible', timeout: 10_000 });
             await dropdownTrigger.first().click();
 
-            const addNewOption = page.locator('button:has-text("Add new address")').last();
+            const addNewOption = page.locator('button:has-text("Add New Address")').last();
             await addNewOption.waitFor({ state: 'visible', timeout: 5_000 });
             await addNewOption.click();
         }) as unknown as Promise<void>);
@@ -1260,7 +1359,7 @@ class CheckoutPage {
 
             const addressOptions = await popoverContent
                 .locator('button')
-                .filter({ hasNotText: 'Add new address' })
+                .filter({ hasNotText: 'Add New Address' })
                 .all();
 
             if (index >= addressOptions.length) {
@@ -1441,7 +1540,7 @@ class CheckoutPage {
                 return;
             }
 
-            const viewAll = paymentContent.locator('button:has-text("View all")');
+            const viewAll = paymentContent.locator('button:has-text("View All")');
             if (await viewAll.isVisible()) {
                 await viewAll.click();
                 await newCardLabel.waitFor({ state: 'visible', timeout: 5_000 });
@@ -1481,6 +1580,10 @@ class CheckoutPage {
 
             const label = paymentContent.locator(`label[for="${radioId}"]`);
             await label.click();
+            await paymentContent.locator(`[id="${radioId}"][aria-checked="true"]`).waitFor({
+                state: 'attached',
+                timeout: 10_000,
+            });
         }) as unknown as Promise<void>);
     }
 
@@ -1701,6 +1804,14 @@ class CheckoutPage {
         return await I.grabAttributeFrom('#create-account-checkbox', 'checked');
     }
 
+    waitForPaymentPreview(timeout: number = 15): void {
+        I.waitForElement(this.locators.paymentEditButton, timeout);
+    }
+
+    waitForPlaceOrderButtonHidden(timeout: number = 10): void {
+        I.waitForInvisible(locate('button[type="submit"]').withText('Place Order'), timeout);
+    }
+
     waitForPlaceOrderButton(timeout: number = 20): void {
         I.waitForElement(locate('button[type="submit"]').withText('Place Order'), timeout);
     }
@@ -1722,10 +1833,6 @@ class CheckoutPage {
     navigateToHomepage(): void {
         I.amOnPage('/');
         I.waitForElement(locate('main'), 10);
-    }
-
-    waitForUiSettle(seconds: number = 2): void {
-        I.wait(seconds);
     }
 
     async getSavedAddressText(index: number): Promise<string> {
@@ -1834,6 +1941,7 @@ class CheckoutPage {
     // =========================================================================
 
     async getShippingMethodCount(): Promise<number> {
+        I.waitForElement(this.locators.shippingMethodOption, 10);
         return await I.grabNumberOfVisibleElements(this.locators.shippingMethodOption);
     }
 
@@ -1888,10 +1996,10 @@ class CheckoutPage {
         // UI fallback when SCAPI config is unavailable (e.g. CI)
         I.amOnPage(buildSitePath('/account/payment-methods'));
         I.waitForElement(locate('h1').withText('Payment Methods'), 15);
-        I.waitForElement(locate('button').withText('Add payment method'), 10);
+        I.waitForElement(locate('button').withText('Add Payment Method'), 10);
 
         for (const payment of payments) {
-            I.click(locate('button').withText('Add payment method'));
+            I.click(locate('button').withText('Add Payment Method'));
             I.waitForElement(locate('[role="dialog"]'), 5);
 
             I.fillField(locate('[role="dialog"] input[name="cardholderName"]'), payment.cardholderName);
@@ -1950,7 +2058,7 @@ class CheckoutPage {
      * Check if payment "View All" button is visible
      */
     async isPaymentViewAllButtonVisible(): Promise<boolean> {
-        const viewAllButton = locate('[data-testid="sf-toggle-card-payment"] button').withText('View all');
+        const viewAllButton = locate('[data-testid="sf-toggle-card-payment"] button').withText('View All');
         return (await I.grabNumberOfVisibleElements(viewAllButton)) > 0;
     }
 
@@ -1958,7 +2066,7 @@ class CheckoutPage {
      * Check if payment "View Less" button is visible
      */
     async isPaymentViewLessButtonVisible(): Promise<boolean> {
-        const viewLessButton = locate('[data-testid="sf-toggle-card-payment"] button').withText('View less');
+        const viewLessButton = locate('[data-testid="sf-toggle-card-payment"] button').withText('View Less');
         return (await I.grabNumberOfVisibleElements(viewLessButton)) > 0;
     }
 
@@ -1968,8 +2076,9 @@ class CheckoutPage {
     async clickPaymentViewAll(): Promise<void> {
         await (I.usePlaywrightTo('click payment View All', async ({ page }) => {
             const paymentSection = await page.locator('[data-testid="sf-toggle-card-payment"]');
-            const viewAllButton = paymentSection.locator('button:has-text("View all")');
+            const viewAllButton = paymentSection.locator('button:has-text("View All")');
             await viewAllButton.click();
+            await paymentSection.locator('button:has-text("View Less")').waitFor({ state: 'visible', timeout: 10_000 });
         }) as unknown as Promise<void>);
     }
 
@@ -1979,8 +2088,9 @@ class CheckoutPage {
     async clickPaymentViewLess(): Promise<void> {
         await (I.usePlaywrightTo('click payment View Less', async ({ page }) => {
             const paymentSection = await page.locator('[data-testid="sf-toggle-card-payment"]');
-            const viewLessButton = paymentSection.locator('button:has-text("View less")');
+            const viewLessButton = paymentSection.locator('button:has-text("View Less")');
             await viewLessButton.click();
+            await paymentSection.locator('button:has-text("View All")').waitFor({ state: 'visible', timeout: 10_000 });
         }) as unknown as Promise<void>);
     }
 

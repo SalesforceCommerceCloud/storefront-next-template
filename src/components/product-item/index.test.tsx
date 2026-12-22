@@ -35,6 +35,7 @@ import { getSitePrefix, mockConfig, mockLocale, mockSiteObject } from '@/test-ut
 // variant gates the variant-attributes row, "Saved $X" promo badge, and "Bonus Product" title badge
 // behind these flags (fashion = true, cosmetic = false), so assertions on those elements must follow suit.
 import { uiConfig } from '@/lib/config.ui';
+import { formatCartItemQuantity } from '@/lib/product/cart-item-presentation';
 
 const { showLineItemVariantAttributes, showLineItemPromoBadge, showLineItemBonusBadge } = uiConfig.pages.cart;
 
@@ -337,6 +338,13 @@ describe('ProductItem', () => {
             expect(screen.getByText('Qty: 2')).toBeInTheDocument();
         });
 
+        test('uses the active cart quantity presentation in a fractional summary', () => {
+            renderWithRouter(
+                <ProductItem productItem={{ ...mockProduct, quantity: 0.55, unit: 'kg' }} displayVariant="summary" />
+            );
+            expect(screen.getByText(`Qty: ${formatCartItemQuantity(0.55, 'kg', 'en-GB')}`)).toBeInTheDocument();
+        });
+
         test('renders summary variant with smaller image width', () => {
             renderWithRouter(<ProductItem productItem={mockProduct} displayVariant="summary" />);
 
@@ -363,8 +371,8 @@ describe('ProductItem', () => {
 
             expect(screen.getByTestId('sf-product-item-undefined')).toBeInTheDocument();
             expect(screen.getByText('Product Name')).toBeInTheDocument(); // Default name
-            // Zero price shows "Free" text
-            expect(screen.getByText('Free')).toBeInTheDocument();
+            // Missing price is unavailable, not free.
+            expect(screen.getByTestId('desktop-product-price')).toHaveTextContent(/unavailable/i);
         });
 
         test('handles product with only productId', () => {
@@ -452,7 +460,7 @@ describe('ProductItem', () => {
             expect(screen.getByText('Free')).toBeInTheDocument();
         });
 
-        test('handles missing price (defaults to 0)', () => {
+        test('handles missing price as unavailable', () => {
             const productWithoutPrice = {
                 ...mockProduct,
                 basePrice: undefined,
@@ -462,8 +470,8 @@ describe('ProductItem', () => {
 
             renderWithRouter(<ProductItem productItem={productWithoutPrice} />);
 
-            // Zero price shows "Free" text
-            expect(screen.getByText('Free')).toBeInTheDocument();
+            // Missing price is unavailable, not free.
+            expect(screen.getByTestId('desktop-product-price')).toHaveTextContent(/unavailable/i);
         });
     });
 
@@ -976,7 +984,7 @@ describe('ProductItem', () => {
             expectGatedText('Bonus Product', showLineItemBonusBadge);
             const quantityInput = screen.getByRole('spinbutton');
             expect(quantityInput).not.toBeDisabled();
-            // Max attribute should not be set if not provided
+            // No bonus-specific HTML maximum is implied when none is supplied.
             expect(quantityInput).not.toHaveAttribute('max');
         });
 
@@ -1181,4 +1189,15 @@ describe('ProductItem', () => {
             expect(screen.getByText(/Qty: 3/)).toBeInTheDocument();
         });
     });
+});
+
+test('does not label an unpriced basket line as Free or show invented zero each', () => {
+    renderWithRouter(
+        <ProductItem
+            productItem={{ itemId: 'unpriced', productId: 'unpriced', quantity: 2, productName: 'Unpriced apples' }}
+        />
+    );
+    expect(screen.queryByText('Free')).not.toBeInTheDocument();
+    expect(screen.queryByText(/0[.,]00 each/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('desktop-product-price')).toHaveTextContent(/unavailable/i);
 });

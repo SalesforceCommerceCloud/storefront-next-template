@@ -1742,6 +1742,24 @@ describe('getPickupProductItemsForStore', () => {
 describe('filterDeliveryShippingMethods', () => {
     const PICKUP_SHIPPING_METHOD_ID = '005';
 
+    it('excludes native pickup groups from delivery validation without changing delivery results', () => {
+        const delivery = { applicableShippingMethods: [{ id: 'standard' }] };
+        const map = {
+            me: delivery,
+            pickup: { applicableShippingMethods: [{ id: 'collection', c_storePickupEnabled: true }] },
+            legacyPickup: {},
+        };
+
+        expect(
+            filterDeliveryShippingMethods(map, undefined, [
+                { shipmentId: 'me' },
+                { shipmentId: 'pickup', c_fromStoreId: 'san-francisco' },
+                { shipmentId: 'legacyPickup', c_fromStoreId: 'oakland' },
+            ])
+        ).toEqual({ me: delivery });
+        expect(map.pickup.applicableShippingMethods).toHaveLength(1);
+    });
+
     it('should filter out pickup shipping methods', () => {
         const shippingMethodsMap = {
             'shipment-1': {
@@ -1881,6 +1899,38 @@ describe('filterDeliveryShippingMethods', () => {
 
         expect(result['shipment-1'].applicableShippingMethods).toHaveLength(2);
         expect(result['shipment-1'].applicableShippingMethods?.map((m) => m.id)).toEqual(['001', '002']);
+    });
+
+    it('should filter out currency-suffixed pickup methods when pickupCurrencies provided', () => {
+        const shippingMethodsMap = {
+            'shipment-1': {
+                applicableShippingMethods: [
+                    { id: '001', name: 'Standard' },
+                    { id: '005-gbp', name: 'Store Pickup GBP' },
+                ],
+            },
+        } as Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']>;
+
+        const result = filterDeliveryShippingMethods(shippingMethodsMap, ['USD', 'GBP']);
+
+        expect(result['shipment-1'].applicableShippingMethods).toHaveLength(1);
+        expect(result['shipment-1'].applicableShippingMethods?.[0].id).toBe('001');
+    });
+
+    it('should keep currency-suffixed pickup methods when pickupCurrencies not provided (default)', () => {
+        const shippingMethodsMap = {
+            'shipment-1': {
+                applicableShippingMethods: [
+                    { id: '001', name: 'Standard' },
+                    { id: '005-gbp', name: 'Store Pickup GBP' },
+                ],
+            },
+        } as Record<string, ShopperBasketsV2.schemas['ShippingMethodResult']>;
+
+        const result = filterDeliveryShippingMethods(shippingMethodsMap);
+
+        expect(result['shipment-1'].applicableShippingMethods).toHaveLength(2);
+        expect(result['shipment-1'].applicableShippingMethods?.map((m) => m.id)).toEqual(['001', '005-gbp']);
     });
 });
 

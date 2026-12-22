@@ -146,12 +146,17 @@ describe('ProductGrid stories snapshot', () => {
                 result = render(<Story />);
             });
             const { container } = result!;
-            // Wait for lazy-loaded swatches to resolve through <Suspense/>
+            // Wait for lazy-loaded swatches to resolve through <Suspense/>. Stories that pass
+            // `skeletonCount` render that many pending-tile skeletons on purpose.
+            const expectedSkeletons = (Story.args as { skeletonCount?: number }).skeletonCount ?? 0;
             await waitFor(() => {
-                expect(container.querySelector('.product-tile-skeleton')).toBeNull();
+                expect(container.querySelectorAll('.product-tile-skeleton')).toHaveLength(expectedSkeletons);
             });
             await waitFor(() => {
-                expect(container.querySelector('.product-tile-swatches-skeleton')).toBeNull();
+                const pendingSwatches = Array.from(
+                    container.querySelectorAll('.product-tile-swatches-skeleton')
+                ).filter((el) => !el.closest('.product-tile-skeleton'));
+                expect(pendingSwatches).toHaveLength(0);
             });
             expect(container.firstChild).toMatchSnapshot();
         });

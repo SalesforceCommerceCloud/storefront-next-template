@@ -5,6 +5,14 @@
         }
     },
     "storeLocator": {
+        "selection": {
+            "unknown": "Tulosta ei voitu vahvistaa. Yritä uudelleen tarkistaaksesi nykyisen myymälävalintasi.",
+            "clearing": "Poistetaan ensisijaista myymälää…",
+            "saving": "Tallennetaan myymälää…",
+            "error": "Myymälää ei voitu tallentaa. Edellinen myymäläsi säilyy ennallaan. Yritä uudelleen.",
+            "retry": "Yritä uudelleen",
+            "checking": "Tarkistetaan ensisijaista myymälää…"
+        },
         "title": "Find a Store",
         "description": "Search for stores by country and postal code or use your current location.",
         "form": {
@@ -21,7 +29,16 @@
         },
         "trigger": {
             "ariaLabel": "Find a Store",
-            "openAriaLabel": "Open Find a Store"
+            "openAriaLabel": "Open Find a Store",
+            "chooseAriaLabel": "Valitse myymälä",
+            "selectedAriaLabel": "Vaihda myymäläsi: {{storeName}}, {{postalCode}}",
+            "selectedWithoutPostalAriaLabel": "Vaihda myymäläsi: {{storeName}}"
+        },
+        "homePrompt": {
+            "title": "Valitse myymäläsi",
+            "description": "Valitse ensisijainen myymälä tallentaaksesi sen. Voit muuttaa sitä milloin tahansa.",
+            "open": "Valitse myymälä",
+            "dismiss": "Ei nyt"
         },
         "sheet": {
             "closeAriaLabel": "Close store locator"
@@ -44,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Myymäläkohtaiset tiedot eivät ole saatavilla.",
+            "transient": "Voit jatkaa tuotteiden selaamista. Hinnat, saatavuus ja kassa eivät ole käytettävissä, ennen kuin myymälä voidaan vahvistaa. Ostoskorisi ja tallennettu myymälä pysyvät ennallaan.",
+            "conflict": "Myymälän asetukset vaativat huomiota. Voit jatkaa tuotteiden selaamista, mutta hinnat, saatavuus ja kassa eivät ole käytettävissä. Uudelleen yrittäminen ei muuta myymälää tai ostoskoria.",
+            "pendingConfirmation": "Myymälän vaihto odottaa vahvistustasi. Voit jatkaa tuotteiden selaamista, mutta hinnat, saatavuus ja kassa eivät ole käytettävissä. Uudelleen yrittäminen ei vahvista vaihtoa.",
+            "retry": "Yritä uudelleen",
+            "retryWait": "Yritä uudelleen {{wait}} kuluttua"
         }
     }
 }

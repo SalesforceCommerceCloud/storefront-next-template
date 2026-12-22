@@ -14,7 +14,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -24,7 +24,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -35,11 +35,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -48,7 +48,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -59,11 +59,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -84,7 +84,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -94,7 +94,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -105,11 +105,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -118,7 +118,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -129,11 +129,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -154,7 +154,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -164,7 +164,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -175,11 +175,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -188,7 +188,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -199,11 +199,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -224,7 +224,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -234,7 +234,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -245,11 +245,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -258,7 +258,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -269,11 +269,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -294,7 +294,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -304,7 +304,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -315,11 +315,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -328,7 +328,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -339,11 +339,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -364,7 +364,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -374,7 +374,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -385,11 +385,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -398,7 +398,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -409,11 +409,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -434,7 +434,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -444,7 +444,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -455,11 +455,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -468,7 +468,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -479,11 +479,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -504,7 +504,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -514,7 +514,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -525,11 +525,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -538,7 +538,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -549,11 +549,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -574,7 +574,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -584,7 +584,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -595,11 +595,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -608,7 +608,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -619,11 +619,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -644,7 +644,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -654,7 +654,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -665,11 +665,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -678,7 +678,7 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -689,1451 +689,11 @@ exports[`ListSkeleton stories snapshot > Default story renders and matches snaps
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-    </li>
-  </ul>
-</div>
-`;
-
-exports[`ListSkeleton stories snapshot > DesktopLayout story renders and matches snapshot 1`] = `
-<div
-  class="mt-4"
->
-  <div
-    class="mb-4"
-  >
-    <div
-      class="text-sm font-semibold flex justify-center items-center text-center"
-    >
-      Searching for stores...
-    </div>
-    <div
-      class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px mt-4"
-      data-orientation="horizontal"
-      data-slot="separator"
-      role="none"
-    />
-  </div>
-  <ul
-    aria-label="loading store results"
-  >
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-    </li>
-  </ul>
-</div>
-`;
-
-exports[`ListSkeleton stories snapshot > MobileLayout story renders and matches snapshot 1`] = `
-<div
-  class="mt-4"
->
-  <div
-    class="mb-4"
-  >
-    <div
-      class="text-sm font-semibold flex justify-center items-center text-center"
-    >
-      Searching for stores...
-    </div>
-    <div
-      class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px mt-4"
-      data-orientation="horizontal"
-      data-slot="separator"
-      role="none"
-    />
-  </div>
-  <ul
-    aria-label="loading store results"
-  >
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-      <div
-        class="bg-border shrink-0 data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-px my-3"
-        data-orientation="horizontal"
-        data-slot="separator"
-        role="none"
-      />
-    </li>
-    <li
-      class="py-3"
-    >
-      <div
-        class="flex items-start gap-3"
-      >
-        <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
-          data-slot="skeleton"
-        />
-        <div
-          class="w-full grid grid-cols-2 md:grid-cols-[260px_1fr_auto] gap-2"
-        >
-          <div
-            class="col-span-1"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-2"
-          >
-            <div
-              class="space-y-2"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
-                data-slot="skeleton"
-              />
-            </div>
-          </div>
-          <div
-            class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
-          >
-            <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
-              data-slot="skeleton"
-            />
-          </div>
-          <div
-            class="col-span-2 md:col-span-2 md:col-start-2"
-          >
-            <div
-              class="flex items-center justify-between"
-            >
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
-                data-slot="skeleton"
-              />
-              <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2150,7 +710,9 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
   class="mt-4"
 >
   <div
+    aria-live="polite"
     class="mb-4"
+    role="status"
   >
     <div
       class="text-sm font-semibold flex justify-center items-center text-center"
@@ -2174,7 +736,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2184,7 +746,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2195,11 +757,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2208,7 +770,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2219,11 +781,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2244,7 +806,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2254,7 +816,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2265,11 +827,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2278,7 +840,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2289,11 +851,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2314,7 +876,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2324,7 +886,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2335,11 +897,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2348,7 +910,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2359,11 +921,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2384,7 +946,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2394,7 +956,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2405,11 +967,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2418,7 +980,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2429,11 +991,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2454,7 +1016,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2464,7 +1026,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2475,11 +1037,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2488,7 +1050,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2499,11 +1061,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2524,7 +1086,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2534,7 +1096,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2545,11 +1107,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2558,7 +1120,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2569,11 +1131,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2594,7 +1156,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2604,7 +1166,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2615,11 +1177,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2628,7 +1190,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2639,11 +1201,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2664,7 +1226,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2674,7 +1236,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2685,11 +1247,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2698,7 +1260,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2709,11 +1271,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2734,7 +1296,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2744,7 +1306,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2755,11 +1317,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2768,7 +1330,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2779,11 +1341,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2804,7 +1366,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
         class="flex items-start gap-3"
       >
         <div
-          class="bg-accent animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
+          class="bg-skeleton animate-pulse rounded-ui mt-1 h-4 w-4 rounded-full"
           data-slot="skeleton"
         />
         <div
@@ -2814,7 +1376,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-1"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-6 w-56 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-6 w-56 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2825,11 +1387,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="space-y-2"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-40 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-40 max-w-full"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-4 w-64 max-w-full"
+                class="bg-skeleton animate-pulse rounded-ui h-4 w-64 max-w-full"
                 data-slot="skeleton"
               />
             </div>
@@ -2838,7 +1400,7 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
             class="col-span-2 md:col-span-1 md:col-start-1 md:mt-2"
           >
             <div
-              class="bg-accent animate-pulse rounded-ui h-4 w-28 max-w-full"
+              class="bg-skeleton animate-pulse rounded-ui h-4 w-28 max-w-full"
               data-slot="skeleton"
             />
           </div>
@@ -2849,11 +1411,11 @@ exports[`ListSkeleton stories snapshot > WithStatusMessage story renders and mat
               class="flex items-center justify-between"
             >
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-28"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-28"
                 data-slot="skeleton"
               />
               <div
-                class="bg-accent animate-pulse rounded-ui h-5 w-5 rounded-full"
+                class="bg-skeleton animate-pulse rounded-ui h-5 w-5 rounded-full"
                 data-slot="skeleton"
               />
             </div>

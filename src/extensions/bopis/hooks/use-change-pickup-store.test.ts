@@ -60,6 +60,7 @@ describe('useChangePickupStore', () => {
         mockSubmit.mockResolvedValue(undefined);
         // Use vi.spyOn to mock useFetcher while keeping real router exports
         vi.spyOn(ReactRouter, 'useFetcher').mockReturnValue(mockFetcher as any);
+        vi.spyOn(ReactRouter, 'useFormAction').mockReturnValue('.');
     });
 
     afterEach(() => {
@@ -242,15 +243,34 @@ describe('useChangePickupStore', () => {
             });
         });
 
-        it('does not show toast when fetcher state is not loading', () => {
+        it('shows an idle response once even if loading was not rendered', () => {
             const { rerender } = renderHook(() => useChangePickupStore());
-
             mockFetcher.state = 'idle';
             mockFetcher.data = { success: true, basket: {} };
-
             rerender();
+            rerender();
+            const { t } = getTranslation();
+            expect(mockAddToast).toHaveBeenCalledExactlyOnceWith(
+                t('extBopis:cart.pickupStoreInfo.storeChanged'),
+                'success'
+            );
+        });
 
-            expect(mockAddToast).not.toHaveBeenCalled();
+        it('shows one toast per distinct response across loading and idle', () => {
+            const { rerender } = renderHook(() => useChangePickupStore());
+            mockFetcher.state = 'loading';
+            mockFetcher.data = { success: true, basket: {} };
+            rerender();
+            mockFetcher.state = 'idle';
+            rerender();
+            expect(mockAddToast).toHaveBeenCalledTimes(1);
+            mockFetcher.state = 'submitting';
+            rerender();
+            mockFetcher.state = 'idle';
+            mockFetcher.data = { success: false, error: { code: 'OPERATION_FAILED', message: 'Next failed' } };
+            rerender();
+            expect(mockAddToast).toHaveBeenCalledTimes(2);
+            expect(mockAddToast).toHaveBeenLastCalledWith('Next failed', 'error');
         });
 
         it('does not show toast when fetcher data is undefined', () => {

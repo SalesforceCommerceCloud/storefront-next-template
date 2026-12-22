@@ -14,47 +14,48 @@
  * limitations under the License.
  */
 import { type ActionFunctionArgs, type LoaderFunctionArgs, redirect, type RouterContextProvider } from 'react-router';
-import { getErrorMessage } from '@/lib/utils';
-import { getAppOrigin } from '@/lib/origin';
+import { getErrorMessage, getSafeReturnUrl } from '@/lib/utils';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
-import {
-    resetMarketingCloudTokenCache,
-    sendMarketingCloudEmail,
-    validateSlasCallbackToken,
-} from '@/lib/marketing/marketing-cloud.server';
+import { buildUrlFromContext } from '@/lib/url.server';
+import { sendNotification, validateSlasCallbackToken } from '@/lib/notify/notify.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
+import { getLogger } from '@/lib/logger.server';
 import { routes } from '@/route-paths';
 
-// Re-export for backwards compatibility with tests
-export { resetMarketingCloudTokenCache };
+/** @deprecated No-op kept for test backwards compatibility */
+// oxlint-disable-next-line no-empty-function
+export function resetMarketingCloudTokenCache() {}
 
 /**
- * Sends a magic link email for passwordless login
+ * Sends a magic link email for passwordless login.
  */
 async function sendMagicLinkEmail(
     context: Readonly<RouterContextProvider>,
     email_id: string,
     token: string,
-    redirectUrl?: string
-): Promise<object> {
-    const base = getAppOrigin(context);
-
-    // Get the configured landing path from app config
+    redirectUrl?: string,
+    isRegistration?: boolean
+): Promise<void> {
     const config = getConfig(context);
-    const landingPath = config.features.passwordlessLogin.landingUri;
-    let magicLink = `${base}${landingPath}?token=${encodeURIComponent(token)}`;
+    const landingPath = buildUrlFromContext(config.features.passwordlessLogin.landingUri ?? '/login', context);
+    let magicLinkPath = `${landingPath}?token=${encodeURIComponent(token)}`;
 
     if (redirectUrl) {
-        magicLink += `&redirectUrl=${encodeURIComponent(redirectUrl)}`;
+        // SLAS may double-encode query params in its callback; normalize before encoding
+        let normalizedRedirectUrl: string;
+        try {
+            normalizedRedirectUrl = decodeURIComponent(redirectUrl);
+        } catch {
+            normalizedRedirectUrl = redirectUrl;
+        }
+        magicLinkPath += `&redirectUrl=${encodeURIComponent(normalizedRedirectUrl)}`;
     }
 
-    // Get the template ID from environment variable
-    const templateId = process.env.MARKETING_CLOUD_PASSWORDLESS_LOGIN_TEMPLATE;
-    if (!templateId) {
-        throw new Error('MARKETING_CLOUD_PASSWORDLESS_LOGIN_TEMPLATE is not set in the environment variables.');
-    }
-
-    return await sendMarketingCloudEmail(email_id, magicLink, templateId);
+    await sendNotification(context, {
+        type: isRegistration ? 'passwordless-registration' : 'passwordless-login',
+        recipient: email_id,
+        data: { magicLinkPath },
+    });
 }
 
 /**
@@ -63,6 +64,15 @@ async function sendMagicLinkEmail(
  */
 export async function handlePasswordlessCallback({ request, context }: ActionFunctionArgs) {
     const { t } = getTranslation(context);
+    const logger = getLogger(context);
+
+    const config = getConfig(context);
+    if (config?.features?.passwordlessLogin?.mode !== 'callback') {
+        logger.error('handlePasswordlessCallback: mode is not callback', {
+            mode: config?.features?.passwordlessLogin?.mode,
+        });
+        return { success: false, error: t('errors:passwordless.missingCallbackToken') };
+    }
 
     try {
         // Extract SLAS callback token from headers
@@ -77,8 +87,9 @@ export async function handlePasswordlessCallback({ request, context }: ActionFun
 
         const url = new URL(request.url);
         const redirectUrl = url.searchParams.get('redirectUrl') || undefined;
+        const isRegistration = url.searchParams.get('register') === 'true';
 
-        await validateSlasCallbackToken(context, slasCallbackToken);
+        const jwtPayload = await validateSlasCallbackToken(context, slasCallbackToken);
 
         // Parse request body to get email and token
         const { email_id, token } = await request.json();
@@ -89,14 +100,20 @@ export async function handlePasswordlessCallback({ request, context }: ActionFun
             };
         }
 
-        // Send magic link email
-        const result = await sendMagicLinkEmail(context, email_id, token, redirectUrl);
+        // Cross-validate body against the signed JWT payload — see reset-password.server.ts for rationale.
+        if (jwtPayload.email_id !== email_id || jwtPayload.token !== token) {
+            throw new Error('Callback body fields do not match SLAS callback token claims');
+        }
+
+        await sendMagicLinkEmail(context, email_id, token, redirectUrl, isRegistration);
+        logger.info('handlePasswordlessCallback: magic link email sent', { email_id });
 
         return {
             success: true,
-            data: result,
+            data: {},
         };
     } catch (error) {
+        logger.error('handlePasswordlessCallback: failed', { error: getErrorMessage(error) });
         return {
             success: false,
             error: getErrorMessage(error),
@@ -117,5 +134,5 @@ export function handlePasswordlessLanding({ request }: LoaderFunctionArgs) {
     params.set('token', token);
     if (redirectUrl) params.set('returnUrl', redirectUrl);
 
-    return redirect(`${routes.login}?${params.toString()}`);
+    return redirect(getSafeReturnUrl(`${routes.login}?${params.toString()}`));
 }

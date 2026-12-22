@@ -25,7 +25,8 @@ import ProductViewProvider from '@/providers/product-view';
 import { ConfigProvider } from '@salesforce/storefront-next-runtime/config';
 import { SiteProvider } from '@salesforce/storefront-next-runtime/site-context';
 import { mockConfig, mockLocale, mockSiteObject } from '@/test-utils/config';
-import { ProductInfo } from '@/components/product-view';
+// Exercise ProductInfo itself; the vertical barrel may defer its loading.
+import ProductInfo from '@/components/product-view/product-info';
 
 type InventoryStatus = 'in-stock' | 'pre-order' | 'back-order' | 'out-of-stock';
 
@@ -333,6 +334,7 @@ export const Playground: StoryWithSynthetic = {
         showQuantityInEditMode: false,
         isVariantInventoryLoading: false,
         hideActionIcons: false,
+        // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
         disableRatingInteraction: false,
     },
     argTypes: {
@@ -367,6 +369,7 @@ export const Playground: StoryWithSynthetic = {
         showQuantityInEditMode: { control: 'boolean' },
         isVariantInventoryLoading: { control: 'boolean' },
         hideActionIcons: { control: 'boolean' },
+        // @sfdc-extension-line SFDC_EXT_RATINGS_REVIEWS
         disableRatingInteraction: { control: 'boolean' },
     },
     render: (args) => {

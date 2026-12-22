@@ -139,6 +139,21 @@ describe('TurnstileWidget', () => {
             expect(onSuccess).toHaveBeenCalledWith('tok-abc');
         });
 
+        test('keeps one challenge running when the parent re-renders with new inline callbacks', () => {
+            const first = vi.fn();
+            const second = vi.fn();
+            const { rerender } = render(<TurnstileWidget siteKey="my-site-key" onSuccess={first} onExpire={vi.fn()} />);
+            rerender(<TurnstileWidget siteKey="my-site-key" onSuccess={second} onExpire={vi.fn()} />);
+            rerender(<TurnstileWidget siteKey="my-site-key" onSuccess={second} onExpire={vi.fn()} />);
+
+            expect(mockTurnstile.render).toHaveBeenCalledOnce();
+            expect(mockTurnstile.remove).not.toHaveBeenCalled();
+
+            capturedOptions!.callback('tok-latest');
+            expect(second).toHaveBeenCalledWith('tok-latest');
+            expect(first).not.toHaveBeenCalled();
+        });
+
         test('success callback resets error retry state so subsequent errors can reset again', () => {
             const onRetryExhausted = vi.fn();
             render(<TurnstileWidget siteKey="my-site-key" onSuccess={vi.fn()} onRetryExhausted={onRetryExhausted} />);
@@ -314,8 +329,8 @@ describe('TurnstileWidget', () => {
                 throw new Error('second-init-fail');
             });
 
-            // Re-render with changed onSuccess — triggers cleanup + new effect where render() throws
-            rerender(<TurnstileWidget siteKey="my-site-key" onSuccess={vi.fn()} onError={onError} />);
+            // Re-render with a changed siteKey — triggers cleanup + new effect where render() throws
+            rerender(<TurnstileWidget siteKey="other-site-key" onSuccess={vi.fn()} onError={onError} />);
 
             // Catch block must call onError but NOT console.warn (hasLoggedErrorRef already true)
             expect(onError).toHaveBeenCalledWith('init-error: second-init-fail', TURNSTILE_ERROR_FAMILY.INFRASTRUCTURE);

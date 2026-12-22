@@ -28,14 +28,6 @@ import HeroCarousel, { HeroCarouselPlain } from '@/components/hero-carousel';
 import AuthProvider, { useAuth } from '@/providers/auth';
 import { getUserTypeCookieName } from '@/lib/auth/user-type-hint';
 
-// `Region` reads `config.features.livePreview` at the top level, so an SSR render without a
-// `ConfigProvider` in the tree throws. Force a stable config while leaving the module's other
-// exports intact for anything rendered through the registry.
-vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/config')>()),
-    useConfig: () => ({ features: { livePreview: true } }),
-}));
-
 interface StreamedRender {
     shellReady: Promise<void>;
     completed: Promise<string>;

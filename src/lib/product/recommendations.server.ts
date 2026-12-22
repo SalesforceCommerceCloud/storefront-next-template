@@ -22,6 +22,7 @@ import { getEinsteinRecommendations, type EinsteinRecommendationResponse } from 
 import type { Product, Recommendation } from '@/hooks/recommenders/use-recommenders';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
+import { isContextDegraded } from '@/lib/auth/context-readiness.server';
 
 /**
  * Thin orchestrator over the Einstein recs vendor function. Single entry point used
@@ -46,6 +47,10 @@ export async function fetchProductRecommendations(
         args?: Record<string, unknown>;
     }
 ): Promise<Recommendation> {
+    // Einstein recommendations use the shopper's identity and are not covered by the SCAPI guard, so they are
+    // withheld outright while store context is unavailable.
+    if (isContextDegraded(context)) return {};
+
     const logger = getLogger(context);
 
     let einsteinResponse: EinsteinRecommendationResponse;

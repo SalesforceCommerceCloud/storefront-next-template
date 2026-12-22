@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import type { Route } from './+types/action.passkey-finish-authentication';
-import type { ShopperLogin } from '@/scapi';
 import { data } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { createApiClients } from '@/lib/api-clients.server';
-import { finishPasskeyAuthentication, getAuth, updateAuth } from '@/middlewares/auth.server';
+import { finishPasskeyAuthentication, getAuth } from '@/middlewares/auth.server';
 import { calculateBasket, getBasketCurrency, mergeBasket } from '@/lib/api/basket.server';
 import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
 import { getBasket, updateBasketResource } from '@/middlewares/basket.server';
@@ -31,9 +32,9 @@ import { getCustomerProfileForCheckout } from '@/lib/api/customer.server';
 /** Response shape returned by the passkey-finish-authentication action. */
 export type PasskeyFinishAuthenticationResponse = {
     success: boolean;
+    code?: string;
     error?: ActionError;
     message?: string;
-    tokenResponse?: ShopperLogin.schemas['TokenResponse'];
     /** `'success'` when items merged with no failures, `'partial'` when some items failed, otherwise omitted. */
     wishlistMerge?: 'success' | 'partial';
 };
@@ -84,17 +85,13 @@ export async function action({
         // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.
         const guestWishlistSnapshot = await captureGuestWishlistSnapshot(context);
 
-        const tokenResponse = await finishPasskeyAuthentication(context, { credential });
-
-        // Update auth with token response. userType, customerId, usid, and the refresh-token
-        // expiry cap all derive from the access-token JWT inside updateAuth — no follow-up
-        // call is needed.
-        updateAuth(context, tokenResponse);
+        await completeRegisteredLogin(context, () => finishPasskeyAuthentication(context, { credential }));
 
         let mergedBasket: Awaited<ReturnType<typeof mergeBasket>> | undefined;
         try {
             mergedBasket = await mergeBasket(context);
         } catch (error) {
+            if (error instanceof CommerceContextError) throw error;
             logger.error('PasskeyFinishAuthentication: basket merge failed', { error });
         }
 
@@ -102,12 +99,11 @@ export async function action({
             updateBasketResource(context, mergedBasket);
         }
 
-        // Fetch and recalculate basket to apply registered-user promotions and update totals.
-        // Even if mergeBasket returned undefined, we fetch here because the guest basket
-        // was transferred to the registered user and we need to retrieve it.
+        // mergeBasket returns a recalculated basket. Only calculate a different
+        // basket (or the inherited basket when no transfer result was returned).
         try {
             const { current } = await getBasket(context);
-            if (current?.basketId) {
+            if (current?.basketId && current.basketId !== mergedBasket?.basketId) {
                 const currency = getBasketCurrency(context, current);
                 const recalculatedBasket = await calculateBasket(context, current.basketId, currency);
                 updateBasketResource(context, recalculatedBasket);
@@ -116,7 +112,7 @@ export async function action({
                     itemCount: recalculatedBasket.productItems?.length ?? 0,
                     orderTotal: recalculatedBasket.orderTotal,
                 });
-            } else {
+            } else if (!current?.basketId) {
                 logger.warn('PasskeyFinishAuthentication: no basket found after auth swap');
             }
         } catch (error) {
@@ -169,10 +165,20 @@ export async function action({
         return data({
             success: true,
             message: 'Login successful',
-            tokenResponse,
             ...(wishlistMerge ? { wishlistMerge } : {}),
         });
     } catch (error: unknown) {
+        if (error instanceof CommerceContextError) {
+            return data(
+                {
+                    ...error.change,
+                    success: false,
+                    code: error.code,
+                    error: createActionError({ code: ErrorCode.OPERATION_FAILED, message: error.code }),
+                },
+                { status: error.status, headers: { 'Cache-Control': 'private, no-store' } }
+            );
+        }
         logger.error('PasskeyFinishAuthentication: failed', { error });
         const errorMessage = extractErrorMessage(error);
         return data(

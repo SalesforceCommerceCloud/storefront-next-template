@@ -16,6 +16,15 @@
 import { ApiError } from '@/scapi';
 import { getErrorMessage } from '@/lib/utils';
 
+/** Returns the HTTP authorization status from an API error or its cause. */
+export function getHttpAuthErrorStatus(error: unknown): 401 | 403 | undefined {
+    const cause = error instanceof Error && error.cause ? error.cause : error;
+    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+        return cause.status;
+    }
+    return undefined;
+}
+
 /**
  * Normalized error for API call failures.
  *
@@ -24,12 +33,22 @@ import { getErrorMessage } from '@/lib/utils';
  * - `.status` — HTTP status from ApiError, or `undefined` for non-API errors
  * - `.cause` — the original error, preserved for advanced consumers (Sentry, DataDog, etc.)
  */
+/** Mirrors `CONTEXT_DEGRADED_CODE`; duplicated so this client-safe module does not import a `.server` file. */
+const DEGRADED_CONTEXT_CODE = 'CONTEXT_DEGRADED';
+
+const isDegradedContextError = (error: unknown): boolean =>
+    error instanceof Error && (error as { code?: unknown }).code === DEGRADED_CONTEXT_CODE;
+
 export class NormalizedApiError extends Error {
     readonly status: number | undefined;
+    /** Set when the failure is the degraded-context guard, so callers can tell it from an upstream failure. */
+    readonly code: string | undefined;
 
     constructor(error: unknown) {
         super(getErrorMessage(error), { cause: error });
         this.name = 'NormalizedApiError';
-        this.status = error instanceof ApiError ? error.status : undefined;
+        const degraded = isDegradedContextError(error);
+        this.status = error instanceof ApiError ? error.status : degraded ? 503 : undefined;
+        this.code = degraded ? DEGRADED_CONTEXT_CODE : undefined;
     }
 }

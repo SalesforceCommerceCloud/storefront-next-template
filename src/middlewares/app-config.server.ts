@@ -79,6 +79,24 @@ function validateConfig(logger: ReturnType<typeof getLogger>): void {
         );
     }
 
+    if (config.app.auth.clientContextTokenEnabled) {
+        if (!process.env.COMMERCE_API_SLAS_SECRET) {
+            throw new Error('Client-context authorization requires a private SLAS client secret.');
+        }
+        if (config.app.hybrid.enabled) {
+            throw new Error('Client-context authorization is not supported when Hybrid Auth is enabled.');
+        }
+        const guestLifetimeOverride = config.app.commerce.api.guestSessionExpirySeconds;
+        if (
+            guestLifetimeOverride !== undefined &&
+            (!Number.isFinite(guestLifetimeOverride) || guestLifetimeOverride < 300)
+        ) {
+            throw new Error(
+                'commerce.api.guestSessionExpirySeconds must be at least 300 seconds when overriding guest session expiry.'
+            );
+        }
+    }
+
     // Validate site context configuration
     const { sites } = config.app.commerce;
 

@@ -11,6 +11,7 @@ This reference provides detailed documentation for all configuration options ava
     - [commerce](#commerce) - B2C Commerce API details
     - [siteAliasMap](#sitealiasmap) - Site alias mapping configuration
     - [seoFallback](#seofallback) - Shopper SEO URL Rules fallback policy
+    - [robots](#robots) - Crawler policy served at `/robots.txt`
     - [hybrid](#hybrid) - Hybrid mode configuration
     - [auth](#auth) - Authentication configuration shared across all auth features
     - [features](#features) - Feature flags
@@ -166,7 +167,7 @@ Type: `number` | Default: `2`
 
 The maximum number of category levels to fetch and display in the navigation menu. This controls how deep the category tree goes.
 
-- `1` = Top-level categories only (no subcategories)
+- `1` = Top-level category links only; hover does not open submenus. Subcategories and mega-menu content are not fetched.
 - `2` = Top-level categories with one level of subcategories (default)
 
 **Important**: The current implementation is limited to `maxDepth` of 2. Setting values higher than 2 will not fetch additional levels. The SFCC API returns a maximum of 2 levels per request, and the template implementation fetches up to this limit. If you need deeper navigation (3+ levels), you must customize the loader in `src/routes/_app.tsx` to implement recursive category fetching.
@@ -193,6 +194,19 @@ PUBLIC__app__pages__navigation__maxDepth=2
 
 ---
 
+### pages.navigation.categoryRow
+
+Type: `boolean` | Default: `true` (grocery only; other verticals ignore it)
+
+Grocery header layout. `true` shows the department bar in a second row under the logo, search and cart. `false` keeps the header to one row and moves the same links into a "Departments" dropdown next to the logo. Mobile is unchanged.
+
+```bash
+# One-row header
+PUBLIC__app__pages__navigation__categoryRow=false
+```
+
+---
+
 ### pages.home.featuredProductsCount
 
 Type: `number` | Default: `12`
@@ -208,6 +222,40 @@ PUBLIC__app__pages__home__featuredProductsCount=16
 **Troubleshooting:** If you're seeing performance issues on the homepage, consider reducing this number. Ensure your B2C Commerce API can handle the product request size.
 
 ---
+
+### pages.home.promotionIdsByCurrency
+
+Type: `Record<string, string>` | Default: `{}`
+
+Maps selected currencies to promotion IDs for a promotion-backed homepage section. The Grocery homepage uses the selected ID for its offer card, product shelf and shop-all link. Currency selection is independent of locale. An unconfigured currency hides the section without substituting another currency's offer.
+
+```bash
+PUBLIC__app__pages__home__promotionIdsByCurrency='{"GBP":"gbp-offer","USD":"usd-offer"}'
+```
+
+Promotion copy, eligible products and basket discounts remain controlled by Commerce.
+
+---
+
+### pages.cart.allowMixedFulfillment
+
+**Type:** `boolean` | **Default:** `true` (also when omitted).
+
+When `false`, a basket can contain pickup items or delivery items, but cannot check out with both. BOPIS remains available. Empty shipments do not count, and multiple delivery addresses are still supported. Cart additions and individual fulfillment changes cannot introduce a mix. Existing or login-merged mixed baskets retain their items and must be resolved before payment or order creation.
+
+When store entry is enabled and mixed fulfillment is disabled, PDP and quick-add use the committed store and fulfillment mode. Their Change link opens the shared whole-basket chooser; per-item fulfillment options remain available for stores that allow mixed fulfillment.
+
+```bash
+PUBLIC__app__pages__cart__allowMixedFulfillment=false
+```
+
+Set to `true` to remove this restriction. This policy does not enable fulfillment modes or change store-switch workflows. Shipment-specific inventory, addresses, calculation, and recovery in those integrations require separate validation before allowing mixed fulfillment. External payment integrations must read the current basket and call `assertBasketFulfillmentPolicy(context, basket)` before authorizing payment.
+
+### pages.cart.enableSubstitutions
+
+Default: `false`. Enables shared cart and mini-cart shortage groups and explicit substitution controls, independently of whole-basket store switching. Without it, existing cart presentation and mini-cart checkout behavior remain unchanged. Coordinated store-switch checkout verification still applies.
+
+Discovery starts from the source product's native variants. Set `pages.cart.nativeCrossProductReplacementVerified: true` only after verifying unrelated-product native item updates on your tenant; that additionally enables category-based replacements. Prices, stock and replacement eligibility are rechecked server-side.
 
 ### pages.cart.quantityUpdateDebounce
 
@@ -493,27 +541,11 @@ PUBLIC__app__commerce__api__shortCode="kv7kzm78"
 
 ---
 
-### commerce.api.proxy
-
-Type: `string` Optional | Default: `'/mobify/proxy/api'`
-
-The path for proxying API requests. Using a proxy helps avoid CORS issues and keeps your API credentials secure.
-
----
-
 ### commerce.api.callback
 
 Type: `string` Optional | Default: `'/callback'`
 
 The callback URL path for OAuth flows and authentication redirects.
-
----
-
-### commerce.api.privateKeyEnabled
-
-Type: `boolean` Optional | Default: `false`
-
-Enable this setting to use a private client for SLAS authentication. When enabled, you must configure a private API client.
 
 ---
 
@@ -529,7 +561,25 @@ The number of seconds before refresh tokens expire for registered users. If you 
 
 Type: `number` Optional | Default: `undefined`
 
-The number of seconds before refresh tokens expire for guest users. If you don't set this value, the default value from your configuration is used.
+The number of seconds before refresh tokens expire for guest users.
+
+---
+
+### commerce.api.guestSessionExpirySeconds
+
+Type: `number` Optional | Default: 30 days
+
+When CCT is enabled, the signed USID session lifetime must be at least 300 seconds (5 minutes) and is capped at 30 days. It defaults to 30 days independently of the legacy guest refresh-token setting. Existing signed USID cookies retain their expiry until renewal. This setting does not change legacy refresh-token expiry or CCT expiry.
+
+---
+
+### commerce.api.notifyClientId
+
+Type: `string` Optional | Default: `undefined`
+
+Client ID for the dedicated private SLAS client used to send transactional notifications (passwordless login, password reset, OTP verification). This client must be registered in SLAS Admin with the `c_sfnext_notify` scope **only** and configured as a private (confidential) client. Its secret is supplied via the `COMMERCE_API_SLAS_NOTIFY_SECRET` environment variable.
+
+See [README-EMAIL-CARTRIDGE.md](./README-EMAIL-CARTRIDGE.md) for setup instructions and the full notification flow.
 
 ---
 
@@ -675,6 +725,24 @@ seoFallback: {
 
 ---
 
+## robots
+
+Crawler policy for the `/robots.txt` route ([`src/routes/robots[.txt].ts`](../src/routes/robots%5B.txt%5D.ts)).
+
+Type:
+
+```typescript
+robots: {
+    allowCrawlers: boolean;
+}
+```
+
+Default: `{ allowCrawlers: true }`
+
+When `false`, `/robots.txt` returns `User-agent: *` / `Disallow: /`. Set `PUBLIC__app__robots__allowCrawlers=false` on every non-production environment. See [SEO](./README-SEO.md#robotstxt-and-root-public-files).
+
+---
+
 ## hybrid
 
 Hybrid mode configuration for integrating with legacy storefront pages.
@@ -714,6 +782,14 @@ For a legacy-owned content prefix such as `/cms`, include both `/cms` and `/cms/
 ## auth
 
 Authentication configuration shared across all auth features. These settings apply to passwordless login, password reset, WebAuthn, passkey, and any other authentication methods that use OTP (One-Time Password) verification.
+
+### auth.clientContextTokenEnabled
+
+Type: `boolean` Optional | Default: `false`
+
+Enable server-only Client Context Token authorization for eligible guest SCAPI operations. Requires `COMMERCE_API_SLAS_SECRET`, a private SLAS client with the required scopes, and Hybrid Auth disabled in Storefront Next and on the B2C Commerce instance. See [Client Context Tokens](./README-CCT.md).
+
+---
 
 ### auth.otpLength
 
@@ -944,6 +1020,20 @@ PUBLIC__app__features__guestCheckout=false
 
 ---
 
+### features.deliveryProgress.enabled
+
+Type: `boolean` | Default: `false` | Grocery default: `true`
+
+When enabled, the cart displays progress only when the expanded basket supplies one unambiguous approaching free-shipping promotion for the selected delivery shipment and shipping method. The progress amount and threshold come from the promotion, not a separate storefront setting. When an applied native free-shipping adjustment makes the selected shipment free, the cart can show that free delivery is applied. It does not infer qualification from merchandise totals alone.
+
+Approaching discounts depend on the merchant's promotion and upsell configuration and can be absent outside the alert range. The basket does not expose the original threshold after the promotion is applied, so the cart shows a completed indicator without displaying an inferred threshold in that state. The cart omits the message when the data, coupon status, shipment, method, or promotion identity is ambiguous. Mixed, pickup-only, multiple-shipment, or unresolved baskets do not show this message. If an approaching-discounts extension is also enabled on the cart order summary, configure one surface to avoid duplicate promotion messages.
+
+Booked-slot display is independent of this setting. Its fulfillment owner must supply a trusted booking and a working context editor; shipment labels alone do not create a reservation or hold expiry.
+
+When store availability is enabled, only lines with explicit inventory evidence of a shortage appear as unavailable. Missing inventory data is not proof of a shortage. Existing cart checkout validation can still block when it cannot verify a quantity; the cart reports this without calling the item unavailable. A fresh cart load can recover when inventory data becomes available, but a merchant configuration that omits the required stock fields may leave checkout blocked until that data is supplied.
+
+---
+
 ### features.shopperContext.enabled
 
 Type: `boolean` | Default: `false`
@@ -951,6 +1041,16 @@ Type: `boolean` | Default: `false`
 Enables Shopper Context API integration for personalized experiences based on shopper segments and attributes.
 
 ---
+
+### features.shopperContext.storeSelectionEnabled
+
+Type: `boolean` | Default: `false`
+
+Opts store selection into native Shopper Context ownership. Requires `features.shopperContext.enabled` and trusted store mappings. Leave it off to retain existing URL store qualification and cookie-based locator/BOPIS behavior.
+
+### features.shopperContext.storeSelection
+
+Trusted per-site store/inventory/assignment mappings, owned qualifier keys and an explicit native cleanup mode. See [Store selection and Shopper Context](./README-STORE-SELECTION.md) for configuration, response contracts and the disable/drain procedure.
 
 ### features.shopperContext.dwsourcecodeCookieSuffix
 
@@ -966,9 +1066,9 @@ Configuration options for internationalization configuration using i18next.
 
 ### i18n.fallbackLng
 
-Type: `string` | Default: `'en-US'`
+Type: `string` | Default: `'en-GB'`
 
-The fallback language to use when a translation isn't available in the user's selected language. If a translation key is missing in the current locale, the application displays the text from this fallback locale.
+The fallback language for storefront text when a translation isn't available in the current language. If a translation key is missing, the application displays the text from this fallback language. This setting doesn't change the resolved Commerce locale.
 
 Example:
 
@@ -1456,6 +1556,38 @@ for the full pattern.
 
 ---
 
+### search.products.perPricebook
+
+Type: `boolean` Optional | Default: `false`
+
+Sends `perPricebook=true` on listing searches (`fetchSearchProducts`), which adds per-price-book `tieredPrices` and `priceRanges` to each hit and its `variants`. No out-of-the-box tile, price or JSON-LD code reads these on search hits, and they can add noticeably to the response (about 16% on the reference catalog's 24-hit category page), so they're off by default. `price`, `priceMax`, `variants[].price` and `productPromotions` are unaffected. Enable it if a customized tile or loader reads the per-price-book data. PDP, cart and wishlist requests set their own parameters and aren't affected.
+
+Example:
+
+```bash
+PUBLIC__app__search__products__perPricebook=true
+```
+
+---
+
+### search.products.pageMetaTags
+
+Type: `boolean` Optional | Default: `false`
+
+Adds `page_meta_tags` to the listing search `expand`. Category and search pages build their own meta tags and never read `pageMetaTags` from the search result. Enable it only if your customization does.
+
+Example:
+
+```bash
+PUBLIC__app__search__products__pageMetaTags=true
+```
+
+A single call can pass `perPricebook: true` in the `fetchSearchProducts` parameters. Passing `expand` replaces the whole default list (promotions, variations, prices, images, custom properties), so prefer `search.products.pageMetaTags` for meta tags.
+
+If your project already overrides `search.products`, the new keys are simply undefined and behave as `false`.
+
+---
+
 ## performance
 
 Performance optimization configuration.
@@ -1756,7 +1888,7 @@ PUBLIC__app__engagement__analytics__trackingConsent__position="bottom-center"
 
 ### engagement.analytics.pageViewsBlocklist
 
-Type: `string[]` | Default: `['/action', '/callback', '/oauth2', '/resource', '/search', '/category', '/product', '/checkout']`
+Type: `string[]` | Default: `['/action', '/oauth2', '/resource', '/search', '/category', '/c', '/product', '/p', '/checkout']`
 
 Array of path patterns where automatic page view events shouldn't be sent. These paths either use custom events or aren't actual pages.
 
@@ -1767,7 +1899,7 @@ PUBLIC__app__engagement__analytics__pageViewsBlocklist='["/action","/api"]'
 ```
 
 Note:
-Paths like `/search`, `/category`, `/product`, and `/checkout` use specialized events (viewSearch, viewCategory, viewProduct, beginCheckout). Paths like `/action` are server actions, not pages. Paths like `/callback` and `/oauth2` are authentication flows.
+Search, category, product, and checkout paths (including the default SEO routes `/c` and `/p`) use specialized events (`view_search`, `view_category`, `view_product`, and `checkout_start` for Einstein). `/action` and `/resource` aren't pages, and `/oauth2` is an authentication flow. To send vendor page views on blocked routes, see [Page views](./README-ADAPTER-PATTERN-GUIDE.md#page-views).
 
 ---
 
@@ -1796,23 +1928,31 @@ Two env var names are accepted:
 
 When both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. Read the effective value from consumer code via `resolveShopperAgentConfig(config)` from `@/components/cimulate`.
 
-Set as a single JSON string. Defaults in `config.server.ts` are empty or disabled. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the `shopperAgent` naming leaves room for other agent implementations via the `provider` field. See `src/components/cimulate/README.md` for setup.
+Set as a single JSON string. The agent is enabled once the four required fields below are set. Optional keys left unset fall back to `SHOPPER_AGENT_DEFAULTS` in `src/components/cimulate/cimulate.utils.ts` or the `shopperAgent` translations. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the `shopperAgent` naming leaves room for other agent implementations via the `provider` field. See `src/components/cimulate/README.md` for setup.
 
 | Path                            | Type                                        | Description                                                          |
 | ------------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
-| `enabled`                       | `string \| boolean`                         | `true` / `'true'` to enable.                                         |
-| `commerceClientScriptSourceUrl` | `string`                                    | Full URL to the Cimulate UMD bundle (must be from a trusted domain). |
+| `enabled`                       | `string \| boolean` (optional)              | `false` / `'false'` turns the agent off. Default: `true`.            |
+| `commerceClientScriptSourceUrl` | `string`                                    | Full URL to the Cimulate UMD bundle (must be from a trusted domain). Use a bundle with the 1.57.0 prechat contract or a compatible later version; see the integration README. |
 | `scrt2Url`                      | `string`                                    | SCRT2 URL for your org.                                              |
 | `salesforceOrgId`               | `string`                                    | Salesforce org ID.                                                   |
 | `esDeveloperName`               | `string`                                    | Embedded Service developer name.                                     |
 | `commerceClientElementId`       | `string` (optional)                         | DOM element ID for widget container.                                 |
 | `commerceClientDisplayMode`     | `'panel' \| 'dialog' \| 'modal'` (optional) | Widget display mode. Default: `'panel'`.                             |
-| `commerceClientPanelWidth`      | `string` (optional)                         | Panel width (e.g. `'420px'`).                                        |
-| `commerceClientLogoUrl`         | `string` (optional)                         | Logo URL for the widget header.                                      |
-| `headerText`                    | `string` (optional)                         | Widget header text.                                                  |
+| `commerceClientPanelWidth`      | `string` (optional)                         | Panel width. Default: `'420px'`.                                     |
+| `commerceClientLogoUrl`         | `string` (optional)                         | Widget header logo. Default: `'/images/shopper-agent-logo.svg'`.     |
+| `headerText`                    | `string` (optional)                         | Widget header text. Default: `shopperAgent.headerText` translation.  |
+| `disclaimerMarkdown`            | `string` (optional)                         | Widget disclaimer. Default: `shopperAgent.disclaimerMarkdown` translation. |
 | `commerceClientTheme`           | `object` (optional)                         | Theme overrides (primaryColor, fontFamily, etc.).                    |
-| `routingAttributes`             | `object` (optional)                         | Routing attributes for agent assignment.                             |
+| `routingAttributes`             | `object` (optional)                         | Merchant routing attributes. Current site, locale/language, currency, public origin, messaging org, and available USID override matching keys. `isCartMgmtSupported` defaults to `"false"`; an explicit `true` enables in-widget product/cart controls. See the integration README for SFRA field parity. |
+| `cc_locale`                     | `string` (optional)                         | Explicit BCP-47 widget locale. Defaults to the active storefront locale; POSIX underscores are normalized to hyphens. |
+| `cc_translations`               | `object` (optional)                         | Full or partial widget translation catalog. When set, the widget uses it instead of fetching a locale catalog from the CDN. |
+| `cc_translationOverrides`       | `object` (optional)                         | Merchant string overrides layered over the active widget translation catalog. |
 | `disabledPathPatterns`          | `string[]` (optional)                       | Regex strings. On each navigation the code takes the URL's path (e.g. `/global/en-GB/category/gift-certificates`) and asks each regex "do you match anywhere in this path?" — if any says yes, the widget is hidden. Example: `["/category/gift-certificates(/\|$)"]`. |
+
+Changing the current site, locale, or selected currency starts a fresh conversation, including returning to a previously visited site. A verified same-context refresh can resume its saved chat. These values come from the storefront provider and need no additional configuration. Independent chats across simultaneous tabs using one messaging deployment remain a follow-up; see the integration README.
+
+Shopper Agent identity linking also requires the server-only `AGENT_MYDOMAIN` environment variable. See `src/components/cimulate/README.md` for the AuthLink and Token Bridge flow.
 
 ---
 
@@ -1905,7 +2045,7 @@ PUBLIC__app__commerce__sites='[
 
 # Configure i18n with all supported languages
 PUBLIC__app__i18n__supportedLngs='["en-GB", "de-DE", "fr-FR"]'
-PUBLIC__app__i18n__fallbackLng="en-US"
+PUBLIC__app__i18n__fallbackLng="en-GB"
 ```
 
 **Important:** Multi-line JSON is supported and recommended for readability. The parser automatically normalizes whitespace.
@@ -2049,3 +2189,13 @@ PUBLIC__app__global__productListing__enableQuickView=false
 
 - [Configuration Guide](./README-CONFIG.md) - Detailed guide on using the configuration system
 - [Environment Variables in MRT](https://developer.salesforce.com/docs/commerce/pwa-kit-managed-runtime/guide/environment-variables.html) - Managed Runtime environment configuration
+
+### Page Meta Tags
+
+| Setting | Default | Behavior |
+|---|---|---|
+| `features.pageMetaTags.enabled` | `true` | Fetch resolved merchant metadata on supported pages. |
+| `features.pageMetaTags.timeoutMs` | `1500` | Positive integer network timeout, capped by the existing request deadline. Invalid values use 1500. |
+| `features.pageMetaTags.pageDesignerContentIds` | `{}` | Verified Page Designer page ID to backing content ID mappings. Unmapped pages retain defaults/page-type metadata. |
+
+See [Merchant Page Meta Tags](./README-SEO.md#merchant-page-meta-tags) for coverage and prerequisites.

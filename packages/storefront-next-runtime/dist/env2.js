@@ -1,0 +1,53 @@
+import { t as isCloudflareRemote } from "./cloudflare-wire.js";
+
+//#region src/env/index.ts
+/**
+* Runtime environment detection.
+*
+* `BUNDLE_ID` is the single signal that distinguishes a deployed (Managed
+* Runtime) environment from local development. Managed Runtime always provides
+* a real, non-'local' bundle ID through `process.env.BUNDLE_ID` during SSR and
+* `window._BUNDLE_ID` in the browser; local `pnpm dev` leaves it unset and
+* `pnpm preview` uses 'local'. Asset path resolution already keys off it, so a
+* deployment that failed to set it would be broken in other ways too.
+*
+* This is the canonical home for that check. It gates every behavior that must
+* differ between plain-HTTP loopback (local) and a real HTTPS deployment:
+* - HSTS emission and `upgrade-insecure-requests` (see `security/middleware`)
+* - the dev-only HMR-websocket `connect-src` relaxation
+* - the `Secure` cookie attribute (see the template's `getCookieConfig` and
+*   `site-context/cookies`)
+*
+* Crucially it is NOT `NODE_ENV === 'production'`: `pnpm preview` runs a
+* production build (`NODE_ENV=production`) but still serves plain HTTP over
+* `localhost`, so a `NODE_ENV` gate would wrongly mark `Secure` / send HSTS
+* there. `BUNDLE_ID` answers the question that actually matters — "is this
+* served over real TLS?" — because real TLS only exists on Managed Runtime.
+*/
+/** Sentinel `BUNDLE_ID` value used for local dev/preview (never a deployed bundle). */
+const LOCAL_BUNDLE_ID = "local";
+/**
+* Whether the app is running on a deployed Managed Runtime environment.
+*
+* Reads at call time so tests, per-request SSR logic, and browser code see the
+* live value:
+* - `process.env.BUNDLE_ID` during SSR.
+* - `window._BUNDLE_ID` in the browser, injected before application scripts by
+*   the Storefront Next Scripts integration.
+*
+* A real bundle ID (e.g. `'42'`) identifies a deployed environment; unset,
+* empty, or `'local'` identifies local `pnpm dev` / `pnpm preview`.
+*
+* A deployed platform context also counts as remote.
+*
+* @returns `true` when `BUNDLE_ID` is set and not `'local'` (deployed, real
+* HTTPS); `false` for local development and `pnpm preview`.
+*/
+function isRemote() {
+	const id = typeof window === "undefined" ? process.env.BUNDLE_ID : window._BUNDLE_ID;
+	return Boolean(id) && id !== LOCAL_BUNDLE_ID || isCloudflareRemote();
+}
+
+//#endregion
+export { isRemote as t };
+//# sourceMappingURL=env2.js.map

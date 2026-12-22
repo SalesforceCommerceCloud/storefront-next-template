@@ -19,6 +19,22 @@ import type { ShopperBasketsV2 } from '@/scapi';
 import { getMultiShipmentDistribution } from './checkout-distribution';
 
 describe('getMultiShipmentDistribution', () => {
+    it.each([
+        {},
+        { countryCode: 'US' },
+    ])('requires an address for an incomplete delivery group: %j', (shippingAddress) => {
+        const result = getMultiShipmentDistribution({
+            basketId: 'basket',
+            shipments: [
+                { shipmentId: 'me', c_fromStoreId: 'old-store' },
+                { shipmentId: 'delivery', shippingAddress, shippingMethod: { id: '' } },
+            ],
+            productItems: [{ itemId: 'line', productId: 'sku', quantity: 1, shipmentId: 'delivery' }],
+        });
+        expect(result.hasUnaddressedDeliveryItems).toBe(true);
+        expect(result.needsShippingMethods).toBe(true);
+        expect(result.deliveryShipments.map((group) => group.shipmentId)).toEqual(['delivery']);
+    });
     describe('edge cases', () => {
         it('excludes pickup shipments from delivery distribution', () => {
             const basket: ShopperBasketsV2.schemas['Basket'] = {

@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 import { data } from 'react-router';
+import { ApiError } from '@/scapi';
+import { updateBasketResource } from '@/middlewares/basket.server';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { getCheckoutPickupShipment, getSingleDeliveryShipment } from '@/lib/cart/shipments';
+import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
+import { assertLocalBasketStock } from '@/lib/cart/local-inventory.server';
 import { BasketAction, createBasketAction } from '@/lib/cart/basket-action.server';
 import { createActionError } from '@/lib/action-error-helpers.server';
 import { bonusProductAddSchema } from '@/lib/cart/basket-schemas';
@@ -36,7 +42,7 @@ export const action = createBasketAction(
         action: BasketAction.BonusProductAdd,
         parse: (fd) => ({ bonusItems: fd.get('bonusItems')?.toString() || '' }),
     },
-    async ({ input, basketId, basket, clients, logger }) => {
+    async ({ input, basketId, basket, context, clients, logger, signal }) => {
         const validationResult = bonusProductAddSchema.safeParse(input);
 
         if (!validationResult.success) {
@@ -96,19 +102,84 @@ export const action = createBasketAction(
             }
         }
 
+        const local = getLocalInventoryContext(context);
+        // A selected gift follows the basket's existing recipient when mixed fulfillment is restricted.
+        // Omitting shipmentId defaults to delivery, which would mix a collection-only basket.
+        const shipmentId =
+            getConfig(context).pages.cart.allowMixedFulfillment === false
+                ? (getCheckoutPickupShipment(basket) ?? getSingleDeliveryShipment(basket))?.shipmentId
+                : undefined;
         // Build request body for SCAPI - each item becomes an entry in the array
         const requestBody = bonusItems.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
             bonusDiscountLineItemId: item.bonusDiscountLineItemId,
+            ...(local ? { inventoryId: local.inventoryId } : {}),
+            ...(shipmentId ? { shipmentId } : {}),
         }));
+        await assertLocalBasketStock(context, basket, [...(basket.productItems ?? []), ...requestBody], {
+            signal,
+        });
 
-        const { data: updatedBasket } = await clients.shopperBasketsV2.addItemToBasket({
+        let { data: updatedBasket } = await clients.shopperBasketsV2.addItemToBasket({
             params: {
                 path: { basketId },
             },
             body: requestBody,
         });
+        // Commerce can omit inventoryId when creating a native bonus line even when it was supplied.
+        // Assign only the selected gift lines through the native item API, preserving native quantity,
+        // entitlement, discount and recipient. A failed assignment stays unverified for checkout.
+        if (local) {
+            const priorQuantities = new Map(basket.productItems?.map((line) => [line.itemId, line.quantity ?? 0]));
+            const selected = updatedBasket.productItems?.filter(
+                (line) =>
+                    line.bonusProductLineItem &&
+                    line.itemId &&
+                    line.inventoryId !== local.inventoryId &&
+                    (line.quantity ?? 0) > (priorQuantities.get(line.itemId) ?? 0) &&
+                    bonusItems.some(
+                        (item) =>
+                            item.productId === line.productId &&
+                            item.bonusDiscountLineItemId === line.bonusDiscountLineItemId
+                    )
+            );
+            try {
+                for (const line of selected ?? []) {
+                    if (!line.itemId) continue;
+                    ({ data: updatedBasket } = await clients.shopperBasketsV2.updateItemInBasket({
+                        params: { path: { basketId, itemId: line.itemId } },
+                        body: { quantity: line.quantity, inventoryId: local.inventoryId },
+                    }));
+                }
+            } catch (error) {
+                // Creation may already have succeeded. Observe native state without retrying writes so
+                // the UI can show/remove the selected gift while checkout rechecks its assignment.
+                try {
+                    const { data: observedBasket } = await clients.shopperBasketsV2.getBasket({
+                        params: { path: { basketId } },
+                    });
+                    updateBasketResource(context, observedBasket);
+                    return data(
+                        {
+                            success: false,
+                            basket: observedBasket,
+                            basketRefreshed: true,
+                            error: createActionError({ error }),
+                        },
+                        {
+                            status:
+                                error instanceof ApiError && error.status >= 400 && error.status < 500
+                                    ? error.status
+                                    : 500,
+                            headers: { 'Cache-Control': 'private, no-store' },
+                        }
+                    );
+                } catch {
+                    throw error;
+                }
+            }
+        }
         return updatedBasket;
     }
 );

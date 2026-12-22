@@ -19,7 +19,8 @@ import * as ProductItemsListStories from './product-items-list.stories';
 import { render, cleanup } from '@testing-library/react';
 
 // Mock useItemFetcherLoading which is used in ProductItem (child of ProductItemsList)
-vi.mock('@/hooks/use-item-fetcher', () => ({
+vi.mock('@/hooks/use-item-fetcher', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/hooks/use-item-fetcher')>()),
     useItemFetcherLoading: () => false,
     useItemFetcher: () => ({ Form: 'form' }),
 }));

@@ -18,8 +18,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { handleMultiShipShippingAddress } from './checkout-submit-multi-address.server';
 import { ApiError, type ShopperBasketsV2, type ShopperCustomers } from '@/scapi';
 import type { ActionFunctionArgs } from 'react-router';
-import { createApiClients } from '@/lib/api-clients.server';
-import { updateShipmentAddress, createDeliveryShipment } from '@/extensions/multiship/lib/api/basket.server';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
 import { updateBasketWithCustomerInfoFallback } from '@/extensions/multiship/lib/basket-utils.server';
 import { isRegisteredCustomer, getCurrentCustomer, saveCustomerAddress } from '@/lib/api/customer.server';
 import { getAddressKey, isAddressEqual, customerAddressToOrderAddress } from '@/lib/address/address-utils';
@@ -27,14 +26,7 @@ import { fetchShippingMethodsMapForBasket } from '@/lib/checkout/loaders.server'
 import { extractResponseError } from '@/lib/utils';
 
 // Mock dependencies
-vi.mock('@/lib/api-clients.server', () => ({
-    createApiClients: vi.fn(),
-}));
-
-vi.mock('@/extensions/multiship/lib/api/basket.server', () => ({
-    updateShipmentAddress: vi.fn(),
-    createDeliveryShipment: vi.fn(),
-}));
+vi.mock('@/lib/cart/fulfillment-change.server', () => ({ applyFulfillmentAssignments: vi.fn() }));
 
 vi.mock('@/extensions/multiship/lib/basket-utils.server', () => ({
     updateBasketWithCustomerInfoFallback: vi.fn(),
@@ -96,11 +88,13 @@ describe('checkout-submit-multi-address', () => {
                 itemId: 'item-1',
                 productId: 'product-1',
                 quantity: 1,
+                shipmentId: 'ship-1',
             },
             {
                 itemId: 'item-2',
                 productId: 'product-2',
                 quantity: 2,
+                shipmentId: 'ship-1',
             },
         ],
         shipments: [
@@ -121,18 +115,15 @@ describe('checkout-submit-multi-address', () => {
 
     const mockContext = {} as ActionFunctionArgs['context'];
 
-    let mockShopperBasketsV2: any;
-
     beforeEach(() => {
         vi.clearAllMocks();
 
-        mockShopperBasketsV2 = {
-            updateItemsInBasket: vi.fn(),
-        };
-
-        vi.mocked(createApiClients).mockReturnValue({
-            shopperBasketsV2: mockShopperBasketsV2,
-        } as any);
+        vi.mocked(applyFulfillmentAssignments).mockImplementation((_context, input) =>
+            Promise.resolve({
+                basket: input.basket,
+                calculation: 'verified',
+            })
+        );
     });
 
     describe('handleMultiShipShippingAddress', () => {
@@ -262,11 +253,13 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                     {
                         itemId: 'item-2',
                         productId: 'product-2',
                         quantity: 2,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -333,8 +326,9 @@ describe('checkout-submit-multi-address', () => {
             });
 
             const updatedBasket = { ...basket, orderTotal: 100 };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({
@@ -358,7 +352,7 @@ describe('checkout-submit-multi-address', () => {
             expect(json.success).toBe(true);
             expect(json.step).toBe('shippingAddress');
             expect(json.basket).toEqual(updatedBasket);
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).toHaveBeenCalled();
         });
 
         it('creates new shipments when existing shipments are insufficient', async () => {
@@ -373,7 +367,7 @@ describe('checkout-submit-multi-address', () => {
                 countryCode: 'US',
             };
 
-            // Start with no shipments to force creation of a new one
+            // Split a native delivery group across two recipient addresses.
             const basket: ShopperBasketsV2.schemas['Basket'] = {
                 basketId: 'test-basket-123',
                 productItems: [
@@ -381,9 +375,11 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
+                    { itemId: 'item-2', productId: 'product-2', quantity: 1, shipmentId: 'ship-1' },
                 ],
-                shipments: [],
+                shipments: [{ shipmentId: 'ship-1' }],
             } as ShopperBasketsV2.schemas['Basket'];
 
             const formData = new FormData();
@@ -391,6 +387,10 @@ describe('checkout-submit-multi-address', () => {
             formData.append(
                 'addresses',
                 JSON.stringify({
+                    'Jane-Doe-456 Main St': {
+                        address: { ...customerAddress, address1: '456 Main St' },
+                        itemIds: ['item-2'],
+                    },
                     'John-Doe-123 Main St': {
                         address: customerAddress,
                         itemIds: ['item-1'],
@@ -417,13 +417,10 @@ describe('checkout-submit-multi-address', () => {
                 ...basket,
                 shipments: [newShipment],
             };
-            vi.mocked(createDeliveryShipment).mockResolvedValue({
-                basket: updatedBasket,
-                shipmentId: 'ship-1',
-            });
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -438,7 +435,12 @@ describe('checkout-submit-multi-address', () => {
             const json = await result.json();
             expect(json.success).toBe(true);
             expect(json.step).toBe('shippingAddress');
-            expect(createDeliveryShipment).toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: expect.arrayContaining([expect.objectContaining({ create: true })]),
+                })
+            );
         });
 
         it('updates shipment address when address differs', async () => {
@@ -460,6 +462,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -502,10 +505,10 @@ describe('checkout-submit-multi-address', () => {
                     },
                 ],
             };
-            vi.mocked(updateShipmentAddress).mockResolvedValue(updatedBasketAfterAddress);
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasketAfterAddress,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasketAfterAddress,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -519,7 +522,14 @@ describe('checkout-submit-multi-address', () => {
             }
             const json = await result.json();
             expect(json.success).toBe(true);
-            expect(updateShipmentAddress).toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: expect.arrayContaining([
+                        expect.objectContaining({ shippingAddress: expect.any(Object) }),
+                    ]),
+                })
+            );
         });
 
         it('saves addresses to customer profile for registered customers', async () => {
@@ -541,6 +551,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -575,8 +586,9 @@ describe('checkout-submit-multi-address', () => {
             vi.mocked(saveCustomerAddress).mockResolvedValue(true);
 
             const updatedBasket = { ...basket };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -611,6 +623,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -644,8 +657,9 @@ describe('checkout-submit-multi-address', () => {
             vi.mocked(getAddressKey).mockReturnValue('John-Doe-123 Main St');
 
             const updatedBasket = { ...basket };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -680,6 +694,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -714,8 +729,9 @@ describe('checkout-submit-multi-address', () => {
             vi.mocked(saveCustomerAddress).mockResolvedValue(false); // Save fails
 
             const updatedBasket = { ...basket };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -750,9 +766,10 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
-                shipments: [],
+                shipments: [{ shipmentId: 'ship-1' }],
             } as ShopperBasketsV2.schemas['Basket'];
 
             const formData = new FormData();
@@ -774,7 +791,7 @@ describe('checkout-submit-multi-address', () => {
                 body: { detail: 'Invalid shipment ID' },
             } as any);
 
-            vi.mocked(createDeliveryShipment).mockRejectedValue(apiError);
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(apiError);
             vi.mocked(extractResponseError).mockResolvedValue({
                 responseMessage: 'Invalid shipment ID',
             } as any);
@@ -810,9 +827,10 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
-                shipments: [],
+                shipments: [{ shipmentId: 'ship-1' }],
             } as ShopperBasketsV2.schemas['Basket'];
 
             const formData = new FormData();
@@ -828,7 +846,7 @@ describe('checkout-submit-multi-address', () => {
             );
             formData.append('deliveryShipmentIds', JSON.stringify(['ship-1']));
 
-            vi.mocked(createDeliveryShipment).mockRejectedValue(new Error('Network error'));
+            vi.mocked(applyFulfillmentAssignments).mockRejectedValue(new Error('Network error'));
 
             const result = await handleMultiShipShippingAddress(formData, basket, mockContext);
 
@@ -842,7 +860,7 @@ describe('checkout-submit-multi-address', () => {
             expect(json.step).toBe('shippingAddress');
         });
 
-        it('handles case when no items need to be updated', async () => {
+        it('rejects an unknown item before preparing or applying destinations', async () => {
             const customerAddress: ShopperCustomers.schemas['CustomerAddress'] = {
                 addressId: 'addr-1',
                 firstName: 'John',
@@ -897,9 +915,10 @@ describe('checkout-submit-multi-address', () => {
                 throw new Error('Expected result to be non-null');
             }
             const json = await result.json();
-            expect(json.success).toBe(true);
+            expect(json.success).toBe(false);
+            expect(result.status).toBe(400);
             // Should not call updateItemsInBasket when no items to update
-            expect(mockShopperBasketsV2.updateItemsInBasket).not.toHaveBeenCalled();
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
         });
 
         it('handles multiple addresses with different shipments', async () => {
@@ -932,11 +951,13 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                     {
                         itemId: 'item-2',
                         productId: 'product-2',
                         quantity: 2,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -996,7 +1017,6 @@ describe('checkout-submit-multi-address', () => {
                     },
                 ],
             };
-            vi.mocked(updateShipmentAddress).mockResolvedValue(basketAfterFirstUpdate);
 
             // Second address (John-Doe) creates new shipment
             const basketAfterCreate = {
@@ -1009,13 +1029,10 @@ describe('checkout-submit-multi-address', () => {
                     },
                 ],
             };
-            vi.mocked(createDeliveryShipment).mockResolvedValue({
-                basket: basketAfterCreate,
-                shipmentId: 'ship-2',
-            });
 
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: basketAfterCreate,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: basketAfterCreate,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -1029,27 +1046,39 @@ describe('checkout-submit-multi-address', () => {
             }
             const json = await result.json();
             expect(json.success).toBe(true);
-            expect(updateShipmentAddress).toHaveBeenCalled();
-            expect(createDeliveryShipment).toHaveBeenCalled();
-            expect(mockShopperBasketsV2.updateItemsInBasket).toHaveBeenCalledWith({
-                params: {
-                    path: { basketId: 'test-basket-123' },
-                },
-                body: [
-                    {
-                        itemId: 'item-2',
-                        productId: 'product-2',
-                        quantity: 2,
-                        shipmentId: 'ship-1',
-                    },
-                    {
-                        itemId: 'item-1',
-                        productId: 'product-1',
-                        quantity: 1,
-                        shipmentId: 'ship-2',
-                    },
-                ],
-            });
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: expect.arrayContaining([
+                        expect.objectContaining({ shippingAddress: expect.any(Object) }),
+                    ]),
+                })
+            );
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: expect.arrayContaining([expect.objectContaining({ create: true })]),
+                })
+            );
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    assignments: [
+                        {
+                            itemId: 'item-2',
+                            productId: 'product-2',
+                            quantity: 2,
+                            shipmentId: 'ship-1',
+                        },
+                        {
+                            itemId: 'item-1',
+                            productId: 'product-1',
+                            quantity: 1,
+                            shipmentId: expect.stringMatching(/^Shipment_/),
+                        },
+                    ],
+                })
+            );
         });
 
         it('calls updateBasketWithCustomerInfoFallback with final basket', async () => {
@@ -1071,6 +1100,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -1097,8 +1127,9 @@ describe('checkout-submit-multi-address', () => {
             vi.mocked(isAddressEqual).mockReturnValue(true);
 
             const updatedBasket = { ...basket, orderTotal: 100 };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
@@ -1134,6 +1165,7 @@ describe('checkout-submit-multi-address', () => {
                         itemId: 'item-1',
                         productId: 'product-1',
                         quantity: 1,
+                        shipmentId: 'ship-1',
                     },
                 ],
                 shipments: [
@@ -1160,8 +1192,9 @@ describe('checkout-submit-multi-address', () => {
             vi.mocked(isAddressEqual).mockReturnValue(true);
 
             const updatedBasket = { ...basket };
-            mockShopperBasketsV2.updateItemsInBasket.mockResolvedValue({
-                data: updatedBasket,
+            vi.mocked(applyFulfillmentAssignments).mockResolvedValue({
+                basket: updatedBasket,
+                calculation: 'verified',
             });
 
             const shippingMethodsMap = {
@@ -1188,6 +1221,126 @@ describe('checkout-submit-multi-address', () => {
             expect(json.success).toBe(true);
             expect(json.data.shippingMethodsMap).toEqual(shippingMethodsMap);
             expect(fetchShippingMethodsMapForBasket).toHaveBeenCalledWith(mockContext, updatedBasket);
+        });
+    });
+    describe('native-managed bonus recipients', () => {
+        const home = {
+            addressId: 'home',
+            firstName: 'Jane',
+            lastName: 'Doe',
+            address1: 'New home',
+            city: 'London',
+            postalCode: 'SW1A 1AA',
+            countryCode: 'GB',
+        };
+        const office = { ...home, addressId: 'office', address1: 'Office' };
+        const nativeBasket: ShopperBasketsV2.schemas['Basket'] = {
+            basketId: 'test-basket-123',
+            shipments: [{ shipmentId: 'me' }, { shipmentId: 'bonus-secondary' }],
+            productItems: [
+                { itemId: 'regular', productId: 'ordinary', quantity: 1, shipmentId: 'me' },
+                {
+                    itemId: 'bonus',
+                    productId: 'gift',
+                    quantity: 1,
+                    shipmentId: 'bonus-secondary',
+                    bonusProductLineItem: true,
+                },
+            ],
+        };
+        const submit = (
+            basket: ShopperBasketsV2.schemas['Basket'],
+            addresses: Record<string, { address: typeof home; itemIds: string[] }>
+        ) => {
+            const form = new FormData();
+            form.set('isMultiShip', 'true');
+            form.set('addresses', JSON.stringify(addresses));
+            form.set('deliveryShipmentIds', JSON.stringify(['me', 'bonus-secondary']));
+            return handleMultiShipShippingAddress(form, basket, mockContext);
+        };
+        beforeEach(() => {
+            vi.mocked(isRegisteredCustomer).mockReturnValue(false);
+            vi.mocked(isAddressEqual).mockReturnValue(false);
+            vi.mocked(fetchShippingMethodsMapForBasket).mockResolvedValue({});
+        });
+        it('keeps a bonus root in its native group and addresses that group explicitly', async () => {
+            const result = await submit(nativeBasket, { home: { address: home, itemIds: ['regular', 'bonus'] } });
+            expect(result?.status).toBe(200);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: [
+                        {
+                            shipmentId: 'bonus-secondary',
+                            shippingAddress: expect.objectContaining({ address1: 'New home' }),
+                        },
+                    ],
+                    assignments: [
+                        { itemId: 'regular', productId: 'ordinary', quantity: 1, shipmentId: 'bonus-secondary' },
+                    ],
+                })
+            );
+        });
+        it('reserves a bonus recipient while moving ordinary roots to other addresses', async () => {
+            const result = await submit(nativeBasket, {
+                a: { address: office, itemIds: ['regular'] },
+                z: { address: home, itemIds: ['bonus'] },
+            });
+            expect(result?.status).toBe(200);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: expect.arrayContaining([
+                        { shipmentId: 'me', shippingAddress: expect.objectContaining({ address1: 'Office' }) },
+                        {
+                            shipmentId: 'bonus-secondary',
+                            shippingAddress: expect.objectContaining({ address1: 'New home' }),
+                        },
+                    ]),
+                    assignments: [{ itemId: 'regular', productId: 'ordinary', quantity: 1, shipmentId: 'me' }],
+                })
+            );
+        });
+        it('updates a bonus-only group address without directly assigning a bonus item', async () => {
+            const basket = {
+                ...nativeBasket,
+                productItems: nativeBasket.productItems?.filter((item) => item.bonusProductLineItem),
+            };
+            const result = await submit(basket, { home: { address: home, itemIds: ['bonus'] } });
+            expect(result?.status).toBe(200);
+            expect(applyFulfillmentAssignments).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({
+                    destinations: [
+                        {
+                            shipmentId: 'bonus-secondary',
+                            shippingAddress: expect.objectContaining({ address1: 'New home' }),
+                        },
+                    ],
+                    assignments: [],
+                })
+            );
+        });
+        it('rejects split recipients for bonus roots in one native group before writes', async () => {
+            const basket = {
+                ...nativeBasket,
+                productItems: [
+                    ...(nativeBasket.productItems ?? []),
+                    {
+                        itemId: 'second-bonus',
+                        productId: 'gift-two',
+                        quantity: 1,
+                        shipmentId: 'bonus-secondary',
+                        bonusProductLineItem: true,
+                    },
+                ],
+            };
+            const result = await submit(basket, {
+                a: { address: home, itemIds: ['regular', 'bonus'] },
+                z: { address: office, itemIds: ['second-bonus'] },
+            });
+            expect(result?.status).toBe(400);
+            expect(applyFulfillmentAssignments).not.toHaveBeenCalled();
         });
     });
 });

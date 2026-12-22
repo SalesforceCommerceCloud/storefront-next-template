@@ -17,7 +17,15 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { ApiError, type ShopperCustomers, type ShopperOrders, type ShopperProducts } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { createTestContext } from '@/lib/test-utils';
-import { fetchOmsMetaData, fetchOrderWithProducts, transformOrderForList, fetchCustomerOrders } from './order.server';
+import {
+    fetchOmsMetaData,
+    fetchOrderWithProducts,
+    transformOrderForList,
+    fetchCustomerOrders,
+    fetchOrderedProductIds,
+    fetchLastOrder,
+    fetchGuestOrderProducts,
+} from './order.server';
 
 vi.mock('@/lib/api-clients.server', () => ({
     createApiClients: vi.fn(),
@@ -513,7 +521,7 @@ describe('transformOrderForList', () => {
             orderDate: '',
             status: 'created',
             returnStatus: undefined,
-            total: 0,
+            total: undefined,
             currency: undefined,
             itemCount: 0,
             productItems: undefined,
@@ -561,7 +569,7 @@ describe('transformOrderForList', () => {
         expect(transformOrderForList(scapiOrder).returnStatus).toBeUndefined();
     });
 
-    test('defaults quantity to 1 when undefined', () => {
+    test('preserves an unavailable quantity when undefined', () => {
         const scapiOrder: ShopperCustomers.schemas['Order'] = {
             orderNo: 'ORD-100',
             productItems: [{ productId: 'prod-1', itemId: 'item-1' }],
@@ -569,7 +577,7 @@ describe('transformOrderForList', () => {
 
         const result = transformOrderForList(scapiOrder);
 
-        expect(result.productItems?.[0]?.quantity).toBe(1);
+        expect(result.productItems?.[0]?.quantity).toBeUndefined();
     });
 
     test('defaults productId to empty string when undefined', () => {
@@ -995,4 +1003,368 @@ describe('fetchOmsMetaData', () => {
 
         await expect(fetchOmsMetaData(createTestContext())).resolves.toBeDefined();
     });
+});
+
+describe('fetchOrderedProductIds', () => {
+    const mockGetCustomerOrders = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperCustomers: { getCustomerOrders: mockGetCustomerOrders },
+        } as never);
+    });
+
+    const makeResponse = (
+        orders: Array<{ productItems?: Array<{ productId?: string; bonusProductLineItem?: boolean }> }>
+    ) => Promise.resolve({ data: { data: orders } });
+
+    test('returns [] when data.data is empty', async () => {
+        mockGetCustomerOrders.mockReturnValue(makeResponse([]));
+        expect(await fetchOrderedProductIds(createTestContext(), 'c001')).toEqual([]);
+    });
+
+    test('returns [] on thrown error', async () => {
+        mockGetCustomerOrders.mockRejectedValue(new Error('network'));
+        expect(await fetchOrderedProductIds(createTestContext(), 'c001')).toEqual([]);
+    });
+
+    test('counts product IDs across multiple orders', async () => {
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([
+                { productItems: [{ productId: 'p1' }, { productId: 'p2' }] },
+                { productItems: [{ productId: 'p1' }] },
+            ])
+        );
+        const result = await fetchOrderedProductIds(createTestContext(), 'c001');
+        expect(result.find((r) => r.id === 'p1')?.count).toBe(2);
+        expect(result.find((r) => r.id === 'p2')?.count).toBe(1);
+    });
+
+    test('counts per distinct order, not per line item', async () => {
+        // p1 appears twice in the same order — should count as 1, not 2.
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([{ productItems: [{ productId: 'p1' }, { productId: 'p1' }] }])
+        );
+        const result = await fetchOrderedProductIds(createTestContext(), 'c001');
+        expect(result.find((r) => r.id === 'p1')?.count).toBe(1);
+    });
+
+    test('deduplicates — each distinct productId is its own entry', async () => {
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([{ productItems: [{ productId: 'p1' }, { productId: 'p2' }, { productId: 'p1' }] }])
+        );
+        expect(await fetchOrderedProductIds(createTestContext(), 'c001')).toHaveLength(2);
+    });
+
+    test('preserves insertion order (first seen comes first)', async () => {
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([{ productItems: [{ productId: 'first' }] }, { productItems: [{ productId: 'second' }] }])
+        );
+        const result = await fetchOrderedProductIds(createTestContext(), 'c001');
+        expect(result[0].id).toBe('first');
+        expect(result[1].id).toBe('second');
+    });
+
+    test('excludes items where bonusProductLineItem is true', async () => {
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([
+                {
+                    productItems: [
+                        { productId: 'p1', bonusProductLineItem: false },
+                        { productId: 'bonus', bonusProductLineItem: true },
+                    ],
+                },
+            ])
+        );
+        const result = await fetchOrderedProductIds(createTestContext(), 'c001');
+        expect(result.map((r) => r.id)).not.toContain('bonus');
+        expect(result.map((r) => r.id)).toContain('p1');
+    });
+
+    test('always scans 20 recent orders', async () => {
+        mockGetCustomerOrders.mockReturnValue(makeResponse([]));
+        await fetchOrderedProductIds(createTestContext(), 'c001');
+        expect(mockGetCustomerOrders).toHaveBeenCalledWith(
+            expect.objectContaining({
+                params: expect.objectContaining({ query: expect.objectContaining({ limit: 20 }) }),
+            })
+        );
+    });
+
+    test('filters out items with falsy or empty productId', async () => {
+        mockGetCustomerOrders.mockReturnValue(
+            makeResponse([{ productItems: [{ productId: '' }, { productId: undefined }, { productId: 'valid' }] }])
+        );
+        expect(await fetchOrderedProductIds(createTestContext(), 'c001')).toEqual([{ id: 'valid', count: 1 }]);
+    });
+
+    test('rethrows ApiError with status 403 (does not degrade to empty list)', async () => {
+        mockGetCustomerOrders.mockRejectedValue(makeApiError(403));
+        await expect(fetchOrderedProductIds(createTestContext(), 'c001')).rejects.toThrow();
+    });
+
+    test('rethrows ApiError with status 401', async () => {
+        mockGetCustomerOrders.mockRejectedValue(makeApiError(401));
+        await expect(fetchOrderedProductIds(createTestContext(), 'c001')).rejects.toThrow();
+    });
+});
+
+describe('fetchLastOrder', () => {
+    const mockGetCustomerOrders = vi.fn();
+    const mockGetProducts = vi.fn();
+    const mockClients = {
+        shopperCustomers: { getCustomerOrders: mockGetCustomerOrders },
+        shopperProducts: { getProducts: mockGetProducts },
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(createApiClients).mockReturnValue(mockClients as never);
+    });
+
+    test('returns null when shopper has no orders', async () => {
+        mockGetCustomerOrders.mockResolvedValue({ data: { data: [] } });
+        const result = await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+        expect(result).toBeNull();
+        expect(mockGetProducts).not.toHaveBeenCalled();
+    });
+
+    test('requests only the single most recent order (limit: 1, no oms expand)', async () => {
+        mockGetCustomerOrders.mockResolvedValue({ data: { data: [] } });
+        await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+        expect(mockGetCustomerOrders).toHaveBeenCalledWith({
+            params: {
+                path: { customerId: 'c001' },
+                query: { offset: 0, limit: 1 },
+            },
+        });
+    });
+
+    test('happy path: returns a transformed Order with images', async () => {
+        mockGetCustomerOrders.mockResolvedValue({
+            data: {
+                data: [
+                    {
+                        orderNo: 'ORD-42',
+                        creationDate: '2026-09-01T10:00:00Z',
+                        status: 'new',
+                        orderTotal: 100,
+                        currency: 'USD',
+                        productItems: [{ productId: 'prod-1', quantity: 2, itemId: 'item-1' }],
+                    },
+                ],
+            },
+        });
+        mockGetProducts.mockResolvedValue({
+            data: {
+                data: [
+                    {
+                        id: 'prod-1',
+                        name: 'Apple',
+                        imageGroups: [
+                            {
+                                viewType: 'small',
+                                images: [{ link: 'https://cdn.example.com/apple.jpg', alt: 'Apple' }],
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+
+        const result = await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+
+        expect(result).not.toBeNull();
+        expect(result?.orderNo).toBe('ORD-42');
+        expect(result?.productItems?.[0]).toMatchObject({
+            productId: 'prod-1',
+            imageUrl: 'https://cdn.example.com/apple.jpg',
+        });
+    });
+
+    test('deduplicates product IDs before fetching images', async () => {
+        mockGetCustomerOrders.mockResolvedValue({
+            data: {
+                data: [
+                    {
+                        orderNo: 'ORD-1',
+                        productItems: [
+                            { productId: 'p1', quantity: 1, itemId: 'i1' },
+                            { productId: 'p1', quantity: 1, itemId: 'i2' },
+                            { productId: 'p2', quantity: 1, itemId: 'i3' },
+                        ],
+                    },
+                ],
+            },
+        });
+        mockGetProducts.mockResolvedValue({ data: { data: [] } });
+
+        await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+
+        expect(mockGetProducts).toHaveBeenCalledWith(
+            expect.objectContaining({
+                params: expect.objectContaining({
+                    query: expect.objectContaining({ ids: ['p1', 'p2'] }),
+                }),
+            })
+        );
+    });
+
+    test('caps image fetch at imageLimit', async () => {
+        const manyItems = Array.from({ length: 15 }, (_, i) => ({
+            productId: `p${i}`,
+            quantity: 1,
+            itemId: `item${i}`,
+        }));
+        mockGetCustomerOrders.mockResolvedValue({ data: { data: [{ orderNo: 'ORD-1', productItems: manyItems }] } });
+        mockGetProducts.mockResolvedValue({ data: { data: [] } });
+
+        await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+
+        const calledIds = vi.mocked(mockGetProducts).mock.calls[0][0].params.query.ids as string[];
+        expect(calledIds).toHaveLength(9);
+    });
+
+    test('returns order without images when getProducts throws (non-fatal)', async () => {
+        mockGetCustomerOrders.mockResolvedValue({
+            data: {
+                data: [
+                    {
+                        orderNo: 'ORD-1',
+                        productItems: [{ productId: 'p1', quantity: 1, itemId: 'i1' }],
+                    },
+                ],
+            },
+        });
+        mockGetProducts.mockRejectedValue(new Error('Products API down'));
+
+        const result = await fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 });
+
+        expect(result).not.toBeNull();
+        expect(result?.orderNo).toBe('ORD-1');
+        expect(result?.productItems?.[0]?.imageUrl).toBeUndefined();
+    });
+
+    test('propagates errors from getCustomerOrders', async () => {
+        mockGetCustomerOrders.mockRejectedValue(new Error('SCAPI error'));
+        await expect(fetchLastOrder(createTestContext({ currency: 'USD' }), 'c001', { imageLimit: 9 })).rejects.toThrow(
+            'SCAPI error'
+        );
+    });
+});
+
+describe('native historical total preservation', () => {
+    test.each([undefined, 0, 12.34])('keeps returned orderTotal %s without inventing zero', (orderTotal) => {
+        const result = transformOrderForList({ orderTotal, currency: 'EUR' } as ShopperCustomers.schemas['Order']);
+        expect(result.total).toBe(orderTotal);
+        expect(result.currency).toBe('EUR');
+    });
+});
+
+test('preserves the native bonus marker for Grocery paid-line counts', () => {
+    const result = transformOrderForList({
+        productItems: [
+            { productId: 'paid', quantity: 0.5 },
+            { productId: 'gift', quantity: 1, bonusProductLineItem: true },
+        ],
+    } as ShopperCustomers.schemas['Order']);
+    expect(result.productItems?.[0]).not.toHaveProperty('bonusProductLineItem');
+    expect(result.productItems?.[1]).toMatchObject({ productId: 'gift', bonusProductLineItem: true });
+});
+
+describe('large native order product hydration', () => {
+    test.each([
+        'detail',
+        'history',
+        'guest',
+    ] as const)('hydrates all 80 products for %s within the native batch limit', async (flow) => {
+        const items = Array.from({ length: 80 }, (_, i) => ({ productId: `p${i}`, quantity: 0.5 }));
+        const order = { orderNo: 'LARGE', productItems: items };
+        const getProducts = vi.fn(({ params: { query } }) => {
+            if (query.ids.length > 24) throw new Error('Native ids limit exceeded');
+            return Promise.resolve({ data: { data: query.ids.map((id: string) => ({ id, unit: 'lb' })) } });
+        });
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperOrders: { getOrder: vi.fn().mockResolvedValue({ data: order }) },
+            shopperCustomers: { getCustomerOrders: vi.fn().mockResolvedValue({ data: { data: [order] } }) },
+            shopperProducts: { getProducts },
+        } as never);
+        const context = createTestContext({ currency: 'GBP' });
+        if (flow === 'detail') {
+            const result = await fetchOrderWithProducts(context, 'LARGE').orderDataPromise;
+            expect(Object.keys(result.productsById)).toHaveLength(80);
+        } else if (flow === 'history') {
+            const result = await fetchCustomerOrders(context, 'customer');
+            expect(result.orders[0].productItems?.every((item) => item.unit === 'lb')).toBe(true);
+        } else {
+            const result = await fetchGuestOrderProducts(
+                context,
+                items.map((item) => item.productId)
+            );
+            expect(Object.keys(result)).toHaveLength(80);
+        }
+        expect(getProducts).toHaveBeenCalledTimes(4);
+    });
+});
+
+test('does not fabricate a missing saved quantity in order-list data', () => {
+    const result = transformOrderForList({
+        productItems: [{ productId: 'missing-quantity' }],
+    } as ShopperCustomers.schemas['Order']);
+    expect(result.productItems?.[0].quantity).toBeUndefined();
+});
+
+test('keeps a weighed line beyond last-order thumbnails classified as an estimate', async () => {
+    const items = Array.from({ length: 10 }, (_, index) => ({ productId: `p${index}`, quantity: 1 }));
+    const getProducts = vi.fn(({ params: { query } }) =>
+        Promise.resolve({ data: { data: query.ids.map((id: string) => ({ id, unit: id === 'p9' ? 'kg' : 'ea' })) } })
+    );
+    vi.mocked(createApiClients).mockReturnValue({
+        shopperCustomers: {
+            getCustomerOrders: vi
+                .fn()
+                .mockResolvedValue({ data: { data: [{ orderNo: 'MIXED', productItems: items }] } }),
+        },
+        shopperProducts: { getProducts },
+    } as never);
+    const result = await fetchLastOrder(createTestContext({ currency: 'GBP' }), 'owned', { imageLimit: 9 });
+    expect(result?.productItems?.[9].unit).toBe('kg');
+    expect(getProducts.mock.calls[0][0].params.query.ids).toHaveLength(9);
+    expect(getProducts.mock.calls[1][0].params.query).toMatchObject({ ids: ['p9'], expand: [] });
+});
+
+test('a failed product batch preserves successful batches for order history', async () => {
+    const getProducts = vi
+        .fn()
+        .mockResolvedValueOnce({ data: { data: [{ id: 'p0', unit: 'kg' }] } })
+        .mockRejectedValueOnce(new Error('batch unavailable'));
+    vi.mocked(createApiClients).mockReturnValue({ shopperProducts: { getProducts } } as never);
+    const products = await fetchGuestOrderProducts(
+        createTestContext(),
+        Array.from({ length: 25 }, (_, i) => `p${i}`)
+    );
+    expect(getProducts).toHaveBeenCalledTimes(2);
+    expect(products.p0?.unit).toBe('kg');
+    expect(products.p24).toBeUndefined();
+});
+
+test('requests native option labels in the existing batch only when an order has saved options', async () => {
+    const getProducts = vi
+        .fn()
+        .mockResolvedValue({ data: { data: [{ id: 'p', options: [{ id: 'cut', name: 'Preparation' }] }] } });
+    const getOrder = vi.fn().mockResolvedValue({
+        data: { productItems: [{ productId: 'p', optionItems: [{ optionId: 'cut', optionValueId: 'thick' }] }] },
+    });
+    vi.mocked(createApiClients).mockReturnValue({
+        shopperProducts: { getProducts },
+        shopperOrders: { getOrder },
+    } as never);
+    const result = await fetchOrderWithProducts(createTestContext(), 'OWN').orderDataPromise;
+    expect(getProducts).toHaveBeenCalledWith(
+        expect.objectContaining({
+            params: { query: expect.objectContaining({ ids: ['p'], expand: ['images', 'variations', 'options'] }) },
+        })
+    );
+    expect(result.productsById.p?.options?.[0].name).toBe('Preparation');
 });

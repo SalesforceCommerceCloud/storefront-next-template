@@ -70,6 +70,12 @@ vi.mock('@/extensions/bopis/lib/api/stores.server', () => ({
 }));
 // @sfdc-extension-block-end SFDC_EXT_BOPIS
 
+vi.mock('@/hooks/use-analytics', () => ({
+    useAnalytics: () => ({
+        trackOrderPlaced: vi.fn().mockResolvedValue(true),
+    }),
+}));
+
 import { fetchOrderWithProducts } from '@/lib/api/order.server';
 import { destroyBasket } from '@/middlewares/basket.server';
 // @sfdc-extension-block-start SFDC_EXT_BOPIS
@@ -656,6 +662,7 @@ describe('Order Confirmation Route', () => {
             shippingMethod: { id: 'standard', name: 'Standard Shipping' },
         };
 
+        // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
         test('shows formatted delivery window when shipment has c_ custom attributes', async () => {
             const order: ShopperOrders.schemas['Order'] = {
                 ...baseOrder,
@@ -663,8 +670,7 @@ describe('Order Confirmation Route', () => {
                     {
                         ...baseShipment,
                         ...({
-                            c_deliveryWindowStartAt: '2026-04-30T12:00:00Z',
-                            c_deliveryWindowEndAt: '2026-05-07T12:00:00Z',
+                            c_deliveryWindow: '2026-04-30T12:00:00Z--2026-05-07T12:00:00Z',
                         } as Record<string, unknown>),
                     },
                 ],
@@ -675,6 +681,7 @@ describe('Order Confirmation Route', () => {
                 expect(screen.getByText(/30.*Apr|Apr 30/)).toBeInTheDocument();
             });
         });
+        // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
         test('falls back to shippingMethod description when no deliveryWindow', async () => {
             const order: ShopperOrders.schemas['Order'] = {

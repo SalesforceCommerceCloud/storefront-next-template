@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
-import { useFetcher } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useTranslation } from 'react-i18next';
 const OtpModal = lazy(() => import('@/components/login/otp-modal'));
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useBasket } from '@/providers/basket';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import type { ShopperLogin } from '@/scapi';
 import type {
     action as initiateRegistrationAction,
     InitiateRegistrationResponse,
@@ -136,14 +135,10 @@ export default function RegisterCustomerSelection({
         }
     }, [registrationFetcher, registrationFetcher.state, registrationFetcher.data, t, showToast]);
 
-    const handleOtpSuccess = (tokenResponse?: ShopperLogin.schemas['TokenResponse']) => {
+    const handleOtpSuccess = () => {
         setIsOtpModalOpen(false);
         setAccountCreated(true);
         onSaved?.(true);
-
-        if (typeof sessionStorage !== 'undefined' && tokenResponse) {
-            sessionStorage.setItem('checkoutRegistrationTokens', JSON.stringify(tokenResponse));
-        }
 
         showToast?.(t('registration.accountCreatedSuccess'), 'success', { duration: 8000 });
         onRegistrationSuccess?.();

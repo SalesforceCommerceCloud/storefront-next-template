@@ -1,0 +1,8 @@
+{
+    "clientKey": "appointments",
+    "basePath": "/custom/sfnext-appointment/v1",
+    "supportsLocale": false,
+    "orgPrefix": true,
+    "kind": "custom",
+    "extension": "SFDC_EXT_APPOINTMENT_SCHEDULING"
+}

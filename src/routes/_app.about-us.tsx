@@ -27,8 +27,11 @@ import {
 import ContentCard from '@/components/content-card';
 import Contact from '@/components/contact';
 import { Typography } from '@/components/typography';
-import { SeoMeta } from '@/components/seo-meta';
-import { buildCanonicalUrl } from '@/utils/canonical-url';
+import { buildSeoPageUrl } from '@/lib/seo/page-url.server';
+import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
+import { loadPageSeo } from '@/lib/seo/page-meta-tags.server';
+import { buildPageSeoMeta, type PageSeoData } from '@/lib/seo/page-meta-tags';
+
 import { PageType } from '@/lib/decorators/page-type';
 import { RegionDefinition } from '@/lib/decorators/region-definition';
 import { useTranslation } from 'react-i18next';
@@ -63,6 +66,7 @@ export type AboutUsPageData = {
     page: PageWithComponentData | null;
     pageUrl: string;
     ogImageUrl: string;
+    pageSeo?: PageSeoData;
 };
 
 export async function loader(args: Route.LoaderArgs): Promise<AboutUsPageData> {
@@ -70,14 +74,33 @@ export async function loader(args: Route.LoaderArgs): Promise<AboutUsPageData> {
     logger.debug('AboutUs: loader starting');
 
     const requestUrl = new URL(args.request.url);
+    const page = fetchPageWithComponentData(args, {
+        pageId: 'aboutus',
+    });
+    const pageUrl = buildSeoPageUrl(args.context, requestUrl);
+    const ogImageUrl = new URL(visionImage, requestUrl.origin).href;
+    const { t } = getTranslation(args.context);
+    const pageSeo = await loadPageSeo(args.context, {
+        defaults: {
+            title: t('aboutUs:title', { defaultValue: 'About Us' }),
+            description: t('aboutUs:meta.description', {
+                defaultValue: 'Learn more about our story, mission, and the team behind the store.',
+            }),
+            openGraph: { type: 'article', url: pageUrl, image: ogImageUrl },
+        },
+
+        page,
+    });
     return {
-        page: await fetchPageWithComponentData(args, {
-            pageId: 'aboutus',
-        }),
-        pageUrl: buildCanonicalUrl(requestUrl.origin, requestUrl.pathname, requestUrl.search),
-        ogImageUrl: new URL(visionImage, requestUrl.origin).href,
+        pageSeo,
+        page: await page,
+        pageUrl,
+        ogImageUrl,
     };
 }
+
+export const meta: Route.MetaFunction = ({ matches, loaderData, error }) =>
+    buildPageSeoMeta(matches, loaderData?.pageSeo, error);
 
 /**
  * Static fallback content for Headline Region
@@ -199,13 +222,6 @@ export default function AboutUs({ loaderData }: { loaderData: AboutUsPageData })
 
     return (
         <div className="pb-8">
-            <SeoMeta
-                title={t('title', { defaultValue: 'About Us' })}
-                description={t('meta.description', {
-                    defaultValue: 'Learn more about our story, mission, and the team behind the store.',
-                })}
-                openGraph={{ type: 'article', url: loaderData.pageUrl, image: loaderData.ogImageUrl }}
-            />
             <div className="max-w-screen-2xl mx-auto px-4 pb-6">
                 {/* Breadcrumb */}
                 <Breadcrumb className="mb-2.5">

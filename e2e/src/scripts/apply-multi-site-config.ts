@@ -42,7 +42,6 @@ const CONFIG_FILE_NAME = basename(CONFIG_PATH);
 interface UrlConfig {
     prefix?: string;
     search?: string;
-    excludeRoutes: string[];
 }
 
 interface DetectionConfig {
@@ -61,39 +60,39 @@ interface Preset {
 const PRESETS: Record<string, Preset> = {
     // Case 1: /:siteId/:localeId/...  →  /global/en-GB/p/123
     'prefix-site-locale': {
-        url: { prefix: '/:siteId/:localeId', excludeRoutes: ['/resource/**', '/action/**'] },
+        url: { prefix: '/:siteId/:localeId' },
     },
 
     // Case 2: /:localeId/...  →  /en-GB/p/123
     'prefix-locale-only': {
-        url: { prefix: '/:localeId', excludeRoutes: ['/resource/**', '/action/**'] },
+        url: { prefix: '/:localeId' },
         siteDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
         localeDetectionConfig: { order: ['path', 'querystring', 'cookie', 'header'], lookupFromPathIndex: 0 },
     },
 
     // Case 3: /:siteId/...?lng=:localeId  →  /global/p/123?lng=en-GB
     'prefix-site-search-locale': {
-        url: { prefix: '/:siteId', search: '?lng=:localeId', excludeRoutes: ['/resource/**', '/action/**'] },
+        url: { prefix: '/:siteId', search: '?lng=:localeId' },
         localeDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
     },
 
     // Case 4: /...?site=:siteId&lng=:localeId  →  /p/123?site=global&lng=en-GB
     'search-all': {
-        url: { search: '?site=:siteId&lng=:localeId', excludeRoutes: ['/resource/**', '/action/**'] },
+        url: { search: '?site=:siteId&lng=:localeId' },
         siteDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
         localeDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
     },
 
     // Case 5: /...?lng=:localeId  →  /p/123?lng=en-GB
     'search-locale-only': {
-        url: { search: '?lng=:localeId', excludeRoutes: ['/resource/**', '/action/**'] },
+        url: { search: '?lng=:localeId' },
         siteDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
         localeDetectionConfig: { order: ['querystring', 'cookie', 'header'] },
     },
 
     // Case 6: /...  →  /p/123
     'no-site-locale': {
-        url: { excludeRoutes: ['/resource/**', '/action/**'] },
+        url: {},
         siteDetectionConfig: { order: ['cookie', 'header'] },
         localeDetectionConfig: { order: ['cookie', 'header'] },
     },
@@ -102,18 +101,17 @@ const PRESETS: Record<string, Preset> = {
 // ─── Serializers ─────────────────────────────────────────────────────────────
 
 /**
- * Serializes a {@link UrlConfig} into a TypeScript object literal string that can be
- * spliced into config.server.ts, matching the indentation of the existing `url:` block.
+ * Updates the URL strategy while retaining the existing route exclusions.
  */
-function serializeUrlBlock(url: UrlConfig): string {
-    const indent = '            '; // 12 spaces
-    const inner = '                '; // 16 spaces
-    const lines = [`${indent}url: {`];
-    if (url.prefix) lines.push(`${inner}prefix: '${url.prefix}',`);
-    if (url.search) lines.push(`${inner}search: '${url.search}',`);
-    lines.push(`${inner}excludeRoutes: ['${url.excludeRoutes.join("', '")}'],`);
-    lines.push(`${indent}},`);
-    return lines.join('\n');
+function patchUrlBlock(block: string, url: UrlConfig): string {
+    const withoutStrategy = block.replace(/^ {16}(prefix|search):[^\n]*\n/gm, '');
+    const strategy = [
+        url.prefix && `                prefix: '${url.prefix}',`,
+        url.search && `                search: '${url.search}',`,
+    ]
+        .filter(Boolean)
+        .join('\n');
+    return withoutStrategy.replace(/^( {12}url:\s*\{)\n/m, `$1\n${strategy ? `${strategy}\n` : ''}`);
 }
 
 /**
@@ -153,16 +151,17 @@ console.log(`   URL search: ${preset.url.search || '(none)'}`);
 console.log(`   Site detection override: ${preset.siteDetectionConfig ? 'yes' : 'no'}`);
 console.log(`   Locale detection override: ${preset.localeDetectionConfig ? 'yes' : 'no'}`);
 
-let config = readFileSync(CONFIG_PATH, 'utf-8');
-const originalConfig = config;
+const originalConfig = readFileSync(CONFIG_PATH, 'utf-8');
+const newline = originalConfig.includes('\r\n') ? '\r\n' : '\n';
+let config = originalConfig.replace(/\r\n/g, '\n');
 
 // 1. Replace the url block
-const urlBlockRegex = /( {12})url:\s*\{[^}]+\},/s;
+const urlBlockRegex = /^ {12}url:\s*\{\n[\s\S]*?^ {12}\},/m;
 if (!urlBlockRegex.test(config)) {
     console.error(`❌ Could not find the url: { ... } block in ${CONFIG_FILE_NAME}`);
     process.exit(1);
 }
-config = config.replace(urlBlockRegex, serializeUrlBlock(preset.url));
+config = config.replace(urlBlockRegex, (block) => patchUrlBlock(block, preset.url));
 console.log(`   ✅ Replaced url block`);
 
 // 2. Strip any existing detection config overrides (idempotency)
@@ -192,7 +191,7 @@ if (detectionBlocks.length > 0) {
 }
 
 // 4. Write patched config
-writeFileSync(CONFIG_PATH, config, 'utf-8');
+writeFileSync(CONFIG_PATH, config.replace(/\n/g, newline), 'utf-8');
 console.log(`   ✅ Patched ${CONFIG_FILE_NAME}\n`);
 
 // 5. Sanity check

@@ -19,8 +19,13 @@ import { render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
 import { loader } from './_app.account.store-preferences';
 import { createTestContext, ROUTE_PATTERN } from '@/lib/test-utils';
+vi.mock('@/extensions/store-locator/providers/selection', () => ({
+    default: ({ children }: { children: React.ReactNode }) => children,
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 const { t } = getTranslation();
 
@@ -48,6 +53,11 @@ vi.mock('@/lib/api-clients.server', () => ({
     }),
 }));
 
+import { resolveSelectedStore } from '@/extensions/store-locator/lib/resolve-selected-store.server';
+vi.mock('@/extensions/store-locator/lib/resolve-selected-store.server', () => ({
+    resolveSelectedStore: vi.fn(),
+}));
+
 vi.mock('@/extensions/store-locator/middlewares/selected-store.server', () => ({
     selectedStoreContext: { id: 'selectedStoreContext' },
 }));
@@ -66,6 +76,14 @@ vi.mock('@/components/seo-meta', () => ({
 describe('Store Preferences page', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        vi.mocked(resolveSelectedStore).mockResolvedValue({
+            store: null,
+            selectedStoreInfo: null,
+            status: 'empty',
+            error: null,
+        });
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
     });
 
     describe('when a shopper visits the store preferences page', () => {
@@ -97,87 +115,44 @@ describe('Store Preferences page', () => {
     });
 
     // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
-    describe('when loading preferred store data on the server', () => {
-        test('returns no preferred store when the shopper has not selected a store', async () => {
+    describe('when loading store data on the server', () => {
+        const runLoader = (context = createTestContext()) =>
+            loader({
+                context,
+                params: { siteId: 'test-site', localeId: 'en-US' },
+                request: new Request('http://localhost/account/store-preferences'),
+                url: new URL('http://localhost/account/store-preferences'),
+                pattern: ROUTE_PATTERN,
+            });
+        const active = (store: unknown) => ({
+            store,
+            selectedStoreInfo: store ? { id: 'active-1' } : null,
+            status: store ? 'resolved' : 'empty',
+            error: null,
+        });
+
+        test('returns no store when nothing is selected', async () => {
             const context = createTestContext();
             context.set(selectedStoreContext, null);
-
-            const result = await loader({
-                context,
-                params: { siteId: 'test-site', localeId: 'en-US' },
-                request: new Request('http://localhost/account/store-preferences'),
-                url: new URL('http://localhost/account/store-preferences'),
-                pattern: ROUTE_PATTERN,
-            });
-
-            expect(result).toEqual({ preferredStore: null, error: null });
-            expect(mockGetStores).not.toHaveBeenCalled();
+            expect(await runLoader(context)).toEqual({ activeStore: null, activeError: null });
         });
 
-        test('loads the preferred store details when the shopper has a saved store', async () => {
-            const mockStore = { id: 'store-1', name: 'Downtown Store', city: 'San Francisco' };
-            mockGetStores.mockResolvedValue({
-                data: { data: [mockStore] },
-            });
-
-            const context = createTestContext();
-            context.set(selectedStoreContext, { id: 'store-1' });
-
-            const result = await loader({
-                context,
-                params: { siteId: 'test-site', localeId: 'en-US' },
-                request: new Request('http://localhost/account/store-preferences'),
-                url: new URL('http://localhost/account/store-preferences'),
-                pattern: ROUTE_PATTERN,
-            });
-
-            expect(result).toEqual({ preferredStore: mockStore, error: null });
-            expect(mockGetStores).toHaveBeenCalledTimes(1);
-            expect(mockGetStores).toHaveBeenCalledWith({
-                params: { query: { ids: 'store-1' } },
-            });
+        test('returns the active store from the selected-store cookie', async () => {
+            const activeStore = { id: 'active-1', name: 'Active Store' };
+            vi.mocked(resolveSelectedStore).mockResolvedValue(active(activeStore) as never);
+            expect(await runLoader()).toEqual({ activeStore, activeError: null });
         });
 
-        test('shows an error message when the store lookup fails', async () => {
-            mockGetStores.mockRejectedValue(new Error('Network error'));
-
-            const context = createTestContext();
-            context.set(selectedStoreContext, { id: 'store-1' });
-
-            const result = await loader({
-                context,
-                params: { siteId: 'test-site', localeId: 'en-US' },
-                request: new Request('http://localhost/account/store-preferences'),
-                url: new URL('http://localhost/account/store-preferences'),
-                pattern: ROUTE_PATTERN,
+        test('shows an error message when the active lookup fails', async () => {
+            vi.mocked(resolveSelectedStore).mockResolvedValue({
+                ...active(null),
+                status: 'error',
+                error: 'store',
+            } as never);
+            expect(await runLoader()).toEqual({
+                activeStore: null,
+                activeError: 'storePreferences.preferredStore.error',
             });
-
-            expect(result.preferredStore).toBeNull();
-            expect(typeof result.error).toBe('string');
-            expect(result.error).toBe('storePreferences.preferredStore.error');
-            expect(mockLogger.error).toHaveBeenCalledTimes(1);
-            expect(mockLogger.error).toHaveBeenCalledWith('StorePreferences: failed to fetch preferred store', {
-                error: expect.any(Error),
-            });
-        });
-
-        test('returns no preferred store when the saved store no longer exists', async () => {
-            mockGetStores.mockResolvedValue({
-                data: { data: [] },
-            });
-
-            const context = createTestContext();
-            context.set(selectedStoreContext, { id: 'store-1' });
-
-            const result = await loader({
-                context,
-                params: { siteId: 'test-site', localeId: 'en-US' },
-                request: new Request('http://localhost/account/store-preferences'),
-                url: new URL('http://localhost/account/store-preferences'),
-                pattern: ROUTE_PATTERN,
-            });
-
-            expect(result).toEqual({ preferredStore: null, error: null });
         });
     });
     // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR

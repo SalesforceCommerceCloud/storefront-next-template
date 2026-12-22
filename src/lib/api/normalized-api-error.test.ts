@@ -15,7 +15,37 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ApiError } from '@/scapi';
-import { NormalizedApiError } from './normalized-api-error';
+import { getHttpAuthErrorStatus, NormalizedApiError } from './normalized-api-error';
+
+describe('getHttpAuthErrorStatus', () => {
+    it.each([401, 403])('returns HTTP %s for direct and wrapped API errors', (status) => {
+        const error = new ApiError({
+            status,
+            statusText: 'Unauthorized',
+            headers: new Headers(),
+            body: { type: '', title: '', detail: '' },
+            rawBody: '',
+            url: 'https://api.example.com/context',
+            method: 'PUT',
+        });
+        expect(getHttpAuthErrorStatus(error)).toBe(status);
+        expect(getHttpAuthErrorStatus(new Error('wrapped', { cause: error }))).toBe(status);
+    });
+
+    it('ignores non-authorization and non-API errors', () => {
+        const error = new ApiError({
+            status: 500,
+            statusText: 'Internal Server Error',
+            headers: new Headers(),
+            body: { type: '', title: '', detail: '' },
+            rawBody: '',
+            url: 'https://api.example.com/context',
+            method: 'PUT',
+        });
+        expect(getHttpAuthErrorStatus(error)).toBeUndefined();
+        expect(getHttpAuthErrorStatus(new Error('network'))).toBeUndefined();
+    });
+});
 
 describe('NormalizedApiError', () => {
     it('should normalize an ApiError', () => {

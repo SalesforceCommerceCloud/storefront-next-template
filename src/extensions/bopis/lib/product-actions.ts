@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { wouldMixFulfillment } from '@/lib/cart/fulfillment-policy';
 import type { ShopperBasketsV2 } from '@/scapi';
 import type { RouterContextProvider } from 'react-router';
 import type { ToastType } from '@/components/toast';
@@ -24,16 +26,17 @@ export type DeliveryOptionValidationResult = { valid: true } | { valid: false; e
 
 /**
  * Validates that adding a new item with the given pickup store does not conflict with the
- * existing basket. A basket may only contain pickup items from a single store at a time;
- * mixing stores requires the shopper to clear the conflicting items first.
+ * existing basket. Pickup items use one store. When the merchant opts out of mixed
+ * fulfillment, an add must also match the mode of existing lines.
  *
- * Pure: takes a basket and the new item's store id, returns the validation outcome with a
+ * Takes a basket and the new item's store id, and returns the validation outcome with a
  * pre-translated error message ready for surfacing as a toast or action error. Used by the
- * server-side cart actions so the validation cannot be bypassed by direct API calls.
+ * server-side cart actions so direct calls to those actions obey the same policy.
  *
  * @param basket - Current basket (or null/undefined if none exists yet — always valid)
  * @param newStoreId - Store ID for the new item (null/undefined for delivery items)
- * @param context - Optional router context for server-side translation lookup
+ * @param context - Optional router context for server-side policy and translation lookup.
+ * Without it, the opportunistic client check validates the pickup store only.
  */
 export function validateDeliveryOptionCompatibility(
     basket: ShopperBasketsV2.schemas['Basket'] | null | undefined,
@@ -42,6 +45,15 @@ export function validateDeliveryOptionCompatibility(
 ): DeliveryOptionValidationResult {
     if (!basket?.productItems) {
         return { valid: true };
+    }
+
+    if (
+        context &&
+        getConfig(context)?.pages?.cart?.allowMixedFulfillment === false &&
+        wouldMixFulfillment(basket, newStoreId ? 'pickup' : 'delivery')
+    ) {
+        const { t } = getTranslation(context);
+        return { valid: false, errorMessage: t('cart:mixedFulfillmentRestricted') };
     }
 
     const existingStoreId = basket.shipments?.find(

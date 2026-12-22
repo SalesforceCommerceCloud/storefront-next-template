@@ -13,16 +13,26 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { isStoreCartReviewRequest } from '@/extensions/store-locator/lib/store-change-recovery-path';
+import { isFulfillmentMode } from '@/extensions/store-locator/lib/store-entry';
 import { type MiddlewareFunction, createContext as createRouterContext } from 'react-router';
 import { createCookie, getCookieConfig } from '@/lib/cookie-utils.server';
+import { isHomeStorePromptDismissed } from '@/extensions/store-locator/home-store-prompt-dismissal';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
-
-const COOKIE_SELECTED_STORE = 'selectedStoreInfo';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { SELECTED_STORE_MAX_AGE_SECONDS } from '@/extensions/store-locator/lib/selected-store-max-age';
+import { SELECTED_STORE_COOKIE_NAME } from '@/extensions/store-locator/lib/selected-store-cookie';
 
 /**
  * Router context holding the resolved selected store info (or null).
  */
 export const selectedStoreContext = createRouterContext<SelectedStoreInfo | null>(null);
+
+/**
+ * Router context holding whether this browser session dismissed the home prompt.
+ */
+export const homeStorePromptDismissedContext = createRouterContext(false);
 
 /**
  * Storage context for tracking updates during the request lifecycle.
@@ -35,11 +45,11 @@ export const selectedStoreStorageContext = createRouterContext<Map<string, strin
  */
 export const createSelectedStoreCookie = (context: Parameters<MiddlewareFunction>[0]['context']) => {
     return createCookie<string>(
-        COOKIE_SELECTED_STORE,
+        SELECTED_STORE_COOKIE_NAME,
         getCookieConfig(
             {
                 path: '/',
-                maxAge: 60 * 60 * 24 * 365, // 1 year
+                maxAge: SELECTED_STORE_MAX_AGE_SECONDS,
                 sameSite: 'lax',
                 // `secure` inherited from the getCookieConfig default (isRemote()): set on
                 // deployed HTTPS, omitted on local dev/preview so Safari persists it.
@@ -73,6 +83,7 @@ export const updateSelectedStore = (
  * Follows the same before/after pattern as authMiddleware.
  */
 export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
+    if (isStoreCartReviewRequest(request, getConfig(context).url?.prefix)) return next();
     const storeCookie = createSelectedStoreCookie(context);
 
     // Create storage for tracking updates
@@ -81,6 +92,10 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
 
     // Parse selected store info from cookie
     const requestCookieHeader = request.headers.get('Cookie');
+    context.set(
+        homeStorePromptDismissedContext,
+        isHomeStorePromptDismissed(requestCookieHeader, context.get(siteContext)?.site?.id ?? '')
+    );
     const rawValue = requestCookieHeader ? await storeCookie.parse(requestCookieHeader) : null;
 
     let storeInfo: SelectedStoreInfo | null = null;
@@ -88,14 +103,30 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
         try {
             const decoded = decodeURIComponent(rawValue);
             const parsed = JSON.parse(decoded);
-            if (parsed && typeof parsed === 'object' && parsed.id) {
-                storeInfo = parsed as SelectedStoreInfo;
+            if (
+                parsed &&
+                typeof parsed === 'object' &&
+                !Array.isArray(parsed) &&
+                typeof parsed.id === 'string' &&
+                parsed.id.trim() &&
+                parsed.id.length <= 256 &&
+                !/[,\r\n]/.test(parsed.id)
+            ) {
+                storeInfo = {
+                    id: parsed.id,
+                    ...(isFulfillmentMode(parsed.fulfillmentMode) ? { fulfillmentMode: parsed.fulfillmentMode } : {}),
+                    ...(typeof parsed.inventoryId === 'string' ? { inventoryId: parsed.inventoryId } : {}),
+                };
             }
         } catch {
-            // Invalid JSON in cookie, ignore
+            // Invalid cookies are ignored. Reads never repair persistence.
         }
     }
 
+    if (rawValue && !storeInfo) {
+        storage.set('storeInfo', '');
+        storage.set('isUpdated', true);
+    }
     context.set(selectedStoreContext, storeInfo);
 
     const response = await next();
@@ -105,10 +136,15 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
         storage.delete('isUpdated');
 
         const updatedValue = storage.get('storeInfo') as string;
+        // Passive reconciliation repairs differences without sliding the 30-day
+        // expiry on every request. Explicit choices refresh both replicas.
+        const refreshCookies = storage.get('refreshCookies') === true;
         if (updatedValue) {
             // Setting a store — serialize the JSON string as the cookie value
-            const setCookieHeader = await storeCookie.serialize(encodeURIComponent(updatedValue));
-            response.headers.append('Set-Cookie', setCookieHeader);
+            const encoded = encodeURIComponent(updatedValue);
+            if (refreshCookies || rawValue !== encoded) {
+                response.headers.append('Set-Cookie', await storeCookie.serialize(encoded));
+            }
             // Update context for current request
             try {
                 context.set(selectedStoreContext, JSON.parse(updatedValue));
@@ -117,11 +153,25 @@ export const selectedStoreMiddleware: MiddlewareFunction<Response> = async ({ re
             }
         } else {
             // Clearing the store — set empty value with maxAge=0 to delete
-            const setCookieHeader = await storeCookie.serialize('', { maxAge: 0 });
-            response.headers.append('Set-Cookie', setCookieHeader);
+            if (refreshCookies || rawValue) {
+                response.headers.append('Set-Cookie', await storeCookie.serialize('', { maxAge: 0 }));
+            }
             context.set(selectedStoreContext, null);
         }
     }
 
+    const record = storage.get('selectionRecord');
+    if (typeof record === 'string') {
+        const recordCookie = createCookie<string>(
+            'storeChoiceRecord',
+            getCookieConfig({ httpOnly: true, maxAge: SELECTED_STORE_MAX_AGE_SECONDS }, context),
+            context
+        );
+        const encoded = encodeURIComponent(record);
+        const incoming = await recordCookie.parse(requestCookieHeader);
+        if (storage.get('refreshCookies') === true || incoming !== encoded) {
+            response.headers.append('Set-Cookie', await recordCookie.serialize(encoded));
+        }
+    }
     return response;
 };

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useFetcher } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useCheckoutContext } from '@/hooks/use-checkout';
 import { useBasket, useBasketUpdater } from '@/providers/basket';
@@ -28,6 +28,10 @@ import {
 } from '@/components/checkout/utils/checkout-context-types';
 import { getOrCreateCheckoutCorrelationId } from '@/lib/checkout/correlation';
 import { resourceRoutes } from '@/route-paths';
+import type { PlaceOrderResult } from './place-order-result';
+
+export type { PlaceOrderResult, PlaceOrderFailureReason } from './place-order-result';
+export { normalizePlaceOrderResult } from './place-order-result';
 
 /** Persists create-account intent across reloads (mirrors handleCreateAccountPreferenceChange). */
 const SESSION_SHOULD_CREATE_ACCOUNT = 'shouldCreateAccount';
@@ -133,8 +137,13 @@ export type PaymentSubmissionRef = MutableRefObject<{
      * (profile saves, basket teardown, navigation). The extension only owns
      * the payment work between the two storefront actions.
      *
-     * Resolve with the orderNo on success, or `null` on failure after
-     * surfacing the extension's own error UI.
+     * Resolve with `{ ok: true, orderNo }` on success, or
+     * `{ ok: false, reason, ... }` on failure after surfacing the
+     * extension's own error UI. A bare `string` is treated as success
+     * (`{ ok: true, orderNo }`); `null` maps to
+     * `{ ok: false, reason: 'unknown' }` (reload basket, keep payment
+     * instruments). `reason: 'payment'` clears only exact Salesforce Payments
+     * instruments when `basketRecovered !== false`; other methods are kept.
      *
      * Latency: the framework imposes no client-side timeout because it
      * cannot reliably conclude a reasonable ceiling that applies to all
@@ -143,7 +152,7 @@ export type PaymentSubmissionRef = MutableRefObject<{
      * minutes when the shopper switches to a banking app for OTP. The
      * extension should decide its own ceiling and act on it (e.g.
      * `AbortController` on the create-order fetch, PSP-SDK timeout hooks
-     * for 3DS) and resolve `null` after surfacing its own error UI when
+     * for 3DS) and resolve a failure after surfacing its own error UI when
      * its budget elapses. A hung promise that never resolves leaves the
      * Place Order spinner spinning indefinitely.
      *
@@ -155,7 +164,7 @@ export type PaymentSubmissionRef = MutableRefObject<{
      * `beforePlaceOrder` / `afterPlaceOrder` hooks do NOT fire on this path.
      * The hooks live inside `action.place-order`, which this flow bypasses.
      */
-    onPlaceOrder: (() => Promise<string | null>) | null;
+    onPlaceOrder: (() => Promise<string | null | PlaceOrderResult>) | null;
 }>;
 
 /**

@@ -14,11 +14,16 @@
  * limitations under the License.
  */
 
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { shoppingContext } from '@/extensions/store-locator/lib/store-selection.server';
 import { decodeBase64Url } from '@/lib/url';
 import { extractResponseError, getErrorMessage } from '@/lib/utils';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { applyLocalInventory, getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { createApiClients } from '@/lib/api-clients.server';
+import { isDegradedCatalogRead, projectDegradedResourceData } from '@/lib/api/degraded-catalog.server';
 import type { AppClients } from '@/scapi/custom-clients';
-import { ApiError } from '@/scapi';
+import { ApiError, type ShopperProducts } from '@/scapi';
 import {
     type ApiResponse,
     type CommerceSdkKeyMap,
@@ -30,6 +35,7 @@ import { isResourceOperationAllowed, sanitizeResourceOptions } from '@/lib/scapi
 
 import type { Route } from './+types/resource.api.client.$resource';
 import { getLogger } from '@/lib/logger.server';
+import { updateTrustedAgentLogin } from '@/lib/auth/trusted-agent/session.server';
 
 // Selectively reloads registered `useScapiFetcher()` fetchers after a mutation, per the SCAPI revalidation policy,
 // and opts the route's own fetchers out of React Router's blanket auto-revalidation.
@@ -126,14 +132,43 @@ export async function loader<
         }
 
         // Call the method - new API returns { data, response }
-        const result = (await client[methodName](sanitizeResourceOptions(resource[2]))) as Record<string, unknown>;
+        const options = sanitizeResourceOptions(resource[2]);
+        const local = clientKey === 'shopperProducts' ? getLocalInventoryContext(context) : null;
+        if (
+            clientKey === 'shopperProducts' &&
+            getConfig(context).features.localInventory?.enabled &&
+            options.params?.query
+        ) {
+            delete options.params.query.inventoryIds;
+        }
+        if (local) {
+            options.params ??= {};
+            options.params.query = { ...options.params.query, inventoryIds: [local.inventoryId] };
+        }
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        const contextRevision = context.get(shoppingContext)?.contextRevision;
+        const result = (await client[methodName](options)) as Record<string, unknown>;
 
         // Extract data from the new response format
-        const data = result?.data as Awaited<R>;
+        let data = result?.data as Awaited<R>;
+        if (local) {
+            if (methodName === 'getProduct')
+                data = (await applyLocalInventory(context, [data as never]))[0] as Awaited<R>;
+            if (methodName === 'getProducts') {
+                const list = data as { data?: ShopperProducts.schemas['Product'][] };
+                data = { ...list, data: await applyLocalInventory(context, list.data ?? []) } as Awaited<R>;
+            }
+        }
+
+        // Native context reconciliation is unavailable: the response must meet the same field-level contract as the
+        // page loaders, whichever helper the caller used.
+        if (isDegradedCatalogRead(context)) data = projectDegradedResourceData(clientKey, methodName, data);
 
         return {
             success: true,
             data,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            contextRevision,
         };
     } catch (reason) {
         logger.error('ApiClientResource: loader method call failed', {
@@ -248,6 +283,17 @@ export async function action<
 
         // Extract data from the new response format
         const data = result?.data as Awaited<R>;
+        if (
+            clientKey === 'shopperCustomers' &&
+            methodName === 'updateCustomer' &&
+            data &&
+            typeof data === 'object' &&
+            'customerId' in data &&
+            'login' in data &&
+            typeof data.customerId === 'string' &&
+            typeof data.login === 'string'
+        )
+            updateTrustedAgentLogin(context, data.customerId, data.login);
 
         return {
             success: true,

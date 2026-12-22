@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, test, expect } from 'vitest';
-import { httpStatusForErrorCode } from './action-error-helpers.server';
+import { describe, test, expect, vi } from 'vitest';
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import { createActionError, httpStatusForErrorCode } from './action-error-helpers.server';
 import { ErrorCode } from '@/lib/error-codes';
 
 describe('httpStatusForErrorCode', () => {
@@ -28,6 +29,7 @@ describe('httpStatusForErrorCode', () => {
         [ErrorCode.CONFLICT, 409],
         [ErrorCode.EXPIRED, 410],
         [ErrorCode.RATE_LIMITED, 429],
+        [ErrorCode.SERVICE_UNAVAILABLE, 503],
     ])('maps %s to HTTP %i', (code, status) => {
         expect(httpStatusForErrorCode(code)).toBe(status);
     });
@@ -42,5 +44,36 @@ describe('httpStatusForErrorCode', () => {
         expect(httpStatusForErrorCode(ErrorCode.OPERATION_FAILED)).toBe(500);
         expect(httpStatusForErrorCode(ErrorCode.UNKNOWN)).toBe(500);
         expect(httpStatusForErrorCode('SOMETHING_UNMAPPED')).toBe(500);
+    });
+});
+
+vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
+    getTranslation: () => ({ t: (key: string) => `localized:${key}` }),
+}));
+
+describe('shared assignment errors', () => {
+    test('keeps the diagnostic cause out of the shopper error response', () => {
+        const cause = new Error('Private upstream discovery details');
+        const error = Object.assign(new StoreCartError('STORE_CART_UNVERIFIED', 503), { cause });
+        expect(error.cause).toBe(cause);
+        expect(createActionError({ error })).toEqual({
+            code: 'STORE_CART_UNVERIFIED',
+            message: 'localized:errors:cart.storeCartUnverified',
+        });
+    });
+
+    test.each([
+        ['STORE_CART_STALE', 409, 'errors:cart.storeCartChanged'],
+        ['STORE_CART_UNVERIFIED', 409, 'errors:cart.storeCartUnverified'],
+        ['STORE_CART_UNVERIFIED', 503, 'errors:cart.storeCartUnverified'],
+        ['STORE_CART_UNVERIFIED', 422, 'errors:cart.storeCartUnverified'],
+        ['STORE_CART_NO_BASKET', 404, 'errors:cart.storeCartChanged'],
+    ] as const)('localizes %s without exposing an internal code as copy', (code, status, key) => {
+        const result = createActionError({ error: new StoreCartError(code, status) });
+        expect(result.message).not.toContain('product:inventory.unavailable');
+        expect(result).toEqual({
+            code,
+            message: `localized:${key}`,
+        });
     });
 });

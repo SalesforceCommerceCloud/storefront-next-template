@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { initI18next } from '@salesforce/storefront-next-runtime/i18n/client';
 
 // Controllable stand-in for the client i18next instance. `initI18next` (mocked
 // below) returns this, so the module-scope `i18nextOnClient` in i18n-client-init
@@ -21,6 +22,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const fakeInstance = vi.hoisted(() => {
     return {
         language: 'en-US',
+        isInitialized: true,
+        isInitializing: false,
+        on: vi.fn(),
+        off: vi.fn(),
         // toggled per test to simulate "namespace already in store"
         _hasBundle: false,
         hasResourceBundle: vi.fn(function (this: void) {
@@ -45,6 +50,10 @@ import { i18nextOnClient, whenI18nReady } from './i18n-client-init';
 describe('i18n-client-init', () => {
     beforeEach(() => {
         fakeInstance._hasBundle = false;
+        fakeInstance.isInitialized = true;
+        fakeInstance.isInitializing = false;
+        fakeInstance.on.mockReset();
+        fakeInstance.off.mockClear();
         fakeInstance.hasResourceBundle.mockClear();
         fakeInstance.loadNamespaces.mockClear();
         fakeInstance.loadNamespaces.mockImplementation((_ns, cb?: () => void) => {
@@ -94,5 +103,38 @@ describe('i18n-client-init', () => {
         await vi.advanceTimersByTimeAsync(3000);
         await ready;
         expect(resolved).toBe(true);
+    });
+    it.each([
+        false,
+        true,
+    ])('waits for language initialization before loading namespaces (previously initialized: %s)', async (previouslyInitialized) => {
+        fakeInstance.isInitialized = previouslyInitialized;
+        fakeInstance.isInitializing = true;
+        let initialized: (() => void) | undefined;
+        fakeInstance.on.mockImplementation((_event?: string, listener?: () => void) => {
+            initialized = listener;
+        });
+        const pending = whenI18nReady();
+        expect(fakeInstance.loadNamespaces).not.toHaveBeenCalled();
+        fakeInstance.isInitialized = true;
+        fakeInstance.isInitializing = false;
+        initialized?.();
+        await pending;
+        expect(fakeInstance.loadNamespaces).toHaveBeenCalledWith('common', expect.any(Function));
+        expect(fakeInstance.off).toHaveBeenCalledWith('initialized', expect.any(Function));
+    });
+
+    it('keeps early error-page bootstrap usable when root config is absent', async () => {
+        const previousConfig = window.__APP_CONFIG__;
+        try {
+            delete window.__APP_CONFIG__;
+            vi.resetModules();
+            await expect(import('./i18n-client-init')).resolves.toBeDefined();
+            expect(initI18next).toHaveBeenLastCalledWith(
+                expect.not.objectContaining({ fallbackLanguage: expect.anything() })
+            );
+        } finally {
+            window.__APP_CONFIG__ = previousConfig;
+        }
     });
 });

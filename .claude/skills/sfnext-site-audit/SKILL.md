@@ -50,6 +50,14 @@ Check every URL you'll use with:
 curl -sL -o /dev/null -w '%{http_code} %{url_effective}\n' <url>
 ```
 
+If the storefront is protected by HTTP Basic auth, plain `curl` gets `401`. Ask the user to export the password in an environment variable (for example `STOREFRONT_PASSWORD`) and send it through curl's config on stdin, so it never appears in a command line:
+
+```bash
+printf 'user = "%s:%s"\n' "$STOREFRONT_USER" "$STOREFRONT_PASSWORD" | curl -K - -sL -o /dev/null -w '%{http_code} %{url_effective}\n' <url>
+```
+
+Use the same `printf ... | curl -K -` form for every `curl` below. Only the exact host you audit gets the credentials, so a redirect to another host (for example apex to `www`) still returns `401`: use the final host in `--url`. Basic auth needs HTTPS.
+
 Expect `200` and a final URL on the same host, and use that final URL in the audit: product links often redirect to their canonical address. A redirect to a login, password or maintenance page also returns `200`, so look at the final URL too.
 
 1. **Home.** Check the address the user gave.
@@ -89,6 +97,7 @@ Only these options change what is collected. Use them only when the user asks:
 | More accurate, less noisy performance data | `--runs 3`. Collection time grows with the run count, so confirm the user accepts that before you add it. Never raise it on your own. |
 | No build of the project | `--no-build`. The bundle rules are then reported as not verified. |
 | A non-HTTPS URL (for example a staging host) | `--allow-http` |
+| A password-protected storefront (HTTP Basic auth) | `--auth-basic-username <user> --auth-basic-password-env <VAR>`. Ask the user to export the password in `<VAR>` themselves; never pass, print or store the password. |
 | Other or extra pages | Repeat `--url <label>=<url>`, and `--expected-page <label>` for each label the audit should cover (default `home`, `plp`, `pdp`). |
 
 ## 3. Start the dashboard, then prepare
@@ -200,5 +209,7 @@ The user opens the full report from the dashboard's **Open report** button. Base
 2. Walk through the highest-severity findings with their measured numbers and where to fix them.
 3. List the not-verified rules and what would verify each.
 4. Offer to fix specific findings, one at a time, now that the audit is done.
+
+To share the report (for example with stakeholders who won't run the dashboard), the user can click **Export PDF** in the report header, or you can run `pnpm exec sfnext audit export`. It prints the path of the PDF it writes (`<run>/audit-report.pdf` unless `--out` names another file; `--paper a4` for A4). Export came after the other audit commands: if `pnpm exec sfnext audit export --help` prints `Command audit:export not found`, the installed SDK predates PDF export (and has no button either): tell the user it needs a newer `@salesforce/storefront-next-dev`, and upgrade only if they ask.
 
 If the dashboard was closed, run `pnpm exec sfnext audit serve` again: it opens the latest run, and its run picker switches to or deletes earlier ones. Stop the background server job when the user is done. Each `prepare` creates a new run, and `progress` and `finalize` always act on the latest one.

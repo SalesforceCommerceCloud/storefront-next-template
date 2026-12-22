@@ -28,10 +28,8 @@
  * passkey login is discoverable-only, matching `startPasskeyAuthentication`'s
  * anonymous/no-`userId` path.
  *
- * The stubbed `finish-authentication` response only needs to satisfy
- * `usePasskeyLogin`'s client-side contract (`success` truthy and `tokenResponse`
- * present) — the token is never sent to a real server, so its contents don't
- * need to be cryptographically valid.
+ * The stubbed `finish-authentication` response supplies the login status and
+ * optional wishlist merge result consumed by `usePasskeyLogin`.
  */
 
 import type { Route, Request } from 'playwright';
@@ -59,20 +57,6 @@ function buildPublicKeyRequestOptions(rpId: string): Record<string, unknown> {
         challenge: toBase64Url(`challenge-${rpId}`),
         timeout: 60000,
         userVerification: 'required',
-    };
-}
-
-function buildStubTokenResponse(): Record<string, unknown> {
-    return {
-        access_token: 'stub-access-token',
-        id_token: 'stub-id-token',
-        refresh_token: 'stub-refresh-token',
-        expires_in: 1800,
-        refresh_token_expires_in: 2592000,
-        token_type: 'bearer',
-        usid: 'stub-usid',
-        customer_id: 'stub-customer-id',
-        enc_user_id: 'stub-enc-user-id',
     };
 }
 
@@ -143,7 +127,6 @@ export async function stubPasskeyLogin(opts: {
                 contentType: 'application/json',
                 body: JSON.stringify({
                     success: true,
-                    tokenResponse: buildStubTokenResponse(),
                     ...(wishlistMerge ? { wishlistMerge } : {}),
                 }),
             });

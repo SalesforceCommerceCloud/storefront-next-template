@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { mockConfig } from '@/test-utils/config';
 import CartDeliveryOption from './cart-delivery-option';
 import { DELIVERY_OPTIONS } from '@/extensions/bopis/constants';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
@@ -85,6 +86,7 @@ vi.mock('react-router', async (importOriginal) => {
     return {
         ...actual,
         useFetcher: vi.fn(() => mockFetcher),
+        useFormAction: () => '.',
     };
 });
 
@@ -135,7 +137,7 @@ describe('CartDeliveryOption', () => {
         mockUseStoreLocator.mockImplementation((selector: any) => {
             const mockStoreState = {
                 selectedStoreInfo: null,
-                open: mockOpenStoreLocator,
+                openChooser: mockOpenStoreLocator,
                 setSelectedStoreInfo: mockSetSelectedStoreInfo,
                 close: vi.fn(),
                 isOpen: false,
@@ -157,6 +159,28 @@ describe('CartDeliveryOption', () => {
         mockUseTranslation.mockReturnValue({
             t: (key: string) => tMap[key] || key,
         });
+    });
+
+    it.each([
+        false,
+        true,
+    ])('gates item-level fulfillment by confirmed switching (%s), not Shopper Context', (confirmedChangesEnabled) => {
+        const config = {
+            ...mockConfig,
+            features: {
+                ...mockConfig.features,
+                localInventory: { enabled: true },
+                shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+            },
+        };
+        render(
+            <AllProvidersWrapper config={config}>
+                <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+            </AllProvidersWrapper>
+        );
+        if (confirmedChangesEnabled)
+            expect(screen.queryByTestId('pickup-or-delivery-dropdown')).not.toBeInTheDocument();
+        else expect(screen.getByTestId('pickup-or-delivery-dropdown')).toBeInTheDocument();
     });
 
     describe('Rendering', () => {
@@ -223,7 +247,7 @@ describe('CartDeliveryOption', () => {
             mockUseStoreLocator.mockImplementation((selector: any) =>
                 selector({
                     selectedStoreInfo: { id: 'store-other', inventoryId: 'inventory-other' },
-                    open: mockOpenStoreLocator,
+                    openChooser: mockOpenStoreLocator,
                     setSelectedStoreInfo: mockSetSelectedStoreInfo,
                     close: vi.fn(),
                     isOpen: false,
@@ -261,6 +285,76 @@ describe('CartDeliveryOption', () => {
     });
 
     describe('Delivery option change handling', () => {
+        it('requires a second pickup gesture after chooser confirmation; preference publication alone never PATCHes', async () => {
+            const user = userEvent.setup();
+            const view = () => (
+                <AllProvidersWrapper>
+                    <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+                </AllProvidersWrapper>
+            );
+            const { rerender } = render(view());
+            await user.click(screen.getByRole('button'));
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(expect.objectContaining({ selectedStoreInfo: null }));
+            expect(mockFetcher.submit).not.toHaveBeenCalled();
+            mockUseStoreLocator.mockImplementation((selector: any) =>
+                selector({
+                    selectedStoreInfo: { id: 'store-1', inventoryId: 'canonical' },
+                    openChooser: mockOpenStoreLocator,
+                    isOpen: false,
+                })
+            );
+            rerender(view());
+            expect(mockFetcher.submit).not.toHaveBeenCalled();
+            await user.click(screen.getByRole('button'));
+            expect(mockFetcher.submit).toHaveBeenCalledTimes(1);
+            const [form, options] = mockFetcher.submit.mock.calls[0];
+            expect(Object.fromEntries(form)).toEqual({
+                itemId: 'item-1',
+                quantity: '2',
+                deliveryOption: 'pickup',
+                storeId: 'store-1',
+                inventoryId: 'canonical',
+            });
+            expect(options).toEqual({ method: 'PATCH', action: resourceRoutes.cartItemUpdate });
+        });
+        it.each([
+            'recipient-B',
+            '__new__',
+        ])('requires an explicit recipient choice before moving pickup to delivery (%s)', async (target) => {
+            mockUseBasket.mockReturnValue({
+                basketId: 'basket-1',
+                shipments: [
+                    { shipmentId: 'shipment-1', c_fromStoreId: 'store-1' },
+                    { shipmentId: 'recipient-A', shippingAddress: { firstName: 'Alice', address1: '1 Main' } },
+                    { shipmentId: 'recipient-B', shippingAddress: { firstName: 'Bob', address1: '2 Main' } },
+                ],
+                productItems: [
+                    mockProduct,
+                    { itemId: 'a', shipmentId: 'recipient-A' },
+                    { itemId: 'b', shipmentId: 'recipient-B' },
+                ],
+            });
+            const user = userEvent.setup();
+            render(
+                <AllProvidersWrapper>
+                    <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+                </AllProvidersWrapper>
+            );
+            expect(screen.getByTestId('pickup-or-delivery-dropdown')).toHaveAttribute('data-delivery-disabled', 'true');
+            await user.click(screen.getByRole('button'));
+            expect(mockFetcher.submit).not.toHaveBeenCalled();
+            await user.selectOptions(screen.getByRole('combobox', { name: 'cart.deliveryDestination' }), target);
+            expect(screen.getByTestId('pickup-or-delivery-dropdown')).toHaveAttribute(
+                'data-delivery-disabled',
+                'false'
+            );
+            await user.click(screen.getByRole('button'));
+            const form = mockFetcher.submit.mock.calls[0][0] as FormData;
+            if (target === '__new__') {
+                expect(form.get('deliveryDestination')).toBe('new');
+                expect(form.has('targetShipmentId')).toBe(false);
+            } else expect(form.get('targetShipmentId')).toBe('recipient-B');
+        });
         it('opens store locator when pickup is selected without a store', async () => {
             const user = userEvent.setup();
 
@@ -273,10 +367,13 @@ describe('CartDeliveryOption', () => {
             const button = screen.getByRole('button');
             await user.click(button);
 
-            expect(mockSetSelectedStoreInfo).toHaveBeenCalledWith(null);
+            expect(mockSetSelectedStoreInfo).not.toHaveBeenCalled();
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(expect.objectContaining({ selectedStoreInfo: null }));
             expect(mockOpenStoreLocator).toHaveBeenCalledTimes(1);
             // Opens scoped to this line item so the picker can show per-boutique stock for it.
-            expect(mockOpenStoreLocator).toHaveBeenCalledWith({ productId: 'product-1', quantity: 2 });
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(
+                expect.objectContaining({ pickupContext: { productId: 'product-1', quantity: 2 } })
+            );
             expect(mockFetcher.submit).not.toHaveBeenCalled();
         });
 
@@ -288,7 +385,7 @@ describe('CartDeliveryOption', () => {
             mockUseStoreLocator.mockImplementation((selector: any) => {
                 const mockStoreState = {
                     selectedStoreInfo: { id: 'store-1', inventoryId: 'inv-1' },
-                    open: mockOpenStoreLocator,
+                    openChooser: mockOpenStoreLocator,
                     setSelectedStoreInfo: mockSetSelectedStoreInfo,
                     close: vi.fn(),
                     isOpen: false,
@@ -366,41 +463,11 @@ describe('CartDeliveryOption', () => {
             });
         });
 
-        it('opens the boutique picker when switching to pickup with a store already selected (selection auto-applies)', async () => {
-            // Even with a store selected, choosing pickup opens the picker so the shopper confirms/chooses a
-            // boutique for THIS item; the pickup PATCH is submitted by the auto-apply effect once they pick one.
-            mockUseStoreLocator.mockImplementation((selector: any) => {
-                const mockStoreState = {
-                    selectedStoreInfo: { id: 'store-1', inventoryId: 'inv-1' },
-                    open: mockOpenStoreLocator,
-                    setSelectedStoreInfo: mockSetSelectedStoreInfo,
-                    close: vi.fn(),
-                    isOpen: false,
-                };
-                return selector(mockStoreState);
-            });
-
-            const user = userEvent.setup();
-
-            render(
-                <AllProvidersWrapper>
-                    <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
-                </AllProvidersWrapper>
-            );
-
-            const button = screen.getByRole('button');
-            await user.click(button);
-
-            expect(mockOpenStoreLocator).toHaveBeenCalled();
-            // No direct submit here — the pickup is applied after the shopper selects a boutique in the picker.
-            expect(mockFetcher.submit).not.toHaveBeenCalled();
-        });
-
         it('shows toast when switching to pickup without store or inventory ID', async () => {
             mockUseStoreLocator.mockImplementation((selector: any) => {
                 const mockStoreState = {
                     selectedStoreInfo: null,
-                    open: mockOpenStoreLocator,
+                    openChooser: mockOpenStoreLocator,
                     setSelectedStoreInfo: mockSetSelectedStoreInfo,
                     close: vi.fn(),
                     isOpen: false,
@@ -431,7 +498,7 @@ describe('CartDeliveryOption', () => {
             mockUseStoreLocator.mockImplementation((selector: any) => {
                 const mockStoreState = {
                     selectedStoreInfo: { id: 'store-1' }, // No inventoryId
-                    open: mockOpenStoreLocator,
+                    openChooser: mockOpenStoreLocator,
                     close: vi.fn(),
                     isOpen: false,
                 };
@@ -453,7 +520,7 @@ describe('CartDeliveryOption', () => {
             mockUseStoreLocator.mockImplementation((selector: any) => {
                 const mockStoreState = {
                     selectedStoreInfo: null,
-                    open: mockOpenStoreLocator,
+                    openChooser: mockOpenStoreLocator,
                     setSelectedStoreInfo: mockSetSelectedStoreInfo,
                     close: vi.fn(),
                     isOpen: false,
@@ -479,6 +546,37 @@ describe('CartDeliveryOption', () => {
             const button = screen.getByRole('button');
             await user.click(button);
             expect(mockOpenStoreLocator).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('Mixed cart', () => {
+        it('moves a delivery item to the basket pickup store instead of the preferred store', async () => {
+            const user = userEvent.setup();
+            mockUseBasket.mockReturnValue({
+                basketId: 'basket-1',
+                shipments: [{ shipmentId: 'pickup-ship', c_fromStoreId: 'store-A' }, { shipmentId: 'ship-1' }],
+                productItems: [{ itemId: 'other', shipmentId: 'pickup-ship', inventoryId: 'inv-A' }],
+            });
+            mockUseStoreLocator.mockImplementation((selector: any) =>
+                selector({
+                    selectedStoreInfo: { id: 'store-B', inventoryId: 'inv-B' },
+                    openChooser: mockOpenStoreLocator,
+                    isOpen: false,
+                })
+            );
+            render(
+                <AllProvidersWrapper>
+                    <CartDeliveryOption product={mockProduct} isDeliveryOutOfStock={false} />
+                </AllProvidersWrapper>
+            );
+            await user.click(screen.getByRole('button'));
+            expect(mockOpenStoreLocator).not.toHaveBeenCalled();
+            const [form] = mockFetcher.submit.mock.calls[0];
+            expect(Object.fromEntries(form)).toMatchObject({
+                deliveryOption: 'pickup',
+                storeId: 'store-A',
+                inventoryId: 'inv-A',
+            });
         });
     });
 });

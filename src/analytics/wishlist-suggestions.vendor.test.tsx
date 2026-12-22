@@ -24,6 +24,7 @@ import { createEinsteinAdapter } from '@/lib/adapters/engagement/einstein';
 import Suggestions from '@/components/search/suggestions';
 import type { SearchSuggestions } from '@/components/search/types';
 import { WishlistPageAnalytics } from './wishlist-page-analytics';
+import { TrackingConsentProvider } from '@/providers/tracking-consent';
 
 vi.unmock('@/hooks/use-analytics');
 const state = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ const state = vi.hoisted(() => ({
     navigation: { state: 'idle' },
     initialize: vi.fn<() => Promise<void>>(),
 }));
-vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth }));
+vi.mock('@/providers/auth', () => ({ useAuth: () => state.auth, useAnalyticsIdentity: () => undefined }));
 vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => ({
     ...(await importOriginal<object>()),
     useConfig: () => state.config,
@@ -47,7 +48,10 @@ vi.mock('react-router', async (importOriginal) => ({
     useLocation: () => state.location,
     useNavigation: () => state.navigation,
     useFetcher: () => ({ submit: vi.fn() }),
+    useFormAction: () => '/',
+    useRouteError: () => undefined,
 }));
+vi.mock('@/hooks/use-auth-fetcher', () => ({ useAuthFetcher: () => ({ submit: vi.fn() }) }));
 vi.mock('@/lib/adapters/engagement/initialize', () => ({ ensureAdaptersInitialized: () => state.initialize() }));
 vi.mock('@/components/link', () => ({ Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }));
 vi.mock('@/components/search/suggestions-list', () => ({ default: () => null }));
@@ -60,17 +64,20 @@ const suggestions = (name = 'Boots'): SearchSuggestions => ({
     searchPhrase: 'boot',
     productSuggestions: [{ name, link: '/product/boots', type: 'product' }],
 });
-const view = (surface: 'wishlist' | 'suggestions', data = suggestions(), open = true) =>
-    surface === 'wishlist' ? (
-        <WishlistPageAnalytics />
-    ) : open ? (
-        <Suggestions
-            searchSuggestions={data}
-            recentSearches={['old search']}
-            closeAndNavigate={vi.fn()}
-            clearRecentSearches={vi.fn()}
-        />
-    ) : null;
+const view = (surface: 'wishlist' | 'suggestions', data = suggestions(), open = true) => (
+    <TrackingConsentProvider config={state.config.engagement.analytics.trackingConsent}>
+        {surface === 'wishlist' ? (
+            <WishlistPageAnalytics />
+        ) : open ? (
+            <Suggestions
+                searchSuggestions={data}
+                recentSearches={['old search']}
+                closeAndNavigate={vi.fn()}
+                clearRecentSearches={vi.fn()}
+            />
+        ) : null}
+    </TrackingConsentProvider>
+);
 
 function registerVendor(enabled = true) {
     addAdapter(

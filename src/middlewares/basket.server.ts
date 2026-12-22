@@ -14,13 +14,34 @@
  * limitations under the License.
  */
 import { createContext, createCookie, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
-import { type ShopperBasketsV2 } from '@/scapi';
+import { AuthTokenInvalidError, type ShopperBasketsV2 } from '@/scapi';
+import { onAuthenticationChange } from '@/lib/auth/commerce-context.server';
 import { createApiClients } from '@/lib/api-clients.server';
-import { BASKET_COOKIE_NAME, validateBasketSnapshot } from '@/lib/basket/cookie';
-import { getCookieConfig } from '@/lib/cookie-utils.server';
+import {
+    BASKET_COOKIE_NAME,
+    BASKET_COOKIE_RESPONSE_HEADER,
+    isMissingBasketStatus,
+    validateBasketSnapshot,
+    type BasketSnapshot,
+} from '@/lib/basket/cookie';
+import { getCookieConfig, createCookie as createSiteCookie } from '@/lib/cookie-utils.server';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { trustedAgentContext } from '@/lib/auth/trusted-agent/session.server';
+import { getAuth } from '@/middlewares/auth.server';
+import { resolveRegisteredBasket } from '@/lib/auth/trusted-agent/basket.server';
+import { uncertainBasketHandoffContext } from '@/middlewares/auth.utils';
+import type { BasketRefreshResult } from '@/lib/basket/refresh';
+// @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { resourceRoutes } from '@/route-paths';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import {
+    isStoreCartReviewRequest,
+    isStoreChangeStatusRequest,
+} from '@/extensions/store-locator/lib/store-change-recovery-path';
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
 // Types
 type Basket = ShopperBasketsV2.schemas['Basket'];
@@ -48,17 +69,6 @@ export type BasketSnapshotOptions = {
     calculateSnapshot?: BasketSnapshotCalculator;
 };
 
-// Cookie-safe snapshot of a basket used before full hydration.
-// All fields must remain ASCII so the client cookie decoder's ASCII-only shortcut stays valid.
-export type BasketSnapshot = {
-    basketId: string;
-    totalItemCount: number;
-    uniqueProductCount: number;
-    /** ISO-8601 timestamp from SCAPI's `basket.lastModified`. Empty string when absent. Must be ASCII. */
-    lastModified: string;
-    [key: string]: unknown;
-};
-
 // Request-scoped basket resource with optional hydration.
 export type BasketResource = {
     /** Always available (from cookie or null) */
@@ -82,6 +92,15 @@ export type BasketMetadata = {
     calculateSnapshot?: BasketSnapshotCalculator;
     currency: string;
     basketMarkedForDeletion: boolean;
+    assisted?: boolean;
+    allowCreation?: boolean;
+    /** Opaque lookup hint after auth changes; SCAPI must reauthorize before any basket data is exposed. */
+    lookupBasketId?: string;
+    /** Guest snapshot retired by an authentication change; restored only when a basket handoff stays unverified. */
+    retainedSnapshot?: BasketSnapshot | null;
+    /** Background reads publish this cookie on the client only after race checks. */
+    serializeSnapshot?: (snapshot: BasketSnapshot | null, basket?: Basket) => Promise<string>;
+    skipSnapshotCookie?: boolean;
 };
 
 // Constants
@@ -98,6 +117,9 @@ const DEFAULT_BASKET_MIDDLEWARE_CONFIG: Required<
 
 export const basketResourceContext = createContext<BasketResource | undefined>();
 export const basketMetadataContext = createContext<BasketMetadata | undefined>();
+export const basketHandoffWarningContext = createContext(false);
+/** Let a client resource apply the readable basket cookie only while its request still belongs to the active shopper. */
+export const deferBasketCookieContext = createContext(false);
 
 // Thrown when basket context is accessed without the middleware initializing it.
 export class BasketContextError extends Error {
@@ -126,7 +148,9 @@ export class BasketContextError extends Error {
  */
 export const defaultCreateSnapshot = (basket: Basket): BasketSnapshot => ({
     basketId: basket.basketId ?? '',
-    totalItemCount: (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0),
+    totalItemCount: Number(
+        (basket.productItems ?? []).reduce((sum, item) => sum + (item.quantity ?? 1), 0).toFixed(12)
+    ),
     uniqueProductCount: (basket.productItems ?? []).length,
     // ISO-8601 timestamps are pure ASCII, keeping the cookie decoder's ASCII-only shortcut valid.
     lastModified: basket.lastModified ?? '',
@@ -198,6 +222,31 @@ const createBasketResource = (
     };
 };
 
+async function reconcileBasketCurrency(
+    context: Readonly<RouterContextProvider>,
+    basket: Basket,
+    currency: string,
+    assisted = false
+): Promise<Basket> {
+    if (!currency || !basket.basketId || basket.currency === currency) return basket;
+    try {
+        return (
+            await createApiClients(context).shopperBasketsV2.updateBasket({
+                params: { path: { basketId: basket.basketId } },
+                body: { currency },
+            })
+        ).data;
+    } catch (error) {
+        if (assisted && (error instanceof AuthTokenInvalidError || new NormalizedApiError(error).status === 401))
+            throw error;
+        getLogger(context).error('Basket: currency update failed, using original basket', {
+            error,
+            basketId: basket.basketId,
+        });
+        return basket;
+    }
+}
+
 /**
  * Compute the basket cookie expiry date.
  *
@@ -234,12 +283,18 @@ const getBasketExpiryDate = (
 };
 
 /**
+ * How long an agent session trusts "this shopper has no basket". Long enough to cover one page load's burst of
+ * requests, short enough that a basket created elsewhere is picked up on the next navigation.
+ */
+const NO_BASKET_MARKER_TTL_MS = 60_000;
+
+/**
  * Creates a basket middleware factory with configurable behavior.
  *
  * Defaults are applied for mode, cookie name, and cookie durations.
  * - `mode: 'lazy' | 'eager'` controls whether the basket is hydrated before `next()`.
  * - `cookieDurationGuest` and `cookieDurationRegistered` are millisecond durations.
- * - Registered detection relies on `basket.customerInfo` when a basket is present.
+ * - Registered detection relies on `basket.customerInfo.customerNo` when a basket is present.
  * - `currency` is used when creating a new basket.
  * - `calculateBasketSnapshot` can add custom snapshot fields.
  *
@@ -268,9 +323,32 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
 
     return async ({ request, context }, next) => {
         const logger = getLogger(context);
+        // Establish read-only policy before assisted discovery or configurable eager hydration.
+        // Resource/data requests may include a site prefix and React Router's .data suffix.
+        const backgroundRefresh = new URL(request.url).pathname
+            .replace(/\.data$/, '')
+            .replace(/\/$/, '')
+            .endsWith(resourceRoutes.basketRefresh);
+
+        const readOnlyResource = [
+            backgroundRefresh,
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            isStoreCartReviewRequest(request, getConfig(context).url?.prefix),
+            // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+            isStoreChangeStatusRequest(request, getConfig(context).url?.prefix),
+        ].some(Boolean);
 
         // Resolve currency: explicit config override → siteContext (set by site-context middleware)
         const currency = configCurrency ?? context.get(siteContext)?.currency ?? '';
+        if (context.get(trustedAgentContext)?.lifecycleRoute) {
+            context.set(basketResourceContext, createBasketResource(null));
+            context.set(basketMetadataContext, {
+                calculateSnapshot: calculateBasketSnapshot,
+                currency,
+                basketMarkedForDeletion: false,
+            });
+            return next();
+        }
         let basket: Basket | undefined = undefined;
         let snapshot: BasketSnapshot | null = null;
 
@@ -284,12 +362,41 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
         // Create and parse cookie.
         const basketCookie = createCookie(cookieName, cookieConfig);
         const cookieHeader = request.headers.get('Cookie') || '';
+        const assisted = context.get(trustedAgentContext)?.lifecycle.mode === 'active';
+        const auth = assisted ? getAuth(context) : undefined;
 
         // Get the snapshot from the cookie. Run the parsed value through the shape validator so that a tampered or
         // malformed cookie can never reach loaders/SSR.
         const cookiePresent = cookieHeader.includes(`${cookieName}=`);
         const parsedFromCookie = cookieHeader ? await basketCookie.parse(cookieHeader) : null;
         snapshot = validateBasketSnapshot(parsedFromCookie);
+        if (assisted && snapshot?.authContextVersion !== auth?.authGeneration) snapshot = null;
+        // A shopper with no basket never gets a snapshot cookie, so without this marker every request in a page load
+        // (document, data, and resource routes) would repeat the customer-baskets lookup.
+        const noBasketCookie = createCookie(`${cookieName}_none`, {
+            ...cookieConfig,
+            httpOnly: true,
+            maxAge: undefined,
+        });
+        let recordNoBasket = false;
+        if (!readOnlyResource && assisted && !snapshot && auth?.customerId) {
+            // Mutations always look up: the shopper may have created a basket elsewhere since the marker was set, and an
+            // add-to-cart that skipped the lookup would create a second basket.
+            const isRead = request.method === 'GET' || request.method === 'HEAD';
+            const knownEmpty =
+                isRead &&
+                Boolean(auth.authGeneration) &&
+                (await noBasketCookie.parse(cookieHeader)) === auth.authGeneration;
+            if (!knownEmpty) {
+                basket = await resolveRegisteredBasket(context, auth.customerId);
+                if (basket) {
+                    basket = await reconcileBasketCurrency(context, basket, currency, true);
+                    snapshot = createSnapshot(basket, { calculateSnapshot: calculateBasketSnapshot });
+                } else {
+                    recordNoBasket = Boolean(auth.authGeneration);
+                }
+            }
+        }
         logger.debug('Basket: middleware starting', { mode, hasSnapshot: !!snapshot });
         if (cookiePresent && !snapshot) {
             logger.debug('Basket: discarding malformed snapshot cookie', { cookieName });
@@ -297,24 +404,70 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
 
         // Build and set the basket in the context.
         context.set(basketResourceContext, createBasketResource(snapshot, basket));
+        onAuthenticationChange(context, () => {
+            const current = context.get(basketResourceContext);
+            const metadata = context.get(basketMetadataContext);
+            if (metadata) {
+                context.set(basketMetadataContext, {
+                    ...metadata,
+                    lookupBasketId: metadata.basketMarkedForDeletion
+                        ? undefined
+                        : (current?.current?.basketId ?? current?.snapshot?.basketId ?? metadata.lookupBasketId),
+                    retainedSnapshot: metadata.basketMarkedForDeletion
+                        ? undefined
+                        : (current?.snapshot ?? metadata.retainedSnapshot),
+                });
+            }
+            context.set(basketResourceContext, createBasketResource(null, undefined, false, null));
+        });
         context.set(basketMetadataContext, {
             calculateSnapshot: calculateBasketSnapshot,
             currency,
-            basketMarkedForDeletion: false,
+            basketMarkedForDeletion: Boolean(assisted && cookiePresent && !snapshot),
+            skipSnapshotCookie: readOnlyResource,
+            ...(assisted && { assisted: true, allowCreation: request.method !== 'GET' && request.method !== 'HEAD' }),
         });
+        const basketMetadata = context.get(basketMetadataContext);
+        if (basketMetadata) {
+            basketMetadata.serializeSnapshot = (nextSnapshot, nextBasket) =>
+                basketCookie.serialize(nextSnapshot ?? '', {
+                    expires: nextBasket
+                        ? getBasketExpiryDate(nextBasket, {
+                              userType: nextBasket.customerInfo?.customerNo ? 'registered' : 'guest',
+                              cookieDurationGuest,
+                              cookieDurationRegistered,
+                          })
+                        : new Date(0),
+                });
+        }
+        if (basket) updateBasketResource(context, basket);
 
         // If the mode is eager we'll load the basket into the context. WARNING: If mode is eager, as long as there is a
         // valid basket id, it will be fetched from the API. This will add a non-trivial amount to total request time.
-        if (mode === 'eager') {
+        if (!readOnlyResource && mode === 'eager' && (!assisted || snapshot)) {
             logger.debug('Basket: eager mode, loading basket');
             await getBasket(context, { ensureBasket: true });
         }
 
         // Call the next middleware.
         const response = await next();
+        // The refresh route deliberately returns cookie text in its body. Letting an obsolete
+        // read emit Set-Cookie would regress the badge even when the client rejects the payload.
+        if (context.get(basketMetadataContext)?.skipSnapshotCookie) return response;
+        if (context.get(basketHandoffWarningContext)) {
+            response.headers.append(
+                'Set-Cookie',
+                await createSiteCookie<string>(
+                    'basket-handoff',
+                    getCookieConfig({ httpOnly: false, maxAge: 60, path: '/' }, context),
+                    context
+                ).serialize('1')
+            );
+        }
 
         // Update basket reference as it could have been created/modified in other middleware or actions/loaders.
         basket = (await getBasket(context, { ensureBasket: false })).current ?? undefined;
+        const snapshotHeader = context.get(deferBasketCookieContext) ? BASKET_COOKIE_RESPONSE_HEADER : 'Set-Cookie';
 
         // If we have a basket loaded, update the cookie.
         const metadata = context.get(basketMetadataContext);
@@ -323,13 +476,22 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
                 { basketId: '', totalItemCount: 0, uniqueProductCount: 0, lastModified: '' },
                 { expires: new Date(0) }
             );
-            response.headers.append('Set-Cookie', expired);
+            response.headers.append(snapshotHeader, expired);
             return response;
         }
 
+        if (!basket && recordNoBasket && auth?.authGeneration) {
+            response.headers.append(
+                'Set-Cookie',
+                await noBasketCookie.serialize(auth.authGeneration, {
+                    expires: new Date(Date.now() + NO_BASKET_MARKER_TTL_MS),
+                })
+            );
+        }
+
         if (basket) {
-            // Derive expiry from configured duration when available; fall back to lastModified when present.
-            const isRegistered = Boolean(basket.customerInfo?.customerId || basket.customerInfo?.customerNo);
+            // Guest baskets also have customerId, so use customerNo to identify registered shoppers.
+            const isRegistered = Boolean(basket.customerInfo?.customerNo);
             const userType: 'guest' | 'registered' = isRegistered ? 'registered' : 'guest';
             const expires = getBasketExpiryDate(basket, {
                 userType,
@@ -337,8 +499,12 @@ export const createBasketMiddleware = (config: BasketMiddlewareConfig = {}): Mid
                 cookieDurationRegistered,
             });
             const basketSnapshotCookieValue = createSnapshot(basket, { calculateSnapshot: calculateBasketSnapshot });
+            if (assisted && auth?.authGeneration) basketSnapshotCookieValue.authContextVersion = auth.authGeneration;
 
-            response.headers.append('Set-Cookie', await basketCookie.serialize(basketSnapshotCookieValue, { expires }));
+            response.headers.append(
+                snapshotHeader,
+                await basketCookie.serialize(basketSnapshotCookieValue, { expires })
+            );
         }
 
         return response;
@@ -367,6 +533,7 @@ export const getBasket = async (
 ): Promise<BasketResource> => {
     const basketResource = context.get(basketResourceContext);
     const { ensureBasket = true } = options;
+    if (context.get(uncertainBasketHandoffContext) && basketResource) return basketResource;
 
     if (!basketResource) {
         throw new BasketContextError();
@@ -381,13 +548,14 @@ export const getBasket = async (
     }
 
     // If there's no existing basket ID, but read hydration is requested, skip and return the resource.
-    const basketId = basketResource.snapshot?.basketId;
+    const metadata = context.get(basketMetadataContext);
+    const basketId = basketResource.snapshot?.basketId ?? metadata?.lookupBasketId;
     if (ensureBasket === 'read' && !basketId) {
         logger.debug('Basket: hydration skipped, no existing basket ID');
         return basketResource;
     }
 
-    const metadata = context.get(basketMetadataContext);
+    if (!basketId && metadata?.assisted && !metadata.allowCreation) return basketResource;
     const currency = metadata?.currency ?? context.get(siteContext)?.currency ?? '';
     const calculateBasketSnapshot = metadata?.calculateSnapshot;
     logger.debug('Basket: hydration starting', { hasExistingBasketId: Boolean(basketId) });
@@ -401,7 +569,11 @@ export const getBasket = async (
         // in providers/basket.tsx) keeps the expanded read from being deduped away; extend it if you add
         // another expand-gated field a surface reads post-mutation.
         const expandApproachingDiscounts: 'approaching_discounts'[] = ['approaching_discounts'];
-        if (ensureBasket === 'read') {
+        if (metadata?.assisted && basketId) {
+            ({ data: basket } = await clients.shopperBasketsV2.getBasket({
+                params: { path: { basketId: basketId as string }, query: { expand: expandApproachingDiscounts } },
+            }));
+        } else if (ensureBasket === 'read') {
             ({ data: basket } = await clients.shopperBasketsV2
                 .getBasket({
                     params: {
@@ -422,27 +594,7 @@ export const getBasket = async (
             });
         }
 
-        // If the basket's currency doesn't match the requested currency,
-        // update the basket to trigger price recalculation
-        if (currency && basket.basketId && basket.currency !== currency) {
-            logger.debug('Basket: currency mismatch, recalculating', {
-                basketCurrency: basket.currency,
-                requestedCurrency: currency,
-            });
-            try {
-                const { data: updatedBasket } = await clients.shopperBasketsV2.updateBasket({
-                    params: { path: { basketId: basket.basketId } },
-                    body: { currency },
-                });
-                basket = updatedBasket;
-            } catch (updateError) {
-                logger.error('Basket: currency update failed, using original basket', {
-                    error: updateError,
-                    basketId: basket.basketId,
-                });
-                // Continue with original basket rather than failing completely
-            }
-        }
+        basket = await reconcileBasketCurrency(context, basket, currency, metadata?.assisted);
 
         const nextSnapshot = createSnapshot(basket, { calculateSnapshot: calculateBasketSnapshot });
         context.set(basketResourceContext, createBasketResource(nextSnapshot, basket, true, null));
@@ -450,20 +602,26 @@ export const getBasket = async (
         // basketMarkedForDeletion. Clear it on success so the response phase serializes the fresh
         // snapshot instead of expiring a cookie for a basket that is now hydrated and valid.
         const successMetadata = context.get(basketMetadataContext);
-        if (successMetadata?.basketMarkedForDeletion) {
-            context.set(basketMetadataContext, { ...successMetadata, basketMarkedForDeletion: false });
+        if (successMetadata) {
+            context.set(basketMetadataContext, {
+                ...successMetadata,
+                basketMarkedForDeletion: false,
+                lookupBasketId: undefined,
+                retainedSnapshot: undefined,
+            });
         }
         logger.debug('Basket: hydration succeeded');
         return context.get(basketResourceContext) as BasketResource;
     } catch (err) {
+        if (metadata?.assisted && (err instanceof AuthTokenInvalidError || new NormalizedApiError(err).status === 401))
+            throw err;
         const normalizedError = new NormalizedApiError(err);
         logger.error('Basket: hydration failed', { error: err });
         // getOrCreateBasket already self-heals 404/400 from the read path, so most errors that bubble
         // here are transient (5xx, network, auth) — those must NOT clear the cookie or the basket is
         // lost on every blip. Only treat the basket as missing when the status genuinely indicates
         // it is no longer in SCAPI.
-        const isBasketMissing =
-            normalizedError.status === 400 || normalizedError.status === 404 || normalizedError.status === 410;
+        const isBasketMissing = isMissingBasketStatus(normalizedError.status);
         context.set(
             basketResourceContext,
             createBasketResource(isBasketMissing ? null : basketResource.snapshot, undefined, true, normalizedError)
@@ -485,6 +643,44 @@ export const getBasket = async (
         throw normalizedError;
     }
 };
+
+/**
+ * Read an existing basket without creation, currency updates, or automatic snapshot cookie writes.
+ * SCAPI authorizes the cookie's basket hint with the request's current credentials.
+ */
+export async function refreshBasket(context: Readonly<RouterContextProvider>): Promise<BasketRefreshResult> {
+    const metadata = context.get(basketMetadataContext);
+    if (!metadata?.serializeSnapshot) throw new BasketContextError();
+    metadata.skipSnapshotCookie = true;
+    if (context.get(uncertainBasketHandoffContext)) return { success: false };
+    const basketId = context.get(basketResourceContext)?.snapshot?.basketId;
+    if (!basketId) return { success: true, basketId: null, basket: null, snapshot: null, cookie: null };
+
+    let basket: Basket | undefined;
+    try {
+        ({ data: basket } = await createApiClients(context).shopperBasketsV2.getBasket({
+            params: { path: { basketId }, query: { expand: ['approaching_discounts'] } },
+        }));
+        if (basket?.basketId !== basketId) return { success: false };
+    } catch (error) {
+        const status = new NormalizedApiError(error).status;
+        if (status !== 404 && status !== 410) {
+            getLogger(context).debug('Basket: background refresh failed', { status });
+            return { success: false };
+        }
+    }
+    // An authentication transition invalidates the request resource while the read is pending.
+    if (context.get(basketResourceContext)?.snapshot?.basketId !== basketId) return { success: false };
+    const snapshot = basket ? createSnapshot(basket, { calculateSnapshot: metadata.calculateSnapshot }) : null;
+    if (snapshot && metadata.assisted) snapshot.authContextVersion = getAuth(context)?.authGeneration;
+    return {
+        success: true,
+        basketId,
+        basket: basket ?? null,
+        snapshot,
+        cookie: await metadata.serializeSnapshot(snapshot, basket),
+    };
+}
 
 /**
  * Returns the cached basket snapshot for the current request.
@@ -550,6 +746,9 @@ export const updateBasketResource = (
     const snapshot = createSnapshot(nextValue, { calculateSnapshot: calculateBasketSnapshot });
 
     context.set(basketResourceContext, createBasketResource(snapshot, nextValue, true, null));
+    const metadata = context.get(basketMetadataContext);
+    if (metadata?.basketMarkedForDeletion)
+        context.set(basketMetadataContext, { ...metadata, basketMarkedForDeletion: false });
 };
 
 /**
@@ -568,6 +767,7 @@ export const destroyBasket = (context: Readonly<RouterContextProvider>): void =>
     context.set(basketResourceContext, createBasketResource(null, undefined, false, null));
     const metadata = context.get(basketMetadataContext);
     context.set(basketMetadataContext, {
+        ...metadata,
         calculateSnapshot: metadata?.calculateSnapshot,
         currency: metadata?.currency ?? context.get(siteContext)?.currency ?? '',
         basketMarkedForDeletion: true,
@@ -575,3 +775,12 @@ export const destroyBasket = (context: Readonly<RouterContextProvider>): void =>
 };
 
 export default createBasketMiddleware;
+
+/**
+ * Restore the guest snapshot retired by an authentication change when the basket handoff could not be verified, so
+ * the guest basket stays visible (and its cookie retained) until ownership is established.
+ */
+export const restoreRetainedBasketSnapshot = (context: Readonly<RouterContextProvider>): void => {
+    const retained = context.get(basketMetadataContext)?.retainedSnapshot;
+    if (retained) context.set(basketResourceContext, createBasketResource(retained, undefined));
+};

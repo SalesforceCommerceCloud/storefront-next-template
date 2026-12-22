@@ -13,11 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { StoreCartError } from '@/lib/cart/store-cart/assessment';
+import type { BasketAssignmentDestination } from '@/lib/cart/store-cart/assignments.server';
 import type { ActionFunctionArgs } from 'react-router';
 import { ApiError, type ShopperBasketsV2, type ShopperCustomers } from '@/scapi';
-import { createApiClients } from '@/lib/api-clients.server';
+import { applyFulfillmentAssignments } from '@/lib/cart/fulfillment-change.server';
+import { randomUUID } from 'node:crypto';
 import { extractResponseError } from '@/lib/utils';
-import { updateShipmentAddress, createDeliveryShipment } from '@/extensions/multiship/lib/api/basket.server';
 import { updateBasketWithCustomerInfoFallback } from '@/extensions/multiship/lib/basket-utils.server';
 import { isRegisteredCustomer, getCurrentCustomer, saveCustomerAddress } from '@/lib/api/customer.server';
 import { getAddressKey, isAddressEqual, customerAddressToOrderAddress } from '@/lib/address/address-utils';
@@ -48,13 +50,46 @@ export async function handleMultiShipShippingAddress(
     type AddressToItems = Record<string, { address: ShopperCustomers.schemas['CustomerAddress']; itemIds: string[] }>;
     let addressToItemsMap: Map<string, { address: ShopperCustomers.schemas['CustomerAddress']; itemIds: string[] }>;
     let deliveryShipmentIds: string[] = [];
+    const bonusGroupRecipients = new Map<string, string>();
     try {
         if (!addressesJson || !deliveryShipmentIdsJson) {
             throw new Error();
         }
         const addressesObj = JSON.parse(addressesJson.toString()) as AddressToItems;
         addressToItemsMap = new Map(Object.entries(addressesObj));
-        deliveryShipmentIds = JSON.parse(deliveryShipmentIdsJson.toString()) as string[];
+        // Browser shipment IDs cannot retarget pickup groups or another recipient.
+        JSON.parse(deliveryShipmentIdsJson.toString());
+        deliveryShipmentIds = (basket.shipments ?? [])
+            .filter((group) => !group.c_fromStoreId)
+            .map((group) => group.shipmentId);
+        const seen = new Set<string>();
+        for (const [addressKey, entry] of addressToItemsMap) {
+            if (!entry?.address || !Array.isArray(entry.itemIds) || !entry.itemIds.length)
+                throw new Error('Invalid address assignment');
+            for (const id of entry.itemIds) {
+                const item = basket.productItems?.find((line) => line.itemId === id);
+                if (
+                    typeof id !== 'string' ||
+                    seen.has(id) ||
+                    !item ||
+                    !deliveryShipmentIds.includes(item.shipmentId ?? 'me')
+                )
+                    throw new Error('Invalid delivery item');
+                if (item.bonusProductLineItem) {
+                    const groupId = item.shipmentId ?? 'me';
+                    const recipient = bonusGroupRecipients.get(groupId);
+                    if (recipient !== undefined && recipient !== addressKey)
+                        throw new Error('Bonus items in one shipment must keep the same delivery address');
+                    bonusGroupRecipients.set(groupId, addressKey);
+                }
+                seen.add(id);
+            }
+        }
+        // Retargeting groups is safe only when the submitted assignment covers every delivery line.
+        const deliveryItems =
+            basket.productItems?.filter((item) => deliveryShipmentIds.includes(item.shipmentId ?? 'me')) ?? [];
+        if (deliveryItems.some((item) => !item.itemId || !seen.has(item.itemId)))
+            throw new Error('Incomplete delivery assignment');
     } catch (error) {
         return Response.json(
             {
@@ -68,9 +103,8 @@ export async function handleMultiShipShippingAddress(
 
     // Multi-shipment mode: find or create shipments for each address and assign items
     try {
-        const clients = createApiClients(context);
-        const basketId = basket.basketId as string;
         let updatedBasket = basket;
+        const destinations: BasketAssignmentDestination[] = [];
 
         // Find or create all shipments for items and update them
         const allItemsToUpdate: Array<{
@@ -93,7 +127,13 @@ export async function handleMultiShipShippingAddress(
             return itemIds
                 .map((itemId) => {
                     const item = updatedBasket.productItems?.find((i) => i.itemId === itemId);
-                    if (!item || !item.itemId || !item.productId || item.quantity === undefined) {
+                    if (
+                        !item ||
+                        item.bonusProductLineItem ||
+                        !item.itemId ||
+                        !item.productId ||
+                        item.quantity === undefined
+                    ) {
                         return null;
                     }
                     return {
@@ -118,7 +158,7 @@ export async function handleMultiShipShippingAddress(
         const sortedAddressKeys = Array.from(addressToItemsMap.keys()).sort();
 
         // Track shipment index for assignment
-        let shipmentIndex = 0;
+        const usedShipmentIds = new Set<string>();
 
         // Loop through address keys in order, assigning them to shipments
         for (const addressKey of sortedAddressKeys) {
@@ -132,52 +172,55 @@ export async function handleMultiShipShippingAddress(
             let targetShipmentId: string | null = null;
             let needsAddressUpdate = false;
 
-            // Get next available shipment from deliveryShipmentIds
-            if (shipmentIndex < deliveryShipmentIds.length) {
-                const shipmentId = deliveryShipmentIds[shipmentIndex];
-                const shipment = updatedBasket.shipments?.find((s) => s.shipmentId === shipmentId);
-
-                if (shipment && shipment.shipmentId) {
-                    if (isAddressEqual(shipment.shippingAddress, orderAddress)) {
-                        // Shipment already has this address - use it as-is
-                        targetShipmentId = shipment.shipmentId;
-                    } else {
-                        // Shipment doesn't have this address - update it
-                        targetShipmentId = shipment.shipmentId;
-                        needsAddressUpdate = true;
-                    }
-                }
+            // Bonus roots stay Commerce-managed in their native group. The shopper explicitly
+            // addresses that group; ordinary items may move into it, never retarget it for another recipient.
+            const pinnedGroupIds = [...bonusGroupRecipients]
+                .filter(([, recipient]) => recipient === addressKey)
+                .map(([id]) => id);
+            const shipmentId =
+                pinnedGroupIds[0] ??
+                deliveryShipmentIds.find((id) => !usedShipmentIds.has(id) && !bonusGroupRecipients.has(id));
+            const shipment = updatedBasket.shipments?.find((group) => group.shipmentId === shipmentId);
+            if (shipment) {
+                targetShipmentId = shipment.shipmentId;
+                needsAddressUpdate = !isAddressEqual(shipment.shippingAddress, orderAddress);
+            }
+            for (const groupId of pinnedGroupIds.slice(1)) {
+                const group = updatedBasket.shipments?.find((value) => value.shipmentId === groupId);
+                if (!group) throw new Error('Invalid bonus shipment');
+                destinations.push({
+                    shipmentId: groupId,
+                    ...(!isAddressEqual(group.shippingAddress, orderAddress) ? { shippingAddress: orderAddress } : {}),
+                });
+                usedShipmentIds.add(groupId);
             }
 
-            // If no shipment available, create a new one
             if (!targetShipmentId) {
-                const { basket: newBasket, shipmentId } = await createDeliveryShipment(context, basketId, orderAddress);
-                targetShipmentId = shipmentId;
-                updatedBasket = newBasket;
-            }
-
-            // Update address if needed
-            if (needsAddressUpdate && targetShipmentId) {
-                updatedBasket = await updateShipmentAddress(context, basketId, targetShipmentId, orderAddress);
+                targetShipmentId = `Shipment_${randomUUID().replaceAll('-', '')}`;
+                destinations.push({ shipmentId: targetShipmentId, create: true, shippingAddress: orderAddress });
+            } else {
+                destinations.push({
+                    shipmentId: targetShipmentId,
+                    ...(needsAddressUpdate ? { shippingAddress: orderAddress } : {}),
+                });
             }
 
             // Assign items to the shipment
             if (targetShipmentId) {
                 const itemsForShipment = collectItemsForShipment(targetShipmentId, itemIds);
                 allItemsToUpdate.push(...itemsForShipment);
-                shipmentIndex++;
+                usedShipmentIds.add(targetShipmentId);
             }
         }
 
         // API call to update all items at once
-        if (allItemsToUpdate.length > 0) {
-            const { data: newBasket } = await clients.shopperBasketsV2.updateItemsInBasket({
-                params: {
-                    path: { basketId },
-                },
-                body: allItemsToUpdate,
+        if (destinations.length > 0) {
+            const result = await applyFulfillmentAssignments(context, {
+                basket,
+                destinations,
+                assignments: allItemsToUpdate,
             });
-            updatedBasket = newBasket;
+            updatedBasket = result.basket;
         }
 
         // Save addresses to customer profile for registered users (if addresses are new)
@@ -247,7 +290,7 @@ export async function handleMultiShipShippingAddress(
                 error: errorMessage,
                 step: 'shippingAddress',
             },
-            { status: 500 }
+            { status: error instanceof StoreCartError ? error.status : 500 }
         );
     }
 }

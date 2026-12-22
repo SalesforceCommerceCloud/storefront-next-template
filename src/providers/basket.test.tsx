@@ -16,9 +16,9 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
-import type { PropsWithChildren } from 'react';
+import { memo, useLayoutEffect, type PropsWithChildren } from 'react';
+import { hydrateRoot } from 'react-dom/client';
 import type { ShopperBasketsV2 } from '@/scapi';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import BasketProvider, {
     BasketCookieReconciler,
     useBasket,
@@ -27,9 +27,11 @@ import BasketProvider, {
     useBasketReset,
     useBasketSnapshot,
     useBasketUpdater,
+    useBasketRefreshPublisher,
 } from './basket';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
-import { BASKET_COOKIE_NAME } from '@/lib/basket/cookie';
+import { useBasketItemState } from '@/hooks/use-basket-item-state';
+import { BASKET_COOKIE_NAME, type BasketSnapshot } from '@/lib/basket/cookie';
 
 type MockFetcher = {
     load: ReturnType<typeof vi.fn>;
@@ -131,6 +133,13 @@ describe('BasketProvider hooks', () => {
         Wrapper.displayName = 'BasketProviderTestWrapper';
         return Wrapper;
     };
+
+    it('requests approaching discounts when refreshing the basket', () => {
+        renderHook(() => useBasket({ autoLoad: true }), { wrapper: wrapperWithProps({ snapshot: mockSnapshot }) });
+        expect(useScapiFetcher).toHaveBeenCalledWith('shopperBasketsV2', 'getBasket', {
+            params: { path: { basketId: 'basket-123' }, query: { expand: ['approaching_discounts'] } },
+        });
+    });
 
     describe('useBasket', () => {
         it('returns the basket from context without fetching', () => {
@@ -761,6 +770,51 @@ describe('BasketProvider hooks', () => {
                 wrapper: wrapperWithProps({ snapshot: mockSnapshot }),
             });
 
+            expect(result.current).toEqual(cookieSnapshot);
+        });
+
+        it('keeps the props snapshot object when the cookie holds the same data', () => {
+            writeBasketCookie(btoa(JSON.stringify(mockSnapshot)));
+
+            const { result } = renderHook(() => useBasketSnapshot(), {
+                wrapper: wrapperWithProps({ snapshot: mockSnapshot }),
+            });
+
+            expect(result.current).toBe(mockSnapshot);
+        });
+
+        it.each([
+            { label: 'object', customValue: { count: 1 } },
+            { label: 'array', customValue: [1, 2] },
+            { label: 'undefined', customValue: undefined },
+        ])('uses the cookie copy for a $label custom field after its JSON round trip', ({ customValue }) => {
+            const snapshot: BasketSnapshot = { ...mockSnapshot, customValue };
+            const cookieCopy = JSON.parse(JSON.stringify(snapshot));
+            writeBasketCookie(btoa(JSON.stringify(snapshot)));
+
+            const { result, rerender } = renderHook(() => useBasketSnapshot(), {
+                wrapper: wrapperWithProps({ snapshot }),
+            });
+
+            // Shallow equality does not normalize JSON serialization or compare nested values structurally.
+            expect(result.current).not.toBe(snapshot);
+            expect(result.current).toEqual(cookieCopy);
+            expect(Object.hasOwn(result.current ?? {}, 'customValue')).toBe(customValue !== undefined);
+            const first = result.current;
+            rerender();
+            expect(result.current).toBe(first);
+            expect(mockFetcher.load).not.toHaveBeenCalled();
+        });
+
+        it('prefers the cookie snapshot when only one field differs', () => {
+            const cookieSnapshot: BasketSnapshot = { ...mockSnapshot, totalItemCount: mockSnapshot.totalItemCount + 1 };
+            writeBasketCookie(btoa(JSON.stringify(cookieSnapshot)));
+
+            const { result } = renderHook(() => useBasketSnapshot(), {
+                wrapper: wrapperWithProps({ snapshot: mockSnapshot }),
+            });
+
+            expect(result.current).not.toBe(mockSnapshot);
             expect(result.current).toEqual(cookieSnapshot);
         });
 
@@ -1418,6 +1472,164 @@ describe('BasketProvider hooks', () => {
         });
     });
 
+    describe('stable context value', () => {
+        it('commits a consumer only once when hydration confirms the snapshot', () => {
+            writeBasketCookie(btoa(JSON.stringify(mockSnapshot)));
+            const committed: Array<BasketSnapshot | null | undefined> = [];
+            const Probe = () => {
+                const snapshot = useBasketSnapshot();
+                useLayoutEffect(() => {
+                    committed.push(snapshot);
+                });
+                return <span>{snapshot?.totalItemCount}</span>;
+            };
+            const tree = (
+                <BasketProvider snapshot={mockSnapshot}>
+                    <Probe />
+                </BasketProvider>
+            );
+            const container = document.createElement('div');
+            container.innerHTML = renderToString(tree);
+            document.body.appendChild(container);
+            let root: ReturnType<typeof hydrateRoot> | undefined;
+            try {
+                act(() => {
+                    root = hydrateRoot(container, tree);
+                });
+                expect(committed).toEqual([mockSnapshot]);
+                expect(committed[0]).toBe(mockSnapshot);
+                expect(mockFetcher.load).not.toHaveBeenCalled();
+            } finally {
+                act(() => root?.unmount());
+                container.remove();
+            }
+        });
+
+        it('does not commit consumers for equal props or a re-parsed equal cookie', () => {
+            const committed: Array<BasketSnapshot | null | undefined> = [];
+            const Probe = memo(function Probe() {
+                const snapshot = useBasketSnapshot();
+                useLayoutEffect(() => {
+                    committed.push(snapshot);
+                });
+                return null;
+            });
+            const child = <Probe />;
+            const tree = (snapshot: BasketSnapshot) => <BasketProvider snapshot={snapshot}>{child}</BasketProvider>;
+            const { rerender } = render(tree(mockSnapshot));
+            expect(committed).toEqual([mockSnapshot]);
+
+            rerender(tree({ ...mockSnapshot }));
+            expect(committed).toEqual([mockSnapshot]);
+
+            writeBasketCookie(btoa(JSON.stringify(mockSnapshot)));
+            rerender(tree({ ...mockSnapshot }));
+            expect(committed).toEqual([mockSnapshot]);
+
+            writeBasketCookie(
+                btoa(
+                    JSON.stringify({
+                        lastModified: '',
+                        uniqueProductCount: 0,
+                        totalItemCount: 0,
+                        basketId: 'basket-123',
+                    })
+                )
+            );
+            rerender(tree({ ...mockSnapshot }));
+            expect(committed).toEqual([mockSnapshot]);
+            expect(mockFetcher.load).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            { ...mockSnapshot, basketId: 'basket-next' },
+            { ...mockSnapshot, totalItemCount: 3 },
+            { ...mockSnapshot, uniqueProductCount: 2 },
+            { ...mockSnapshot, lastModified: '2026-01-01T00:05:00.000Z' },
+            { ...mockSnapshot, customCount: 1 },
+        ])('commits consumers for changed props and cookie fields: %j', (changed) => {
+            const committed: Array<BasketSnapshot | null | undefined> = [];
+            const Probe = memo(function Probe() {
+                const snapshot = useBasketSnapshot();
+                useLayoutEffect(() => {
+                    committed.push(snapshot);
+                });
+                return null;
+            });
+            const child = <Probe />;
+            const tree = (snapshot: BasketSnapshot | null) => (
+                <BasketProvider snapshot={snapshot}>{child}</BasketProvider>
+            );
+            const { rerender } = render(tree(mockSnapshot));
+            const initialCommits = committed.length;
+            rerender(tree(changed));
+            expect(committed.length).toBeGreaterThan(initialCommits);
+            expect(committed.at(-1)).toBe(changed);
+
+            const propsCommits = committed.length;
+            writeBasketCookie(btoa(JSON.stringify(mockSnapshot)));
+            rerender(tree(changed));
+            expect(committed.length).toBeGreaterThan(propsCommits);
+            expect(committed.at(-1)).toEqual(mockSnapshot);
+
+            clearBasketCookie();
+            rerender(tree(null));
+            expect(committed.at(-1)).toBeNull();
+            expect(mockFetcher.load).not.toHaveBeenCalled();
+        });
+
+        it('propagates full basket changes when the snapshot stays equal', () => {
+            const committed: Array<ShopperBasketsV2.schemas['Basket'] | undefined> = [];
+            const Probe = memo(function Probe() {
+                const basket = useBasket();
+                useLayoutEffect(() => {
+                    committed.push(basket);
+                });
+                return null;
+            });
+            const child = <Probe />;
+            const tree = (basket: ShopperBasketsV2.schemas['Basket']) => (
+                <BasketProvider basket={basket} snapshot={mockSnapshot}>
+                    {child}
+                </BasketProvider>
+            );
+            const { rerender } = render(tree(mockBasket));
+            const initialCommits = committed.length;
+            const changed = { ...mockBasket, orderTotal: 25 };
+            rerender(tree(changed));
+            expect(committed.length).toBeGreaterThan(initialCommits);
+            expect(committed.at(-1)).toBe(changed);
+            expect(mockFetcher.load).not.toHaveBeenCalled();
+        });
+
+        it('keeps the snapshot object when props arrive with the same data in a new object', async () => {
+            let currentSnapshot: BasketSnapshot = { ...mockSnapshot };
+            const { result, rerender } = renderHook(() => useBasketSnapshot(), {
+                wrapper: ({ children }) => <BasketProvider snapshot={currentSnapshot}>{children}</BasketProvider>,
+            });
+            const first = result.current;
+            expect(first).toEqual(mockSnapshot);
+
+            currentSnapshot = { ...mockSnapshot };
+            rerender();
+            await act(() => Promise.resolve());
+
+            expect(result.current).toBe(first);
+        });
+
+        it('takes a props snapshot whose data changed', async () => {
+            let currentSnapshot: BasketSnapshot = { ...mockSnapshot };
+            const { result, rerender } = renderHook(() => useBasketSnapshot(), {
+                wrapper: ({ children }) => <BasketProvider snapshot={currentSnapshot}>{children}</BasketProvider>,
+            });
+
+            currentSnapshot = { ...mockSnapshot, totalItemCount: 3 };
+            rerender();
+
+            await waitFor(() => expect(result.current?.totalItemCount).toBe(3));
+        });
+    });
+
     describe('BasketCookieReconciler', () => {
         const T0 = '2026-01-01T00:00:00.000Z';
         const T1 = '2026-01-01T00:05:00.000Z';
@@ -1549,5 +1761,74 @@ describe('BasketProvider hooks', () => {
                 expect(result.current).toEqual(reloaded);
             });
         });
+    });
+
+    it('deduplicates hydration requested by multiple item selectors', async () => {
+        function Item() {
+            useBasketItemState('sku-a', undefined, true, useBasketLoader());
+            return null;
+        }
+        render(
+            <BasketProvider
+                snapshot={{ basketId: 'selector-basket', totalItemCount: 1, uniqueProductCount: 1, lastModified: '' }}>
+                <Item />
+                <Item />
+            </BasketProvider>
+        );
+        await waitFor(() => expect(mockFetcher.load).toHaveBeenCalledTimes(1));
+    });
+});
+
+describe('external basket refresh publication', () => {
+    it('replaces a stale cookie and preserves server-calculated snapshot metadata', () => {
+        const initial = { basketId: 'b1', totalItemCount: 1, uniqueProductCount: 1, lastModified: '1' };
+        document.cookie = `__sfdc_basket=${btoa(JSON.stringify(initial))}; Path=/`;
+        const snapshot = { ...initial, totalItemCount: 2, lastModified: '2', customCount: 42 };
+        const { result } = renderHook(
+            () => ({ publish: useBasketRefreshPublisher(), snapshot: useBasketSnapshot(), basket: useBasket() }),
+            { wrapper: ({ children }) => <BasketProvider snapshot={initial}>{children}</BasketProvider> }
+        );
+        act(() =>
+            result.current.publish?.({
+                success: true,
+                basketId: 'b1',
+                basket: { basketId: 'b1', lastModified: '2', productItems: [{ quantity: 2 }] },
+                snapshot,
+                cookie: `__sfdc_basket=${btoa(JSON.stringify(snapshot))}; Path=/`,
+            })
+        );
+        expect(result.current.snapshot).toEqual(snapshot);
+        expect(result.current.basket?.productItems?.[0]?.quantity).toBe(2);
+        act(() =>
+            result.current.publish?.({
+                success: true,
+                basketId: 'b1',
+                basket: { basketId: 'b1', lastModified: '1' },
+                snapshot: initial,
+                cookie: `__sfdc_basket=${btoa(JSON.stringify(initial))}; Path=/`,
+            })
+        );
+        expect(result.current.snapshot?.totalItemCount).toBe(2);
+        document.cookie = '__sfdc_basket=; Max-Age=0; Path=/';
+    });
+    it('clears the full basket and cookie after confirmed absence', () => {
+        const initial = { basketId: 'b1', totalItemCount: 1, uniqueProductCount: 1, lastModified: '1' };
+        document.cookie = `__sfdc_basket=${btoa(JSON.stringify(initial))}; Path=/`;
+        const { result } = renderHook(
+            () => ({ publish: useBasketRefreshPublisher(), snapshot: useBasketSnapshot(), basket: useBasket() }),
+            { wrapper: ({ children }) => <BasketProvider snapshot={initial}>{children}</BasketProvider> }
+        );
+        act(() =>
+            result.current.publish?.({
+                success: true,
+                basketId: 'b1',
+                basket: null,
+                snapshot: null,
+                cookie: '__sfdc_basket=; Max-Age=0; Path=/',
+            })
+        );
+        expect(result.current.snapshot).toBeNull();
+        expect(result.current.basket).toBeUndefined();
+        expect(document.cookie).not.toContain('__sfdc_basket=');
     });
 });

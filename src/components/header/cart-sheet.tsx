@@ -22,9 +22,11 @@ import {
     useCallback,
     useRef,
     useState,
+    useId,
     memo,
 } from 'react';
-import { useFetcher, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import { useNavigate } from '@/hooks/use-navigate';
 import { Link } from '@/components/link';
 import { useBasketUpdater } from '@/providers/basket';
@@ -39,12 +41,14 @@ import {
     SheetFooter,
     SheetHeader,
     SheetTitle,
+    SheetDescription,
     SheetTrigger,
 } from '@/components/ui/sheet';
 import { XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import MiniCartItem from '@/components/cart/mini-cart-item';
+import MiniCartReview from '@/components/cart/mini-cart-review';
 import SelectBonusProductsCard from '@/components/cart/select-bonus-products-card';
 import { formatCurrency } from '@/lib/currency';
 import { useMiniCartData, type BasketItemWithProduct } from '@/hooks/use-mini-cart-data';
@@ -177,10 +181,11 @@ const MiniCartItemContainer = memo(function MiniCartItemContainer({
 const CartSheetPanel = function CartSheetPanel({ onClose }: { onClose: () => void }): ReactElement {
     const { t, i18n } = useTranslation('header');
     const { t: tMiniCart } = useTranslation('miniCart');
+    const checkoutStatusId = useId();
     const config = useConfig();
     const navigate = useNavigate();
     const { currency } = useSite();
-    const titleId = 'mini-cart-title';
+    const titleRef = useRef<HTMLHeadingElement>(null);
     const [pendingRemoveItemIds, setPendingRemoveItemIds] = useState<Set<string>>(new Set());
     const [optimisticallyRemovedItemIds, setOptimisticallyRemovedItemIds] = useState<Set<string>>(new Set());
 
@@ -188,7 +193,17 @@ const CartSheetPanel = function CartSheetPanel({ onClose }: { onClose: () => voi
     // Intentionally NOT reading basket from useBasket() (BasketContext) — the cart sheet needs basket and productsById
     // from the SAME SCAPI call, which the consolidated /resource/basket-products loader provides in one round-trip.
     // See use-mini-cart-data.ts header for the full rationale.
-    const { basket, productItems: enrichedProductItems, productsById, isLoading } = useMiniCartData();
+    const {
+        basket,
+        productItems: enrichedProductItems,
+        productsById,
+        isLoading,
+        isStale,
+        // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+        storeCartReview,
+        storeCartReviewLoading,
+        // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+    } = useMiniCartData();
 
     // Build bonus promotion map with remaining capacity
     const promotionMap = useMemo(() => {
@@ -244,6 +259,27 @@ const CartSheetPanel = function CartSheetPanel({ onClose }: { onClose: () => voi
         });
     }, []);
 
+    // Reconcile pending/optimistic removals against the live basket. `handleRemoveEnd` alone is not enough:
+    // on a successful removal React Router commits the remove fetcher to idle in the same commit that the
+    // revalidated basket drops the line, so the line's container unmounts before its settle effect runs and
+    // `onRemoveEnd` never fires. The id would stay in `pendingRemoveItemIds`, pinning `isCartUpdating` (footer
+    // spinner, checkout disabled). This panel stays mounted, so once an id is gone from the basket the removal
+    // succeeded and it can be dropped. Failed removals keep the line in the basket, so their still-mounted
+    // container restores them through `onRemoveEnd(false)` and this leaves them alone. Skipped while there is
+    // no basket (loading) so a transient gap cannot clear in-flight removals.
+    useEffect(() => {
+        if (!basket?.basketId) {
+            return;
+        }
+        const liveItemIds = new Set((basket.productItems ?? []).map((item) => item.itemId));
+        const prune = (prev: Set<string>): Set<string> => {
+            const next = new Set([...prev].filter((id) => liveItemIds.has(id)));
+            return next.size === prev.size ? prev : next;
+        };
+        setPendingRemoveItemIds(prune);
+        setOptimisticallyRemovedItemIds(prune);
+    }, [basket]);
+
     const isCartUpdating = pendingRemoveItemIds.size > 0;
     const orderedProductItems = useMemo(() => [...enrichedProductItems].reverse(), [enrichedProductItems]);
     const visibleProductItemIds = useMemo(
@@ -266,153 +302,194 @@ const CartSheetPanel = function CartSheetPanel({ onClose }: { onClose: () => voi
     );
 
     return (
-        <SheetContent
-            className="mini-cart-flyout w-full sm:max-w-lg flex flex-col p-0"
-            data-testid="mini-cart-flyout"
-            onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                if (typeof document !== 'undefined') {
-                    const titleElement = document.getElementById(titleId);
-                    titleElement?.focus();
-                }
-            }}>
-            <SheetClose className="ring-offset-background focus:ring-ring rounded-ui opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none absolute top-4 right-4">
-                <XIcon className="size-6" strokeWidth={1.5} />
-                <span className="sr-only">{tMiniCart('closeAriaLabel')}</span>
-            </SheetClose>
-            {/* Header */}
-            <SheetHeader className="px-6 pt-6 pb-4 space-y-0">
-                <SheetTitle
-                    id={titleId}
-                    tabIndex={-1}
-                    className="text-3xl font-bold leading-10 tracking-[-0.75px] font-sans text-card-foreground focus:outline-none">
-                    {t('cartTitle')}
-                    {totalItems > 0 && ` (${totalItems})`}
-                </SheetTitle>
-            </SheetHeader>
+        <MiniCartReview
+            basket={basket}
+            products={enrichedProductItems}
+            loading={isLoading || isStale}
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            initialReview={storeCartReview}
+            initialReviewPending={storeCartReviewLoading}
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
+        >
+            {({ warning, unavailableItemIds, checkoutBlocked, swapping = false, progress }) => (
+                <SheetContent
+                    className="mini-cart-flyout w-full sm:max-w-lg flex flex-col p-0"
+                    data-testid="mini-cart-flyout"
+                    data-swap-pending={swapping || undefined}
+                    onEscapeKeyDown={(event) => {
+                        if (swapping) event.preventDefault();
+                    }}
+                    onInteractOutside={(event) => {
+                        if (swapping) event.preventDefault();
+                    }}
+                    onOpenAutoFocus={(event) => {
+                        event.preventDefault();
+                        titleRef.current?.focus();
+                    }}>
+                    <SheetClose
+                        disabled={swapping}
+                        className="ring-offset-background focus:ring-ring rounded-ui opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none absolute top-4 right-4">
+                        <XIcon className="size-6" strokeWidth={1.5} />
+                        <span className="sr-only">{tMiniCart('closeAriaLabel')}</span>
+                    </SheetClose>
+                    {/* Header */}
+                    <SheetHeader
+                        inert={swapping || undefined}
+                        aria-busy={swapping || undefined}
+                        className="px-6 pt-6 pb-4 space-y-0">
+                        <SheetTitle
+                            data-mini-cart-heading
+                            ref={titleRef}
+                            tabIndex={-1}
+                            className="text-3xl font-bold leading-10 tracking-[-0.75px] font-sans text-card-foreground focus:outline-none">
+                            {t('cartTitle')}
+                            {totalItems > 0 && ` (${totalItems})`}
+                        </SheetTitle>
+                        <SheetDescription className="sr-only">{tMiniCart('description')}</SheetDescription>
+                    </SheetHeader>
 
-            {/* Content */}
-            <div className="flex-1 overflow-y-auto">
-                {!basket && isLoading ? (
-                    <div className="flex items-center justify-center py-8 px-6">
-                        <p className="text-sm text-muted-foreground">{tMiniCart('loading')}</p>
-                    </div>
-                ) : basket && basket.productItems && basket.productItems.length > 0 ? (
-                    <>
-                        {/* Top Divider */}
-                        <Separator className="bg-muted-foreground/10" />
-
-                        <div className="px-6 [&:has([data-testid='approaching-discounts-banner'])]:pt-4 [&:has([data-testid='approaching-discounts-banner'])]:border-b [&:has([data-testid='approaching-discounts-banner'])]:border-muted-foreground/10">
-                            <UITarget targetId="sfcc.miniCart.promotions.approachingDiscounts" />
-                        </div>
-
-                        {/* Cart Items */}
-                        {isLoading && enrichedProductItems.length === 0 ? (
+                    {progress}
+                    {/* Content */}
+                    <div
+                        inert={swapping || undefined}
+                        aria-busy={swapping || undefined}
+                        className="flex-1 overflow-y-auto inert:opacity-60">
+                        {!basket && isLoading ? (
                             <div className="flex items-center justify-center py-8 px-6">
                                 <p className="text-sm text-muted-foreground">{tMiniCart('loading')}</p>
                             </div>
-                        ) : (
-                            <div className="py-4 px-6">
-                                {visibleProductItemIds.size === 0 && isCartUpdating && (
-                                    <div className="flex items-center justify-center py-4">
+                        ) : basket && basket.productItems && basket.productItems.length > 0 ? (
+                            <>
+                                {/* Top Divider */}
+                                <Separator className="bg-muted-foreground/10" />
+
+                                <div className="px-6 [&:has([data-testid='approaching-discounts-banner'])]:pt-4 [&:has([data-testid='approaching-discounts-banner'])]:border-b [&:has([data-testid='approaching-discounts-banner'])]:border-muted-foreground/10">
+                                    <UITarget targetId="sfcc.miniCart.promotions.approachingDiscounts" />
+                                </div>
+
+                                {/* Cart Items */}
+                                {isLoading && enrichedProductItems.length === 0 ? (
+                                    <div className="flex items-center justify-center py-8 px-6">
                                         <p className="text-sm text-muted-foreground">{tMiniCart('loading')}</p>
                                     </div>
+                                ) : (
+                                    <div className="py-4 px-6">
+                                        {warning}
+                                        {visibleProductItemIds.size === 0 && isCartUpdating && (
+                                            <div className="flex items-center justify-center py-4">
+                                                <p className="text-sm text-muted-foreground">{tMiniCart('loading')}</p>
+                                            </div>
+                                        )}
+                                        {orderedProductItems.map((item) => {
+                                            // Check if this item has an attached bonus card
+                                            const bonusPromo = item.itemId
+                                                ? attachedPromotions.get(item.itemId)
+                                                : undefined;
+                                            const isOptimisticallyHidden =
+                                                optimisticallyRemovedItemIds.has(item.itemId || '') ||
+                                                unavailableItemIds.has(item.itemId);
+
+                                            const bonusProductCard = bonusPromo ? (
+                                                <SelectBonusProductsCard
+                                                    promotion={bonusPromo}
+                                                    onSelectClick={handleSelectBonusProducts}
+                                                />
+                                            ) : undefined;
+
+                                            return (
+                                                <div
+                                                    key={item.itemId}
+                                                    className={`mb-4 last:mb-0 ${isOptimisticallyHidden ? 'hidden' : ''}`}
+                                                    hidden={isOptimisticallyHidden}>
+                                                    <MiniCartItemContainer
+                                                        item={item}
+                                                        removeAction={config.pages.cart.removeAction}
+                                                        bonusProductSlot={bonusProductCard}
+                                                        onRemoveStart={handleRemoveStart}
+                                                        onRemoveEnd={handleRemoveEnd}
+                                                        // @sfdc-extension-block-start SFDC_EXT_BOPIS
+                                                        // getStoreIdForBasketItem returns truthy if the item is in a pickup shipment
+                                                        // and falsy (undefined) if it is in a delivery shipment
+                                                        isPickup={Boolean(getStoreIdForBasketItem(basket, item.itemId))}
+                                                        // @sfdc-extension-block-end SFDC_EXT_BOPIS
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                 )}
-                                {orderedProductItems.map((item) => {
-                                    // Check if this item has an attached bonus card
-                                    const bonusPromo = item.itemId ? attachedPromotions.get(item.itemId) : undefined;
-                                    const isOptimisticallyHidden = optimisticallyRemovedItemIds.has(item.itemId || '');
 
-                                    const bonusProductCard = bonusPromo ? (
-                                        <SelectBonusProductsCard
-                                            promotion={bonusPromo}
-                                            onSelectClick={handleSelectBonusProducts}
-                                        />
-                                    ) : undefined;
-
-                                    return (
-                                        <div
-                                            key={item.itemId}
-                                            className={`mb-4 last:mb-0 ${isOptimisticallyHidden ? 'hidden' : ''}`}
-                                            hidden={isOptimisticallyHidden}>
-                                            <MiniCartItemContainer
-                                                item={item}
-                                                removeAction={config.pages.cart.removeAction}
-                                                bonusProductSlot={bonusProductCard}
-                                                onRemoveStart={handleRemoveStart}
-                                                onRemoveEnd={handleRemoveEnd}
-                                                // @sfdc-extension-block-start SFDC_EXT_BOPIS
-                                                // getStoreIdForBasketItem returns truthy if the item is in a pickup shipment
-                                                // and falsy (undefined) if it is in a delivery shipment
-                                                isPickup={Boolean(getStoreIdForBasketItem(basket, item.itemId))}
-                                                // @sfdc-extension-block-end SFDC_EXT_BOPIS
-                                            />
-                                        </div>
-                                    );
-                                })}
+                                {/* Bottom Divider */}
+                                <Separator className="bg-muted-foreground/10" />
+                            </>
+                        ) : (
+                            <div className="flex flex-col items-center justify-center py-12 text-center px-6">
+                                <p className="text-sm text-muted-foreground">{tMiniCart('emptyCart')}</p>
                             </div>
                         )}
-
-                        {/* Bottom Divider */}
-                        <Separator className="bg-muted-foreground/10" />
-                    </>
-                ) : (
-                    <div className="flex flex-col items-center justify-center py-12 text-center px-6">
-                        <p className="text-sm text-muted-foreground">{tMiniCart('emptyCart')}</p>
                     </div>
-                )}
-            </div>
 
-            {/* Footer */}
-            {basket && basket.productItems && basket.productItems.length > 0 && (
-                <SheetFooter className="px-6 py-6 border-t flex-col gap-3 sm:flex-col">
-                    {isCartUpdating && <p className="text-xs text-muted-foreground">{tMiniCart('loading')}</p>}
-                    <Button
-                        asChild
-                        className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 bg-primary text-sm font-semibold leading-5 text-primary-foreground font-sans shadow-2xs"
-                        size="lg">
-                        <Link
-                            to={routes.checkout}
-                            aria-disabled={isCartUpdating}
-                            className={isCartUpdating ? 'pointer-events-none opacity-60' : undefined}
-                            onClick={(e) => {
-                                if (isCartUpdating) {
-                                    e.preventDefault();
-                                    return;
-                                }
-                                onClose();
-                            }}>
-                            {t('checkout')}{' '}
-                            {basket?.orderTotal
-                                ? formatCurrency(basket.orderTotal, i18n.language, currency)
-                                : basket?.productTotal
-                                  ? formatCurrency(basket.productTotal, i18n.language, currency)
-                                  : ''}
-                        </Link>
-                    </Button>
-                    <UITarget targetId="sfcc.miniCart.payments.expressCheckout" />
-                    <UITarget targetId="sfcc.miniCart.bnpl.message" />
-                    <Button
-                        variant="secondary"
-                        className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 border border-input bg-secondary text-secondary-foreground text-sm font-semibold leading-5 font-sans shadow-2xs"
-                        size="lg"
-                        onClick={onClose}>
-                        {t('continueShopping')}
-                    </Button>
-                    {config.pages.cart.miniCart?.enableViewCartButton && (
-                        <Button
-                            asChild
-                            variant="ghost"
-                            className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 text-sm font-semibold leading-5 text-foreground"
-                            size="lg">
-                            <Link to={routes.cart} onClick={onClose}>
-                                {tMiniCart('viewCart')}
-                            </Link>
-                        </Button>
+                    {/* Footer */}
+                    {basket && basket.productItems && basket.productItems.length > 0 && (
+                        <SheetFooter
+                            inert={swapping || undefined}
+                            aria-busy={swapping || undefined}
+                            className="px-6 py-6 border-t flex-col gap-3 sm:flex-col inert:opacity-60">
+                            {isCartUpdating && <p className="text-xs text-muted-foreground">{tMiniCart('loading')}</p>}
+                            <Button
+                                asChild
+                                className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 bg-primary text-sm font-semibold leading-5 text-primary-foreground font-sans shadow-2xs"
+                                size="lg">
+                                <Link
+                                    to={routes.checkout}
+                                    aria-disabled={isCartUpdating || checkoutBlocked}
+                                    aria-describedby={isCartUpdating || checkoutBlocked ? checkoutStatusId : undefined}
+                                    className={
+                                        isCartUpdating || checkoutBlocked ? 'pointer-events-none opacity-60' : undefined
+                                    }
+                                    onClick={(e) => {
+                                        if (isCartUpdating || checkoutBlocked) {
+                                            e.preventDefault();
+                                            return;
+                                        }
+                                        onClose();
+                                    }}>
+                                    {t('checkout')}{' '}
+                                    {basket?.orderTotal
+                                        ? formatCurrency(basket.orderTotal, i18n.language, currency)
+                                        : basket?.productTotal
+                                          ? formatCurrency(basket.productTotal, i18n.language, currency)
+                                          : ''}
+                                </Link>
+                            </Button>
+                            <p id={checkoutStatusId} className="sr-only">
+                                {isCartUpdating || checkoutBlocked ? tMiniCart('checkoutBlocked') : null}
+                            </p>
+                            {!checkoutBlocked && <UITarget targetId="sfcc.miniCart.payments.expressCheckout" />}
+                            <UITarget targetId="sfcc.miniCart.bnpl.message" />
+                            <Button
+                                variant="secondary"
+                                className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 border border-input bg-secondary text-secondary-foreground text-sm font-semibold leading-5 font-sans shadow-2xs"
+                                size="lg"
+                                onClick={onClose}>
+                                {t('continueShopping')}
+                            </Button>
+                            {config.pages.cart.miniCart?.enableViewCartButton && (
+                                <Button
+                                    asChild
+                                    variant="ghost"
+                                    className="flex self-stretch w-full h-10 px-8 py-2 justify-center items-center gap-2 text-sm font-semibold leading-5 text-foreground"
+                                    size="lg">
+                                    <Link to={routes.cart} onClick={onClose}>
+                                        {tMiniCart('viewCart')}
+                                    </Link>
+                                </Button>
+                            )}
+                        </SheetFooter>
                     )}
-                </SheetFooter>
+                </SheetContent>
             )}
-        </SheetContent>
+        </MiniCartReview>
     );
 };
 

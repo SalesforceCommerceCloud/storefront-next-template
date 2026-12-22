@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import { isShippingMethodForShipment } from '@/lib/shipping/pickup-method';
+import { useSite } from '@salesforce/storefront-next-runtime/site-context';
+import { getCheckoutDeliveryShipment } from '@/lib/cart/shipments';
 import { type FormEvent, useEffect, useMemo, useRef, useCallback, type MutableRefObject } from 'react';
 import { useBasket } from '@/providers/basket';
 import { isAddressEmpty } from '@/lib/address/address-utils';
@@ -40,6 +43,8 @@ export interface ShippingMethod {
     price: number;
     shippingPromotions?: ShippingPromotion[];
     deliveryWindow?: ShopperBasketsV2.schemas['DeliveryWindow'];
+    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
+    c_supportsDeliverySlots?: boolean;
 }
 
 interface UseShippingOptionsParams {
@@ -88,29 +93,36 @@ export function useShippingOptions({
 }: UseShippingOptionsParams): UseShippingOptionsReturn {
     const cart = useBasket();
     const customerProfile = useCustomerProfile();
+    const { site } = useSite();
+    const deliveryShipment = getCheckoutDeliveryShipment(cart);
 
     const availableShippingMethods: ShippingMethod[] = useMemo(
         () =>
-            shippingMethods?.applicableShippingMethods
-                ?.filter((method): method is NonNullable<typeof method> & { id: string; name: string; price: number } =>
-                    Boolean(method.id && method.name && typeof method.price === 'number' && !Number.isNaN(method.price))
-                )
-                .map((method) => ({
-                    id: method.id,
-                    name: method.name,
-                    description: method.description,
-                    price: method.price,
-                    shippingPromotions: method.shippingPromotions,
-                    deliveryWindow: method.deliveryWindow,
-                })) || [],
-        [shippingMethods?.applicableShippingMethods]
+            shippingMethods?.applicableShippingMethods?.filter(
+                (method): method is NonNullable<typeof method> & { id: string; name: string; price: number } =>
+                    Boolean(
+                        method.id &&
+                            method.name &&
+                            typeof method.price === 'number' &&
+                            !Number.isNaN(method.price) &&
+                            isShippingMethodForShipment(method, deliveryShipment, {
+                                pickupCurrencies: site?.supportedCurrencies,
+                            })
+                    )
+            ) || [],
+        [shippingMethods?.applicableShippingMethods, deliveryShipment, site?.supportedCurrencies]
     );
 
     const shippingDiscount = useMemo(() => {
-        const adjustment = cart?.shippingItems?.[0]?.priceAdjustments?.[0];
+        const shippingItem =
+            cart?.shippingItems?.find((item) => item.shipmentId === deliveryShipment?.shipmentId) ??
+            (cart?.shippingItems?.length === 1 && !cart.shippingItems[0]?.shipmentId
+                ? cart.shippingItems[0]
+                : undefined);
+        const adjustment = shippingItem?.priceAdjustments?.[0];
         if (!adjustment?.appliedDiscount) return undefined;
         return adjustment.appliedDiscount;
-    }, [cart?.shippingItems]);
+    }, [cart?.shippingItems, deliveryShipment?.shipmentId]);
 
     const getDiscountedPrice = useCallback(
         (basePrice: number): number => {
@@ -131,7 +143,7 @@ export function useShippingOptions({
         [shippingDiscount]
     );
 
-    const selectedMethod = cart?.shipments?.[0]?.shippingMethod;
+    const selectedMethod = deliveryShipment?.shippingMethod;
 
     // Drives the summary display: resolves only when the applied method is offerable for the address.
     const summaryMethod: ShippingMethod | undefined = useMemo(() => {
@@ -140,7 +152,7 @@ export function useShippingOptions({
     }, [selectedMethod, availableShippingMethods]);
 
     // Require both a method and an address so a pre-applied method can't open the stage early.
-    const hasConfirmedMethod = !!selectedMethod && !isAddressEmpty(cart?.shipments?.[0]?.shippingAddress);
+    const hasConfirmedMethod = !!selectedMethod && !isAddressEmpty(deliveryShipment?.shippingAddress);
 
     const isGuest = !customerProfile?.customer?.customerId;
     const hideChangeForGuest = isGuest && !hasConfirmedMethod;
@@ -148,7 +160,7 @@ export function useShippingOptions({
 
     const defaultShippingMethodId = getDefaultShippingMethod(
         availableShippingMethods,
-        selectedMethod,
+        summaryMethod,
         shippingMethods?.defaultShippingMethodId
     );
 
@@ -162,17 +174,15 @@ export function useShippingOptions({
     const hasAutoSubmitted = useRef(false);
 
     useEffect(() => {
-        // Auto-submit when no method is selected yet, or when a method is selected but
-        // priceAdjustments haven't been calculated (e.g. first load or back-to-edit after
-        // a navigation that clears basket price data). The second case only fires when
-        // promotions are present - otherwise there's nothing to recalculate.
-        const needsPriceRecalculation = selectedMethod?.id && hasPromotions && !shippingDiscount;
+        // Auto-submit when no offerable method is selected or promotional prices need recalculation.
+        // An applied method excluded from the available list must never be resubmitted.
+        const needsPriceRecalculation = summaryMethod?.id && hasPromotions && !shippingDiscount;
 
         // For returning customers who haven't just entered an address: auto-select the default
         // method and advance the step (silent, no UI needed).
         // For shoppers who just entered an address or when promotions need recalculating:
         // use the recalculation path (prices update, step stays open for review).
-        const shouldAutoSubmit = customerProfile || needsPriceRecalculation || (!selectedMethod?.id && hasPromotions);
+        const shouldAutoSubmit = customerProfile || needsPriceRecalculation || (!summaryMethod?.id && hasPromotions);
 
         if (
             isEditing &&
@@ -180,7 +190,7 @@ export function useShippingOptions({
             availableShippingMethods.length > 0 &&
             !hasAutoSubmitted.current &&
             !isLoading &&
-            (!selectedMethod?.id || needsPriceRecalculation)
+            (!summaryMethod?.id || needsPriceRecalculation)
         ) {
             hasAutoSubmitted.current = true;
 
@@ -189,7 +199,7 @@ export function useShippingOptions({
                 availableShippingMethods.some((method) => method.id === defaultShippingMethodId);
             // Re-submit the already-selected method when recalculating; otherwise pick the default.
             const methodIdToSubmit = needsPriceRecalculation
-                ? selectedMethod?.id
+                ? summaryMethod?.id
                 : isDefaultValid
                   ? defaultShippingMethodId
                   : availableShippingMethods[0]?.id;
@@ -216,7 +226,7 @@ export function useShippingOptions({
         }
     }, [
         isEditing,
-        selectedMethod?.id,
+        summaryMethod?.id,
         defaultShippingMethodId,
         isLoading,
         customerProfile,

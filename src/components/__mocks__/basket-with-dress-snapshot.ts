@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { basketWithOneItem } from './basket-with-dress';
-import type { BasketSnapshot } from '@/middlewares/basket.server';
+import type { BasketSnapshot } from '@/lib/basket/cookie';
 
 const basketWithOneItemSnapshot: BasketSnapshot = {
     basketId: basketWithOneItem.basketId ?? '',

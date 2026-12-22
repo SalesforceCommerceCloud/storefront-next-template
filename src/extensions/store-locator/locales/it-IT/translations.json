@@ -5,6 +5,14 @@
         }
     },
     "storeLocator": {
+        "selection": {
+            "unknown": "Il risultato non è stato confermato. Riprova per verificare la preferenza attuale.",
+            "clearing": "Rimozione del negozio preferito…",
+            "saving": "Salvataggio del negozio…",
+            "error": "Impossibile salvare il negozio. Il negozio precedente è rimasto invariato. Riprova.",
+            "retry": "Riprova",
+            "checking": "Verifica del negozio preferito…"
+        },
         "title": "Trova un negozio",
         "description": "Cerchi negozi per paese e codice postale o utilizzi la Sua posizione attuale.",
         "form": {
@@ -21,7 +29,16 @@
         },
         "trigger": {
             "ariaLabel": "Trova un negozio",
-            "openAriaLabel": "Apri Trova un negozio"
+            "openAriaLabel": "Apri Trova un negozio",
+            "chooseAriaLabel": "Scegli un negozio",
+            "selectedAriaLabel": "Cambia il tuo negozio: {{storeName}}, {{postalCode}}",
+            "selectedWithoutPostalAriaLabel": "Cambia il tuo negozio: {{storeName}}"
+        },
+        "homePrompt": {
+            "title": "Scegli il tuo negozio",
+            "description": "Scelga un negozio preferito per salvarlo. Può modificarlo in qualsiasi momento.",
+            "open": "Scegli un negozio",
+            "dismiss": "Non ora"
         },
         "sheet": {
             "closeAriaLabel": "Chiudi localizzatore negozi"
@@ -44,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Le informazioni specifiche del negozio non sono disponibili.",
+            "transient": "Puoi continuare a sfogliare i prodotti. Prezzi, disponibilità e checkout non sono disponibili finché non potremo confermare il tuo negozio. Carrello e negozio salvato restano invariati.",
+            "conflict": "Le impostazioni del tuo negozio richiedono attenzione. Puoi continuare a sfogliare i prodotti, ma prezzi, disponibilità e checkout non sono disponibili. Riprovare non modificherà il negozio né il carrello.",
+            "pendingConfirmation": "Un cambio di negozio è in attesa della tua conferma. Puoi continuare a sfogliare i prodotti, ma prezzi, disponibilità e checkout non sono disponibili. Riprovare non confermerà la modifica.",
+            "retry": "Riprova",
+            "retryWait": "Riprova tra {{wait}}"
         }
     }
 }

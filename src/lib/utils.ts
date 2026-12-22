@@ -349,12 +349,25 @@ export const ensureExternalUrl = (input: string | null | undefined): string | un
 };
 
 /**
- * Returns the URL if it is a safe relative path, otherwise returns the fallback.
- * Prevents open redirect attacks by rejecting absolute URLs (e.g. https://evil.com, //evil.com).
+ * Returns a rooted storefront path, or the trusted caller-supplied fallback.
+ * Rejects external destinations, browser-normalized authority paths, backslashes,
+ * and control characters. Call after the transport has decoded
+ * its parameter; the returned path must not be decoded again before navigation.
+ * Path/query data, including literal percent signs and legacy escapes, is preserved verbatim.
  */
-export const getSafeReturnUrl = (url: string | null | undefined, fallback = '/'): string => {
-    if (!url) return fallback;
-    if (isAbsoluteURL(url)) return fallback;
+export const getSafeReturnUrl = (url: unknown, fallback = '/'): string => {
+    if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//') || url.includes('\\')) return fallback;
+    // Reject C0/DEL controls by allowing printable ASCII and non-ASCII code units.
+    if (/[^\u0020-\u007e\u0080-\uffff]/.test(url)) {
+        return fallback;
+    }
+    try {
+        const base = 'https://storefront.invalid';
+        const resolved = new URL(url, base);
+        if (resolved.origin !== base || resolved.pathname.startsWith('//')) return fallback;
+    } catch {
+        return fallback;
+    }
     return url;
 };
 

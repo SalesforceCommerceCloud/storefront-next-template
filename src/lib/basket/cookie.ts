@@ -13,18 +13,38 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { BasketSnapshot } from '@/middlewares/basket.server';
 import { parseCookie } from '@/lib/cookie';
+
+// Cookie-safe snapshot of a basket used before full hydration.
+// All fields must remain ASCII so the client cookie decoder's ASCII-only shortcut stays valid.
+export type BasketSnapshot = {
+    basketId: string;
+    totalItemCount: number;
+    uniqueProductCount: number;
+    /** ISO-8601 timestamp from SCAPI's `basket.lastModified`. Empty string when absent. Must be ASCII. */
+    lastModified: string;
+    authContextVersion?: string;
+    [key: string]: unknown;
+};
 
 // Shared between the basket middleware (server) and BasketProvider (client).
 // Kept in a neutral module to avoid a server → client import cycle.
 export const BASKET_COOKIE_NAME = '__sfdc_basket';
+export const BASKET_COOKIE_RESPONSE_HEADER = 'X-Storefront-Basket-Cookie';
 
-// Non-negative safe-integer guard for snapshot counts. `Number.isFinite` alone would let -1 or values past 2^53
-// (where double precision starts collapsing adjacent integers) through and surface in the UI; the writer
-// (`defaultCreateSnapshot`) only ever emits non-negative safe integers, so anything else is malformed or tampered.
+/** Identify responses that mean an existing basket snapshot is no longer usable. */
+export function isMissingBasketStatus(status: number | undefined): boolean {
+    return status === 400 || status === 404 || status === 410;
+}
+
+// Product-line counts remain non-negative safe integers even when ordered quantities are fractional.
 const isNonNegativeSafeInteger = (value: unknown): value is number =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+// totalItemCount retains the legacy sum of quantities, which can contain native fractional measures.
+// It is not a meaningful count of physical items in a mixed-unit grocery basket; use uniqueProductCount there.
+const isNonNegativeQuantitySum = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
 
 // Printable-ASCII guard for the snapshot's string fields (`basketId`, `lastModified`). SFCC `basketId` values are
 // UUID-style ASCII and `lastModified` is ISO-8601 ASCII; the writer never emits anything else. A non-ASCII value
@@ -38,8 +58,8 @@ const ASCII_PRINTABLE = /^[\x20-\x7E]+$/;
  * Validates that an arbitrary value matches the {@link BasketSnapshot} shape.
  *
  * Returns the value as a `BasketSnapshot` when it has a non-empty string `basketId` and non-negative integer
- * `totalItemCount` and `uniqueProductCount`. Returns `null` for everything else (wrong type, missing required field,
- * `NaN`, `Infinity`, negative count, fractional count, etc.). A missing `lastModified` is tolerated (cookies written
+ * `uniqueProductCount` and finite non-negative `totalItemCount`. Returns `null` for everything else (wrong type, missing required field,
+ * `NaN`, `Infinity`, negative count, fractional uniqueProductCount, etc.). A missing `lastModified` is tolerated (cookies written
  * before that field existed) and normalized to `''`; a present but non-string or non-ASCII `lastModified` is rejected.
  *
  * Shared between the client cookie reader (`parseBasketCookie`) and the server basket middleware so that
@@ -56,9 +76,9 @@ export function validateBasketSnapshot(value: unknown): BasketSnapshot | null {
         !candidate.basketId ||
         !ASCII_PRINTABLE.test(candidate.basketId) ||
         // Guard the numeric fields: Reject the snapshot rather than serving a corrupt value (malformed cookie,
-        // tampering, or future writer regression). Non-negative safe integers only — the writer never emits
-        // anything else, and a tampered `-5` would render as "-5 items" / a `1e20` would overflow the badge.
-        !isNonNegativeSafeInteger(candidate.totalItemCount) ||
+        // tampering, or future writer regression). Keep fractional quantity sums finite and bounded while
+        // requiring product-line counts to remain safe integers.
+        !isNonNegativeQuantitySum(candidate.totalItemCount) ||
         !isNonNegativeSafeInteger(candidate.uniqueProductCount) ||
         // `lastModified` is tolerated as absent (a cookie written before this field existed) and normalized to ''
         // below — rejecting it would discard otherwise-valid cookies on the first read after a deploy. When present
@@ -71,7 +91,11 @@ export function validateBasketSnapshot(value: unknown): BasketSnapshot | null {
         return null;
     }
     // Normalize a missing `lastModified` to '' so the returned value satisfies the required-string field.
-    return { ...candidate, lastModified: candidate.lastModified ?? '' } as BasketSnapshot;
+    return {
+        ...candidate,
+        totalItemCount: Number(candidate.totalItemCount.toFixed(12)),
+        lastModified: candidate.lastModified ?? '',
+    } as BasketSnapshot;
 }
 
 /**

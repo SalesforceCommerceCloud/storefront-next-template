@@ -54,8 +54,8 @@ function fakeGet(_url: string, cb: (res: { resume: () => void }) => void) {
     return request;
 }
 
-vi.mock('http', () => ({ get: fakeGet }));
-vi.mock('https', () => ({ get: fakeGet }));
+vi.mock('node:http', () => ({ get: fakeGet }));
+vi.mock('node:https', () => ({ get: fakeGet }));
 
 // The logger writes to stdout with colors; silence it for clean test output.
 vi.mock('../../../../utils/logger', () => ({

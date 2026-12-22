@@ -51,6 +51,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Produktanbefalinger"
+        },
+        "contentCarousel": {
+            "label": "Innholdskarusell",
+            "emptyLabel": "Innholdskarusell",
+            "play": "Spill av lysbildefremvisning",
+            "pause": "Sett lysbildefremvisningen på pause",
+            "position": "Element {{current}} av {{count}}"
         }
     },
     "search": {
@@ -94,6 +101,7 @@
         "title": "Rediger varen i kurven",
         "quickAddTitle": "Hurtigtillegging",
         "loadError": "Kunne ikke laste inn detaljer om produktet. Prøv igjen.",
+        "degradedLoadError": "Produktdetaljer er ikke tilgjengelige akkurat nå.",
         "retry": "Prøv igjen",
         "loadingProduct": "Laster inn ..."
     },
@@ -330,6 +338,10 @@
         "insufficientStock": "Ikke nok på lager"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "Du liker kanskje også"
+        },
+        "handoffWarning": "Du er logget inn, men vi kunne ikke bekrefte at handlekurven ble overført. Kontroller handlekurven før betaling.",
         "title": "Kurv",
         "delivery": {
             "heading": "Levering – {{deliveryCount}} av {{totalCount}} varer",
@@ -1403,6 +1415,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "Noe gikk galt",
+        "defaultDescription": "Det oppstod en feil",
+        "goToHomepage": "Gå til startsiden"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1627,5 +1644,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "Vi kunne ikke starte assistentøkten din. Prøv igjen.",
+        "headerText": "Shoppingassistent",
+        "disclaimerMarkdown": "AI-genererte svar kan være unøyaktige. Bekreft viktige opplysninger."
     }
 }

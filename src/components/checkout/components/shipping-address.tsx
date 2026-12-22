@@ -13,7 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { getCheckoutDeliveryShipment } from '@/lib/cart/shipments';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -34,7 +35,6 @@ import {
 } from '@/lib/customer/profile-utils';
 import { AddressFormFields } from '@/components/address-form-fields';
 import SavedAddressesList from './saved-addresses-list';
-import AddressModal from './address-modal';
 import type { CheckoutActionData } from '../types';
 import { addressToFormData, findMatchingSavedAddressId, isAddressEmpty } from '@/lib/address/address-utils';
 import ShippingAddressDisplay from './shipping-address-display';
@@ -42,6 +42,9 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { DEFAULT_COUNTRY_CODE } from '@/components/customer-address-form/constants';
 import { stripCountryCode, extractCountryCode } from '@/lib/address/phone-utils';
+
+// Address editing is only needed after an explicit add/edit gesture.
+const AddressModal = lazy(() => import('./address-modal'));
 
 interface ShippingAddressProps {
     onSubmit: (formData: FormData) => void;
@@ -74,11 +77,12 @@ export default function ShippingAddress({
     const auth = useAuth();
     const customerId = auth?.customerId;
     const { t } = useTranslation('checkout');
+    const { t: tCommon } = useTranslation('common');
     const { t: tErrors } = useTranslation('errors');
     // @sfdc-extension-line SFDC_EXT_MULTISHIP
     const { t: tMultiship } = useTranslation('extMultiship');
 
-    const shippingAddress = cart?.shipments?.[0]?.shippingAddress;
+    const shippingAddress = getCheckoutDeliveryShipment(cart)?.shippingAddress;
 
     // Show the shopper the address they typed so they can modify it
     const attemptedAddress = (actionData?.data as { address?: Partial<ShippingAddressData> } | undefined)?.address;
@@ -368,15 +372,19 @@ export default function ShippingAddress({
                     <p className="text-sm text-muted-foreground">{t('shippingAddress.completePreviousSteps')}</p>
                 )}
             </ToggleCardSummary>
-            <AddressModal
-                open={addressModalOpen}
-                onOpenChange={handleAddressModalClose}
-                isEditMode={isEditMode}
-                countryCode={editingAddress?.countryCode ?? DEFAULT_COUNTRY_CODE}
-                defaultValues={editingAddress ? { ...editingAddress, addressId: editingAddress.id } : undefined}
-                onSave={handleAddressModalSave}
-                isLoading={!!isModalSaving}
-            />
+            {addressModalOpen && (
+                <Suspense fallback={<p role="status">{tCommon('loading')}</p>}>
+                    <AddressModal
+                        open={addressModalOpen}
+                        onOpenChange={handleAddressModalClose}
+                        isEditMode={isEditMode}
+                        countryCode={editingAddress?.countryCode ?? DEFAULT_COUNTRY_CODE}
+                        defaultValues={editingAddress ? { ...editingAddress, addressId: editingAddress.id } : undefined}
+                        onSave={handleAddressModalSave}
+                        isLoading={!!isModalSaving}
+                    />
+                </Suspense>
+            )}
         </ToggleCard>
     );
 }

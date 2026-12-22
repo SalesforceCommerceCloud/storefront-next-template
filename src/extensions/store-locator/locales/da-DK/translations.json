@@ -5,6 +5,14 @@
         }
     },
     "storeLocator": {
+        "selection": {
+            "unknown": "Resultatet kunne ikke bekræftes. Prøv igen for at kontrollere dit aktuelle butiksvalg.",
+            "clearing": "Fjerner din foretrukne butik…",
+            "saving": "Gemmer din butik…",
+            "error": "Butikken kunne ikke gemmes. Din tidligere butik er uændret. Prøv igen.",
+            "retry": "Prøv igen",
+            "checking": "Kontrollerer din foretrukne butik…"
+        },
         "title": "Find a Store",
         "description": "Search for stores by country and postal code or use your current location.",
         "form": {
@@ -21,7 +29,16 @@
         },
         "trigger": {
             "ariaLabel": "Find a Store",
-            "openAriaLabel": "Open Find a Store"
+            "openAriaLabel": "Open Find a Store",
+            "chooseAriaLabel": "Vælg en butik",
+            "selectedAriaLabel": "Skift din butik: {{storeName}}, {{postalCode}}",
+            "selectedWithoutPostalAriaLabel": "Skift din butik: {{storeName}}"
+        },
+        "homePrompt": {
+            "title": "Vælg din butik",
+            "description": "Vælg en foretrukken butik for at gemme den. Du kan ændre den når som helst.",
+            "open": "Vælg en butik",
+            "dismiss": "Ikke nu"
         },
         "sheet": {
             "closeAriaLabel": "Close store locator"
@@ -44,6 +61,14 @@
         "address": {
             "multilineFormat": "{{address1}}\n{{city}}, {{stateCode}} {{postalCode}}",
             "singleLineFormat": "{{address1}}, {{city}}, {{stateCode}} {{postalCode}}"
+        },
+        "degraded": {
+            "title": "Butiksspecifikke oplysninger er ikke tilgængelige.",
+            "transient": "Du kan fortsætte med at se produkter. Priser, lagerstatus og betaling er ikke tilgængelige, før vi kan bekræfte din butik. Din kurv og gemte butik er uændret.",
+            "conflict": "Dine butiksindstillinger kræver opmærksomhed. Du kan fortsætte med at se produkter, men priser, lagerstatus og betaling er ikke tilgængelige. Et nyt forsøg ændrer ikke din butik eller kurv.",
+            "pendingConfirmation": "Et butiksskift afventer din bekræftelse. Du kan fortsætte med at se produkter, men priser, lagerstatus og betaling er ikke tilgængelige. Et nyt forsøg bekræfter ikke skiftet.",
+            "retry": "Prøv igen",
+            "retryWait": "Prøv igen om {{wait}}"
         }
     }
 }

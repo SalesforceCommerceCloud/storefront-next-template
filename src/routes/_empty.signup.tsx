@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 import { lazy, Suspense, type ReactElement } from 'react';
-import { redirect, Form, useActionData, useFetcher } from 'react-router';
+import { redirect, useActionData } from 'react-router';
+import { Form } from '@/components/form';
+import { useAuthFetcher as useFetcher } from '@/hooks/use-auth-fetcher';
 import type { Route } from './+types/_empty.signup';
 import { useNavigate } from '@/hooks/use-navigate';
 import { Link } from '@/components/link';
@@ -22,6 +24,8 @@ import { Card } from '@/components/ui/card';
 import { resourceRoutes, routes } from '@/route-paths';
 // services
 import { registerCustomer } from '@/lib/api/auth/register.server';
+import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
 import {
     appendWishlistMergeFlag,
     captureGuestWishlistSnapshot,
@@ -136,7 +140,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
                 registrationMode: 'passwordless',
             });
             // Remember the email for the magic-link landing page; the link doesn't carry it
-            return redirect(`${url.pathname}?${params.toString()}`, {
+            return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`), {
                 headers: { 'Set-Cookie': await serializePasswordlessEmailCookie(context, email) },
             });
         } catch (error) {
@@ -177,8 +181,13 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
             email,
         },
         password,
+    }).catch((error: unknown) => {
+        // Render recovery instead of reporting account creation as failed.
+        if (error instanceof CommerceContextError) throw commerceContextRecoveryResponse(error, context);
+        throw error;
     });
 
+    if (result instanceof Response) return result;
     if (!result.success) {
         logger.warn('Signup: registration failed');
         return { error: result.error || t('errors:genericTryAgain') };
@@ -201,7 +210,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
 
         if (wishlistMergeResult) {
             const { url: redirectUrl, setCookie } = appendWishlistMergeFlag(context, returnUrl, wishlistMergeResult);
-            return redirect(redirectUrl, { headers: { 'Set-Cookie': setCookie } });
+            return redirect(getSafeReturnUrl(redirectUrl), { headers: { 'Set-Cookie': setCookie } });
         }
         return redirect(returnUrl);
     }
@@ -219,7 +228,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
             returnUrl,
             registrationMode: 'password',
         });
-        return redirect(`${url.pathname}?${params.toString()}`);
+        return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`));
     } catch (error) {
         logger.error('Signup: OTP request failed after password registration, redirecting to returnUrl', {
             error,

@@ -313,6 +313,8 @@ describe('validateCartInventory', () => {
             const result = validateCartInventory(basket, productsByItemId);
 
             expect(result.hasInventoryIssues).toBe(true);
+            // A delivery-only override must not bypass the selected store's inventory.
+            expect(validateCartInventory(basket, productsByItemId, () => true).hasInventoryIssues).toBe(true);
             expect(result.itemsExceedingInventory[0]).toMatchObject({
                 isPickup: true,
                 storeId: 'store-123',

@@ -87,6 +87,8 @@ images: {
 
 **When URLs don't match any mapping:** Non-DIS URLs (no `/dw/image/v2/{REALM}/` path, no `sfrm` param) are served as-is without DIS transformation. This prevents broken images from 404ing on non-SFCC domains.
 
+**Unresolved realm warning:** When DIS is enabled and a Commerce Cloud static image (`/on/demandware.static/...`) is on a host with no realm, one warning per host per process (server and browser console, up to 50 hosts) names it and points here. The images ship at full resolution until you add a `realmHostMappings` entry. Third-party images and `enableDis: false` stay quiet.
+
 **Environment variable overrides** (useful per-environment):
 
 ```bash
@@ -179,7 +181,19 @@ The bracket syntax `[...]` marks optional URL segments that are stripped when no
 
 ### Responsive Widths
 
-The `widths` prop controls how wide each `<source>` requests its image from DIS. It determines the `sw` parameter value and the `sizes` attribute in the generated markup. It accepts three formats:
+The `widths` prop controls how wide each `<source>` requests its image from DIS. It determines the `sw` parameter value and the `sizes` attribute in the generated markup.
+
+**Sizing contract: each value is the CSS width of the image box at that breakpoint, not a list of candidate sizes.** `DynamicImage` writes the value into `sizes` and adds the 1x and 2x DIS renders to `srcset` itself, so the browser picks the right density.
+
+| Image box | Pass | Don't pass |
+| --- | --- | --- |
+| Fixed `size-9` thumbnail | `[36]` | `[36, 48, 72]`. From `md` up, the browser reads 72px and fetches up to 144px. |
+| Fluid grid cell (3 columns on mobile, 6 in a half-width column from `lg`) | `{ base: '33vw', sm: '25vw', lg: 82 }`. Inside a range, use the largest width the box reaches before the next breakpoint. | `[48, 64, 96]`. On mobile it undersizes the ~106px cell, so 2x screens get a blurry image. |
+| `object-cover` box taller than the image's aspect ratio | The width after cover scaling, e.g. `[160]` for a 4:3 image in a 120px-wide, ≥120px-tall box | The box width alone, which is blurry |
+
+`vw` values resolve against the next breakpoint. Measure the box in the layout that renders it, including padding, borders and column gaps. If you resize the box in CSS (for example through a token like `--swatch-image-tile-size`), update `widths` to match.
+
+`widths` accepts three formats:
 
 **Array of numbers** (interpreted as px):
 
@@ -196,7 +210,7 @@ The `widths` prop controls how wide each `<source>` requests its image from DIS.
 
 When using `vw` units, `DynamicImage` calculates the actual pixel width at each breakpoint to request the correct size from DIS.
 
-**Object with breakpoint keys** (maps to Tailwind's default breakpoints):
+**Object with breakpoint keys** (maps to your theme's Tailwind breakpoints):
 
 ```jsx
 <DynamicImage src={imageSrc} widths={{ base: 400, sm: 600, md: 800, lg: 1000 }} />
@@ -205,7 +219,20 @@ When using `vw` units, `DynamicImage` calculates the actual pixel width at each 
 <DynamicImage src={imageSrc} widths={{ base: '100vw', sm: '50vw', md: '680px' }} />
 ```
 
-Breakpoint keys correspond to Tailwind's default theme: `base`, `sm`, `md`, `lg`, `xl`, `2xl`. Values are carried forward: `{ base: 400, lg: 800 }` produces `[400, 400, 400, 800]`.
+Breakpoint keys are `base` plus the `--breakpoint-*` theme variables of your theme (Tailwind defaults: `sm`, `md`, `lg`, `xl`, `2xl`). Values are carried forward: `{ base: 400, lg: 800 }` produces `[400, 400, 400, 800]`.
+
+To change the breakpoints, declare them in your theme's `@theme` block; `DynamicImage` and the `sm:`/`md:`/… utilities then use the same values. A `vite-plugins/theme-breakpoints.ts` plugin reads them at build time and exposes them to `@/lib/theme/breakpoints`:
+
+```css
+@theme {
+    --breakpoint-2xl: 100rem;
+    --breakpoint-3xl: 120rem;
+}
+```
+
+Breakpoints must be `px`, `rem` or `em` lengths. `rem` is converted to `px` for `media` and `vw` sizing; `em` is kept in `media`. Only CSS is read: breakpoints from a JS `@plugin`/`@config` are ignored, and stylesheet `@import`s must be relative, root-absolute, absolute or package paths (no `@/` aliases); if a package declares `exports`, the imported subpath must be listed there. The build fails, and the dev server reports an error on the first request, when the theme lacks a breakpoint the template code looks up: `md` (load-more batch size, return dialog) and `lg` (`isDesktopViewport()`). If you replace those usages, list the breakpoints you still need in the `required` option of `themeBreakpoints()` (`[]` disables the check). In development, `widths` keys the theme does not define are ignored with a console warning.
+
+Array `widths` map to breakpoints by position (`base`, then each breakpoint by ascending width), so adding or removing breakpoints shifts which entry applies where. Prefer the object form with breakpoint keys when you customize them.
 
 Use fixed px widths when the image container has a predetermined size (e.g., carousels):
 
@@ -262,6 +289,25 @@ In practice, the PDP image gallery uses conditional priority to eagerly load the
   priority={eager ? 'high' : undefined}
 />
 ```
+
+## Art Direction with an Array `src`
+
+`src` on `<DynamicImage>` accepts either one image or an array of images, each tagged with the theme breakpoint (`sm`, `md`, `lg`, ...) it starts at. The entry without a `breakpoint` serves the smallest viewports, and the largest entry is the fallback `<img>`. Use it for a tighter crop on phones, or a smaller file instead of a large one.
+
+```tsx
+<DynamicImage
+  src={[{ src: mobileUrl }, { src: desktopUrl, breakpoint: 'md' }]}
+  widths={['100vw']}
+  priority="high"
+  alt=""
+/>
+```
+
+Each image resolves on its own, so DIS and non-DIS URLs can be mixed. Every `<source>` is scoped to the viewport range its image serves (`min-width` of its breakpoint, `max-width` just below the next one), built from the theme breakpoints, so the ranges never overlap and entries can be passed in any order. With `priority="high"` the server emits one preload per range, so each viewport fetches only its own image. An unknown breakpoint name throws. Entries are plain URL strings: Page Designer's image objects are only normalized for a single `src`. `HeroCarousel` slides use this through `mobileImageUrl`.
+
+## `<Picture>` Component
+
+`<Picture>` (`src/components/picture`) is the presentational base `<DynamicImage>` renders through: an ordered list of `<source>` entries with the image passed as `children`. It does no URL math, so any image component can be projected into it. With an empty `sources` list it renders the children alone. Pass `preloadLinks` to have it emit the server-side preloads for the LCP image.
 
 ## `DynamicImageProvider` Context
 
@@ -444,6 +490,7 @@ replaceImageFormat('https://example.com/image.jpg?sw=460&q=60')
 - **Above the fold**: Set `priority="high"` and `loading="eager"` on hero and LCP-candidate images. This triggers React 19 SSR preloading.
 - **Below the fold**: Use the default `loading="lazy"`. Omit priority or set `priority="low"`.
 - **Always set `widths` or `heights`**: Without either, `<DynamicImage>` renders a plain `<img>` with no responsive sources. The browser downloads the full-size image regardless of viewport.
+- **Pass literal box widths**: Each `widths` entry is the rendered CSS width at that breakpoint. See the sizing contract under [Responsive Widths](#responsive-widths).
 - **Prefer vw for fluid layouts**: Use vw-based widths (e.g., `'50vw'`) when the image width scales with the viewport. Use px-based widths when the image has a fixed maximum size (e.g., product detail at `'680px'`).
 - **Set width/height on non-DynamicImage `<img>` elements**: Always include explicit `width` and `height` attributes on standard `<img>` elements to prevent Cumulative Layout Shift (CLS). `<DynamicImage>` handles this via its responsive `<picture>` and sizing attributes.
 - **Use `DynamicImageProvider` for grids**: Wrap product grids in a provider to control priority centrally rather than passing props through every tile.

@@ -36,7 +36,7 @@ All three implement the `EngagementAdapter` interface and are registered in a sh
 │              Vendor Implementations                          │
 │  createEinsteinAdapter → POST to api.cquotient.com          │
 │  createActiveDataAdapter → pixel/beacon requests            │
-│  createData360Adapter → sendBeacon to                       │
+│  createData360Adapter → SDK keepalive fetch to               │
 │    {tenantId}.c360a.salesforce.com                          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -69,6 +69,51 @@ export interface EngagementAdapter extends EventAdapter {
     send?: (url: string, options?: RequestInit) => Promise<Response>;
 }
 ```
+
+### Consent changes
+
+Adapters can optionally implement `onConsentChange`, inherited from the runtime `EventAdapter` contract:
+
+```typescript
+onConsentChange?: (preferences: ConsentPreferences | undefined) => void | Promise<void>;
+```
+
+`EngagementConsentObserver` publishes effective consent independently of event delivery. `undefined` means consent is unknown; `[]` means all tracking was declined. Both prohibit tracking. When consent controls are disabled, the observer uses the configured consent categories through the existing policy. Trusted-agent sessions always publish empty preferences to revoke any previously loaded SDKs.
+
+The observer and adapter store use `getConsentAwareEventMediator` from `@salesforce/storefront-next-runtime/events` to publish consent and synchronize registration. `getEventMediator` retains its original track-only return type; both getters return the same client singleton. When upgrading an existing template, port the observer and registration synchronization to activate these notifications and current-consent filtering.
+
+Consent changes are published after the existing server action and session revalidation update auth state. Optimistic withdrawal before acknowledgment, including handling a failed persistence request, is a separate follow-up.
+
+New or replacement adapters receive the latest published state when registered with `addAdapter`. Existing instances receive subsequent changes, including withdrawal with no event or navigation. Equivalent category sets are deduplicated. Removing an adapter stops future notifications; it does not unload an already loaded vendor SDK.
+
+Record current consent synchronously in the callback and update any already loaded SDK. Do not load an SDK or replay suppressed events from this callback. If SDK loading or other work is asynchronous, check current consent again before granting or sending: a pending load must not restore a withdrawn grant. Callbacks are invoked without waiting for their returned promises, so a pending grant cannot block notification of withdrawal. Callback errors are logged and isolated from other adapters.
+
+Keep per-event `hasConsent` checks. Notifications do not replace event consent filtering or authorize events. Once consent has been published, the mediator also limits event preferences to the currently granted categories, suppressing stale in-flight events after withdrawal. Adapters that only send explicit, consent-gated requests can omit the callback.
+
+### Page views
+
+`PageViewTracker` (`src/analytics/page-view-tracker.tsx`) is the only source of `view_page` events. Adapters map it to their vendor's page view; there is no separate page-view contract.
+
+| Navigation | `view_page` sent |
+|---|---|
+| Initial load | Once, also under React `StrictMode` |
+| Push, query change, hash change, back, forward | Once whenever `path` (pathname + query + hash) differs from the last tracked path. Only that one path is remembered, so A → B → A sends three |
+| Re-render, or navigating to the current URL | No, within `pageViewsResetDuration` (default 1.5 s) of the last send |
+| Path in `engagement.analytics.pageViewsBlocklist` (site/locale prefix is ignored) | No |
+| Consent not granted | No |
+
+`path` is the relative URL. Read `window.location.href` and `document.title` in the adapter when the vendor needs the absolute URL or page title; adapters run client-side after the route renders.
+
+The default blocklist excludes search, category, product, and checkout routes because Einstein and Active Data receive specialized events there (`view_search`, `view_category`, `view_product`; Einstein also `checkout_start`). To send a vendor page view on those routes, derive it in your adapter from the specialized event, as the Data 360 adapter does (`data360.ts`): check `event.path` with `isPageViewBlocked` from `@/lib/url`, so you don't send a second page view if the path is later unblocked. Skip `view_category` events where `isNavigation === false`. Build the page URL from `event.path`, not `window.location` after async work, which can attach the event to a later navigation. `checkout_start` is a start event, not one per step, and carries no `path`: decide whether checkout yields one page view or one per step, and capture `window.location` synchronously when the event arrives. Don't shorten the blocklist for this: Einstein and Active Data would then receive `view_page` in addition to their specialized events.
+
+**GA4 and Google Tag Manager:** To use the adapter as the only source of GA4 page views:
+
+1. Set the Google tag's `send_page_view` parameter to `false`.
+2. In the GA4 web data stream, open **Enhanced measurement → Page views** and turn off **Page changes based on browser history events**.
+3. Remove any GTM History Change triggers that send `page_view`.
+4. Send the adapter's page-view events to GA4, subject to analytics consent.
+
+`send_page_view: false` does not disable enhanced-measurement page views generated by browser history changes. Leaving either that setting or a GTM History Change page-view trigger enabled double-counts SPA navigations. Verify one event per intended navigation in DebugView or GTM Preview, including back/forward, blocked routes, and consent withdrawal.
 
 ### Adapter Store
 
@@ -135,8 +180,6 @@ engagement: {
 
 If an adapter's `enabled` flag is `false`, it is not registered.
 
-**Data 360 maps page, search, product-view, and impression interactions** — `view_page`, `view_product`, `view_search`, `view_category`, and `view_recommender`. Search, category, and product events send a separate Page View interaction when shared Page View tracking blocks their path and `view_page` is enabled. A direct search sends one Search interaction per search execution and correlates its product impressions across pagination. Recommendations do not derive a Page View. Cart, checkout, wishlist, and click events have no Data 360 mapping and ship disabled in `eventToggles`.
-
 ---
 
 ## Testing
@@ -170,3 +213,7 @@ afterEach(() => resetAdaptersInitialization());  // Clear cached promise for cle
 1. Create `src/lib/adapters/engagement/your-adapter.ts` with a factory function returning `EngagementAdapter`
 2. Register it in `src/lib/adapters/engagement/register.ts` inside `initializeEngagementAdapters()`
 3. Add configuration under `engagement.adapters.yourAdapter` in `config.server.ts`
+
+### Consent withdrawal in the current tab
+
+The shared consent provider publishes denial before its server write starts. The mediator continues to narrow event permissions using the latest published consent, including events awaiting adapter initialization. See [Consent Tracking](./README-CONSENT-TRACKING.md#current-tab-consent-state) for persistence confirmation, unknown outcomes, and document lifetime.

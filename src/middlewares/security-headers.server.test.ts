@@ -21,8 +21,16 @@ import { securityContext } from '@salesforce/storefront-next-runtime/security';
 type Args = Parameters<MiddlewareFunction<Response>>[0];
 type Next = Parameters<MiddlewareFunction<Response>>[1];
 
+const appUrl = vi.hoisted(() => ({
+    config: undefined as { prefix?: string; excludeRoutes?: string[] } | undefined,
+    allowGraphiql: undefined as boolean | undefined,
+}));
+
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    getConfig: () => ({ security: { headers: {} } }),
+    getConfig: () => ({
+        security: { headers: {}, graphql: { allowGraphiql: appUrl.allowGraphiql } },
+        url: appUrl.config,
+    }),
 }));
 
 function makeArgs(): { args: Args; context: RouterContextProvider } {
@@ -83,6 +91,92 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         expect(res.headers.get('permissions-policy')).not.toBeNull();
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    describe('GraphiQL explorer', () => {
+        afterEach(() => {
+            vi.unstubAllEnvs();
+            appUrl.config = undefined;
+            appUrl.allowGraphiql = undefined;
+        });
+
+        function requestArgs(path: string, method = 'GET'): Args {
+            const { args } = makeArgs();
+            const url = new URL(`http://localhost${path}`);
+            const init: RequestInit = method === 'GET' ? {} : { method, body: '{}' };
+            return { ...args, request: new Request(url, init), url } as Args;
+        }
+
+        const next = (() => Promise.resolve(new Response('ok'))) as unknown as Next;
+        const csp = async (path: string, method?: string) =>
+            (await run(securityHeadersMiddleware, requestArgs(path, method), next)).headers.get(
+                'content-security-policy'
+            );
+
+        it.each([
+            ['/api/graphiql', undefined],
+            ['/API/GraphiQL', undefined],
+            ['/us/en-US/api/graphiql', { prefix: '/:siteId/:localeId' }],
+            ['/api/graphiql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphiql/**'] }],
+        ])('sends no CSP for %s with url config %j while GraphiQL is allowed, so the IDE can load', async (path, urlConfig) => {
+            appUrl.allowGraphiql = true;
+            appUrl.config = urlConfig;
+            expect(await csp(path)).toBeNull();
+        });
+
+        it.each([
+            ['/api/graphiql-docs', undefined],
+            ['/api/graphiql/anything', undefined],
+            ['/elsewhere/api/graphiql', undefined],
+            ['/us/en-US/api/graphiql', undefined],
+            ['/us/en-US/api/graphiql', { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/graphiql/**'] }],
+        ])('still sends a CSP for %s with url config %j while GraphiQL is allowed', async (path, urlConfig) => {
+            appUrl.allowGraphiql = true;
+            appUrl.config = urlConfig;
+            expect(await csp(path)).not.toBeNull();
+        });
+
+        it.each([
+            ['POST', '/api/graphiql'],
+            ['PUT', '/api/graphiql'],
+            ['GET', '/api/graphiql?query=%7B__typename%7D'],
+            ['GET', '/api/graphiql?query='],
+        ])('still sends a CSP for %s %s while GraphiQL is allowed, because it runs an operation', async (method, path) => {
+            appUrl.allowGraphiql = true;
+            expect(await csp(path, method)).not.toBeNull();
+        });
+
+        it('sends no CSP for the page request when the query string carries only other parameters', async () => {
+            appUrl.allowGraphiql = true;
+            expect(await csp('/api/graphiql?foo=bar')).toBeNull();
+        });
+
+        it.each([
+            ['production', undefined, false],
+            ['development', undefined, true],
+            ['test', undefined, false],
+            ['staging', undefined, false],
+            [undefined, undefined, false],
+            ['production', true, true],
+            ['staging', true, true],
+            ['development', false, false],
+        ])('with NODE_ENV %s and allowGraphiql %s, skips the headers on /api/graphiql: %s', async (env, allow, skipped) => {
+            vi.stubEnv('NODE_ENV', env);
+            appUrl.allowGraphiql = allow;
+            expect((await csp('/api/graphiql')) === null).toBe(skipped);
+        });
+
+        it.each([
+            'production',
+            'development',
+            'test',
+        ])('sends the CSP for /api/graphql when NODE_ENV is %s', async (env) => {
+            vi.stubEnv('NODE_ENV', env);
+            appUrl.allowGraphiql = true;
+            expect(await csp('/api/graphql')).not.toBeNull();
+        });
+    });
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+
     it('exposes a nonce in context that matches the CSP header nonce', async () => {
         const { args, context } = makeArgs();
         let observed: string | null = null;
@@ -112,6 +206,33 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         const res = await run(mw, args, (() => Promise.resolve(new Response('ok'))) as unknown as Next);
         expect(res.headers.get('content-security-policy')).toBeNull();
         expect(res.headers.get('content-security-policy-report-only')).not.toBeNull();
+    });
+
+    it('allows a configured storefront cart iframe in the parent CSP', async () => {
+        vi.doMock('@salesforce/storefront-next-runtime/config', () => ({
+            getConfig: () => ({
+                cimulateAgent: {
+                    enabled: true,
+                    commerceClientScriptSourceUrl:
+                        'https://cdn.search.cimulate.ai/copilot-widget/1.69.0/messaging.umd.js',
+                    scrt2Url: 'https://example.salesforce-scrt.com',
+                    salesforceOrgId: '00D000000000001',
+                    esDeveloperName: 'Commerce_Agent',
+                    cc_cartTransport: 'direct',
+                    cc_storefrontCartPageUrl: '/embedded-cart',
+                },
+                security: { headers: { csp: { directives: { 'frame-src': ['https://frames.example.com'] } } } },
+            }),
+        }));
+        const { securityHeadersMiddleware: mw } = await import('./security-headers.server');
+        const { args } = makeArgs();
+        const res = await run(mw, args, () => Promise.resolve(new Response('ok')));
+        const frameSrc = res.headers
+            .get('content-security-policy')
+            ?.split(';')
+            .find((directive) => directive.trim().startsWith('frame-src'));
+        expect(frameSrc).toContain("'self'");
+        expect(frameSrc).toContain('https://frames.example.com');
     });
 
     it('config.server.ts ships populated security.headers so PUBLIC__ env-var overrides validate (regression: empty headers: {} bug)', async () => {
@@ -146,5 +267,20 @@ describe('securityHeadersMiddleware (template wiring)', () => {
         // `PUBLIC__app__security__headers__csp__reportOnly` would be
         // rejected by mergeEnvConfig's path validation.
         expect(headers.csp).toMatchObject({ reportOnly: expect.any(Boolean) });
+    });
+
+    it('appends CSP hosts declared in extension server config', async () => {
+        vi.doMock('@salesforce/storefront-next-runtime/config', () => ({
+            getConfig: () => ({
+                security: { headers: {} },
+                serverExtension: {
+                    example: { csp: { 'script-src': ['https://*.example.com'] } },
+                },
+            }),
+        }));
+        const { securityHeadersMiddleware: mw } = await import('./security-headers.server');
+        const { args } = makeArgs();
+        const res = await run(mw, args, (() => Promise.resolve(new Response('ok'))) as unknown as Next);
+        expect(res.headers.get('content-security-policy')).toContain('https://*.example.com');
     });
 });

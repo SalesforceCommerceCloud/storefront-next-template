@@ -20,6 +20,9 @@ import { useState } from 'react';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 
 const { t } = getTranslation();
+vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    useStoreLocatorApi: () => ({ getState: () => ({}), setState: vi.fn() }),
+}));
 
 // Mock the heavy StoreLocator to a simple placeholder
 vi.mock('@/extensions/store-locator/components/store-locator', () => ({
@@ -50,7 +53,7 @@ describe('StoreLocatorSheet', () => {
         expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
     });
 
-    test('closes via Close button and re-opens via trigger', async () => {
+    test('closes via Close button and re-opens via optional trigger', async () => {
         render(<TestWrapper initialOpen={true} />);
 
         expect(screen.getByText(t('extStoreLocator:storeLocator.title'))).toBeInTheDocument();
@@ -72,4 +75,17 @@ describe('StoreLocatorSheet', () => {
         expect(screen.queryByText(t('extStoreLocator:storeLocator.title'))).not.toBeInTheDocument();
         expect(screen.queryByTestId('mock-store-locator')).not.toBeInTheDocument();
     });
+});
+
+test('returns focus to the persistent header picker when a programmatic sheet closes', async () => {
+    render(
+        <>
+            <header>
+                <button data-store-selection-trigger="header">Header store</button>
+            </header>
+            <TestWrapper initialOpen />
+        </>
+    );
+    await userEvent.click(screen.getByRole('button', { name: /close/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Header store' })).toHaveFocus());
 });

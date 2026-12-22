@@ -13,16 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { describe, test, expect, beforeEach } from 'vitest';
-import { getBasketCurrency } from './basket.server';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { RouterContextProvider } from 'react-router';
+import { calculateBasket, getBasketCurrency } from './basket.server';
+import { createApiClients } from '@/lib/api-clients.server';
 import type { ShopperBasketsV2 } from '@/scapi';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
-const createMockContext = (defaultCurrency = 'USD') =>
+vi.mock('@/lib/api-clients.server', () => ({ createApiClients: vi.fn() }));
+
+const createMockContext = (defaultCurrency = 'USD', currency?: string) =>
     ({
         get: (key: unknown) => {
             if (key === siteContext) {
-                return { site: { defaultCurrency } };
+                return { site: { defaultCurrency }, currency };
             }
             return undefined;
         },
@@ -101,5 +105,39 @@ describe('getBasketCurrency', () => {
 
             expect(result).toBe(currency);
         });
+    });
+});
+
+test('prefers the basket currency, then active currency, then site default', () => {
+    const context = createMockContext('USD', 'GBP');
+    expect(getBasketCurrency(context, { currency: 'EUR' })).toBe('EUR');
+    expect(getBasketCurrency(context, {})).toBe('GBP');
+    expect(getBasketCurrency(createMockContext('USD'), {})).toBe('USD');
+});
+
+describe('calculateBasket', () => {
+    const updateBasket = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        updateBasket.mockResolvedValue({ data: { basketId: 'b1' } });
+        vi.mocked(createApiClients).mockReturnValue({
+            shopperBasketsV2: { updateBasket },
+        } as unknown as ReturnType<typeof createApiClients>);
+    });
+
+    test('reprices with the basket currency', async () => {
+        const context = new RouterContextProvider();
+
+        await expect(calculateBasket(context, 'b1', 'EUR')).resolves.toEqual({ basketId: 'b1' });
+
+        expect(createApiClients).toHaveBeenCalledWith(context);
+        expect(updateBasket).toHaveBeenCalledWith({ params: { path: { basketId: 'b1' } }, body: { currency: 'EUR' } });
+    });
+
+    test('keeps the basket currency of Commerce Cloud when none is given', async () => {
+        await calculateBasket(new RouterContextProvider(), 'b1');
+
+        expect(updateBasket).toHaveBeenCalledWith({ params: { path: { basketId: 'b1' } }, body: {} });
     });
 });

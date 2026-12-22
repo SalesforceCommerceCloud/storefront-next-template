@@ -94,6 +94,10 @@ export const routes = {
     cart: '/cart',
     checkout: '/checkout',
     login: '/login',
+    agentLogin: '/login/agent',
+    agentAuthorize: '/login/agent/authorize',
+    agentCallback: '/login/agent/callback',
+    agentComplete: '/login/agent/complete',
     signup: '/signup',
     forgotPassword: '/forgot-password',
     resetPassword: '/reset-password',
@@ -112,8 +116,14 @@ export const routes = {
     orderLookupVerify: '/order-lookup/verify/:orderNo',
     orderLookupResults: '/order-lookup/results/:orderNo',
     search: '/search',
+    buyItAgain: '/buy-it-again',
+    recipes: '/recipes',
+    recipeDetail: '/recipes/:recipeId',
     aboutUs: '/about-us',
     storeLocator: '/store-locator',
+    // @sfdc-extension-block-start SFDC_EXT_APPOINTMENT_SCHEDULING
+    appointments: '/appointments',
+    // @sfdc-extension-block-end SFDC_EXT_APPOINTMENT_SCHEDULING
     maintenance: '/maintenance',
     logout: '/logout',
     componentPreview: '/preview/component',
@@ -126,9 +136,18 @@ export const routes = {
  * No site prefix — excluded via `config.server.ts` → `url.excludeRoutes`.
  */
 export const resourceRoutes = {
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeCartReview: '/resource/store-cart-review',
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    authRecovery: '/resource/auth-recovery',
+    cartSubstitutes: '/resource/cart-substitutes',
     cartItemAdd: '/action/cart-item-add',
+    cartReorder: '/action/cart-reorder',
     cartItemRemove: '/action/cart-item-remove',
+    cartItemsRemove: '/action/cart-items-remove',
     cartItemUpdate: '/action/cart-item-update',
+    basketPaymentSelection: '/action/basket-payment-selection',
+    cartItemSubstitute: '/action/cart-item-substitute',
     cartBundleAdd: '/action/cart-bundle-add',
     cartBundleUpdate: '/action/cart-bundle-update',
     cartSetAdd: '/action/cart-set-add',
@@ -137,6 +156,7 @@ export const resourceRoutes = {
     placeOrder: '/action/place-order',
     placeOrderPrepare: '/action/place-order-prepare',
     placeOrderFinalize: '/action/place-order-finalize',
+    placeOrderRecover: '/action/place-order-recover',
     updateBasketBillingAddress: '/resource/update-basket-billing-address',
     wishlistAdd: '/action/wishlist-add',
     wishlistRemove: '/action/wishlist-remove',
@@ -159,21 +179,33 @@ export const resourceRoutes = {
     customerPreferencesUpdate: '/action/customer-preferences-update',
     cartPickupStoreUpdate: '/action/cart-pickup-store-update',
     setSelectedStore: '/action/set-selected-store',
+    // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+    storeChangeStatus: '/resource/store-change-status',
     addReview: '/action/add-review',
     recommendations: '/resource/recommendations',
     basketProducts: '/resource/basket-products',
+    basketRefresh: '/resource/basket-refresh',
     reviewsSummary: '/resource/reviews-summary',
     // @sfdc-extension-line SFDC_EXT_SHIPPING_DELIVERY
     shippingDestination: '/resource/shipping-destination',
     categoryProducts: '/resource/category-products',
+    storeStock: '/resource/store-stock',
+    orderedProducts: '/resource/ordered-products',
+    lastOrder: '/resource/last-order',
     stores: '/resource/stores',
     analyticsProxy: '/resource/analytics-proxy',
+    analyticsIdentity: '/analytics-identity',
     apiClient: '/resource/api/client/:resource',
     passkeyStatus: '/resource/passkey-status',
     turnstileSession: '/resource/turnstile-session',
+    cimulateTokenBridge: '/resource/cimulate-token-bridge',
+    cimulateContext: '/resource/cimulate-context',
+    cimulateCart: '/resource/cimulate-cart',
+    productUrlMapping: '/resource/product-url-mapping',
     passkeyDeleteCredential: '/action/passkey-delete-credential',
     passkeyStartAuthentication: '/action/passkey-start-authentication',
     passkeyFinishAuthentication: '/action/passkey-finish-authentication',
+    exitSharePreview: '/action/exit-share-preview',
 } as const;
 
 /**

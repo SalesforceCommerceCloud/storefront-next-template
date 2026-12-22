@@ -16,7 +16,7 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { act, type ReactNode, type ComponentProps } from 'react';
-import { mockAltSiteObject } from '@/test-utils/config';
+import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import CheckoutFormPage from '@/components/checkout/checkout-form-page';
 
 // Type definitions for mock components
@@ -242,6 +242,7 @@ vi.mock('@/providers/cart-store', () => ({
 vi.mock('@/providers/basket', () => ({
     useBasket: () => mockUseBasket(),
     useBasketHydrated: () => true,
+    useBasketUpdater: () => vi.fn(),
 }));
 
 // Mock React Router hooks
@@ -250,10 +251,12 @@ vi.mock('react-router', async () => {
     return {
         ...actual,
         useActionData: () => mockUseActionData(),
+        useFormAction: () => '.',
         useNavigation: () => mockUseNavigation(),
         useFetcher: () => ({
             data: null,
             state: 'idle',
+            load: vi.fn(),
             submit: vi.fn(),
             Form: ({ children, ...props }: MockFormProps) => <form {...props}>{children}</form>,
         }),
@@ -298,6 +301,9 @@ vi.mock('@salesforce/storefront-next-runtime/config', () => ({
                 einstein: { enabled: true },
             },
         },
+        commerce: {
+            perCurrencyShippingMethodIds: false,
+        },
     })),
 }));
 
@@ -307,6 +313,7 @@ vi.mock('@salesforce/storefront-next-runtime/site-context', async (importOrigina
         ...actual,
         useSite: vi.fn(() => ({
             site: { id: mockAltSiteObject.id, defaultLocale: mockAltSiteObject.defaultLocale },
+            locale: mockAltLocale,
             language: mockAltSiteObject.defaultLocale,
             currency: mockAltSiteObject.defaultCurrency,
         })),

@@ -15,13 +15,21 @@
  */
 import { DELIVERY_OPTIONS, type DeliveryOption } from '@/extensions/bopis/constants';
 import { useTranslation } from 'react-i18next';
-import { Store, ShoppingCart } from 'lucide-react';
+import { Store, ShoppingCart, Calendar } from 'lucide-react';
 import { FulfillmentOptionDropdown } from '@/components/fulfillment/fulfillment-option-dropdown';
+
 export interface PickupOrDeliveryDropdownProps {
     value: DeliveryOption;
     onChange: (v: DeliveryOption) => void;
     isPickupDisabled?: boolean;
     isDeliveryDisabled?: boolean;
+    isDeliverySlotDisabled?: boolean;
+    /** Show the "Pick a Time Slot" option (delivery-slot mode). */
+    showDeliverySlot?: boolean;
+    /** Hide the "Pick Up in Store" option (e.g. when delivery slots supersedes BOPIS). Defaults to true. */
+    showPickup?: boolean;
+    /** Hide the standard "Ship to Address" option (e.g. delivery-slots store mode). Defaults to true. */
+    showDelivery?: boolean;
 }
 
 export default function PickupOrDeliveryDropdown({
@@ -29,23 +37,46 @@ export default function PickupOrDeliveryDropdown({
     onChange,
     isPickupDisabled = false,
     isDeliveryDisabled = false,
+    isDeliverySlotDisabled = false,
+    showDeliverySlot = false,
+    showPickup = true,
+    showDelivery = true,
 }: PickupOrDeliveryDropdownProps) {
     const { t } = useTranslation('extBopis');
     const options = [
-        {
-            id: DELIVERY_OPTIONS.DELIVERY,
-            order: 10,
-            label: t('deliveryOptions.pickupOrDelivery.delivery'),
-            menuLabel: t('deliveryOptions.pickupOrDelivery.shipToAddress'),
-            availability: { available: !isDeliveryDisabled },
-        },
-        {
-            id: DELIVERY_OPTIONS.PICKUP,
-            order: 20,
-            label: t('deliveryOptions.pickupOrDelivery.storePickupLabel'),
-            menuLabel: t('deliveryOptions.pickupOrDelivery.storePickup'),
-            availability: { available: !isPickupDisabled },
-        },
+        ...(showDelivery
+            ? [
+                  {
+                      id: DELIVERY_OPTIONS.DELIVERY,
+                      order: 10,
+                      label: t('deliveryOptions.pickupOrDelivery.delivery'),
+                      menuLabel: t('deliveryOptions.pickupOrDelivery.shipToAddress'),
+                      availability: { available: !isDeliveryDisabled },
+                  },
+              ]
+            : []),
+        ...(showPickup
+            ? [
+                  {
+                      id: DELIVERY_OPTIONS.PICKUP,
+                      order: 20,
+                      label: t('deliveryOptions.pickupOrDelivery.storePickupLabel'),
+                      menuLabel: t('deliveryOptions.pickupOrDelivery.storePickup'),
+                      availability: { available: !isPickupDisabled },
+                  },
+              ]
+            : []),
+        ...(showDeliverySlot
+            ? [
+                  {
+                      id: DELIVERY_OPTIONS.DELIVERY_SLOT,
+                      order: 30,
+                      label: t('deliveryOptions.pickupOrDelivery.deliverySlot', 'Pick a Time Slot'),
+                      menuLabel: t('deliveryOptions.pickupOrDelivery.deliverySlotMenu', 'Store Delivery or Collection'),
+                      availability: { available: !isDeliverySlotDisabled },
+                  },
+              ]
+            : []),
     ];
 
     return (
@@ -53,13 +84,11 @@ export default function PickupOrDeliveryDropdown({
             value={value}
             options={options}
             onChange={onChange}
-            renderIcon={(option) =>
-                option.id === DELIVERY_OPTIONS.PICKUP ? (
-                    <Store className="size-3" />
-                ) : (
-                    <ShoppingCart className="size-3" />
-                )
-            }
+            renderIcon={(option) => {
+                if (option.id === DELIVERY_OPTIONS.PICKUP) return <Store className="size-3" />;
+                if (option.id === DELIVERY_OPTIONS.DELIVERY_SLOT) return <Calendar className="size-3" />;
+                return <ShoppingCart className="size-3" />;
+            }}
         />
     );
 }

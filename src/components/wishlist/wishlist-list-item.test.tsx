@@ -205,7 +205,6 @@ describe('WishlistListItem', () => {
         mockGetConfig.mockReturnValue({
             commerce: {
                 api: {
-                    proxy: '/mobify/proxy/api',
                     organizationId: 'test-org',
                     siteId: 'test-site',
                 },
@@ -570,6 +569,25 @@ describe('WishlistListItem', () => {
             fireEvent.click(screen.getByRole('button', { name: t('product:addToCart') }));
 
             expect(mockHandleAddToCart).toHaveBeenCalled();
+        });
+
+        test.each([
+            { unit: 'kg', minOrderQuantity: 0.1, stepQuantity: 0.1 },
+            { unit: 'lb', minOrderQuantity: 0.25, stepQuantity: 0.25 },
+            { unit: 'piece', minOrderQuantity: 2, stepQuantity: 1 },
+        ])('quick add starts at the native $minOrderQuantity $unit instead of bookmarked quantity1', (nativeRules) => {
+            const product = { ...variantProduct, ...nativeRules };
+            renderWithRouter(
+                <WishlistListItem product={product} wishlistItem={variantWishlistItem} onRemove={vi.fn()} />
+            );
+            expect(useProductActions).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    product,
+                    initialQuantity: nativeRules.minOrderQuantity,
+                })
+            );
+            fireEvent.click(screen.getByRole('button', { name: t('product:addToCart') }));
+            expect(mockHandleAddToCart).toHaveBeenCalledOnce();
         });
 
         test('useProductActions hook handles errors internally', () => {

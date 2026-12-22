@@ -25,16 +25,20 @@ import type { PageWithComponentData } from '@/lib/page-designer/page-loader.serv
 import { useIsInCriticalRegion } from './critical-component-context';
 import {
     useRegionContext,
-    useDesignContext,
+    useLiveClientData,
     usePageDesignerMode,
     PageDesignerPageMetadataProvider,
 } from '@salesforce/storefront-next-runtime/design/react/core';
+import { useComponentData } from './component-data-context';
 
-// Mock the Component wrapper
+// Mock the Component wrapper. The data probe observes the merged context without
+// reimplementing Region's page/data selection.
+const componentDataProbe = vi.fn();
 vi.mock('./component', () => ({
-    Component: ({ component }: { component: { id: string; typeId: string } }) => (
-        <div data-testid={`component-${component.id}`}>{component.typeId}</div>
-    ),
+    Component: ({ component }: { component: { id: string; typeId: string } }) => {
+        componentDataProbe(useComponentData());
+        return <div data-testid={`component-${component.id}`}>{component.typeId}</div>;
+    },
 }));
 
 vi.mock('@/lib/page-designer/critical-region', () => ({
@@ -77,21 +81,9 @@ vi.mock('@salesforce/storefront-next-runtime/design/react/core', async (importOr
     ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/design/react/core')>()),
     useRegionContext: vi.fn(() => ({})),
     usePageDesignerMode: vi.fn(() => ({ isDesignMode: false })),
-    useDesignContext: vi.fn(() => null),
+    useLiveClientData: vi.fn(() => ({ page: null, data: null })),
     PageDesignerPageMetadataProvider: vi.fn(({ children }: { children: React.ReactNode }) => <>{children}</>),
 }));
-
-// <Region> reads `config.features.livePreview` to gate the live-page swap. The
-// live-page tests below depend on it being enabled; other tests keep the design
-// context null, so the flag value is irrelevant to them.
-vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    useConfig: () => ({ features: { livePreview: true } }),
-}));
-
-// The live page reaches <Region> via `useDesignContext().pageDesignerConfig.page`.
-// This helper builds the minimal context shape the component reads.
-const designContextWithPage = (page: ShopperExperience.schemas['Page'] | null) =>
-    ({ pageDesignerConfig: page ? { page } : null }) as ReturnType<typeof useDesignContext>;
 
 describe('Region', () => {
     beforeEach(() => {
@@ -99,10 +91,12 @@ describe('Region', () => {
         capturedCriticalRegion = false;
         regionWrapperSuspension = undefined;
         regionWrapperSuspendAttempts = 0;
+        componentDataProbe.mockReset();
         vi.clearAllMocks();
+        vi.mocked(useLiveClientData).mockReturnValue({ page: null, data: null });
         // clearAllMocks resets call records but not mockReturnValue overrides, so re-assert the
         // default here — otherwise a design-mode test would leak isDesignMode:true into later tests.
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false, registry: null });
         vi.mocked(useIsInCriticalRegion).mockReturnValue(false);
     });
 
@@ -349,7 +343,7 @@ describe('Region', () => {
         // W-23729804: an empty *component-mode* region must still render its droppable RegionWrapper
         // in Page Designer design mode — matching page mode — so it registers as a drop target (e.g.
         // an empty Grid column). Without forwarding isDesignMode, component mode returned null here.
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
         const emptyRegion = { id: 'empty-region', components: [] };
         const mockComponent = {
             id: 'test-component',
@@ -984,9 +978,8 @@ describe('Region', () => {
     });
 
     describe('live page override (design layer)', () => {
-        // The design layer pushes a page dynamically through the design context's
-        // `pageDesignerConfig.page`. When a live page is present, <Region> renders it
-        // in place of the loader-resolved page.
+        // The SDK owns capability negotiation and registry collection. Region only
+        // merges the page and data returned by `useLiveClientData`.
         const liveRegion = {
             id: 'test-region',
             components: [
@@ -1003,15 +996,16 @@ describe('Region', () => {
             regions: [liveRegion],
         };
 
-        afterEach(() => {
-            // Restore the default stub so sibling tests keep seeing no live page.
-            vi.mocked(useDesignContext).mockReturnValue(null);
-        });
+        const useLivePage = (data: Record<string, Promise<unknown>> | null = null) => {
+            vi.mocked(useLiveClientData).mockReturnValue({ page: livePage, data });
+        };
 
         it('renders the live page components instead of the resolved page', async () => {
-            vi.mocked(useDesignContext).mockReturnValue(designContextWithPage(livePage));
+            useLivePage();
 
             render(<Region page={mockPage} regionId="test-region" />);
+
+            expect(vi.mocked(useLiveClientData)).toHaveBeenCalledWith({ regionId: 'test-region', isRoot: true });
 
             await waitFor(() => {
                 // Live page's component wins…
@@ -1022,7 +1016,7 @@ describe('Region', () => {
         });
 
         it('renders the live page region even when the resolved page is null', async () => {
-            vi.mocked(useDesignContext).mockReturnValue(designContextWithPage(livePage));
+            useLivePage();
 
             render(<Region page={null} regionId="test-region" />);
 
@@ -1031,27 +1025,67 @@ describe('Region', () => {
             });
         });
 
-        it('provides componentData from the resolved page while rendering the live regions', async () => {
-            vi.mocked(useDesignContext).mockReturnValue(designContextWithPage(livePage));
+        it('merges resolved data with live data, letting the live promise win a collision', async () => {
+            const resolvedPromise = Promise.resolve({ source: 'resolved' });
+            const retainedPromise = Promise.resolve({ source: 'retained' });
+            const livePromise = Promise.resolve({ source: 'live' });
+            useLivePage({ 'live-component': livePromise });
 
-            const componentData = { 'live-component': Promise.resolve({ foo: 'bar' }) };
             const resolvedPage: PageWithComponentData = {
                 id: 'resolved-page',
                 typeId: 'testPage',
                 regions: [mockRegion],
-                componentData,
+                componentData: {
+                    'live-component': resolvedPromise,
+                    'retained-component': retainedPromise,
+                },
             };
 
             render(<Region page={resolvedPage} regionId="test-region" />);
 
             await waitFor(() => {
                 expect(screen.getByTestId('component-live-component')).toBeInTheDocument();
-                expect(screen.queryByTestId('component-component-1')).not.toBeInTheDocument();
             });
+            const merged = componentDataProbe.mock.calls.at(-1)?.[0] as Record<string, Promise<unknown>>;
+            expect(merged['live-component']).toBe(livePromise);
+            expect(merged['retained-component']).toBe(retainedPromise);
+            expect(merged['live-component']).not.toBe(resolvedPromise);
+        });
+
+        it('keeps a component region on its component prop', async () => {
+            useLivePage();
+
+            render(
+                <Region
+                    component={
+                        {
+                            id: 'nested-component',
+                            typeId: 'commerce_layouts.grid',
+                            regions: [mockRegion],
+                            designMetadata: {
+                                id: 'nested-component',
+                                isFragment: false,
+                                isVisible: true,
+                                isLocalized: false,
+                            },
+                        } as ComponentType
+                    }
+                    regionId="test-region"
+                />
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('component-component-1')).toBeInTheDocument();
+                expect(screen.queryByTestId('component-live-component')).not.toBeInTheDocument();
+            });
+            expect(vi.mocked(useLiveClientData)).toHaveBeenCalledWith({ regionId: 'test-region', isRoot: false });
+            expect(componentDataProbe).toHaveBeenCalledTimes(2);
+            expect(componentDataProbe).toHaveBeenNthCalledWith(1, undefined);
+            expect(componentDataProbe).toHaveBeenNthCalledWith(2, undefined);
         });
 
         it('returns the errorElement when the live page lacks the requested region', async () => {
-            vi.mocked(useDesignContext).mockReturnValue(designContextWithPage(livePage));
+            useLivePage();
 
             render(
                 <Region

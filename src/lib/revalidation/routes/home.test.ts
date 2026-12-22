@@ -35,6 +35,24 @@ function buildArgs(overrides: Partial<ShouldRevalidateFunctionArgs> = {}): Shoul
 }
 
 describe('home shouldRevalidate', () => {
+    test.each([
+        ['?mode=PREVIEW&pageId=A&pdToken=one', '?mode=PREVIEW&pageId=B&pdToken=one', true],
+        ['?mode=PREVIEW&pageId=A&pdToken=one', '?mode=PREVIEW&pageId=A&pdToken=two', true],
+        ['?mode=EDIT&pageId=A', '?mode=PREVIEW&pageId=A', true],
+        ['?mode=PREVIEW&pageId=A', '?pageId=A', true],
+        ['', '?mode=PREVIEW&pageId=A', true],
+        ['?mode=PREVIEW&pageId=A', '?mode=PREVIEW&pageId=A&utm_source=new', false],
+        ['?pageId=A', '?pageId=B', false],
+    ])('handles preview inputs %s → %s without broadening tracking revalidation', (current, next, expected) => {
+        expect(
+            shouldRevalidate(
+                buildArgs({
+                    currentUrl: new URL(`http://localhost/${current}`),
+                    nextUrl: new URL(`http://localhost/${next}`),
+                })
+            )
+        ).toBe(expected);
+    });
     test('opts out on a plain same-URL re-render', () => {
         expect(shouldRevalidate(buildArgs())).toBe(false);
     });
@@ -47,7 +65,7 @@ describe('home shouldRevalidate', () => {
         expect(shouldRevalidate(buildArgs({ defaultShouldRevalidate: false }))).toBe(false);
     });
 
-    test('opts out on navigation to a different path', () => {
+    test('refreshes metadata on navigation to a different path', () => {
         expect(
             shouldRevalidate(
                 buildArgs({
@@ -55,7 +73,7 @@ describe('home shouldRevalidate', () => {
                     nextUrl: new URL('http://localhost/'),
                 })
             )
-        ).toBe(false);
+        ).toBe(true);
     });
 
     test('opts out when only search params change (URL-driven filtering)', () => {
@@ -80,6 +98,20 @@ describe('home shouldRevalidate', () => {
         ).toBe(false);
     });
 
+    test.each([
+        '/RefArchGlobal/fr-FR/',
+        '/SecondSite/en-US/',
+    ])('refreshes metadata when switching home to %s', (pathname) => {
+        expect(
+            shouldRevalidate(
+                buildArgs({
+                    currentUrl: new URL('https://store.example/RefArchGlobal/en-US/'),
+                    nextUrl: new URL(pathname, 'https://store.example'),
+                })
+            )
+        ).toBe(true);
+    });
+
     // The motivating case: a non-navigating mutation (e.g. add-to-cart from the quick view modal) posts to a
     // resource route on the same URL. Without the opt-out this re-runs the home loader's four fetches for no
     // observable change. Assert the full cross-product of every action/resource endpoint the storefront exposes
@@ -88,10 +120,28 @@ describe('home shouldRevalidate', () => {
     // (set-site-context, update-shopper-context), which genuinely change the loader's SCAPI output and are
     // asserted separately below.
     const FORM_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
-    const LOADER_RELEVANT: string[] = [resourceRoutes.setSiteContext, resourceRoutes.updateShopperContext];
+    const LOADER_RELEVANT: string[] = [
+        resourceRoutes.setSiteContext,
+        resourceRoutes.updateShopperContext,
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        resourceRoutes.setSelectedStore,
+    ];
+    const AUTH_COMPLETION: string[] = [
+        resourceRoutes.verifyPasswordlessOtp,
+        resourceRoutes.passkeyFinishAuthentication,
+        resourceRoutes.postOrderRegister,
+    ];
+    test.each([
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        resourceRoutes.setSelectedStore,
+        ...AUTH_COMPLETION,
+    ])('refreshes identity-dependent data after %s', (formAction) => {
+        expect(shouldRevalidate(buildArgs({ formMethod: 'POST', formAction }))).toBe(true);
+    });
     const resourceRouteMethodCombos = Object.entries(resourceRoutes)
         .filter(([, formAction]) => !LOADER_RELEVANT.includes(formAction))
-        .flatMap(([name, formAction]) => FORM_METHODS.map((formMethod) => [formMethod, name, formAction] as const));
+        .flatMap(([name, formAction]) => FORM_METHODS.map((formMethod) => [formMethod, name, formAction] as const))
+        .filter(([method, , path]) => method === 'GET' || !AUTH_COMPLETION.includes(path));
 
     test.each(resourceRouteMethodCombos)('opts out on a %s submission to %s (%s)', (formMethod, _name, formAction) => {
         expect(shouldRevalidate(buildArgs({ formMethod, formAction }))).toBe(false);
@@ -273,6 +323,16 @@ describe('home shouldRevalidate — integration with React Router', () => {
             { initialEntries: ['/RefArchGlobal/en-US/'] }
         );
     }
+
+    test('changing locale on the reused home route re-runs its loader', async () => {
+        const homeLoader = vi.fn(() => ({ ok: true }));
+        const router = buildRouter(homeLoader);
+        await router.navigate('/RefArchGlobal/en-US/');
+        const before = homeLoader.mock.calls.length;
+        await router.navigate('/RefArchGlobal/fr-FR/');
+        expect(homeLoader.mock.calls.length).toBe(before + 1);
+        router.dispose();
+    });
 
     test('logout submitted while on home re-runs the home loader', async () => {
         const homeLoader = vi.fn(() => ({ ok: true }));

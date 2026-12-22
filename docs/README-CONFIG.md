@@ -65,19 +65,20 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `COMMERCE_API_SLAS_SECRET` | `src/lib/api-clients.server.ts`, `e2e/src/utils/scapi-helper.ts` | Required only with private-client SCAPI auth. |
+| `COMMERCE_API_SLAS_SECRET` | `src/lib/api-clients.server.ts`, `e2e/src/utils/scapi-helper.ts` | Required with private-client SCAPI auth and Client Context Token authorization. |
 | `GUEST_ORDER_LOOKUP_COOKIE_SECRET` | `src/lib/order/session.server.ts` | Signs the guest order lookup state cookie. Required whenever `guestOrderLookup.enabled` is `true` — falls back to `CLIENT_SECRET`, but that's rarely set (only present with private-client SCAPI auth), so set this explicitly. Unset in either var → the feature fails closed with a `CONFIGURATION_ERROR`, not silent breakage. |
 | `MARKETING_CLOUD_CLIENT_ID`, `MARKETING_CLOUD_CLIENT_SECRET`, `MARKETING_CLOUD_AUTH_BASE_URL`, `MARKETING_CLOUD_REST_BASE_URL` | Passwordless login email delivery | Required only when `passwordlessLogin.mode = 'email'` and you ship your own MC tenant. |
 | `SCAPI_PROXY_HOST` | `vite-plugins/env-validation.ts`, `src/middlewares/app-config.server.ts` | Internal-developer-only override (workspace proxy). |
+| `AGENT_MYDOMAIN` | Cimulate Token Bridge | Optional Core My Domain hostname used for Shopper Agent identity linking, for example `example.my.salesforce.com`. Set only when Cimulate identity linking is enabled. |
+| `AGENT_MYDOMAIN_ALLOWED_HOST` | Cimulate Token Bridge | Optional exact-host override for controlled environments whose Core My Domain does not use the public `*.my.salesforce.com` suffix. Must exactly match `AGENT_MYDOMAIN`; no schemes, paths, ports, or wildcards. |
 
 ### Optional `PUBLIC__*` overrides (defaults in `config.server.ts`)
 
 | Variable | Default | Effect |
 |---|---|---|
-| `PUBLIC__app__commerce__api__proxy` | `/mobify/proxy/api` | SCAPI proxy path |
 | `PUBLIC__app__commerce__api__callback` | `/callback` | OAuth callback path |
-| `PUBLIC__app__commerce__api__privateKeyEnabled` | `false` | Use private SLAS client |
 | `PUBLIC__app__hybrid__enabled` | `false` | Hybrid PWA mode |
+| `PUBLIC__app__auth__clientContextTokenEnabled` | `false` | Enable server-only Client Context Token authorization for eligible guest SCAPI operations. Requires a private SLAS client, `COMMERCE_API_SLAS_SECRET`, and Hybrid Auth disabled. |
 | `PUBLIC__app__auth__otpLength` | `6` | OTP length (6 or 8) |
 | `PUBLIC__app__features__passwordlessLogin__mode` | `email` | `email` \| `callback` |
 | `PUBLIC__app__features__otpRequest__mode` | `email` | `email` \| `callback` |
@@ -90,13 +91,14 @@ Every variable the storefront recognizes is listed here. Set the **Required** ro
 | `PUBLIC__app__defaultSiteId` | (single-site default) | Override default site |
 | `PUBLIC__app__commerce__sites` | (single-site default) | Multi-site JSON config |
 | `PUBLIC__app__cookies__domain` | host-only | Global default cookie domain for all cookies (e.g. `.example.com`); per-site `commerce.sites[].cookies.domain` overrides it |
-| `PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds` | from API response | Override guest refresh-token TTL |
+| `PUBLIC__app__commerce__api__guestSessionExpirySeconds` | 30 days | Override the CCT guest session lifetime, capped at 30 days. |
+| `PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds` | from API response | Override guest refresh-token TTL. |
 | `PUBLIC__app__commerce__api__registeredRefreshTokenExpirySeconds` | from API response | Override registered refresh-token TTL |
 | `PUBLIC__app__features__googleCloudAPI__apiKey` | — | Google Address Autocomplete |
 | `PUBLIC__app__security__turnstile__enabled` | `false` | Turnstile bot protection |
 | `PUBLIC__app__security__turnstile__sites` | — | Turnstile per-site configuration |
-| `PUBLIC__app__commerce__shopperAgent` | disabled | Shopper Agent (Commerce Client messaging widget) config (JSON string). Preferred over the legacy `PUBLIC__app__cimulateAgent`; when both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. |
-| `PUBLIC__app__cimulateAgent` | disabled | **Deprecated.** Legacy alias for the Shopper Agent widget config. Kept for backward compatibility — new deployments should use `PUBLIC__app__commerce__shopperAgent`. |
+| `PUBLIC__app__commerce__shopperAgent` | off until the 4 required fields are set | Shopper Agent (Commerce Client messaging widget) config (JSON string). Preferred over the legacy `PUBLIC__app__cimulateAgent`; when both are set, `commerce.shopperAgent` wins and `cimulateAgent` is ignored. |
+| `PUBLIC__app__cimulateAgent` | off until the 4 required fields are set | **Deprecated.** Legacy alias for the Shopper Agent widget config. Kept for backward compatibility — new deployments should use `PUBLIC__app__commerce__shopperAgent`. |
 
 ### Optional non-`PUBLIC__` runtime/deploy variables
 
@@ -595,6 +597,41 @@ On by default. When on, live site data synced through the MRT Data Store replace
 
 The MRT Data Store includes the site named by `defaultSiteId`. If it doesn't, or the data store entry is unavailable or yields no usable sites, the storefront keeps serving the static `commerce.sites` and logs a warning rather than failing the request. See the "MRT Data Store Sites" section in [README-MULTI-SITE.md](./README-MULTI-SITE.md#mrt-data-store-sites) for the fallback rules and why the alias maps stay static.
 
+### Custom Preferences
+
+Read custom site and global preferences in a loader or action. Each getter resolves to an `id → value` map, or `null` if no preferences are available.
+
+```typescript
+import { getCustomGlobalPreferencesLazy, getSitePreferencesLazy } from '@salesforce/storefront-next-runtime/data-store';
+
+export async function loader({ context }: Route.LoaderArgs) {
+    const sitePreferences = await getSitePreferencesLazy(context);
+    return { minimumDeliveryValue: sitePreferences?.minimumDeliveryValue };
+}
+```
+
+On Managed Runtime, preferences come from the MRT Data Store. Production builds running elsewhere get them from the Shopper Configurations API instead. `pnpm dev` uses a local data store (see `SFNEXT_DATA_STORE_DEFAULTS`), so it doesn't use this fallback. The `app_storefrontnext_base` cartridge adds them to that response as `c_customSitePreferences` and `c_customGlobalPreferences`. The fallback needs:
+
+- The `app_storefrontnext_base` cartridge on the instance's cartridge path
+- `shopperConfigurationsLoaderMiddleware` in `src/root.tsx`, after `siteContextMiddleware` (included by default)
+
+The API is called only when a getter needs it, at most once per request. To reuse the preferences across requests, set `MRT_DATA_STORE_CACHE_ENABLED=true`. The cache is in memory, so it works outside Managed Runtime too. `MRT_DATA_STORE_CACHE_TTL` sets how long they are kept, in milliseconds (default `300000`).
+
+```bash
+# MRT_DATA_STORE_CACHE_ENABLED=true
+# MRT_DATA_STORE_CACHE_TTL=300000
+```
+
+If the call fails, or the response doesn't include the preferences, the getters resolve as if no preferences were set rather than failing the request. Setting `SFNEXT_DATA_STORE_UNAVAILABLE_MODE=throw` turns the fallback off: requests fail instead. `src/middlewares/shopper-configurations-loader.server.ts` is the only place that reads the cartridge's field names. If you rename them in your cartridge, update them there too.
+
+### Per-Currency Shipping Method IDs
+
+Off by default. When on, pickup/BOPIS shipping-method detection recognizes **currency-suffixed** method IDs (e.g. `005-usd`, `005-gbp`) that match the site's **supported currencies** in addition to the base ID (`005`). Enable it for a vertical whose dataset ships one shipping method per currency with distinct IDs — the only representation SFCC's site import accepts for per-currency price tables (a repeated `method-id` clobbers on import). Leave it off for single-currency datasets, which keep the legacy exact-ID (`005`) behavior. When on, pickup detection checks if the method ID matches `005-{currency}` for any currency in the site's `supportedCurrencies` array.
+
+```bash
+# PUBLIC__app__commerce__perCurrencyShippingMethodIds=true
+```
+
 ### Hybrid Proxy (local development only)
 
 Silent HTTP proxying with cookie rewriting for a unified storefront experience. Local-dev only — production routing should use Cloudflare eCDN. Requires `SFCC_ORIGIN` and `PUBLIC__app__defaultSiteId`.
@@ -638,14 +675,19 @@ See [README-TURNSTILE.md](./README-TURNSTILE.md) and `e2e/feature-specs/checkout
 
 ```bash
 # Preferred (new)
-# PUBLIC__app__commerce__shopperAgent='{"enabled":true,"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
+# PUBLIC__app__commerce__shopperAgent='{"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
 
 # Legacy (deprecated) — still supported for backward compatibility.
 # When both are set, PUBLIC__app__commerce__shopperAgent wins and PUBLIC__app__cimulateAgent is ignored.
-# PUBLIC__app__cimulateAgent='{"enabled":true,"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
+# PUBLIC__app__cimulateAgent='{"provider":"commerce-client","commerceClientScriptSourceUrl":"https://...","scrt2Url":"https://...","salesforceOrgId":"...","esDeveloperName":"..."}'
+
+# AGENT_MYDOMAIN=example.internal.salesforce.com
+# AGENT_MYDOMAIN_ALLOWED_HOST=example.internal.salesforce.com
 ```
 
-Set as a single JSON string. Required fields: `enabled`, `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName`. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the top-level naming leaves room for other agent implementations in the future. Optional `cc_`-prefixed keys (e.g. `cc_widgetPosition`, `cc_isOpen`, `cc_capabilitiesVersion`, `cc_enableDownloadTranscript`, `cc_progressStepsLimit`) tune the widget; some have defaults and the rest fall back to the widget's own default. See `src/components/cimulate/README.md` for the full list and setup.
+Set as a single JSON string. Required fields: `commerceClientScriptSourceUrl`, `scrt2Url`, `salesforceOrgId`, `esDeveloperName` — the agent is enabled once all four are set (set `"enabled": false` to turn it off). Header text, disclaimer, display mode, panel width, and logo fall back to `SHOPPER_AGENT_DEFAULTS` and the `shopperAgent` translations when not set in the env var. Today the widget is provided by Cimulate (`provider: 'commerce-client'`); the top-level naming leaves room for other agent implementations in the future. Optional `cc_`-prefixed keys (e.g. `cc_widgetPosition`, `cc_isOpen`, `cc_capabilitiesVersion`, `cc_enableDownloadTranscript`, `cc_progressStepsLimit`) tune the widget; some have defaults and the rest fall back to the widget's own default. See `src/components/cimulate/README.md` for the full list and setup.
+The identity lifecycle requires Commerce Client widget 1.39.0 or newer and the server-only `AGENT_MYDOMAIN`. The browser sends only a single-use AuthLink key to the storefront; SLAS tokens remain in server auth context. See `src/components/cimulate/README.md` for setup.
+
 
 ### Cookie domain
 
@@ -660,11 +702,12 @@ site. Unset = host-only scoping; setting a domain is opt-in.
 See [Cookie Domain Configuration](./README-COOKIE-DOMAIN.md) for the full guide, including the
 matching Business Manager setting and rollout guidance.
 
-### Refresh-token expiry overrides
+### Guest session and refresh-token expiry overrides
 
-If unset, the storefront uses the expiry returned by SCAPI.
+CCT guest sessions use the configured session lifetime or 30 days when unset. Legacy refresh tokens use the expiry returned by SCAPI when their override is unset.
 
 ```bash
+# PUBLIC__app__commerce__api__guestSessionExpirySeconds=1800               # CCT guest session: 30 minutes
 # PUBLIC__app__commerce__api__guestRefreshTokenExpirySeconds=2592000        # ~30 days
 # PUBLIC__app__commerce__api__registeredRefreshTokenExpirySeconds=7776000   # ~90 days
 ```

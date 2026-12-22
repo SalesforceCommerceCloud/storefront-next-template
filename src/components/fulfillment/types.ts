@@ -14,12 +14,8 @@
  * limitations under the License.
  */
 
-export const FULFILLMENT_OPTION_IDS = {
-    DELIVERY: 'delivery',
-    PICKUP: 'pickup',
-} as const;
-
-export type FulfillmentOptionId = (typeof FULFILLMENT_OPTION_IDS)[keyof typeof FULFILLMENT_OPTION_IDS];
+import { FULFILLMENT_OPTION_IDS, type FulfillmentOptionId } from '@/types/fulfillment';
+export { FULFILLMENT_OPTION_IDS, type FulfillmentOptionId };
 
 export type FulfillmentMetadataValue =
     | string

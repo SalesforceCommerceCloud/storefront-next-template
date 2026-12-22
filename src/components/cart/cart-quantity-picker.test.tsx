@@ -76,6 +76,8 @@ describe('CartQuantityPicker', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 2,
             stockValidationError: null,
             stockMax: undefined,
@@ -104,6 +106,8 @@ describe('CartQuantityPicker', () => {
 
     test('displays stock validation error when present', () => {
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 5,
             stockValidationError: 'Only 3 left in stock',
             stockMax: 3,
@@ -130,6 +134,8 @@ describe('CartQuantityPicker', () => {
 
     test('shows remove confirmation dialog when showRemoveConfirmation is true', () => {
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 0,
             stockValidationError: null,
             stockMax: undefined,
@@ -159,6 +165,8 @@ describe('CartQuantityPicker', () => {
         const user = userEvent.setup();
 
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 0,
             stockValidationError: null,
             stockMax: undefined,
@@ -182,6 +190,8 @@ describe('CartQuantityPicker', () => {
         const user = userEvent.setup();
 
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 0,
             stockValidationError: null,
             stockMax: undefined,
@@ -241,6 +251,8 @@ describe('CartQuantityPicker', () => {
 
     test('confirmation dialog has correct aria labels', () => {
         vi.mocked(useCartQuantityUpdate).mockReturnValue({
+            flushQuantityUpdate: vi.fn(),
+            cancelQuantityUpdate: vi.fn(),
             quantity: 0,
             stockValidationError: null,
             stockMax: undefined,
@@ -331,6 +343,8 @@ describe('CartQuantityPicker', () => {
 
         test('hides stock validation error when disabled is true', () => {
             vi.mocked(useCartQuantityUpdate).mockReturnValue({
+                flushQuantityUpdate: vi.fn(),
+                cancelQuantityUpdate: vi.fn(),
                 quantity: 5,
                 stockValidationError: 'Only 3 left in stock',
                 stockMax: 3,
@@ -351,6 +365,8 @@ describe('CartQuantityPicker', () => {
 
         test('shows stock validation error when disabled is false', () => {
             vi.mocked(useCartQuantityUpdate).mockReturnValue({
+                flushQuantityUpdate: vi.fn(),
+                cancelQuantityUpdate: vi.fn(),
                 quantity: 5,
                 stockValidationError: 'Only 3 left in stock',
                 stockMax: 3,
@@ -402,7 +418,7 @@ describe('CartQuantityPicker', () => {
             expect(quantityInput).toHaveAttribute('max', '0');
         });
 
-        test('should not set max attribute when max prop is undefined', () => {
+        test('preserves an unspecified input maximum when no product cap is provided', () => {
             renderComponent(defaultProps);
 
             const quantityInput = screen.getByDisplayValue('2');

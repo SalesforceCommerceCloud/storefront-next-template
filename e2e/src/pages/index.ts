@@ -24,6 +24,7 @@
  * 3. The page object will automatically be available via inject()
  */
 export const pageObjects = {
+    trackingConsentPage: './src/pages/tracking-consent.page.ts',
     storefrontPage: './src/pages/storefront.page.ts',
     cartPage: './src/pages/cart.page.ts',
     checkoutPage: './src/pages/checkout.page.ts',
@@ -47,4 +48,6 @@ export const pageObjects = {
     previewComponentPage: './src/pages/preview-component.page.ts',
     orderLookupPage: './src/pages/order-lookup.page.ts',
     passkeyRegistrationPage: './src/pages/passkey-registration.page.ts',
+    cimulatePage: './src/pages/cimulate.page.ts',
+    deliverySlotPickerPage: './src/pages/delivery-slot-picker.page.ts',
 };

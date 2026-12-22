@@ -22,6 +22,7 @@ import { useQuantityPicker } from '@/hooks/use-quantity-picker';
 
 // Utils
 import { cn } from '@/lib/utils';
+import { getNextQuantity } from '@/lib/product/quantity';
 import { useTranslation } from 'react-i18next';
 
 // Constants
@@ -37,6 +38,10 @@ interface QuantityPickerProps {
     min?: number;
     /** Maximum quantity allowed (for bonus products, etc.) */
     max?: number;
+    /** Native quantity increment. */
+    step?: number;
+    /** Keep this input aligned with an authoritative basket response, including while focused. */
+    syncExternalValue?: boolean;
     /** Product name for accessibility */
     productName?: string;
     /** Whether the picker is disabled */
@@ -66,6 +71,8 @@ export default function QuantityPicker({
     onBlur,
     min = 0,
     max,
+    step = 1,
+    syncExternalValue = false,
     productName,
     disabled = false,
     className,
@@ -92,29 +99,31 @@ export default function QuantityPicker({
         onBlur,
         min,
         max,
+        step,
+        syncExternalValue,
     });
 
     // Keyboard focus management: a boundary button disables itself once the value reaches its
     // limit. A disabled control cannot hold focus, so focus would fall to the document body.
     // Move focus to the input before the button disables so keyboard users keep a logical focus
     // position (WCAG 2.4.3). The conditions below mirror the hook's disable predicates applied to
-    // the value the click produces: decrement disables at 1, increment disables at max.
+    // the value the click produces: decrement disables at the native minimum, increment at the valid maximum.
     const handleDecrementClick = useCallback(() => {
-        const currentValue = parseInt(value, 10) || 0;
-        const nextValue = Math.max(currentValue - 1, min);
-        if (nextValue === 1 && nextValue !== currentValue) {
+        const currentValue = Number(value) || 0;
+        const nextValue = getNextQuantity(currentValue, { min, step, max: max ?? 999 }, -1);
+        if (nextValue <= Math.max(min, step) && nextValue !== currentValue) {
             inputRef.current?.focus();
         }
         handleDecrement();
-    }, [value, min, handleDecrement, inputRef]);
+    }, [value, min, max, step, handleDecrement, inputRef]);
 
     const handleIncrementClick = useCallback(() => {
-        const currentValue = parseInt(value, 10) || 0;
-        if (max != null && Math.min(currentValue + 1, max) >= max && currentValue < max) {
+        const currentValue = Number(value) || 0;
+        if (max != null && getNextQuantity(currentValue, { min, step, max }, 1) >= max && currentValue < max) {
             inputRef.current?.focus();
         }
         handleIncrement();
-    }, [value, max, handleIncrement, inputRef]);
+    }, [value, min, max, step, handleIncrement, inputRef]);
 
     return (
         <div
@@ -138,7 +147,8 @@ export default function QuantityPicker({
                 type="number"
                 min={min}
                 max={max}
-                step={1}
+                step={step}
+                inputMode={Number.isInteger(step) && Number.isInteger(min) ? 'numeric' : 'decimal'}
                 value={inputValue}
                 onChange={handleInputChange}
                 onFocus={handleInputFocus}

@@ -14,8 +14,14 @@
  * limitations under the License.
  */
 import type { TrackingConsent } from '@/types/tracking-consent';
+import type { ActingAgent } from '@/lib/auth/trusted-agent/types';
 
 export type SessionData = {
+    /** Server-only authorization mode. Client-context guests have a verified USID but no shopper token. */
+    authMode?: 'client-context-token' | 'shopper' | 'trusted-agent';
+    actingAgent?: ActingAgent;
+    /** Private provenance for accepting credentials across local authentication transitions. */
+    authGeneration?: string;
     accessToken?: string;
     accessTokenExpiry?: number;
     refreshToken?: string;
@@ -24,6 +30,8 @@ export type SessionData = {
     customerId?: string;
     userType?: 'guest' | 'registered';
     usid?: string;
+    /** Verified signed-USID expiry, available only on the server. */
+    usidExpiresAt?: number;
     encUserId?: string;
 
     // social login - OAuth2 PKCE code verifier (server-side only, ephemeral)
@@ -67,7 +75,10 @@ export type SessionData = {
  * - AuthProvider to provide user info context
  * - Components that need user info without access to tokens
  */
-export type PublicSessionData = Pick<SessionData, 'customerId' | 'userType' | 'usid' | 'encUserId' | 'trackingConsent'>;
+export type PublicSessionData = Pick<
+    SessionData,
+    'customerId' | 'userType' | 'usid' | 'encUserId' | 'trackingConsent' | 'authMode' | 'actingAgent'
+> & { authContextVersion?: string };
 
 export type CustomQueryParameters = {
     [key in `c_${string}`]: string | number | boolean | string[] | number[];

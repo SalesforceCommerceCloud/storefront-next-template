@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, render, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot } from 'react-dom/client';
-import type { ReactNode } from 'react';
-import AuthProvider, { useAuth } from './auth';
+import { memo, useLayoutEffect, type ReactNode } from 'react';
+import AuthProvider, { useAuth, useAnalyticsIdentity } from './auth';
 import { getUserTypeCookieName } from '@/lib/auth/user-type-hint';
 import type { PublicSessionData } from '@/lib/api/types';
 
@@ -51,9 +51,289 @@ const clearCookies = () => {
 describe('providers/auth.tsx', () => {
     afterEach(() => {
         clearCookies();
+        vi.restoreAllMocks();
     });
 
     describe('AuthProvider', () => {
+        it('refreshes public identity when another tab changes the session and this tab regains focus', async () => {
+            const fetchSpy = vi
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'first', customerId: 'first-id' })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'second', customerId: 'second-id' })
+                );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => useAuth(), { wrapper });
+            await waitFor(() => expect(result.current?.usid).toBe('first'));
+            document.cookie = `__sfdc_wishlist_session_${SITE_ID}=new-shopper; path=/`;
+            act(() => {
+                window.dispatchEvent(new Event('focus'));
+            });
+            await waitFor(() => expect(result.current?.usid).toBe('second'));
+            expect(fetchSpy).toHaveBeenCalledTimes(2);
+        });
+
+        it('refreshes consent in context when DNT changes in another tab', async () => {
+            document.cookie = 'dw_dnt=0; path=/';
+            vi.spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified', trackingConsent: '0' })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified', trackingConsent: '1' })
+                );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => useAuth(), { wrapper });
+            await waitFor(() => expect(result.current?.trackingConsent).toBe('0'));
+            document.cookie = 'dw_dnt=1; path=/';
+            act(() => {
+                window.dispatchEvent(new Event('focus'));
+            });
+            await waitFor(() => expect(result.current?.trackingConsent).toBe('1'));
+        });
+        it('resolves the cookie-restored user type when the cached loader value is absent and CCT is disabled', async () => {
+            document.cookie = `${cookieName}=${encode('registered')}`;
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), {
+                wrapper: withProviders(),
+            });
+            expect(result.current.auth?.userType).toBe('registered');
+            expect(await result.current.resolve?.()).toEqual({ userType: 'registered' });
+        });
+
+        it('revalidates consent when the DNT cookie changes independently of shopper identity', async () => {
+            document.cookie = 'dw_dnt=0; path=/';
+            const fetchSpy = vi
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified', trackingConsent: '0' })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified', trackingConsent: '1' })
+                );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => useAnalyticsIdentity(), { wrapper });
+            await act(async () => {
+                expect((await result.current?.())?.trackingConsent).toBe('0');
+            });
+            document.cookie = 'dw_dnt=1; path=/';
+            await act(async () => {
+                expect((await result.current?.())?.trackingConsent).toBe('1');
+            });
+            expect(fetchSpy).toHaveBeenCalledTimes(2);
+        });
+
+        it('uses the site-prefixed resource URL for path-based site detection', async () => {
+            const fetchSpy = vi
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValue(Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified' }));
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider
+                    value={{ userType: 'guest' }}
+                    siteId={SITE_ID}
+                    clientContextTokenEnabled
+                    analyticsIdentityUrl="/global/en-US/analytics-identity">
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => useAnalyticsIdentity(), { wrapper });
+            await act(async () => {
+                await result.current?.();
+            });
+            expect(fetchSpy).toHaveBeenCalledWith(
+                expect.stringContaining('/global/en-US/analytics-identity'),
+                expect.objectContaining({ headers: { 'X-Site-Id': SITE_ID } })
+            );
+        });
+
+        it('discards a response when DNT changes while it is in flight', async () => {
+            document.cookie = 'dw_dnt=0; path=/';
+            let finish!: (response: Response) => void;
+            vi.spyOn(globalThis, 'fetch').mockReturnValue(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => useAnalyticsIdentity(), { wrapper });
+            const pending = result.current?.();
+            document.cookie = 'dw_dnt=1; path=/';
+            await act(async () => {
+                finish(Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'verified', trackingConsent: '0' }));
+                expect(await pending).toBeUndefined();
+            });
+        });
+        it('keeps the existing identity without an analytics request when CCT is disabled', async () => {
+            const fetchSpy = vi.spyOn(globalThis, 'fetch');
+            const existing = { userType: 'guest' as const, usid: 'slas-usid', customerId: 'slas-customer' };
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), {
+                wrapper: withProviders(existing),
+            });
+            expect(await result.current.resolve?.()).toEqual(existing);
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+        it('loads verified CCT identity once and makes both IDs available in auth context', async () => {
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+                Response.json({
+                    siteId: SITE_ID,
+                    userType: 'guest',
+                    usid: 'verified-usid',
+                    customerId: 'derived-id',
+                    expiresAt: Date.now() + 60000,
+                })
+            );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), { wrapper });
+            let identity: unknown;
+            await act(async () => {
+                identity = await result.current.resolve?.();
+            });
+            expect(identity).toMatchObject({ usid: 'verified-usid', customerId: 'derived-id' });
+            await waitFor(() =>
+                expect(result.current.auth).toMatchObject({ usid: 'verified-usid', customerId: 'derived-id' })
+            );
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+            fetchSpy.mockRestore();
+        });
+
+        it('discards an identity response when the shopper changes while it is in flight', async () => {
+            let finish!: (response: Response) => void;
+            vi.spyOn(globalThis, 'fetch').mockReturnValue(
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+            );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), { wrapper });
+            let pending!: Promise<unknown>;
+            act(() => {
+                pending = Promise.resolve(result.current.resolve?.());
+            });
+            document.cookie = `__sfdc_wishlist_session_${SITE_ID}=new-shopper`;
+            await act(async () => {
+                finish(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'old-usid', customerId: 'old-customer' })
+                );
+                expect(await pending).toBeUndefined();
+            });
+            expect(result.current.auth?.usid).toBeUndefined();
+        });
+
+        it('fetches a new identity after the current USID expires', async () => {
+            const fetchSpy = vi
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(
+                    Response.json({
+                        siteId: SITE_ID,
+                        userType: 'guest',
+                        usid: 'first',
+                        customerId: 'first-id',
+                        expiresAt: Date.now() + 100,
+                    })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({
+                        siteId: SITE_ID,
+                        userType: 'guest',
+                        usid: 'second',
+                        customerId: 'second-id',
+                        expiresAt: Date.now() + 60000,
+                    })
+                );
+            const now = vi.spyOn(Date, 'now');
+            const start = Date.now();
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), { wrapper });
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            now.mockReturnValue(start + 200);
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            expect(fetchSpy).toHaveBeenCalledTimes(2);
+            expect(result.current.auth?.usid).toBe('second');
+        });
+
+        it('resolves a new shopper after login and logout markers change', async () => {
+            const fetchSpy = vi
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'guest', customerId: 'guest-id' })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({
+                        siteId: SITE_ID,
+                        userType: 'registered',
+                        usid: 'registered',
+                        customerId: 'registered-id',
+                    })
+                )
+                .mockResolvedValueOnce(
+                    Response.json({ siteId: SITE_ID, userType: 'guest', usid: 'new-guest', customerId: 'new-guest-id' })
+                );
+            const wrapper = ({ children }: { children: ReactNode }) => (
+                <AuthProvider value={{ userType: 'guest' }} siteId={SITE_ID} clientContextTokenEnabled>
+                    {children}
+                </AuthProvider>
+            );
+            const { result } = renderHook(() => ({ auth: useAuth(), resolve: useAnalyticsIdentity() }), { wrapper });
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            expect(result.current.auth?.customerId).toBe('guest-id');
+            document.cookie = `__sfdc_wishlist_session_${SITE_ID}=login`;
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            expect(result.current.auth).toMatchObject({
+                userType: 'registered',
+                usid: 'registered',
+                customerId: 'registered-id',
+            });
+            document.cookie = `__sfdc_wishlist_session_${SITE_ID}=logout`;
+            await act(async () => {
+                await result.current.resolve?.();
+            });
+            expect(result.current.auth).toMatchObject({
+                userType: 'guest',
+                usid: 'new-guest',
+                customerId: 'new-guest-id',
+            });
+            expect(fetchSpy).toHaveBeenCalledTimes(3);
+        });
         it('should provide session data to children via useAuth hook', () => {
             const mockSessionData: PublicSessionData = {
                 customerId: 'test-customer',
@@ -91,6 +371,25 @@ describe('providers/auth.tsx', () => {
             expect(result.current?.usid).toBe('loader-usid');
             // customerId is never carried in the hint, so it stays whatever the loader provided (absent here).
             expect(result.current?.customerId).toBeUndefined();
+        });
+
+        it('keeps the loader value object when the hint confirms its userType', () => {
+            document.cookie = `${cookieName}=${encode('guest')}`;
+            const value: PublicSessionData = { userType: 'guest', usid: 'loader-usid' };
+
+            const { result } = renderHook(() => useAuth(), { wrapper: withProviders(value) });
+
+            expect(result.current).toBe(value);
+        });
+
+        it('creates a new value when the hint differs from the loader userType', () => {
+            document.cookie = `${cookieName}=${encode('registered')}`;
+            const value: PublicSessionData = { userType: 'guest', usid: 'loader-usid' };
+
+            const { result } = renderHook(() => useAuth(), { wrapper: withProviders(value) });
+
+            expect(result.current).not.toBe(value);
+            expect(result.current).toEqual({ userType: 'registered', usid: 'loader-usid' });
         });
 
         it('restores userType even when the loader value is undefined (fully cached shell)', () => {
@@ -225,6 +524,85 @@ describe('providers/auth.tsx', () => {
                 document.body.removeChild(container);
             }
         });
+    });
+
+    // A new object with the same data would change the context identity right after hydration and re-render every
+    // consumer, potentially interrupting hydration of pending Suspense boundaries.
+    it('keeps one context value through hydration when the hint confirms the loader value', () => {
+        document.cookie = `${cookieName}=${encode('guest')}`;
+        const value: PublicSessionData = { userType: 'guest' };
+        const seen: Array<PublicSessionData | undefined> = [];
+        const committed: Array<PublicSessionData | undefined> = [];
+        const Probe = () => {
+            const auth = useAuth();
+            seen.push(auth);
+            useLayoutEffect(() => {
+                committed.push(auth);
+            });
+            return <span>probe</span>;
+        };
+        const tree = (
+            <AuthProvider value={value} siteId={SITE_ID}>
+                <Probe />
+            </AuthProvider>
+        );
+        const container = document.createElement('div');
+        container.innerHTML = renderToString(tree);
+        document.body.appendChild(container);
+        let root: ReturnType<typeof hydrateRoot> | undefined;
+        try {
+            act(() => {
+                root = hydrateRoot(container, tree);
+            });
+
+            expect(seen.length).toBeGreaterThan(0);
+            expect(seen.every((seenValue) => seenValue === value)).toBe(true);
+            expect(committed).toEqual([value]);
+        } finally {
+            act(() => root?.unmount());
+            document.body.removeChild(container);
+        }
+    });
+
+    it('skips consumer commits for a confirming hint but propagates hint and loader changes', () => {
+        const committed: Array<PublicSessionData | undefined> = [];
+        const Probe = memo(function Probe() {
+            const auth = useAuth();
+            useLayoutEffect(() => {
+                committed.push(auth);
+            });
+            return null;
+        });
+        const child = <Probe />;
+        const value: PublicSessionData = { userType: 'guest', usid: 'loader-usid' };
+        const tree = (session: PublicSessionData) => (
+            <AuthProvider value={session} siteId={SITE_ID}>
+                {child}
+            </AuthProvider>
+        );
+        const { rerender } = render(tree(value));
+        expect(committed).toEqual([value]);
+
+        document.cookie = `${cookieName}=${encode('guest')}`;
+        rerender(tree(value));
+        expect(committed).toEqual([value]);
+
+        document.cookie = `${cookieName}=${encode('registered')}`;
+        rerender(tree(value));
+        expect(committed.at(-1)).toEqual({ ...value, userType: 'registered' });
+        const hintCommits = committed.length;
+        expect(hintCommits).toBeGreaterThan(1);
+
+        const registered: PublicSessionData = { ...value, userType: 'registered', customerId: 'new-customer' };
+        rerender(tree(registered));
+        expect(committed.length).toBeGreaterThan(hintCommits);
+        expect(committed.at(-1)).toBe(registered);
+
+        const loaderCommits = committed.length;
+        clearCookies();
+        rerender(tree(value));
+        expect(committed.length).toBeGreaterThan(loaderCommits);
+        expect(committed.at(-1)).toBe(value);
     });
 
     describe('useAuth', () => {

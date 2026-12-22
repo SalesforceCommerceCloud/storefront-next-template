@@ -44,9 +44,17 @@ const decoratedCalls: DecoratedProps[] = [];
 
 import { usePageDesignerMode } from '@salesforce/storefront-next-runtime/design/react/core';
 
-const makeRegion = (id: string | undefined, compIds: string[]): ShopperExperience.schemas['Region'] => ({
+const makeRegion = (
+    id: string | undefined,
+    compIds: string[],
+    contentLinkUuids: (string | undefined)[] = []
+): ShopperExperience.schemas['Region'] => ({
     id: id as string,
-    components: compIds.map((c) => ({ id: c, typeId: 'commerce_assets.productTile' })),
+    components: compIds.map((c, index) => ({
+        id: c,
+        ...(contentLinkUuids[index] === undefined ? {} : { contentLinkUuid: contentLinkUuids[index] }),
+        typeId: 'commerce_assets.productTile',
+    })),
 });
 
 describe('RegionWrapper', () => {
@@ -56,7 +64,7 @@ describe('RegionWrapper', () => {
     });
 
     test('(runtime) renders plain RegionRenderer without className', () => {
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false, registry: null });
         const region = makeRegion('r1', ['a', 'b']);
 
         const { container } = render(
@@ -75,7 +83,7 @@ describe('RegionWrapper', () => {
     });
 
     test('(runtime) renders RegionRenderer with className wrapper', () => {
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: false, isPreviewMode: false, registry: null });
         const region = makeRegion('r1', ['a', 'b']);
 
         const { container } = render(
@@ -96,7 +104,7 @@ describe('RegionWrapper', () => {
     });
 
     test('(design mode) decorated renderer gets metadata', () => {
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
         const region = makeRegion('r2', ['x1', 'x2']);
 
         render(<RegionWrapper region={region}>child</RegionWrapper>);
@@ -107,12 +115,41 @@ describe('RegionWrapper', () => {
         const last = decoratedCalls[decoratedCalls.length - 1];
         expect(last.region.id).toEqual('r2');
         expect(last.designMetadata?.contentLinkUuids).toEqual(['x1', 'x2']);
+        expect(last.designMetadata).not.toHaveProperty('componentIds');
         expect(last.designMetadata?.componentTypeInclusions).toEqual([]);
         expect(last.designMetadata?.componentTypeExclusions).toEqual([]);
     });
 
+    test('prefers explicit content-link UUIDs and falls back to component ids in region metadata', () => {
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
+        const region = makeRegion('r3', ['backend-id', 'fallback-id'], ['explicit-content-link', undefined]);
+
+        render(<RegionWrapper region={region}>child</RegionWrapper>);
+
+        expect(decoratedCalls.at(-1)?.designMetadata?.contentLinkUuids).toEqual([
+            'explicit-content-link',
+            'fallback-id',
+        ]);
+        expect(decoratedCalls.at(-1)?.designMetadata).not.toHaveProperty('componentIds');
+    });
+
+    test('uses component ids for empty and omitted content-link UUIDs without changing raw region metadata', () => {
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
+        const region = makeRegion('r4', ['component-a', 'component-b', 'component-c'], ['link-b', '', undefined]);
+
+        render(<RegionWrapper region={region}>child</RegionWrapper>);
+
+        expect(decoratedCalls.at(-1)?.designMetadata?.contentLinkUuids).toEqual([
+            'link-b',
+            'component-b',
+            'component-c',
+        ]);
+        expect(region.components?.map((component) => component.contentLinkUuid)).toEqual(['link-b', '', undefined]);
+        expect(decoratedCalls.at(-1)?.designMetadata).not.toHaveProperty('componentIds');
+    });
+
     test('passes through custom inclusion/exclusion lists', () => {
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
         const region = makeRegion('rM', ['cZ']);
 
         render(
@@ -133,7 +170,7 @@ describe('RegionWrapper', () => {
     });
 
     test('(design mode but no region id) falls back to plain renderer', () => {
-        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false });
+        vi.mocked(usePageDesignerMode).mockReturnValue({ isDesignMode: true, isPreviewMode: false, registry: null });
         const region = makeRegion(undefined, ['cx']);
 
         const { container } = render(

@@ -22,6 +22,8 @@ const { I } = inject();
  * Cart Page Object
  * Handles interactions with the shopping cart page
  */
+const CART_ITEM_SELECTOR = '[data-testid*="product-item"]';
+
 class CartPage {
     // Locators for cart page elements
     locators = {
@@ -29,7 +31,7 @@ class CartPage {
         cartContainer: locate('main, [data-testid*="cart"], [class*="cart"]').as('Cart Container'),
 
         // Cart items - based on actual HTML: data-testid="sf-product-item-..."
-        cartItems: locate('[data-testid*="product-item"]').as('Cart Items'),
+        cartItems: locate(CART_ITEM_SELECTOR).as('Cart Items'),
 
         // Item details within cart items
         // Title: <h2><a title="Product Name">...</a></h2>
@@ -180,16 +182,23 @@ class CartPage {
      */
     async removeItem(index: number = 0): Promise<void> {
         const cartItem = this.locators.cartItems.at(index + 1);
+        let itemCountBefore = 0;
+        I.usePlaywrightTo('count cart items before removal', async ({ page }) => {
+            itemCountBefore = await page.locator(CART_ITEM_SELECTOR).count();
+        });
         I.click(cartItem.find(this.locators.removeButton));
-        for (let i = 0; i < 10; i++) {
-            const visible = (await I.grabNumberOfVisibleElements(this.locators.removeConfirmButton)) > 0;
-            if (visible) {
-                I.click(this.locators.removeConfirmButton);
-                I.wait(2);
-                return;
-            }
-            I.wait(0.5);
-        }
+        I.waitForElement(this.locators.removeConfirmButton, 5);
+        I.click(this.locators.removeConfirmButton);
+        I.waitForInvisible(this.locators.removeConfirmButton, 10);
+        // The dialog closes before the removal request finishes, so wait for the item itself to go.
+        I.usePlaywrightTo('wait for the cart item to be removed', async ({ page }) => {
+            await page.waitForFunction(
+                ({ selector, before }: { selector: string; before: number }) =>
+                    document.querySelectorAll(selector).length < before,
+                { selector: CART_ITEM_SELECTOR, before: itemCountBefore },
+                { timeout: 10_000 }
+            );
+        });
     }
 
     /**
@@ -584,6 +593,31 @@ class CartPage {
     }
 
     /**
+     * Locator for toasts whose text contains the given message.
+     */
+    toastWithText(message: string) {
+        return locate('[data-sonner-toast]').withText(message).as(`Toast: ${message}`);
+    }
+
+    /**
+     * Locator for error toasts. The promo form shows the server's message for a rejected code,
+     * so tests match on the toast type instead of its wording.
+     */
+    errorToast() {
+        return locate('[data-sonner-toast][data-type=error]').as('Error Toast');
+    }
+
+    /**
+     * Wait for the toast, hold for `settleSeconds` so any replay can surface, then count matching toasts.
+     * Toasts last 5s, so the settle window must stay below that.
+     */
+    async countToastsAfterSettle(toast: CodeceptJS.LocatorOrString, settleSeconds: number = 2): Promise<number> {
+        I.waitForElement(toast, 15);
+        I.wait(settleSeconds);
+        return I.grabNumberOfVisibleElements(toast);
+    }
+
+    /**
      * Locator for an applied coupon badge by its code text.
      */
     appliedCouponBadge(code: string) {
@@ -655,6 +689,71 @@ class CartPage {
         if (!normalizedActualPrice.includes(normalizedExpectedPrice)) {
             throw new Error(`Expected cart item price to contain "${expectedPrice}", but got "${actualPrice}"`);
         }
+    }
+    /**
+     * Open the "Store Delivery or Collection" fulfillment option from the first cart
+     * line item's dropdown. Triggers StoreSlotPanel to open.
+     * Requires deliverySlots.enabled=true; the option only renders when that flag is set.
+     */
+    /** Open the fulfillment dropdown for the first cart line item. */
+    async openFulfillmentDropdownForFirstItem(): Promise<void> {
+        // Two trigger buttons exist per line item (desktop + mobile layout).
+        // Use Playwright's native click on the visible one to avoid clicking hidden elements.
+        await (I.usePlaywrightTo('click visible fulfillment dropdown trigger', async ({ page }) => {
+            const trigger = page
+                .locator('[data-testid^="sf-product-item-"] button[data-slot="dropdown-menu-trigger"]')
+                .filter({ visible: true })
+                .first();
+            await trigger.waitFor({ state: 'visible', timeout: 10000 });
+            await trigger.click();
+            // Wait for the dropdown to open (data-state changes to "open")
+            await page.waitForSelector('[role="menuitemradio"]', { timeout: 5000 });
+        }) as unknown as Promise<void>);
+    }
+
+    /**
+     * Assert all 3 fulfillment options are visible after opening the dropdown.
+     * Ship to Address / Pick Up in Store / Store Delivery or Collection.
+     * "Store Delivery or Collection" only renders when deliverySlots.enabled=true.
+     */
+    assertAllFulfillmentOptionsVisible(): void {
+        I.waitForElement(locate('[role="menuitemradio"]').withText('Store Delivery or Collection'), 5);
+        I.seeElement(locate('[role="menuitemradio"]').withText('Ship to Address'));
+        I.seeElement(locate('[role="menuitemradio"]').withText('Pick Up in Store'));
+        I.seeElement(locate('[role="menuitemradio"]').withText('Store Delivery or Collection'));
+    }
+
+    /** Select "Store Delivery or Collection" from the open fulfillment dropdown. */
+    selectDeliverySlotOption(): void {
+        const menuItem = locate('[role="menuitemradio"]').withText('Store Delivery or Collection').first();
+        I.waitForElement(menuItem, 5);
+        I.click(menuItem);
+    }
+
+    /**
+     * Open the "Store Delivery or Collection" fulfillment option from the first cart
+     * line item's dropdown. Triggers StoreSlotPanel to open.
+     * Requires deliverySlots.enabled=true; the option only renders when that flag is set.
+     */
+    async openDeliverySlotOptionForFirstItem(): Promise<void> {
+        await this.openFulfillmentDropdownForFirstItem();
+        this.selectDeliverySlotOption();
+    }
+
+    /**
+     * Click the "Pick a Time Slot" direct button rendered in store mode.
+     * In store mode (deliverySlots.mode=store), a plain button replaces the dropdown
+     * trigger to bypass Radix DropdownMenu re-click limitations.
+     */
+    async clickPickATimeSlotButton(): Promise<void> {
+        await (I.usePlaywrightTo('click Pick a Time Slot button', async ({ page }) => {
+            const btn = page
+                .locator('button')
+                .filter({ hasText: /pick a time slot/i })
+                .first();
+            await btn.waitFor({ state: 'visible', timeout: 15000 });
+            await btn.click({ force: true });
+        }) as unknown as Promise<void>);
     }
 }
 

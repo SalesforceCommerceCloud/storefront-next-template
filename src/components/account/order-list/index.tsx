@@ -48,7 +48,7 @@ export type Order = {
     returnStatus?: OrderReturnStatusType;
     /** Derived active fulfillment state; used after cancellation and returns. */
     fulfillmentStatus?: OrderFulfillmentStatusType;
-    total: number;
+    total?: number;
     currency?: string;
     itemCount: number;
     productItems?: OrderProductItem[];

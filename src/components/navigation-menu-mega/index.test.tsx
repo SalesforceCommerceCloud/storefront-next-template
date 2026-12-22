@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import 'reflect-metadata';
@@ -432,6 +433,50 @@ describe('ResponsiveNavigationMenu Component', () => {
         });
     });
 
+    describe('Top-level-only navigation', () => {
+        const flatConfig: AppConfig = {
+            ...mockConfig,
+            pages: {
+                ...mockConfig.pages,
+                navigation: { ...mockConfig.pages.navigation, maxDepth: 1 },
+            },
+        };
+
+        it('renders branches as direct links with no dropdown on hover', async () => {
+            const user = userEvent.setup();
+            const { findByRole, container, router } = renderComponent({}, flatConfig);
+            const link = await findByRole('link', { name: 'Category 1' });
+            expect(container.querySelector('button[data-has-submenu]')).not.toBeInTheDocument();
+            expect(link).not.toHaveAttribute('aria-expanded');
+            await user.hover(link);
+            expect(container.querySelector('[data-slot="navigation-menu-content"]')).not.toBeInTheDocument();
+            if (!(link instanceof HTMLAnchorElement)) throw new Error('Expected a category anchor');
+            const destination = new URL(link.href).pathname;
+            await user.click(link);
+            await waitFor(() => expect(router.state.location.pathname).toBe(destination));
+        });
+
+        it('keeps the mobile menu flat even when deferred data contains subcategories', async () => {
+            const user = userEvent.setup();
+            const { findByRole, getByRole, queryByRole, router } = renderComponent(
+                {
+                    defer: Promise.resolve(mockCategories.categories ?? []),
+                },
+                flatConfig
+            );
+            await user.click(await findByRole('button', { name: /open menu/i }));
+            const menu = getByRole('navigation', { name: /mobile navigation menu/i });
+            expect(within(menu).queryByRole('button')).not.toBeInTheDocument();
+            expect(within(menu).queryByText('Subcategory 1.1')).not.toBeInTheDocument();
+            const link = within(menu).getByRole('link', { name: 'Category 1' });
+            if (!(link instanceof HTMLAnchorElement)) throw new Error('Expected a category anchor');
+            const destination = new URL(link.href).pathname;
+            await user.click(link);
+            await waitFor(() => expect(router.state.location.pathname).toBe(destination));
+            expect(queryByRole('navigation', { name: /mobile navigation menu/i })).not.toBeInTheDocument();
+        });
+    });
+
     describe('Mobile Menu', () => {
         it('should render mobile menu structure', async () => {
             const { getByRole, container } = renderComponent();
@@ -637,6 +682,24 @@ describe('ResponsiveNavigationMenu Component', () => {
             // The disclosure opened; the router must not have navigated to the
             // category landing page. Reaching it stays a job for the panel's links.
             expect(router.state.location.pathname).toBe('/');
+        });
+    });
+
+    it('opens the submenu panel below the agent banner as well as the header', async () => {
+        const { container } = renderComponent();
+        let trigger: HTMLElement | null = null;
+        await waitFor(() => {
+            trigger = container.querySelector<HTMLElement>('button[data-has-submenu="true"]');
+            expect(trigger).not.toBeNull();
+        });
+        act(() => {
+            fireEvent.pointerDown(trigger as unknown as HTMLElement, { pointerType: 'mouse', button: 0 });
+            fireEvent.pointerUp(trigger as unknown as HTMLElement, { pointerType: 'mouse', button: 0 });
+            fireEvent.click(trigger as unknown as HTMLElement);
+        });
+        await waitFor(() => {
+            const viewport = document.querySelector<HTMLElement>('[data-slot="navigation-menu-viewport"]');
+            expect(viewport?.style.top).toContain('var(--agent-banner-height, 0px)');
         });
     });
 

@@ -1,25 +1,29 @@
 {
     "name": "template-retail-rsc-app",
-    "version": "2026.11.0",
+    "version": "2026.12.0-dev",
     "description": "Standalone Salesforce Commerce Cloud storefront (fashion).",
     "private": true,
     "type": "module",
     "storefrontNext": {
-        "templateRelease": "November 2026",
-        "templateVersion": "2026.11.0",
-        "minSdkVersion": "1.5.0"
+        "templateRelease": "December 2026 (dev)",
+        "templateVersion": "2026.12.0-dev",
+        "minSdkVersion": "1.6.0-dev"
     },
     "scripts": {
         "dev": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && cross-env NODE_OPTIONS=--conditions=dev-data-store sfnext dev",
         "dev:debug": "cross-env NODE_OPTIONS=\"--inspect --conditions=dev-data-store\" sfnext dev",
         "dev:log": "cross-env NODE_OPTIONS=--conditions=dev-data-store SFCC_LOG_LEVEL=debug sfnext dev",
+        "dev:cloudflare": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && pnpm cartridge:generate && sfnext cloudflare dev",
         "build": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && pnpm cartridge:generate && react-router build",
         "bundlesize": "cross-env BUNDLES_SIZE_CHECK=true pnpm build",
         "bundlesize:compare": "node scripts/compare-bundlesize.mjs",
         "start": "cross-env SFNEXT_DATA_STORE_UNAVAILABLE_MODE=fallback sfnext preview",
         "preview": "pnpm start",
         "push": "sfnext push --project-directory .",
-        "typecheck": "pnpm config:aggregate-extensions && react-router typegen && cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
+        "push:cloudflare": "pnpm locales:aggregate-extensions && pnpm config:aggregate-extensions && pnpm cartridge:generate && sfnext cloudflare push",
+        "typecheck": "pnpm config:aggregate-extensions && pnpm graphql:generate && react-router typegen && cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
+        "graphql:generate": "sfnext graphql generate && node scripts/generate-graphql-fixtures.mjs",
+        "graphql:check": "sfnext graphql generate --check && node scripts/generate-graphql-fixtures.mjs --check",
         "lint": "oxlint --type-aware --ignore-pattern \"e2e/**\" --report-unused-disable-directives --max-warnings 0 && pnpm --if-present lint:vertical-imports && pnpm format:check && pnpm --filter ./e2e lint",
         "lint:fix": "oxlint --type-aware --ignore-pattern \"e2e/**\" --fix && pnpm --if-present lint:vertical-imports && pnpm format && pnpm --filter ./e2e lint:fix",
         "lint:a11y": "node scripts/lint-a11y.mjs",
@@ -28,7 +32,9 @@
         "format": "biome format --write .",
         "format:check": "biome format .",
         "test": "vitest run",
+        "test:ci": "node --test scripts/ci/*.test.mjs",
         "test:watch": "vitest",
+        "test:auth-browser": "vitest run --config vitest.auth-browser.config.ts",
         "storybook": "storybook dev -p 6006",
         "storybook:build": "storybook build -o .storybook/storybook-static",
         "storybook:test": "node scripts/test-storybook.js",
@@ -48,6 +54,10 @@
         "a11y": "pnpm --filter ./e2e a11y"
     },
     "dependencies": {
+        "@graphql-hive/logger": "1.2.0",
+        "@graphql-tools/schema": "11.0.9",
+        "@graphql-tools/utils": "13.2.2",
+        "@graphql-yoga/plugin-persisted-operations": "4.1.1",
         "@hookform/resolvers": "5.2.2",
         "@icons-pack/react-simple-icons": "13.7.0",
         "@radix-ui/react-accordion": "1.2.12",
@@ -66,17 +76,23 @@
         "@radix-ui/react-slot": "1.2.3",
         "@radix-ui/react-switch": "1.2.2",
         "@radix-ui/react-tooltip": "1.2.8",
-        "@react-router/node": "7.18.2",
-        "@salesforce/storefront-next-dev": "1.5.0",
-        "@salesforce/storefront-next-runtime": "1.5.0",
+        "@react-router/node": "7.18.5",
+        "@salesforce/cc-datacloud-typescript": "1.2.0",
+        "@salesforce/storefront-next-dev": "workspace:*",
+        "@salesforce/storefront-next-runtime": "workspace:*",
+        "@vercel/react-router": "1.3.7",
         "@vis.gl/react-google-maps": "1.7.1",
         "class-variance-authority": "0.7.1",
         "clsx": "2.1.1",
         "core-js": "3.45.1",
+        "dataloader": "2.2.3",
         "embla-carousel-react": "8.6.0",
-        "express": "5.1.0",
+        "express": "5.3.0",
+        "htmlparser2": "^10.1.0",
         "i18next": "25.5.3",
         "i18next-browser-languagedetector": "8.2.0",
+        "graphql": "17.1.0",
+        "graphql-yoga": "6.1.1",
         "input-otp": "1.4.2",
         "isbot": "5.1.31",
         "jose": "6.1.0",
@@ -89,14 +105,15 @@
         "react-dom": "19.2.3",
         "react-hook-form": "7.63.0",
         "react-i18next": "16.0.0",
-        "react-router": "7.18.2",
+        "react-router": "7.18.5",
         "reflect-metadata": "0.2.2",
         "remix-i18next": "7.4.2",
         "sonner": "2.0.7",
         "tailwind-merge": "3.3.1",
         "tailwindcss": "4.1.13",
+        "tldts": "7.4.18",
         "vaul": "1.1.2",
-        "zod": "4.1.11"
+        "zod": "4.6.6"
     },
     "engines": {
         "node": ">=24.0.0"
@@ -104,16 +121,24 @@
     "devDependencies": {
         "@biomejs/biome": "2.5.3",
         "@chromatic-com/storybook": "4.1.2",
+        "@graphql-codegen/core": "7.0.0",
+        "@graphql-codegen/typed-document-node": "8.0.0",
+        "@graphql-codegen/typescript": "7.0.1",
+        "@graphql-codegen/typescript-operations": "7.0.2",
+        "@graphql-codegen/typescript-resolvers": "7.0.1",
+        "@graphql-codegen/visitor-plugin-common": "8.0.2",
+        "@graphql-inspector/core": "8.1.4",
+        "@graphql-typed-document-node/core": "3.2.0",
         "@lhci/cli": "0.15.1",
-        "@react-router/dev": "7.18.2",
-        "@react-router/express": "7.18.2",
-        "@react-router/fs-routes": "7.18.2",
-        "@salesforce/b2c-cli": "2.14.0",
-        "@storybook/addon-a11y": "10.2.19",
-        "@storybook/addon-docs": "10.2.19",
-        "@storybook/addon-vitest": "10.2.19",
-        "@storybook/builder-vite": "10.2.19",
-        "@storybook/react-vite": "10.2.19",
+        "@react-router/dev": "7.18.5",
+        "@react-router/express": "7.18.5",
+        "@react-router/fs-routes": "7.18.5",
+        "@salesforce/b2c-cli": "2.18.0",
+        "@storybook/addon-a11y": "10.6.2",
+        "@storybook/addon-docs": "10.6.2",
+        "@storybook/addon-vitest": "10.6.2",
+        "@storybook/builder-vite": "10.6.2",
+        "@storybook/react-vite": "10.6.2",
         "@storybook/test-runner": "0.24.1",
         "@tailwindcss/vite": "4.1.13",
         "@testing-library/jest-dom": "6.8.0",
@@ -126,17 +151,17 @@
         "@types/react": "19.1.13",
         "@types/react-dom": "19.1.9",
         "@vitejs/plugin-react": "5.0.3",
-        "@vitest/browser": "4.1.10",
-        "@vitest/coverage-v8": "4.1.10",
-        "@vitest/ui": "4.1.10",
+        "@vitest/browser": "4.1.11",
+        "@vitest/coverage-v8": "4.1.11",
+        "@vitest/ui": "4.1.11",
         "chromatic": "^18.0.1",
-        "compression": "1.8.1",
+        "compression": "1.8.2",
         "concurrently": "^9.1.2",
         "cross-env": "10.0.0",
         "dotenv": "17.2.2",
         "globals": "16.3.0",
         "jsdom": "27.4.0",
-        "morgan": "1.11.0",
+        "morgan": "1.12.1",
         "msw": "2.11.3",
         "oxlint": "1.73.0",
         "oxlint-tsgolint": "0.24.0",
@@ -145,57 +170,58 @@
         "rollup-plugin-visualizer": "6.0.4",
         "serve": "14.2.6",
         "source-map-support": "0.5.21",
-        "storybook": "10.2.19",
+        "storybook": "10.6.2",
         "tw-animate-css": "1.4.0",
         "typescript": "5.9.2",
-        "vite": "7.3.5",
+        "vite": "7.3.8",
         "vite-plugin-bundlesize": "0.3.0",
         "vite-plugin-devtools-json": "1.0.0",
         "vite-tsconfig-paths": "5.1.4",
-        "vitest": "4.1.10",
+        "vitest": "4.1.11",
         "vitest-localstorage-mock": "^0.1.2",
         "wait-on": "^8.0.1"
     },
     "volta": {
-        "node": "24.13.0",
+        "node": "24.21.0",
         "pnpm": "10.28.0"
     },
     "pnpm": {
         "overrides": {
             "happy-dom>@types/node": "^24.0.0",
-            "axios": "1.18.0",
+            "axios": "1.20.0",
             "basic-ftp": "^5.3.1",
             "flatted": "^3.4.2",
             "shell-quote": "^1.8.4",
             "esbuild": "0.28.1",
             "rollup": "4.62.2",
-            "serialize-javascript": "7.0.6",
-            "@xmldom/xmldom": "0.9.10",
-            "http-proxy-middleware": "3.0.6",
-            "undici": "7.29.0",
+            "serialize-javascript": "7.1.3",
+            "@xmldom/xmldom": "0.9.12",
+            "http-proxy-middleware": "3.0.7",
+            "undici": "7.30.5",
             "fast-uri": "3.1.9",
+            "@nodelib/fs.walk>fastq": "1.20.3 || ^1.20.5",
             "lodash": "4.18.1",
             "minimatch": "10.2.5",
+            "@salesforce/storefront-next-dev>minimatch": "11.0.10",
             "picomatch": "4.0.4",
             "defu": "6.1.7",
             "tmp": "0.2.7",
             "tar": "7.5.18",
-            "multer": "2.2.0",
-            "qs": "6.15.3",
+            "multer": "2.5.0",
+            "qs": "6.16.2",
             "postcss": "8.5.23",
-            "js-yaml@4": "4.3.1",
-            "joi@18": "18.2.3",
+            "js-yaml@4": "4.3.3",
+            "joi@18": "18.3.1",
             "yaml": "2.9.0",
             "ajv@6": "6.15.0",
-            "ip-address": "10.2.2",
+            "ip-address": "10.7.4",
             "uuid@11": "11.1.1",
-            "@protobufjs/utf8": "1.1.1",
-            "protobufjs": "7.6.5",
-            "brace-expansion": "5.0.9",
+            "protobufjs": "7.6.6",
+            "brace-expansion": "5.0.12",
             "@babel/core@7": "7.29.7",
             "diff@5": "5.2.2",
             "lodash-es": "4.18.1",
-            "joi@17": "17.13.4",
+            "joi@17": "17.13.9",
             "js-yaml@3": "3.15.0",
             "nanoid@3": "3.3.18",
             "form-data@4": "4.0.6",
@@ -206,8 +232,8 @@
         "server": [
             {
                 "name": "**/*",
-                "limit": "6.6 mB",
-                "comment": "Server build (SSR bundle). The cosmetic vertical was already at ~6,005 kB on main before this branch; the passkey routes/hooks + account.passkeys i18n keys pushed it to ~6,011 kB (6 mB → 6.1 mB). Guest order lookup's cancel/return action routes (action.order-lookup-cancel.ts, action.order-lookup-return.ts, cancel-error.ts) add ~15.5 kB, measuring ~6,115.5 kB — bumped 6.1 mB → 6.2 mB to admit it. Delivery estimates add private destination-cookie and resource-route handling, measuring 6,206 kB in the cosmetic vertical. The footwear vertical's server code (PDP recommendation rails in pdp-recommendations.server.ts, the size-guide route, colorway/width/size selectors) measured ~6,201 kB, bumped 6.2 mB → 6.3 mB, then main's growth carried the matrix to 6,309–6,385 kB (furniture largest). Luxury (W-24144914) is now the heaviest — its boutique locator/appointment/directory routes, watch-finder tool, and store-locator extension measure the direct luxury server build at ~6,472 kB — so the limit rises 6.4 mB → 6.6 mB. Uncompressed. Follow-up: server-bundle diet to bring this back under 6 mB."
+                "limit": "9.0 mB",
+                "comment": "Server build (SSR bundle). The cosmetic vertical was already at ~6,005 kB on main before this branch; the passkey routes/hooks + account.passkeys i18n keys pushed it to ~6,011 kB (6 mB → 6.1 mB). Guest order lookup's cancel/return action routes (action.order-lookup-cancel.ts, action.order-lookup-return.ts, cancel-error.ts) add ~15.5 kB, measuring ~6,115.5 kB — bumped 6.1 mB → 6.2 mB to admit it. Delivery estimates add private destination-cookie and resource-route handling, measuring 6,206 kB in the cosmetic vertical. The footwear vertical's server code (PDP recommendation rails in pdp-recommendations.server.ts, the size-guide route, colorway/width/size selectors) measured ~6,201 kB, bumped 6.2 mB → 6.3 mB, then main's growth carried the matrix to 6,309–6,385 kB (furniture largest). Luxury (W-24144914) is now the heaviest — its boutique locator/appointment/directory routes, watch-finder tool, and store-locator extension measure the direct luxury server build at ~6,472 kB — so the limit rises 6.4 mB → 6.6 mB. The public-suffix check (tldts) adds ~144 kB to the server chunk; mirror builds then measure footwear 6,635 kB, furniture 6,646 kB, and luxury 6,703 kB, so the limit rises 6.6 mB → 6.8 mB. Appointment scheduling extension (Core OAuth + territory/work-type routes + BFF scheduler) adds ~4 kB to luxury server, measuring 6,804 kB — bumped 6.8 mB → 6.9 mB. Merging shop-by-store into main (W-24926803) adds its selection coordinator, chooser and auth-recovery server code on top of main, measuring footwear 6,903 kB, furniture and luxury up to 6,943 kB — bumped 6.9 mB → 7 mB. Trusted-agent entry, authorize/callback/complete routes and session handling measure 7,003 kB on the direct builds and 7,072 kB in the luxury mirror, so the limit rises 7 mB → 7.1 mB. Merging main into the trusted-agent branch (store-preferences auth-fetcher wiring plus agent recovery handling) measures the luxury mirror at 7,106 kB, so the limit rises 7.1 mB → 7.2 mB. SEO noindex rules plus the plain-text meta description helper and its fallback strings (W-24752408) measure the luxury server build at 7,200.8 kB, so the limit rises 7.2 mB → 7.3 mB. Main's growth since then (PLP skeleton count helper and other merges) carries the luxury mirror to 7,303.2 kB, so the limit rises 7.3 mB → 7.4 mB. Uncompressed. Follow-up: server-bundle diet to bring this back under 6 mB. The combined Grocery native-quantity/SDK integration and current main session/redirect code measure the direct Luxury server chunk at 7,404.4 kB, so the server ceiling rises 7.4 mB → 7.5 mB. Main's W-25060762 delivery-slots routes + store-locator degraded state keys merge carries the matrix to 7,505.9 kB, so the ceiling rises 7.5 mB → 7.6 mB. GraphQL BFF (@W-24994720@) adds schema, resolvers, and middleware: the luxury mirror measures 8,847 kB (graphql@17 is 4.7% of total), so the ceiling rises 8.75 mB → 9.0 mB. Client chunk and Lighthouse score/byte limits are unchanged."
             }
         ],
         "client": [
@@ -218,11 +244,13 @@
             },
             {
                 "name": "assets/\\(package\\)-\\(react-router\\)-\\(dist\\)-\\(development\\)-chunk*.js",
-                "limit": "135 kB"
+                "limit": "136 kB",
+                "comment": "react-router client chunk. react-router 7.18.5 measures 135.2 kB (7.18.2 was under 135 kB)."
             },
             {
                 "name": "assets/\\(package\\)-\\(zod\\)-\\(v4\\)-\\(classic\\)-schemas.*.js",
-                "limit": "55 kB"
+                "limit": "87 kB",
+                "comment": "zod v4 classic schemas chunk. zod 4.6.6 measures 86.2 kB (4.1.x was under 55 kB)."
             },
             {
                 "name": "assets/\\(components\\)-\\(order-summary\\)-index.*.js",
@@ -239,8 +267,8 @@
             },
             {
                 "name": "assets/\\(routes\\)-_checkout.checkout.*.js",
-                "limit": "102 kB",
-                "comment": "Checkout route chunk; at ~95 kB after eager-importing the four always-mounted step components (ContactInfo, ShippingAddress, ShippingOptions, Payment) to eliminate a 273 ms hydration-time long task and 100+ ms TBT. See W-23528585 spec (docs/internal/specs/W-23528585-checkout-perf-cls-tbt.md, Decision 1) for the eager-vs-lazy tradeoff. Follow-up: route-level modulepreload for the remaining lazy chunks will let this shrink back. Raised 100 → 102 kB: the luxury build (W-24144914) measures this chunk at 100.6 kB (fashion sits at 98.1 kB)."
+                "limit": "109 kB",
+                "comment": "Checkout route chunk; at ~95 kB after eager-importing the four always-mounted step components (ContactInfo, ShippingAddress, ShippingOptions, Payment) to eliminate a 273 ms hydration-time long task and 100+ ms TBT. See W-23528585 spec (docs/internal/specs/W-23528585-checkout-perf-cls-tbt.md, Decision 1) for the eager-vs-lazy tradeoff. Follow-up: route-level modulepreload for the remaining lazy chunks will let this shrink back. Raised 100 → 102 kB: the luxury build (W-24144914) measures this chunk at 100.6 kB (fashion sits at 98.1 kB). Raised 102 → 107 kB: W-25060762 delivery-slots dual-mode adds slot state, pre-selected-slot-cookie, and inline checkout integration effects (~6.5 kB); CheckoutStoreSlotCard, DeliverySlotMethodExpansion, DeliverySlotShippingSummary, and store-locator effects are all lazy-loaded to minimize the increase. Raised 107 → 108 kB: luxury vertical overlay adds ~0.1 kB on top of the fashion baseline. Raised 108 → 109 kB: occupied-shipment selection and common native shipping-method validation, plus an actionable no-methods state; Luxury measures 108.1 kB after removing redundant method copies and duplicate failure effects."
             },
             {
                 "name": "assets/\\(package\\)-\\(@radix-ui-*\\)-*.js",
@@ -284,63 +312,78 @@
             },
             {
                 "name": "assets/\\(locales\\)-\\(it-IT\\)-index.*.js",
-                "limit": "89 kB",
-                "comment": "Italian locale chunk. Italian translations are ~10% more verbose than English due to language characteristics (longer words, articles, formal address forms). Baseline: it-IT ~80 kB vs en-US ~73 kB. Includes passkey management translations (account.passkeys), localized PDP delivery-estimate content, the footwear vertical's PDP and marketing copy (size guide, colorway/width selectors, recommendation rails), and the footwear home hero, activity-discovery rail, and spotlight copy (running/casual plus the styleForRealLife editorial card) in Italian. The direct footwear build measures 88.1 kB, just over the prior 88 kB ceiling, so this narrow 89 kB ceiling retains under 1 kB headroom."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,982 bytes for it-IT; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(ja-JP\\)-index.*.js",
-                "limit": "90 kB",
-                "comment": "Japanese locale chunk. Multi-byte characters and longer formal phrasing inflate the JSON. Baseline ~87 kB."
+                "limit": "107 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 105,117 bytes for ja-JP; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(fr-FR\\)-index.*.js",
-                "limit": "85 kB",
-                "comment": "French locale chunk. Romance-language verbosity (articles, gendered forms) inflates strings. Baseline ~82 kB."
+                "limit": "107 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 105,111 bytes for fr-FR; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(de-DE\\)-index.*.js",
-                "limit": "83 kB",
-                "comment": "German locale chunk. Compound words and formal address inflate strings. Baseline ~81 kB."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,997 bytes for de-DE; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(es-ES\\)-index.*.js",
-                "limit": "82 kB",
-                "comment": "Spanish locale chunk. Romance-language verbosity inflates strings. Baseline ~80 kB."
+                "limit": "99 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 97,368 bytes for es-ES; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(ko-KR\\)-index.*.js",
-                "limit": "81 kB",
-                "comment": "Korean locale chunk. Multi-byte characters inflate the JSON. Baseline ~79 kB."
+                "limit": "98 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 96,611 bytes for ko-KR; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(pl-PL\\)-index.*.js",
-                "limit": "81 kB",
-                "comment": "Polish locale chunk. Inflectional morphology (multiple plural forms) inflates strings. Baseline ~79 kB."
+                "limit": "98 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 96,147 bytes for pl-PL; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(pt-PT\\)-index.*.js",
-                "limit": "80 kB",
-                "comment": "Portuguese locale chunk. Romance-language verbosity inflates strings. Baseline ~78 kB."
+                "limit": "96 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 94,910 bytes for pt-PT; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(nl-NL\\)-index.*.js",
-                "limit": "79 kB",
-                "comment": "Dutch locale chunk. Compound words inflate strings. Baseline ~77 kB."
+                "limit": "95 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 93,859 bytes for nl-NL; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(fi-FI\\)-index.*.js",
-                "limit": "78 kB",
-                "comment": "Finnish locale chunk. Agglutinative morphology produces long words. Baseline ~76 kB."
+                "limit": "94 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 92,884 bytes for fi-FI; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(sv-SE\\)-index.*.js",
-                "limit": "78 kB",
-                "comment": "Swedish locale chunk. Compound words inflate strings. Baseline ~76 kB."
+                "limit": "94 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 92,856 bytes for sv-SE; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
             },
             {
                 "name": "assets/\\(locales\\)-\\(da-DK\\)-index.*.js",
-                "limit": "76 kB",
-                "comment": "Danish locale chunk. Compound words inflate strings. Baseline ~75 kB."
+                "limit": "93 kB",
+                "comment": "Includes missing English labels bundled into the active locale, without a second English download at hydration. Locale-only production builds across seven commerce verticals measure at most 91,279 bytes for da-DK; the full Fashion build is smaller. Limit includes under 2 kB over that conservative measurement."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(nb-NO\\)-index.*.js",
+                "limit": "92 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 90,801 bytes; keep under 2 kB headroom without raising the generic locale limit."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(zh-CN\\)-index.*.js",
+                "limit": "88 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 86,107 bytes; keep under 2 kB headroom without raising the generic locale limit."
+            },
+            {
+                "name": "assets/\\(locales\\)-\\(zh-TW\\)-index.*.js",
+                "limit": "88 kB",
+                "comment": "Includes bundled missing English labels. The largest locale-only production build across seven commerce verticals is 86,763 bytes; keep under 2 kB headroom without raising the generic locale limit."
             },
             {
                 "name": "assets/\\(locales\\)-*-index.*.js",
@@ -359,8 +402,8 @@
             },
             {
                 "name": "assets/\\(package\\)-\\(@hookform-resolvers\\)-\\(zod\\)-*.js",
-                "limit": "53 kB",
-                "comment": "@hookform-resolvers/zod adapter bundled with its zod schema deps for form validation. Previously fell through to the 50 kB catch-all; the CI luxury build (W-24144914) measures it at 51.1 kB (local builds ~48.9 kB), so it gets a dedicated 53 kB entry rather than loosening the global catch-all."
+                "limit": "85 kB",
+                "comment": "@hookform-resolvers/zod adapter bundled with its zod schema deps for form validation. With zod 4.6.6 the luxury build bundles the full zod v4 schemas into this chunk (83.9 kB), so it gets a dedicated 85 kB entry rather than loosening the global catch-all."
             },
             {
                 "name": "**/*",

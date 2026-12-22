@@ -15,10 +15,13 @@
  */
 import type { LoaderFunctionArgs } from 'react-router';
 import type { ShopperSearch } from '@/scapi';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { createApiClients } from '@/lib/api-clients.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
+import { isDegradedCatalogRead, projectDegradedSearchResult, safeSearchQuery } from '@/lib/api/degraded-catalog.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { scopeLocalInventorySearch, applyLocalSearchInventory } from '@/lib/product/local-inventory-search.server';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
 type QueryParameters = Partial<ShopperSearch.operations['productSearch']['parameters']['query']>;
@@ -51,6 +54,11 @@ export const fetchSearchProducts = async (
     // drift. SCAPI ignores `imgTypes` unless `expand` includes `images` and `allImages=true`.
     const viewTypes = Object.values(images).filter(Boolean);
     const imgTypes = viewTypes.length ? [...new Set(viewTypes)].join(',') : undefined;
+    // Opt-in payload expansions. No out-of-the-box listing consumer reads per-price-book
+    // `tieredPrices`/`priceRanges` or `pageMetaTags` on search hits (tile prices come from
+    // `price`/`priceMax`/`variants[].price`/`productPromotions`), so both are off by default to keep
+    // the SCAPI response and the serialized loader data small. See README-CONFIG-OPTIONS.md.
+    const { perPricebook = false, pageMetaTags = false } = appConfig?.search?.products ?? {};
 
     const params: QueryParameters = {
         q: '',
@@ -62,23 +70,27 @@ export const fetchSearchProducts = async (
             'variations', // <-- TTL = 900s
             'prices', // <-- TTL = 900s
             'images', // <-- TTL = 900s
-            'page_meta_tags',
+            ...(pageMetaTags ? ['page_meta_tags' as const] : []),
             'custom_properties',
             ...getSeoSlugExpansion(appConfig.url?.seoRoutes),
         ],
         allImages: true,
         allVariationProperties: true,
-        perPricebook: true,
+        ...(perPricebook && { perPricebook: true }),
         ...(imgTypes && { imgTypes }),
         ...(parameters || {}),
+        currency: parameters?.currency ?? context.get(siteContext)?.currency,
     };
 
     /**
      * Build refinements for product search. As indicated above, in our out-of-the-box setting we only search for
      * currently orderable products.
      */
-    const refineSet = new Set<string>(params.refine || []);
-    if (appConfig?.search.products.refine?.orderableOnly === true) {
+    const localInventoryEnabled = appConfig?.features?.localInventory?.enabled;
+    const degraded = isDegradedCatalogRead(context);
+    const scopedParams = degraded ? safeSearchQuery(params) : scopeLocalInventorySearch(context, params);
+    const refineSet = new Set<string>(scopedParams.refine || []);
+    if (!degraded && !localInventoryEnabled && appConfig?.search.products.refine?.orderableOnly === true) {
         // Make sure we don't accidentally overwrite any existing orderable_only refinements to avoid conflicts
         const orderableOnly = [...refineSet].find((r: string) => r.startsWith('orderable_only='));
         if (!orderableOnly) {
@@ -91,7 +103,7 @@ export const fetchSearchProducts = async (
         const { data } = await clients.shopperSearch.productSearch({
             params: {
                 query: {
-                    ...(params as ShopperSearch.operations['productSearch']['parameters']['query']),
+                    ...(scopedParams as ShopperSearch.operations['productSearch']['parameters']['query']),
                     ...(refineSet.size > 0 && { refine: [...refineSet] }),
                 },
             },
@@ -125,7 +137,9 @@ export const fetchSearchProducts = async (
             });
         }
 
-        return data;
+        // Orderability, prices and facet counts depend on the unverified store; none of them may leak through.
+        if (degraded) return projectDegradedSearchResult(data);
+        return applyLocalSearchInventory(context, data, refineSet.has('orderable_only=true'));
     } catch (error) {
         logger.error('shopperSearch.productSearch failed', {
             q: params.q,

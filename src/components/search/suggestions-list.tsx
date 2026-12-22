@@ -70,6 +70,8 @@ const Suggestions: React.FC<SuggestionsProps> = ({ suggestions, searchPhrase, cl
                                     <DynamicImage
                                         src={`${toImageUrl({ src: suggestion.image, config })}[?sw={width}]`}
                                         alt={suggestion.name || t('suggestionImageAlt')}
+                                        // Literal CSS box width of the `w-10` thumbnail.
+                                        widths={[40]}
                                         className="w-full h-full"
                                         imageProps={{
                                             className: 'w-full h-full object-cover rounded-full',

@@ -20,6 +20,7 @@ import type { ReactNode } from 'react';
 import type { ShopperStores } from '@/scapi';
 import type { SelectedStoreInfo } from '@/extensions/store-locator/stores/store-locator-store';
 import CartPickup from './index';
+import { mockConfig } from '@/test-utils/config';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 
 // Mock useFetcher from react-router
@@ -52,12 +53,18 @@ const mockOpenStoreLocator = vi.fn();
 const mockSetSelectedStoreInfoRaw = vi.fn();
 
 vi.mock('@/extensions/store-locator/providers/store-locator', () => ({
+    StoreLocatorStateProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
     default: ({ children }: { children: ReactNode }) => <>{children}</>,
+    useStoreLocatorApi: () => ({
+        getState: () => ({ selectionPending: false, openSelectedStore: mockOpenStoreLocator }),
+        setState: vi.fn(),
+    }),
     useStoreLocator: vi.fn((selector: (store: any) => any) => {
         const mockStore = {
             selectedStoreInfo: mockSelectedStoreInfo(),
             isOpen: mockIsStoreLocatorOpen(),
             open: mockOpenStoreLocator,
+            openChooser: mockOpenStoreLocator,
             setSelectedStoreInfo: mockSetSelectedStoreInfoRaw,
         };
         return selector(mockStore);
@@ -194,11 +201,44 @@ describe('CartPickup', () => {
 
             // Verify that setSelectedStoreInfoRaw was called with the full store object
             // (normalization happens inside setSelectedStoreInfo)
-            expect(mockSetSelectedStoreInfoRaw).toHaveBeenCalledWith(mockStore);
+            expect(mockSetSelectedStoreInfoRaw).not.toHaveBeenCalled();
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    selectedStoreInfo: mockStore,
+                    owner: expect.any(String),
+                })
+            );
 
-            // Verify that openStoreLocator was called (unscoped when no pickupContext is provided)
+            // Unscoped when no pickupContext is provided
             expect(mockOpenStoreLocator).toHaveBeenCalledTimes(1);
-            expect(mockOpenStoreLocator).toHaveBeenCalledWith(undefined);
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(expect.objectContaining({ pickupContext: undefined }));
+        });
+
+        it.each([
+            false,
+            true,
+        ])('uses confirmed-switch opt-in (%s) independently of native store selection', async (confirmedChangesEnabled) => {
+            const nativeConfig = {
+                ...mockConfig,
+                features: {
+                    ...mockConfig.features,
+                    shopperContext: { enabled: true, storeSelectionEnabled: true, confirmedChangesEnabled },
+                },
+            };
+            mockSelectedStoreInfo.mockReturnValue({ id: 'other-store', inventoryId: 'other-inventory' });
+            const view = (
+                <AllProvidersWrapper config={nativeConfig}>
+                    <CartPickup store={mockStore} pickupCount={1} totalCount={4} />
+                </AllProvidersWrapper>
+            );
+            const { rerender } = render(view);
+            const button = screen.getByRole('button', { name: 'Change Store' });
+            expect(button).toBeEnabled();
+            await userEvent.click(screen.getByText('Change Store'));
+            expect(mockOpenStoreLocator).toHaveBeenCalledTimes(1);
+            expect(mockSetSelectedStoreInfoRaw).not.toHaveBeenCalled();
+            rerender(view);
+            expect(mockChangeStore).not.toHaveBeenCalled();
         });
 
         it('forwards the pickup context to the store locator so it can scope by inventory', async () => {
@@ -213,7 +253,7 @@ describe('CartPickup', () => {
 
             await user.click(screen.getByText('Change Store'));
 
-            expect(mockOpenStoreLocator).toHaveBeenCalledWith(pickupContext);
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(expect.objectContaining({ pickupContext }));
         });
 
         it('uses store.id as fallback when store.name is undefined', async () => {
@@ -234,12 +274,15 @@ describe('CartPickup', () => {
 
             // Verify that setSelectedStoreInfoRaw was called with the full store object
             // (normalization with name fallback happens inside setSelectedStoreInfo)
-            expect(mockSetSelectedStoreInfoRaw).toHaveBeenCalledWith(storeWithoutName);
+            expect(mockSetSelectedStoreInfoRaw).not.toHaveBeenCalled();
+            expect(mockOpenStoreLocator).toHaveBeenCalledWith(
+                expect.objectContaining({ selectedStoreInfo: storeWithoutName })
+            );
         });
     });
 
     describe('Store Selection Change Handling', () => {
-        it('applies the store change when a different boutique is selected and the picker closes', async () => {
+        it('does not react to global preference changes while locator is open', async () => {
             const differentStore: SelectedStoreInfo = {
                 id: 'store-002',
                 name: 'Different Store',
@@ -271,11 +314,7 @@ describe('CartPickup', () => {
             );
 
             await waitFor(() => {
-                expect(mockChangeStore).toHaveBeenCalledWith({
-                    id: 'store-002',
-                    name: 'Different Store',
-                    inventoryId: 'inventory-002',
-                });
+                expect(mockChangeStore).not.toHaveBeenCalled();
             });
         });
 

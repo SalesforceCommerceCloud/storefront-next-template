@@ -243,6 +243,21 @@ describe('ProductCartActions', () => {
     });
 
     describe('user interactions', () => {
+        test('only calls the cart success callback after a resumed add succeeds', async () => {
+            const user = userEvent.setup();
+            const onCartSuccess = vi.fn();
+            mockHandleAddToCart.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+            renderProductCartActions({ product: standardProd, onCartSuccess });
+
+            const add = screen.getByRole('button', { name: /add to cart/i });
+            await user.click(add);
+            expect(mockHandleAddToCart).toHaveBeenCalledTimes(1);
+            expect(onCartSuccess).not.toHaveBeenCalled();
+
+            await user.click(add);
+            expect(onCartSuccess).toHaveBeenCalledOnce();
+        });
+
         test('clicking add to cart button calls handleAddToCart', async () => {
             const user = userEvent.setup();
             renderProductCartActions({ product: standardProd });

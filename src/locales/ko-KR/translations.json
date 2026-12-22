@@ -50,6 +50,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "제품 추천"
+        },
+        "contentCarousel": {
+            "label": "콘텐츠 캐러셀",
+            "emptyLabel": "콘텐츠 캐러셀",
+            "play": "슬라이드 쇼 재생",
+            "pause": "슬라이드 쇼 일시 중지",
+            "position": "{{count}}개 중 {{current}}번째"
         }
     },
     "search": {
@@ -93,6 +100,7 @@
         "title": "카트 품목 편집",
         "quickAddTitle": "빠른 추가",
         "loadError": "제품 세부 정보를 로드하지 못했습니다. 다시 시도하십시오.",
+        "degradedLoadError": "지금은 제품 세부 정보를 사용할 수 없습니다.",
         "retry": "다시 시도",
         "loadingProduct": "로드 중..."
     },
@@ -329,6 +337,10 @@
         "insufficientStock": "재고가 부족합니다"
     },
     "cart": {
+        "recommendations": {
+            "youMightAlsoLike": "추천 상품"
+        },
+        "handoffWarning": "로그인했지만 장바구니 이전을 확인하지 못했습니다. 결제 전에 장바구니를 확인하세요.",
         "title": "카트",
         "delivery": {
             "heading": "배송 - {{deliveryCount}}/{{totalCount}}개 품목",
@@ -1463,6 +1475,11 @@
     "maintenancePage": {
         "apology": "We apologise for any inconvenience. Thank you for your patience!"
     },
+    "routeError": {
+        "defaultTitle": "문제가 발생했습니다",
+        "defaultDescription": "오류가 발생했습니다",
+        "goToHomepage": "홈페이지로 이동"
+    },
     "error": {
         "403": {
             "title": "Access restricted",
@@ -1687,5 +1704,19 @@
         },
         "removingFromWishlist": "Removing from wishlist...",
         "inWishlist": "In your wishlist"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "shopperAgent": {
+        "sessionError": "어시스턴트 세션을 시작할 수 없습니다. 다시 시도해 주세요.",
+        "headerText": "쇼핑 어시스턴트",
+        "disclaimerMarkdown": "AI가 생성한 응답은 정확하지 않을 수 있습니다. 중요한 정보는 확인해 주세요."
     }
 }

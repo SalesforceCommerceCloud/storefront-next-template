@@ -16,6 +16,13 @@
 import type { RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 
+/** Masks shopper identifiers in API paths before logging. */
+export function maskSensitivePath(pathname: string): string {
+    return pathname
+        .replace(/(\/customers\/)[^/]+/gi, '$1*')
+        .replace(/(\/organizations\/[^/]+\/shopper-context\/)[^/]+/gi, '$1*');
+}
+
 /**
  * Extracts `{ siteId, locale }` from the router context. Throws if the
  * site context middleware has not initialized the site.

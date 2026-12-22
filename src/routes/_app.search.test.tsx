@@ -20,10 +20,17 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router';
 import type { ShopperExperience, ShopperSearch } from '@/scapi';
-import SearchPage, { loader, shouldRevalidate, type SearchPageData, SearchPageMetadata } from './_app.search';
+import SearchPage, {
+    clientLoader,
+    loader,
+    shouldRevalidate,
+    type SearchPageData,
+    SearchPageMetadata,
+} from './_app.search';
 import { shouldRevalidate as sharedShouldRevalidate } from '@/lib/revalidation/routes/category';
 import { createLoaderArgs, createTestContext } from '@/lib/test-utils';
 import { fetchSearchProducts } from '@/lib/api/search.server';
+import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { AppConfig } from '@/types/config';
@@ -163,9 +170,12 @@ vi.mock('@/components/region', async () => {
 
 // Mock DeferredProductGrid component
 vi.mock('@/components/product-grid', () => ({
-    default: function DeferredProductGridMock({ critical, nonCriticalCount, handleProductClick }: any) {
+    default: function DeferredProductGridMock({ critical, nonCritical, nonCriticalCount, handleProductClick }: any) {
         return (
             <div data-testid="product-grid">
+                <div data-testid="non-critical-settled" style={{ display: 'none' }}>
+                    {peekResolved(nonCritical) ? 'settled' : 'pending'}
+                </div>
                 <div data-testid="critical-count" style={{ display: 'none' }}>
                     {critical?.length ?? 0}
                 </div>
@@ -187,6 +197,7 @@ vi.mock('@/components/product-grid', () => ({
 
 // Mock other components
 vi.mock('@/components/category-skeleton', () => ({
+    ProductTileSkeleton: () => <div data-testid="product-tile-skeleton" />,
     default: () => <div data-testid="category-skeleton" />,
 }));
 
@@ -229,6 +240,12 @@ vi.mock('@/middlewares/auth.server', () => ({
 const mockTrackViewSearch = vi.fn();
 const mockTrackClickProductInSearch = vi.fn();
 let mockConsentKey = 'accepted';
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+// Analytics UUID fixtures exclude the unrelated mutation transport instance.
+vi.mock('@/extensions/store-locator/providers/selection', () => ({
+    default: ({ children }: { children: React.ReactNode }) => children,
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 let uuidCounter = 0;
 Object.defineProperty(globalThis.crypto, 'randomUUID', {
     value: vi.fn(() => `search-result-${++uuidCounter}` as `${string}-${string}-${string}-${string}-${string}`),
@@ -1174,6 +1191,68 @@ describe('SearchPage', () => {
             });
         });
 
+        test('renders settled (cache-restored) first-page data without placeholders', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: mockSearchResult.hits?.slice(0, 1),
+                    total: 100,
+                    offset: 0,
+                },
+                searchResultNonCritical: resolvedPromise(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('settled');
+            });
+        });
+
+        test('keeps streamed first-page data pending until it resolves', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: mockSearchResult.hits?.slice(0, 1),
+                    total: 100,
+                    offset: 0,
+                },
+                searchResultNonCritical: new Promise(() => {}),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(Number(screen.getByTestId('non-critical-skeleton-count').textContent)).toBeGreaterThan(0);
+                expect(screen.getByTestId('non-critical-settled')).toHaveTextContent('pending');
+            });
+        });
+
         test('should show 0 skeletons when total is 0 (empty results)', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
@@ -1199,8 +1278,37 @@ describe('SearchPage', () => {
             });
         });
 
-        test('should show 0 skeletons when criticalCount >= 8', async () => {
-            // Create 8 critical hits
+        test('should show 0 skeletons when total and offset are undefined', async () => {
+            const loaderData: SearchPageData = {
+                searchTerm: 'shoes',
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: [],
+                    total: undefined,
+                    offset: undefined,
+                } as unknown as SearchPageData['searchResultCritical'],
+                searchResultNonCritical: Promise.resolve({ ...mockSearchResult, hits: [], total: 0 }),
+                page: { ...createMockPage(), componentData: {} },
+                currency: 'USD',
+                locale: 'en-US',
+                refine: [],
+                pageUrl: 'http://localhost/search',
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <SearchPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+            });
+        });
+
+        test('should reserve only the first-page tiles left after many critical hits', async () => {
             const manyHits = Array.from({ length: 8 }, (_, i) => ({
                 productId: `product-${i}`,
                 productName: `Product ${i}`,
@@ -1229,11 +1337,12 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('8');
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
+                // Math.max(0, Math.min(limit 10, 100 - 0) - 8) = 2
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('2');
             });
         });
 
-        test('should cap at 8 total tiles when many products remain', async () => {
+        test('should reserve every first-page tile that streams in after the critical hits', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
                 searchResultCritical: {
@@ -1260,12 +1369,12 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 100) - 2) = 6
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
+                // Math.max(0, Math.min(limit 10, 100 - 0) - 2) = 8
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('8');
             });
         });
 
-        test('should respect remaining products when fewer than 8 available', async () => {
+        test('should respect remaining products when fewer than a page is available', async () => {
             const loaderData: SearchPageData = {
                 searchTerm: 'shoes',
                 searchResultCritical: {
@@ -1292,7 +1401,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 6) - 2) = 4
+                // Math.max(0, Math.min(limit 10, 6 - 0) - 2) = 4
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
             });
         });
@@ -1326,8 +1435,8 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('4');
-                // Math.max(0, Math.min(8, 10, 30-20) - 4) = Math.max(0, 8-4) = 4
-                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('4');
+                // Math.max(0, Math.min(limit 10, 30 - 20) - 4) = 6
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('6');
             });
         });
 
@@ -1358,7 +1467,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
-                // Math.max(0, Math.min(8, 10, 24-24) - 2) = Math.max(0, 0-2) = 0
+                // Math.max(0, Math.min(limit 10, 24 - 24) - 2) = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
@@ -1392,7 +1501,7 @@ describe('SearchPage', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('10');
-                // Math.max(0, Math.min(8, 10, 5) - 10) = Math.max(0, 5-10) = 0
+                // Math.max(0, Math.min(limit 10, 5 - 0) - 10) = 0
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('0');
             });
         });
@@ -1906,6 +2015,14 @@ describe('SearchPage', () => {
                 expect(screen.getByText('shoes (25)')).toBeInTheDocument();
             });
         });
+    });
+});
+
+describe('SearchPage clientLoader', () => {
+    test('is the listing history cache loader', () => {
+        expect(clientLoader).toEqual(expect.any(Function));
+        // Document loads keep the server data: a `hydrate` flag would run the client loader on them.
+        expect(clientLoader).not.toHaveProperty('hydrate', true);
     });
 });
 

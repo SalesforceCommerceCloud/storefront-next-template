@@ -23,7 +23,6 @@ vi.mock('@/lib/order/scapi.server');
 vi.mock('@/lib/order/session.server');
 vi.mock('@/lib/order/verify-attempts.server');
 vi.mock('@salesforce/storefront-next-runtime/config');
-vi.mock('@salesforce/storefront-next-runtime/site-context');
 
 const mockLogger = {
     error: vi.fn(),

@@ -12,6 +12,7 @@
     },
     "common": {
         "defaultSiteName": "Storefront Next: Market Street",
+        "seoDescriptionFallback": "Shop {{name}} at {{siteName}}.",
         "loading": "Loading",
         "loadingMore": "Loading more...",
         "product": "the product",
@@ -70,6 +71,13 @@
         },
         "productRecommendations": {
             "emptyTitle": "Product Recommendations"
+        },
+        "contentCarousel": {
+            "label": "Content carousel",
+            "emptyLabel": "Content Carousel",
+            "play": "Play the slideshow",
+            "pause": "Pause the slideshow",
+            "position": "Item {{current}} of {{count}}"
         }
     },
     "search": {
@@ -97,6 +105,8 @@
         }
     },
     "removeItem": {
+        "buttonFor": "Remove {{name}}",
+        "removingFor": "Removing {{name}}…",
         "success": "Item was removed.",
         "failed": "Failed to remove item.",
         "title": "Remove item",
@@ -113,6 +123,7 @@
         "title": "Edit Cart Item",
         "quickAddTitle": "Quick Add",
         "loadError": "Failed to load product details. Please try again.",
+        "degradedLoadError": "Product details are unavailable right now.",
         "retry": "Retry",
         "loadingProduct": "Loading..."
     },
@@ -149,6 +160,30 @@
         }
     },
     "login": {
+        "trustedAgent": {
+            "bannerLabel": "Assisted shopping",
+            "assisting": "Acting on behalf of shopper {{customerId}}",
+            "assistingWithLogin": "Acting on behalf of shopper {{loginId}} ({{customerId}})",
+            "agent": "Agent {{agentId}}",
+            "contextChanged": "Your session changed. Continue before submitting more changes.",
+            "title": "Agent authorization",
+            "loginLabel": "Act on behalf of",
+            "loginPlaceholder": "Shopper Login ID",
+            "description": "Confirm the registered shopper, then sign in with Account Manager.",
+            "recovery": "Your assisted session requires authorization before you can continue.",
+            "renewHint": "This session is for the shopper above. To assist someone else, choose \"Assist a different shopper\" below.",
+            "pending": "Authorization is in progress. Complete the Account Manager sign-in or end this attempt.",
+            "continue": "Continue",
+            "authorizing": "Authorizing…",
+            "end": "End agent mode",
+            "switch": "Assist a different shopper",
+            "failed": "Authorization could not be completed. Please try again.",
+            "expired": "This form timed out. Please select Continue again.",
+            "challengeFailed": "We couldn't verify your information. Select Try again, or reload the page if this keeps happening.",
+            "tryAgain": "Try again",
+            "invalidLogin": "Enter a registered shopper's login identifier.",
+            "complete": "Authorization is complete. Continue to the storefront."
+        },
         "title": "Sign in to your account",
         "subtitle": "Enter your credentials to access your account",
         "continueWithProvider": "Continue with {{provider}}",
@@ -189,7 +224,7 @@
         "subtitle": "Enter your email to receive instructions on how to reset your password",
         "enterNewPassword": "Enter your new password below",
         "checkEmailTitle": "Check Your Email",
-        "checkEmailDescription": "You will receive an email at {{email}} with a link to reset your password shortly.",
+        "checkEmailDescription": "If an account exists for {{email}}, you'll receive a link to reset your password shortly.",
         "backToSignIn": "Back to Sign In",
         "emailLabel": "Email address",
         "emailPlaceholder": "Enter your email",
@@ -347,6 +382,10 @@
             "clientSecretMissing": "MARKETING_CLOUD_CLIENT_SECRET isn't set in the environment variables.",
             "subdomainMissing": "MARKETING_CLOUD_SUBDOMAIN isn't set in the environment variables.",
             "templateIdMissing": "MARKETING_CLOUD_PASSWORDLESS_LOGIN_TEMPLATE isn't set in the environment variables."
+        },
+        "cart": {
+            "storeCartChanged": "Your cart changed. Review the latest items and try again.",
+            "storeCartUnverified": "We couldn't check your items for this store. Try again."
         }
     },
     "quantitySelector": {
@@ -367,6 +406,8 @@
         "insufficientStock": "Not enough stock available"
     },
     "cart": {
+        "mixedFulfillmentRestricted": "Choose pickup or delivery for your whole basket. You can also remove items from one mode before checking out.",
+        "handoffWarning": "You are signed in, but we could not confirm that your cart was transferred. Review your cart before checking out.",
         "title": "Cart",
         "loadingLabel": "Loading your cart",
         "meta": {
@@ -378,6 +419,8 @@
             "heading_other": "Delivery - {{deliveryCount}} out of {{count}} items",
             "heading": "Delivery - {{deliveryCount}} out of {{totalCount}} items"
         },
+        "headingCount_one": "{{count}} item",
+        "headingCount_other": "{{count}} items",
         "itemCount_one": "Cart (1 item)",
         "itemCount_other": "Cart ({{count}} items)",
         "empty": {
@@ -488,6 +531,41 @@
         "loadError": {
             "message": "We couldn't load your cart. Please try again.",
             "retry": "Retry"
+        },
+        "substitutes": {
+            "find": "Find a substitute",
+            "findFor": "Find a substitute for {{name}}",
+            "loading": "Finding similar items…",
+            "error": "We could not load substitutes for this cart item. Your cart has not changed.",
+            "retry": "Try again",
+            "empty": "No suitable substitutes were found in this category.",
+            "choices": "Same-category products",
+            "updatingBasket": "Updating your basket…",
+            "applied": "Item replaced. Your cart has been refreshed.",
+            "close": "Done",
+            "swapTitle": "Swap {{name}}",
+            "swapDescription": "Choose an available item from the same category. Swap replaces it in your basket.",
+            "swap": "Swap",
+            "swapFor": "Swap for {{name}}",
+            "sameCategory": "From the same category",
+            "unavailableTitle_one": "{{count}} item needs your attention",
+            "unavailableTitle_other": "{{count}} items need your attention",
+            "unavailableDescription": "There is not enough stock for the quantity in your basket. Choose an available swap or remove the item to continue.",
+            "insufficientStock": "Not enough stock for your quantity",
+            "requestedQuantity": "Quantity requested: {{quantity}}",
+            "checkoutBlocked": "Resolve unavailable items before checking out.",
+            "bundleRetained": "Your recipe stays together. Remove it or choose a store that can supply every ingredient.",
+            "bonusChoiceRetained": "This gift is unavailable. Remove it to choose another eligible gift, or choose another store.",
+            "bonusAutoRetained": "This automatic promotional gift is unavailable. Choose another store or review the qualifying items."
+        },
+        "selection": {
+            "confirmDescription_one": "Remove {{count}} item from your cart?",
+            "confirmDescription_other": "Remove {{count}} items from your cart?",
+            "count_one": "{{count}} item selected",
+            "count_other": "{{count}} items selected",
+            "removed_one": "{{count}} item removed from your cart",
+            "removed_other": "{{count}} items removed from your cart",
+            "item": "Select {{name}}"
         }
     },
     "checkout": {
@@ -528,10 +606,10 @@
         "shippingAddress": {
             "title": "Shipping Address",
             "selectSavedAddress": "Select a saved address",
-            "viewAllLink": "View all",
-            "viewAllMore": "({{count}} more)",
-            "viewLessAddresses": "View less",
-            "addNewAddressButton": "Add new address",
+            "viewAllLink": "View All",
+            "viewAllMore": "({{count}} More)",
+            "viewLessAddresses": "View Less",
+            "addNewAddressButton": "Add New Address",
             "editAddressLink": "Edit Address",
             "defaultBadge": "Default",
             "firstNameRequired": "Please enter your first name.",
@@ -547,7 +625,8 @@
             "confirmed": "Shipping address confirmed",
             "notProvided": "Shipping address not provided yet",
             "completePreviousSteps": "Complete previous steps to continue",
-            "changeLabel": "Edit"
+            "changeLabel": "Edit",
+            "chooseDeliveryDestination": "Choose a delivery address for this item."
         },
         "addressForm": {
             "firstNameLabel": "First Name",
@@ -586,7 +665,8 @@
             "priceAndMethod": "{{price}} | {{methodName}}",
             "free": "FREE",
             "noMethodsAvailable": "No shipping methods available",
-            "noMethodsAvailableHelp": "Make sure your shipping address is complete and try again.",
+            "noMethodsAvailableHelp": "Try another shipping address or review the items in your cart.",
+            "reviewCart": "Review cart",
             "deliveryWindow": "Arrives {{window}}"
         },
         "payment": {
@@ -629,7 +709,7 @@
             "useDifferentBilling": "Use a different billing address",
             "useDifferentBillingDescription": "Use the same address for billing and shipping",
             "sameAsShippingAddress": "Same as shipping address",
-            "selectAnAddress": "Select an address",
+            "selectAnAddress": "Select an Address",
             "noBillingAddressSaved": "No billing address saved",
             "continue": "Continue to Review",
             "saving": "Saving...",
@@ -647,9 +727,22 @@
             "summarySavedLabel": "Saved payment method: {{methodLabel}} ending in {{lastDigits}}",
             "noPaymentMethodSaved": "No payment method saved",
             "billingSummaryTitle": "Billing Address",
-            "viewAllMore": "View all ({{count}} more)",
-            "viewLess": "View less",
-            "savePaymentToProfile": "Save payment method for future use"
+            "viewAllMore": "View All ({{count}} More)",
+            "viewLess": "View Less",
+            "savePaymentToProfile": "Save payment method for future use",
+            "selectionRemoval": {
+                "review": "Review payment selection",
+                "title": "Remove payment selection?",
+                "description": "This removes an unsubmitted card selection from this cart. Your saved cards stay in your account. You will need to select payment again at checkout.",
+                "pending": "Checking your payment selection…",
+                "removed": "Payment selection removed. Select a store to try your change again.",
+                "protected": "This payment cannot be removed here. Return to checkout to complete your purchase with your current store.",
+                "stale": "Your cart or payment changed. Review the current selection before trying again.",
+                "unverified": "We couldn’t confirm the payment selection. Review it again to check the current state.",
+                "done": "Done",
+                "cancel": "Keep payment",
+                "remove": "Remove payment selection"
+            }
         },
         "expressPayments": {
             "title": "Express Checkout",
@@ -789,7 +882,7 @@
             "componentError": {
                 "title": "Component temporarily unavailable",
                 "description": "This section couldn't load properly. You can continue with checkout or try refreshing the page.",
-                "tryAgain": "Try again"
+                "tryAgain": "Try Again"
             }
         },
         "savingStatus": "Saving",
@@ -842,6 +935,9 @@
                 "noStoreSelected": "No store selected. Use the store locator to choose your preferred store for pickup.",
                 "storeHoursTitle": "Store Hours",
                 "error": "Failed to load store details. Please try again later."
+            },
+            "defaultStore": {
+                "currentHeading": "Current store"
             },
             "authorizedPickupPeople": {
                 "heading": "Authorized Pickup People",
@@ -911,7 +1007,8 @@
             "addAllToCart": "Add all to cart",
             "addingToCart": "Adding…",
             "viewInMyAccount": "View in My Account",
-            "overflow": "+{{count}}"
+            "overflow": "+{{count}}",
+            "loadingAriaLabel": "Loading last order"
         },
         "overview": {
             "welcomeBack": "Welcome back, {{name}}!",
@@ -993,6 +1090,9 @@
             "guestKeepItemsBannerCta": "Sign in",
             "mergeSuccess": "Your saved items were added to your account wishlist.",
             "mergePartial": "Some saved items could not be added because they are no longer available."
+        },
+        "groceryOrders": {
+            "option": "Option"
         },
         "orders": {
             "empty": "You haven't placed an order yet. Once you place an order the details will show up here.",
@@ -1126,7 +1226,16 @@
             "cancelErrorConflictTitle": "Unable to cancel order",
             "cancelErrorConflictDescription": "This order is already being processed and cannot be canceled. Please reach out to the merchant.",
             "cancelErrorGenericTitle": "Something went wrong",
-            "cancelErrorGenericDescription": "We couldn't process your cancellation right now. Please wait a moment and try again."
+            "cancelErrorGenericDescription": "We couldn't process your cancellation right now. Please wait a moment and try again.",
+            "reorderThisOrder": "Reorder this order",
+            "reorderingOrder": "Reordering…",
+            "outOfStock": "Out of stock",
+            "reorderPartialSkip_one": "Added available items. {{count}} unavailable.",
+            "reorderPartialSkip_other": "Added available items. {{count}} unavailable.",
+            "reorderAdjusted_one": "{{count}} item added at a reduced quantity.",
+            "reorderAdjusted_other": "{{count}} items added at a reduced quantity.",
+            "reorderAllSkipped": "None of the items were available to add.",
+            "reorderFailed": "Couldn't reorder this order. Please try again."
         },
         "addresses": {
             "subtitle": "Manage your shipping addresses",
@@ -1162,7 +1271,7 @@
             "subtitle": "Manage your saved payment methods",
             "noSavedPaymentMethods": "No Saved Payment Methods",
             "empty": "Add a payment method to make checkout faster!",
-            "addPaymentMethod": "Add payment method",
+            "addPaymentMethod": "Add Payment Method",
             "setDefault": "Set Default",
             "remove": "Remove",
             "default": "Default",
@@ -1299,7 +1408,7 @@
             "notProvided": "Not provided",
             "changePassword": "Change password",
             "resetPassword": "Reset password",
-            "resetPasswordToast": "You will receive an email at {{email}} with a link to reset your password shortly.",
+            "resetPasswordToast": "If an account exists for {{email}}, you'll receive a link to reset your password shortly.",
             "resetPasswordFailed": "Failed to send password reset email. Please try again.",
             "currentPassword": "Current Password",
             "currentPasswordPlaceholder": "Enter your current password",
@@ -1436,6 +1545,12 @@
             "title": "Featured Products",
             "shopAll": "Shop all",
             "loadFailed": "Unable to load featured products."
+        },
+        "promotedBrand": {
+            "promoted": "Promoted",
+            "viewAll": "View all",
+            "shelfLabel": "{{brand}} products",
+            "loadingLabel": "Loading promoted brand"
         },
         "categoryGrid": {
             "title": "Style for Real Life",
@@ -1658,7 +1773,9 @@
         "saved": "Saved {{amount}}",
         "free": "Free",
         "closeAriaLabel": "Close",
-        "each": "each"
+        "each": "each",
+        "description": "Review your items, make changes, or continue to checkout.",
+        "checkoutBlocked": "Review your cart and wait for any updates to finish before checkout."
     },
     "trackingConsent": {
         "title": "Tracking Consent",
@@ -1811,6 +1928,24 @@
             "title": "Something went wrong",
             "message": "We're sorry, but something unexpected happened on our end. Our team has been notified and is working to fix it.",
             "secondaryMessage": "Please try again in a few moments, or browse our shop while we sort things out."
+        },
+        "storeCartReview": {
+            "title": "Review your cart before checkout",
+            "message": "Some items need attention or could not be verified for your selected store. Return to your cart to review them before paying.",
+            "returnToCart": "Return to cart",
+            "skipToContent": "Skip to main content"
+        },
+        "authRecoveryTitle": "Session update required",
+        "authRecoveryMessage": "Your session needs authorization or has changed. Continue to review the current context. Your last action will not be resubmitted.",
+        "authRecoveryContinue": "Continue",
+        "commerceContext": {
+            "confirmationTitle": "Store confirmation required",
+            "confirmationMessage": "Your current store and basket are unchanged. A store change needs confirmation before you can continue.",
+            "unavailableTitle": "Your shopping session needs attention",
+            "unavailableMessage": "We couldn’t finish preparing your shopping session. You can retry without signing in again.",
+            "signOutMessage": "You can sign out to continue as a guest. Signing out clears your current basket.",
+            "retry": "Try again",
+            "signOut": "Sign out"
         },
         "defaultTitle": "Something went wrong",
         "defaultDescription": "An error occurred",
@@ -2061,7 +2196,7 @@
     "orderLookup": {
         "results": {
             "title": "Verify Your Email",
-            "description": "We've sent a verification code to {{email}}. Please enter it below.",
+            "description": "Enter the verification code that we sent to {{email}}.",
             "loading": "Loading your order...",
             "errors": {
                 "lookupFailed": "Unable to retrieve your order. Please try again later."
@@ -2094,12 +2229,12 @@
     "guestOrderLookup": {
         "footerLinkLabel": "Order Lookup",
         "title": "Order Lookup",
-        "description": "Enter the order number and email used at checkout.",
+        "description": "Enter your order number and the email address you used for the order. If you have an account, sign in to view your orders.",
         "orderNumberLabel": "Order Number",
         "emailLabel": "Email Address",
-        "submitRequestCode": "Find My Order",
+        "submitRequestCode": "Find Order",
         "enterCodeTitle": "Verify Your Email",
-        "enterCodeDescription": "We've sent a verification code to {{email}}. Please enter it below.",
+        "enterCodeDescription": "Enter the verification code that we sent to {{email}}.",
         "codeLabel": "Verification Code",
         "submitVerify": "View Order",
         "resend": "Resend Code",
@@ -2112,5 +2247,60 @@
         "sessionExpired": "Your session has expired. Please start over.",
         "cooldownActive": "Please wait {{seconds}} seconds before requesting a new code.",
         "codeResentHint": "Didn't receive the email? Check your spam folder or wait 15 minutes before requesting a new code."
+    },
+    "buyItAgain": {
+        "title": "Buy It Again",
+        "newArrivalsTitle": "New Arrivals",
+        "shopAllText": "View all",
+        "pageTitle": "Past Purchases",
+        "pageDescription": "Items you've ordered before.",
+        "addToCart": "Add",
+        "empty": "No past purchases found."
+    },
+    "shopperAgent": {
+        "sessionError": "We couldn't start your assistant session. Please try again.",
+        "headerText": "Shopping Assistant",
+        "disclaimerMarkdown": "AI-generated responses may be inaccurate. Please verify important details."
+    },
+    "recipes": {
+        "pageTitle": "Recipes",
+        "pageDescription": "Browse our collection of recipes",
+        "featuredRecipe": "Featured Recipe",
+        "allRecipes": "All Recipes",
+        "filterAll": "All",
+        "filterLabel": "Filter by collection",
+        "emptyState": "No recipes found",
+        "ingredients": "Ingredients",
+        "loadingIngredients": "Loading ingredients…",
+        "recipeCount_one": "{{count}} recipe",
+        "recipeCount_other": "{{count}} recipes",
+        "estimatedTime": "{{time}}",
+        "addToCart": "Add {{name}} to cart",
+        "serves": "Serves",
+        "decreaseServings": "Decrease servings",
+        "increaseServings": "Increase servings",
+        "method": "Method",
+        "toAdd": "{{count}} to add",
+        "inYourBasket": "In your basket",
+        "loadMore": "Load more recipes",
+        "loadingMore": "Loading…"
+    },
+    "tabBar": {
+        "navigation": "Mobile navigation",
+        "home": "Home",
+        "search": "Search",
+        "cart": "Cart",
+        "account": "Account",
+        "cartWithCount_one": "Cart, {{count}} item",
+        "cartWithCount_other": "Cart, {{count}} items"
+    },
+    "sharePreview": {
+        "banner": {
+            "title": "You are viewing a custom preview",
+            "titleWithExpiry": "You are viewing a custom preview which expires in {{timeRemaining}}.",
+            "description": "Exiting resets your preview settings.",
+            "exitButton": "Reset context",
+            "exiting": "Resetting..."
+        }
     }
 }

@@ -2,149 +2,16 @@
 
 exports[`CartDeliveryOption stories snapshot > Default story renders and matches snapshot 1`] = `
 <div>
-  <button
-    aria-expanded="false"
-    aria-haspopup="menu"
-    class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
-    data-slot="dropdown-menu-trigger"
-    data-state="closed"
-    id="radix-_r_0_"
-    type="button"
+  <div
+    class="space-y-2"
   >
-    <svg
-      aria-hidden="true"
-      class="lucide lucide-shopping-cart size-3"
-      fill="none"
-      height="24"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="2"
-      viewBox="0 0 24 24"
-      width="24"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle
-        cx="8"
-        cy="21"
-        r="1"
-      />
-      <circle
-        cx="19"
-        cy="21"
-        r="1"
-      />
-      <path
-        d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
-      />
-    </svg>
-    <span>
-      Delivery
-    </span>
-  </button>
-</div>
-`;
-
-exports[`CartDeliveryOption stories snapshot > Desktop story renders and matches snapshot 1`] = `
-<div>
-  <button
-    aria-expanded="false"
-    aria-haspopup="menu"
-    class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
-    data-slot="dropdown-menu-trigger"
-    data-state="closed"
-    id="radix-_r_6_"
-    type="button"
-  >
-    <svg
-      aria-hidden="true"
-      class="lucide lucide-shopping-cart size-3"
-      fill="none"
-      height="24"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="2"
-      viewBox="0 0 24 24"
-      width="24"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle
-        cx="8"
-        cy="21"
-        r="1"
-      />
-      <circle
-        cx="19"
-        cy="21"
-        r="1"
-      />
-      <path
-        d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
-      />
-    </svg>
-    <span>
-      Delivery
-    </span>
-  </button>
-</div>
-`;
-
-exports[`CartDeliveryOption stories snapshot > Mobile story renders and matches snapshot 1`] = `
-<div>
-  <button
-    aria-expanded="false"
-    aria-haspopup="menu"
-    class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
-    data-slot="dropdown-menu-trigger"
-    data-state="closed"
-    id="radix-_r_4_"
-    type="button"
-  >
-    <svg
-      aria-hidden="true"
-      class="lucide lucide-shopping-cart size-3"
-      fill="none"
-      height="24"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="2"
-      viewBox="0 0 24 24"
-      width="24"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <circle
-        cx="8"
-        cy="21"
-        r="1"
-      />
-      <circle
-        cx="19"
-        cy="21"
-        r="1"
-      />
-      <path
-        d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
-      />
-    </svg>
-    <span>
-      Delivery
-    </span>
-  </button>
-</div>
-`;
-
-exports[`CartDeliveryOption stories snapshot > PickupSelected story renders and matches snapshot 1`] = `
-<div>
-  <div>
     <button
       aria-expanded="false"
       aria-haspopup="menu"
       class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
       data-slot="dropdown-menu-trigger"
       data-state="closed"
-      id="radix-_r_2_"
+      id="radix-_r_0_"
       type="button"
     >
       <svg
@@ -178,6 +45,155 @@ exports[`CartDeliveryOption stories snapshot > PickupSelected story renders and 
         Delivery
       </span>
     </button>
+  </div>
+</div>
+`;
+
+exports[`CartDeliveryOption stories snapshot > Desktop story renders and matches snapshot 1`] = `
+<div>
+  <div
+    class="space-y-2"
+  >
+    <button
+      aria-expanded="false"
+      aria-haspopup="menu"
+      class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
+      data-slot="dropdown-menu-trigger"
+      data-state="closed"
+      id="radix-_r_6_"
+      type="button"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-shopping-cart size-3"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle
+          cx="8"
+          cy="21"
+          r="1"
+        />
+        <circle
+          cx="19"
+          cy="21"
+          r="1"
+        />
+        <path
+          d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
+        />
+      </svg>
+      <span>
+        Delivery
+      </span>
+    </button>
+  </div>
+</div>
+`;
+
+exports[`CartDeliveryOption stories snapshot > Mobile story renders and matches snapshot 1`] = `
+<div>
+  <div
+    class="space-y-2"
+  >
+    <button
+      aria-expanded="false"
+      aria-haspopup="menu"
+      class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
+      data-slot="dropdown-menu-trigger"
+      data-state="closed"
+      id="radix-_r_4_"
+      type="button"
+    >
+      <svg
+        aria-hidden="true"
+        class="lucide lucide-shopping-cart size-3"
+        fill="none"
+        height="24"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        width="24"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle
+          cx="8"
+          cy="21"
+          r="1"
+        />
+        <circle
+          cx="19"
+          cy="21"
+          r="1"
+        />
+        <path
+          d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
+        />
+      </svg>
+      <span>
+        Delivery
+      </span>
+    </button>
+  </div>
+</div>
+`;
+
+exports[`CartDeliveryOption stories snapshot > PickupSelected story renders and matches snapshot 1`] = `
+<div>
+  <div>
+    <div
+      class="space-y-2"
+    >
+      <button
+        aria-expanded="false"
+        aria-haspopup="menu"
+        class="mb-1 w-fit px-2 border-0 bg-muted text-xs font-medium text-foreground flex items-center justify-center gap-1 hover:bg-accent transition-colors"
+        data-slot="dropdown-menu-trigger"
+        data-state="closed"
+        id="radix-_r_2_"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-shopping-cart size-3"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <circle
+            cx="8"
+            cy="21"
+            r="1"
+          />
+          <circle
+            cx="19"
+            cy="21"
+            r="1"
+          />
+          <path
+            d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"
+          />
+        </svg>
+        <span>
+          Delivery
+        </span>
+      </button>
+    </div>
   </div>
 </div>
 `;

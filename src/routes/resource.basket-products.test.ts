@@ -18,6 +18,7 @@ import { loader, shouldRevalidate } from './resource.basket-products';
 import { createLoaderArgs, createTestContext } from '@/lib/test-utils';
 import { resourceRoutes } from '@/route-paths';
 import config from '@/config/server';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { markMiniCartPanelMounted, markMiniCartPanelUnmounted } from '@/hooks/mini-cart-store';
 
 // Mock getBasket
@@ -57,6 +58,14 @@ vi.mock('@/lib/logger.server', () => ({
     })),
 }));
 
+// @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+import { loadStoreCartReview } from '@/extensions/store-locator/lib/store-cart-review/load.server';
+import { isStoreCartReviewEnabled } from '@/extensions/store-locator/lib/store-cart-review/config';
+vi.mock('@/extensions/store-locator/lib/store-cart-review/load.server', () => ({ loadStoreCartReview: vi.fn() }));
+vi.mock('@/extensions/store-locator/lib/store-cart-review/config', () => ({
+    isStoreCartReviewEnabled: vi.fn(() => false),
+}));
+// @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 import { getBasket } from '@/middlewares/basket.server';
 import { createApiClients } from '@/lib/api-clients.server';
 
@@ -79,6 +88,8 @@ describe('resource.basket-products', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
+        vi.mocked(isStoreCartReviewEnabled).mockReturnValue(false);
         mockContext = createTestContext();
 
         vi.mocked(createApiClients).mockReturnValue({
@@ -96,6 +107,49 @@ describe('resource.basket-products', () => {
         createLoaderArgs(new Request(`http://localhost${resourceRoutes.basketProducts}`), mockContext, {
             pattern: resourceRoutes.basketProducts,
         });
+
+    // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+    it('starts product enrichment and stock verification together and returns one scoped response', async () => {
+        vi.mocked(isStoreCartReviewEnabled).mockReturnValue(true);
+        vi.mocked(getBasket).mockResolvedValue({
+            current: { basketId: 'basket', productItems: [{ productId: 'product-1', quantity: 1 }] },
+        } as any);
+        let finishProducts!: (value: unknown) => void;
+        let finishReview!: (value: any) => void;
+        mockGetProducts.mockReturnValue(
+            new Promise((resolve) => {
+                finishProducts = resolve;
+            })
+        );
+        vi.mocked(loadStoreCartReview).mockReturnValue(
+            new Promise((resolve) => {
+                finishReview = resolve;
+            })
+        );
+        const pending = loader(getLoaderArgs());
+        await vi.waitFor(() => expect(loadStoreCartReview).toHaveBeenCalledOnce());
+        expect(mockGetProducts).toHaveBeenCalledOnce();
+        finishProducts({ data: { data: [mockProduct1] } });
+        finishReview({ success: false, code: 'STORE_CART_UNVERIFIED' });
+        const result = await pending;
+        expect(result.productsById['product-1']).toEqual(mockProduct1);
+        expect(result.storeCartReviewPrefetch).toEqual({
+            scope: expect.any(String),
+            issuedAt: expect.any(Number),
+            response: { success: false, code: 'STORE_CART_UNVERIFIED' },
+        });
+    });
+    it('propagates native review authentication failures', async () => {
+        vi.mocked(isStoreCartReviewEnabled).mockReturnValue(true);
+        vi.mocked(getBasket).mockResolvedValue({
+            current: { basketId: 'basket', productItems: [{ productId: 'product-1', quantity: 1 }] },
+        } as any);
+        mockGetProducts.mockResolvedValue({ data: { data: [mockProduct1] } });
+        const error = new Response('Unauthorized', { status: 401 });
+        vi.mocked(loadStoreCartReview).mockRejectedValue(error);
+        await expect(loader(getLoaderArgs())).rejects.toBe(error);
+    });
+    // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
     describe('shouldRevalidate', () => {
         const baseArgs = {
@@ -115,6 +169,25 @@ describe('resource.basket-products', () => {
             beforeEach(() => {
                 markMiniCartPanelMounted();
             });
+
+            // @sfdc-extension-block-start SFDC_EXT_STORE_LOCATOR
+            it.each([
+                [{ storeSelection: 'committed', nativeContext: 'committed' }, true],
+                [{ storeSelection: 'committed', nativeContext: 'unchanged' }, true],
+                [{ storeSelection: 'unchanged', nativeContext: 'unchanged' }, false],
+                [{ storeSelection: 'unknown', nativeContext: 'unknown' }, false],
+            ])('uses authoritative store effects after an error status: %j', (effects, expected) => {
+                expect(
+                    shouldRevalidate({
+                        ...baseArgs,
+                        defaultShouldRevalidate: false,
+                        actionStatus: 502,
+                        formAction: resourceRoutes.setSelectedStore,
+                        actionResult: { success: false, effects },
+                    })
+                ).toBe(expected);
+            });
+            // @sfdc-extension-block-end SFDC_EXT_STORE_LOCATOR
 
             it('revalidates when an action returns a basket payload', () => {
                 // Basket-mutating actions (cart-item-add/update/remove, cart-bundle-update,
@@ -434,4 +507,45 @@ describe('resource.basket-products', () => {
         expect(callQuery).not.toHaveProperty('inventoryIds');
     });
     // @sfdc-extension-block-end SFDC_EXT_BOPIS
+
+    it('preserves native site and explicit line inventories instead of projecting the legacy browsing store', async () => {
+        const original = getConfig(mockContext);
+        vi.mocked(getConfig).mockReturnValue({
+            ...original,
+            features: { localInventory: { enabled: true } },
+        } as ReturnType<typeof getConfig>);
+        const localInventory = await import('@/lib/product/local-inventory.server');
+        const selection = vi
+            .spyOn(localInventory, 'getLocalInventoryContext')
+            .mockReturnValue({ storeId: 'B', inventoryId: 'stock-B' });
+        const product = {
+            ...mockProduct1,
+            inventory: { id: 'site', orderable: true, ats: 10, stockLevel: 10 },
+            inventories: [
+                { id: 'stock-A', orderable: false, ats: 0, stockLevel: 0 },
+                { id: 'stock-B', orderable: true, ats: 100, stockLevel: 100 },
+            ],
+        };
+        vi.mocked(getBasket).mockResolvedValue({
+            current: {
+                basketId: 'basket-123',
+                productItems: [
+                    { itemId: 'delivery', productId: 'product-1', quantity: 1 },
+                    { itemId: 'pickup', productId: 'product-1', quantity: 1, inventoryId: 'stock-A' },
+                ],
+            },
+        } as never);
+        mockGetProducts.mockResolvedValue({ data: { data: [product] } });
+        try {
+            const result = await loader(getLoaderArgs());
+            expect(mockGetProducts.mock.calls[0][0].params.query.inventoryIds).toEqual(['stock-A']);
+            expect(result.productsById['product-1'].inventory).toEqual(product.inventory);
+            expect(result.productsById['product-1'].inventories).toEqual(product.inventories);
+            expect(result.productsById['product-1']).not.toHaveProperty('c_localInventoryId');
+            expect(selection).not.toHaveBeenCalled();
+        } finally {
+            selection.mockRestore();
+            vi.mocked(getConfig).mockReturnValue(original);
+        }
+    });
 });

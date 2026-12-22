@@ -19,9 +19,11 @@ import { createApiClients } from '@/lib/api-clients.server';
 import { siteContext, type SiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { findImageGroupBy } from '@/lib/product/image-groups-utils';
 import { getLogger } from '@/lib/logger.server';
+import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { getOrderFulfillmentStatus, getOrderReturnStatus, resolveOrderStatus } from '@/lib/order/status';
 import { isOrderCancelled } from '@/lib/order-management/cancel';
 import type { Order } from '@/components/account/order-list';
+import { SCAPI_GET_PRODUCTS_MAX_IDS, type ProductExpand } from '@/lib/api/products.server';
 
 export type OrderProductDataById = Record<string, ShopperProducts.schemas['Product'] | undefined>;
 
@@ -121,7 +123,8 @@ export async function fetchOmsMetaData(context: LoaderFunctionArgs['context']): 
  */
 async function fetchProductsById(
     context: LoaderFunctionArgs['context'],
-    productIds: string[]
+    productIds: string[],
+    options?: { includeAvailability?: boolean; includeOptions?: boolean; expand?: ProductExpand[] }
 ): Promise<OrderProductDataById> {
     if (!productIds.length) {
         return {};
@@ -129,22 +132,32 @@ async function fetchProductsById(
 
     const clients = createApiClients(context);
     const currency = (context.get(siteContext) as SiteContext).currency;
+    const expand: ProductExpand[] = options?.expand ?? [
+        'images',
+        'variations',
+        ...(options?.includeAvailability ? ['availability' as const] : []),
+        ...(options?.includeOptions ? ['options' as const] : []),
+    ];
 
     try {
-        const { data } = await clients.shopperProducts.getProducts({
-            params: {
-                query: {
-                    ids: productIds,
-                    expand: ['images', 'variations'],
-                    currency,
-                },
-            },
-        });
+        const batches: string[][] = [];
+        for (let offset = 0; offset < productIds.length; offset += SCAPI_GET_PRODUCTS_MAX_IDS) {
+            batches.push(productIds.slice(offset, offset + SCAPI_GET_PRODUCTS_MAX_IDS));
+        }
+        const responses = await Promise.allSettled(
+            batches.map((ids) =>
+                clients.shopperProducts.getProducts({
+                    params: { query: { ids, expand, currency } },
+                })
+            )
+        );
 
         const productsById: OrderProductDataById = {};
-        (data?.data ?? []).forEach((product) => {
-            productsById[product.id] = product;
-        });
+        responses
+            .flatMap((result) => (result.status === 'fulfilled' ? (result.value.data?.data ?? []) : []))
+            .forEach((product) => {
+                productsById[product.id] = product;
+            });
         return productsById;
     } catch {
         // Return empty object on error - allows the page to render without product details
@@ -178,10 +191,11 @@ function collectProductIds(productItems: { productId?: string }[] | undefined): 
 export function fetchOrderWithProducts(
     context: LoaderFunctionArgs['context'],
     orderNo: string,
-    options?: { includeOms?: boolean }
+    options?: { includeOms?: boolean; includeAvailability?: boolean }
 ): FetchOrderWithProductsResult {
     const clients = createApiClients(context);
     const includeOms = options?.includeOms ?? true;
+    const includeAvailability = options?.includeAvailability ?? false;
 
     const orderPromise = clients.shopperOrders
         .getOrder({
@@ -200,7 +214,10 @@ export function fetchOrderWithProducts(
         .then(({ data }) => data);
 
     const productsByIdPromise: Promise<OrderProductDataById> = orderPromise.then((order) =>
-        fetchProductsById(context, collectProductIds(order.productItems))
+        fetchProductsById(context, collectProductIds(order.productItems), {
+            includeAvailability,
+            includeOptions: order.productItems?.some((item) => Boolean(item.optionItems?.length)),
+        })
     );
 
     const orderDataPromise = Promise.all([orderPromise, productsByIdPromise]).then(([order, productsById]) => ({
@@ -224,9 +241,10 @@ export function fetchOrderWithProducts(
  */
 export function fetchGuestOrderProducts(
     context: LoaderFunctionArgs['context'],
-    productIds: string[]
+    productIds: string[],
+    options?: { includeOptions?: boolean }
 ): Promise<OrderProductDataById> {
-    return fetchProductsById(context, Array.from(new Set(productIds)));
+    return fetchProductsById(context, Array.from(new Set(productIds)), options);
 }
 
 /**
@@ -260,7 +278,9 @@ export function transformOrderForList(
 
         return {
             productId,
-            quantity: item.quantity ?? 1,
+            quantity: item.quantity,
+            unit: product?.unit,
+            ...(item.bonusProductLineItem ? { bonusProductLineItem: true } : {}),
             imageUrl: image?.link,
             imageAlt,
             productName,
@@ -281,7 +301,7 @@ export function transformOrderForList(
         cancelStatus: isOrderCancelled(scapiOrder) ? ('cancelled' as const) : undefined,
         returnStatus: getOrderReturnStatus(scapiOrder),
         fulfillmentStatus,
-        total: scapiOrder.orderTotal ?? 0,
+        total: scapiOrder.orderTotal,
         currency: scapiOrder.currency,
         itemCount,
         productItems,
@@ -322,7 +342,6 @@ export async function fetchCustomerOrders(
     }
 ): Promise<CustomerOrdersResult> {
     const clients = createApiClients(context);
-    const currency = (context.get(siteContext) as SiteContext).currency;
     const offset = options?.offset ?? DEFAULT_ORDERS_OFFSET;
     const limit = options?.limit ?? DEFAULT_ORDERS_LIMIT;
 
@@ -356,26 +375,7 @@ export async function fetchCustomerOrders(
             )
         );
 
-        const productsById: OrderProductDataById = {};
-
-        if (productIds.length > 0) {
-            try {
-                const { data: productsData } = await clients.shopperProducts.getProducts({
-                    params: {
-                        query: {
-                            ids: productIds,
-                            expand: ['images'],
-                            currency,
-                        },
-                    },
-                });
-                (productsData?.data ?? []).forEach((product) => {
-                    productsById[product.id] = product;
-                });
-            } catch {
-                // Non-fatal: render orders without images
-            }
-        }
+        const productsById = await fetchProductsById(context, productIds, { expand: ['images'] });
 
         const orders = rawOrders.map((order) => transformOrderForList(order, productsById));
 
@@ -383,5 +383,120 @@ export async function fetchCustomerOrders(
     } catch {
         // Return empty result on error - allows the page to render without orders
         return { orders: [], total: 0, offset, limit };
+    }
+}
+
+/**
+ * Fetches the shopper's most recent order for display in the Last Order card.
+ *
+ * Omits OMS enrichment (return/cancel status is not shown in the card) and caps the
+ * product image batch to `imageLimit + 1` items — the +1 detects overflow without
+ * fetching images for tiles that will never be rendered.
+ *
+ * Unlike {@link fetchCustomerOrders}, errors propagate to the caller rather than being
+ * swallowed, so the resource route can return the correct HTTP status on SCAPI failure.
+ *
+ * @param context - React Router loader context
+ * @param customerId - Customer ID from auth session
+ * @param options.imageLimit - Max product images to fetch (pass MAX_VISIBLE_TILES from LastOrderCard)
+ * @returns The most recent Order, or null if the shopper has no order history
+ */
+export async function fetchLastOrder(
+    context: LoaderFunctionArgs['context'],
+    customerId: string,
+    options: { imageLimit: number }
+): Promise<Order | null> {
+    const clients = createApiClients(context);
+
+    const { data } = await clients.shopperCustomers.getCustomerOrders({
+        params: {
+            path: { customerId },
+            query: { offset: 0, limit: 1 },
+        },
+    });
+
+    const rawOrder = data?.data?.[0];
+    if (!rawOrder) return null;
+
+    const uniqueProductIds = [
+        ...new Set(
+            (rawOrder.productItems ?? [])
+                .map((item) => item.productId)
+                .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        ),
+    ];
+
+    // Images remain capped for the visible tiles; all other lines still need their sales unit
+    // so a weighted line beyond the thumbnail limit cannot lose estimate wording.
+    const [imageProducts, remainingProducts] = await Promise.all([
+        fetchProductsById(context, uniqueProductIds.slice(0, options.imageLimit), { expand: ['images'] }),
+        fetchProductsById(context, uniqueProductIds.slice(options.imageLimit), { expand: [] }),
+    ]);
+    const productsById = { ...remainingProducts, ...imageProducts };
+
+    return transformOrderForList(rawOrder, productsById);
+}
+
+// Number of recent orders to scan when building the ordered-products list.
+const ORDERS_SCAN_LIMIT = 20;
+
+/**
+ * Returns products from the shopper's recent order history with purchase counts,
+ * ordered by first appearance (most recent order first).
+ *
+ * `count` is the number of distinct orders in which the product appeared — not the
+ * quantity ordered, and not the number of line items if a product appears multiple
+ * times in a single order.
+ *
+ * Used by the ordered-products resource route and the Buy It Again carousel.
+ *
+ * @param context - React Router loader context
+ * @param customerId - Customer ID from auth session
+ */
+export async function fetchOrderedProductIds(
+    context: LoaderFunctionArgs['context'],
+    customerId: string
+): Promise<{ id: string; count: number }[]> {
+    const clients = createApiClients(context);
+    try {
+        const { data } = await clients.shopperCustomers.getCustomerOrders({
+            params: {
+                path: { customerId },
+                query: { offset: 0, limit: ORDERS_SCAN_LIMIT },
+            },
+        });
+        const rawOrders = data?.data ?? [];
+        const countMap = new Map<string, number>();
+        for (const order of rawOrders) {
+            // Deduplicate within the order so a product appearing in multiple line items
+            // of the same order counts as one, not many.
+            const seenInThisOrder = new Set<string>();
+            for (const item of order.productItems ?? []) {
+                if (item.bonusProductLineItem) continue;
+                const id = item.productId;
+                if (typeof id === 'string' && id.length > 0) {
+                    seenInThisOrder.add(id);
+                }
+            }
+            for (const id of seenInThisOrder) {
+                countMap.set(id, (countMap.get(id) ?? 0) + 1);
+            }
+        }
+        return Array.from(countMap.entries()).map(([id, count]) => ({ id, count }));
+    } catch (error) {
+        // Re-throw auth errors — a 401/403 from SCAPI here means the session token is
+        // invalid or expired, which is not a degradable condition. Letting it propagate
+        // gives the resource route a real HTTP status to return, which LazyFetcher then
+        // surfaces as hasFailed rather than silently showing an empty product list.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+            throw new NormalizedApiError(error);
+        }
+        if (error instanceof NormalizedApiError && (error.status === 401 || error.status === 403)) {
+            throw error;
+        }
+        getLogger(context).warn('fetchOrderedProductIds: order history fetch failed, degrading to empty list', {
+            error: error instanceof Error ? error.message : String(error),
+        });
+        return [];
     }
 }

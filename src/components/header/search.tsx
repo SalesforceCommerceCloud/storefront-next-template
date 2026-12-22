@@ -25,7 +25,8 @@ import { useSearchSuggestions } from '@/hooks/use-search-suggestions';
 import { useTransformSearchSuggestions } from '@/hooks/use-transform-search-suggestions';
 import { useSeoUrlContext } from '@/hooks/use-seo-url-context';
 import { useConfig } from '@salesforce/storefront-next-runtime/config';
-import { getSessionJSONItem, setSessionJSONItem, clearSessionJSONItem } from '@/lib/utils';
+import { useContextDegraded } from '@/hooks/use-context-degraded';
+import { cn, getSessionJSONItem, setSessionJSONItem, clearSessionJSONItem } from '@/lib/utils';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
 import { UITarget } from '@/targets/ui-target';
@@ -34,7 +35,7 @@ const RECENT_SEARCH_LIMIT = 5;
 const RECENT_SEARCH_KEY = 'recent-search-key';
 const RECENT_SEARCH_MIN_LENGTH = 3;
 
-export default function SearchBar(): ReactElement {
+export default function SearchBar({ variant = 'default' }: { variant?: 'default' | 'filled' } = {}): ReactElement {
     const { t } = useTranslation('header');
     const navigate = useNavigate();
     const config = useConfig();
@@ -50,20 +51,28 @@ export default function SearchBar(): ReactElement {
     const suppressReopenRef = useRef(false);
     const searchInputId = `header-search-input-${useId()}`;
 
+    // Suggestions carry prices and personalized phrases. While store context is degraded they are withheld and no
+    // request is made; submitting a search still works.
+    const contextDegraded = useContextDegraded();
+    const degradedRef = useRef(contextDegraded);
     const { data: suggestions, refetch } = useSearchSuggestions({
         q: query,
         expand: ['images', 'prices', 'custom_product_properties', ...getSeoSlugExpansion(config.url?.seoRoutes)],
         includeEinsteinSuggestedPhrases: true,
-        enabled: query.trim().length >= RECENT_SEARCH_MIN_LENGTH,
+        enabled: !contextDegraded && query.trim().length >= RECENT_SEARCH_MIN_LENGTH,
         includedCustomProductProperties: ['c_hideFromSearchResults'],
     });
 
-    const transformedSuggestions = useTransformSearchSuggestions(suggestions, seoUrlContext);
+    const transformedSuggestions = useTransformSearchSuggestions(
+        contextDegraded ? undefined : suggestions,
+        seoUrlContext
+    );
 
     useEffect(() => {
         queryRef.current = query;
         refetchRef.current = refetch;
-    }, [query, refetch]);
+        degradedRef.current = contextDegraded;
+    }, [query, refetch, contextDegraded]);
 
     const saveRecentSearch = useCallback((searchText: string) => {
         let searches = getSessionJSONItem<string[]>(RECENT_SEARCH_KEY) || [];
@@ -77,7 +86,7 @@ export default function SearchBar(): ReactElement {
     const debouncedRefetch = useMemo(() => {
         return debounce(() => {
             const currentQuery = queryRef.current;
-            if (currentQuery.trim().length >= RECENT_SEARCH_MIN_LENGTH) {
+            if (!degradedRef.current && currentQuery.trim().length >= RECENT_SEARCH_MIN_LENGTH) {
                 void refetchRef.current();
             }
         }, config.pages.search.suggestionsDebounce);
@@ -206,7 +215,9 @@ export default function SearchBar(): ReactElement {
                 input and the suggestions dialog share one blur boundary. */}
             <div ref={containerRef} className="contents" onBlur={handleContainerBlur}>
                 <Popover open={showSuggestions}>
-                    <form onSubmit={handleSubmit} className="relative z-10">
+                    <form
+                        onSubmit={handleSubmit}
+                        className={cn('relative z-10', variant === 'filled' && 'w-full max-w-none')}>
                         <div className="relative">
                             <label htmlFor={searchInputId} className="sr-only">
                                 {t('searchPlaceholder')}
@@ -218,7 +229,11 @@ export default function SearchBar(): ReactElement {
                                     id={searchInputId}
                                     type="text"
                                     placeholder={t('searchPlaceholder')}
-                                    className="w-full pl-10 focus-visible:border-header-foreground focus-visible:ring-1 focus-visible:ring-header-foreground"
+                                    className={cn(
+                                        'w-full pl-10 focus-visible:border-header-foreground focus-visible:ring-1 focus-visible:ring-header-foreground',
+                                        variant === 'filled' &&
+                                            'h-12 max-w-none border-transparent bg-muted pl-11 text-foreground'
+                                    )}
                                     onChange={handleInputChange}
                                     onFocus={shouldOpenPopover}
                                     aria-autocomplete="list"
@@ -241,13 +256,15 @@ export default function SearchBar(): ReactElement {
                         <div
                             className="fixed left-0 right-0 z-50 border-b shadow-[0px_1px_12px_rgba(0,0,0,0.25)] overflow-y-auto bg-popover text-popover-foreground"
                             // Cap the panel to the space between the header and the viewport bottom, not a
-                            // flat 70vh. Because the panel is anchored at top: var(--header-height), a flat
-                            // 70vh let header-height + 70vh overrun the viewport when the header is tall
-                            // (e.g. the two-row mobile header at 400% zoom), pushing suggestions below the
-                            // fold where the panel's own scroll could not reach them (WCAG 2.4.11).
+                            // flat 70vh. Because the panel is anchored below the header, a flat 70vh let
+                            // header-height + 70vh overrun the viewport when the header is tall (e.g. the
+                            // two-row mobile header at 400% zoom), pushing suggestions below the fold where
+                            // the panel's own scroll could not reach them (WCAG 2.4.11).
+                            // --header-height excludes the agent banner the header sits under.
                             style={{
-                                top: 'var(--header-height)',
-                                maxHeight: 'min(70vh, 32rem, calc(100dvh - var(--header-height)))',
+                                top: 'calc(var(--header-height) + var(--agent-banner-height, 0px))',
+                                maxHeight:
+                                    'min(70vh, 32rem, calc(100dvh - var(--header-height) - var(--agent-banner-height, 0px)))',
                             }}
                             role="dialog"
                             aria-label={t('searchSuggestions')}>

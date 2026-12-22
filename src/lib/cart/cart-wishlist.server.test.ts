@@ -26,11 +26,27 @@ vi.mock('@/middlewares/auth.server', () => ({
 
 vi.mock('@/lib/api/wishlist.server', () => ({
     getWishlist: vi.fn(),
+    getWishlistCustomerId: (context: never) => {
+        const session = vi.mocked(getAuth)(context);
+        return session.authMode === 'client-context-token' && session.usid ? 'normalized-id' : session.customerId;
+    },
 }));
 
 describe('fetchWishlistProductIdsForCart', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    test('returns wishlist items for a CCT guest without a shopper token', async () => {
+        vi.mocked(getAuth).mockReturnValue({ userType: 'guest', authMode: 'client-context-token', usid: 'verified' });
+        vi.mocked(getWishlist).mockResolvedValue({
+            wishlist: { id: 'list-1' },
+            items: [{ productId: 'sku-1' }],
+            id: 'list-1',
+        } as never);
+        const context = createTestContext();
+        expect(await fetchWishlistProductIdsForCart(context)).toEqual(['sku-1']);
+        expect(getWishlist).toHaveBeenCalledWith(context, 'normalized-id');
     });
 
     test('returns [] for session without an access token', async () => {

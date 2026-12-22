@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { getSafeReturnUrl } from '@/lib/utils';
 
 import { type ReactElement, useRef, useState } from 'react';
 import type { Route } from './+types/_app.order-lookup.results.$orderNo';
@@ -84,7 +85,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             if (!orderState.verified) {
                 // Cookie present but not yet verified — send to the verify step
                 throw redirect(
-                    buildUrlFromContext(`/order-lookup/verify/${encodeURIComponent(orderNumberResult.value)}`, context)
+                    getSafeReturnUrl(
+                        buildUrlFromContext(
+                            `/order-lookup/verify/${encodeURIComponent(orderNumberResult.value)}`,
+                            context
+                        )
+                    )
                 );
             }
 

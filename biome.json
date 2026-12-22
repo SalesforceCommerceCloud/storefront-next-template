@@ -36,11 +36,16 @@
             "!**/generate-config.cjs",
             "!**/cartridges/**/cartridge/scripts/**/*.js",
             "!!**/e2e/**",
+            "!**/src/graphql/generated/**",
+            "!**/src/graphql/__fixtures__/operations/generated/**",
             "!!e2e/**",
+            "!tsconfig.fashion.json",
+            "!tsconfig.minimal.json",
             "!.storybook/**",
             "!_local/**",
             "!**/__snapshots__/**",
             "!**/*-snapshot.tsx",
+            "!public/**/*.umd.js",
             "!lint-plugins/**"
         ]
     },
