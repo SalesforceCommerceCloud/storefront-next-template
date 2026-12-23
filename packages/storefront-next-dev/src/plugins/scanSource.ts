@@ -39,7 +39,8 @@ export function scanSourcePlugin(getPlugins: () => readonly Plugin[] | undefined
         name: NAME,
         setup(build) {
             if (build.initialOptions.plugins?.find((candidate) => candidate.name === NAME) !== plugin) return;
-            build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
+            // Only files on disk: a virtual module in another namespace belongs to the plugin that loads it.
+            build.onLoad({ filter: /\.tsx?$/, namespace: 'file' }, ({ path: file }) => {
                 if (file.split(/[\\/]/).includes('node_modules')) return;
                 const selectors = (getPlugins() ?? [])
                     .map((candidate) => (candidate.api as Partial<ScanSourceApi> | undefined)?.selectScanSource)
@@ -47,6 +48,9 @@ export function scanSourcePlugin(getPlugins: () => readonly Plugin[] | undefined
                 if (selectors.length === 0) return;
                 const source = readFileSync(file, 'utf8');
                 const selected = selectors.reduce((current, select) => select(current, file), source);
+                // A returned source skips Vite's own scan loader, so an `import.meta.glob` in a trimmed file is not
+                // expanded and its imports are found later, at the cost of one optimizer reload. Trimming still wins:
+                // reading the file as is would follow the imports it trims and can fail the whole scan.
                 if (selected === source) return;
                 return { contents: selected, loader: file.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: dirname(file) };
             });

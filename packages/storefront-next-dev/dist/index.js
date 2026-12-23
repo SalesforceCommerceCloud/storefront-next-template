@@ -12,7 +12,7 @@ import { resolveIntegrationIds } from "@salesforce/storefront-next-runtime/confi
 import { parse } from "@babel/parser";
 import { isArrayPattern, isClassDeclaration, isExportSpecifier, isFunctionDeclaration, isIdentifier, isJSXAttribute, isJSXElement, isJSXFragment, isJSXIdentifier, isMemberExpression, isObjectPattern, isObjectProperty, isRestElement, isVariableDeclaration, jsxClosingElement, jsxClosingFragment, jsxElement, jsxFragment, jsxIdentifier, jsxOpeningElement, jsxOpeningFragment, jsxText } from "@babel/types";
 import { generate } from "@babel/generator";
-import traverseModule from "@babel/traverse";
+import _traverse from "@babel/traverse";
 import { mkdir, readFile, readdir, writeFile } from "fs/promises";
 import { existsSync as existsSync$1, mkdirSync as mkdirSync$1, readFileSync as readFileSync$1, unlinkSync, writeFileSync as writeFileSync$1 } from "fs";
 import { glob } from "glob";
@@ -518,7 +518,7 @@ const patchReactRouterPlugin = () => {
 
 //#endregion
 //#region src/extensibility/target-utils.ts
-const traverse$1 = traverseModule.default || traverseModule;
+const traverse$1 = _traverse.default || _traverse;
 const TARGET_COMPONENT_TAG = "UITarget";
 const TARGET_PROVIDERS_TAG = "UITargetProviders";
 const TARGET_ID_ATTRIBUTE = "targetId";
@@ -1518,7 +1518,10 @@ function scanSourcePlugin(getPlugins) {
 		name: NAME,
 		setup(build) {
 			if (build.initialOptions.plugins?.find((candidate) => candidate.name === NAME) !== plugin) return;
-			build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
+			build.onLoad({
+				filter: /\.tsx?$/,
+				namespace: "file"
+			}, ({ path: file }) => {
 				if (file.split(/[\\/]/).includes("node_modules")) return;
 				const selectors = (getPlugins() ?? []).map((candidate) => candidate.api?.selectScanSource).filter((select) => typeof select === "function");
 				if (selectors.length === 0) return;
@@ -2613,7 +2616,7 @@ const integrationsPlugin = () => ({
 
 //#endregion
 //#region src/plugins/componentLoaders.ts
-const traverse = traverseModule.default || traverseModule;
+const traverse = _traverse.default || _traverse;
 const generate$1 = generate.default || generate;
 /**
 * Names of exports to strip per environment.
