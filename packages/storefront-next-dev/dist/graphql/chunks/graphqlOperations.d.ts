@@ -11,6 +11,30 @@ interface SourceIndex {
   dirty: Set<string>;
 }
 //#endregion
+//#region src/graphql/generate-effect-types.d.ts
+/** The effect types output. */
+interface GraphqlEffectTypesOptions {
+  /** The file the types are written to, relative to the project root. Owned by the generator. */
+  file: string;
+  /**
+   * The object of effect handlers the types are read from: the module (relative to the project root) and the name of
+   * the exported object, for example `{ module: 'src/graphql/execute/effects.server.ts', export: 'effectHandlers' }`.
+   * Every entry is `name: (context, payload: Type) => …`, written inline or as a function declared in or imported
+   * from another module; the object may be wrapped in `satisfies`, `as` or parentheses. The payload type needs an
+   * annotation; a handler without a second parameter has the payload type `void`.
+   */
+  handlers: {
+    module: string;
+    export: string;
+  };
+  /**
+   * A tsconfig (relative to the project root) whose `paths` and `baseUrl` resolve the module specifiers of handlers
+   * that are imported from another module. Not needed when the handlers are written inline or imported by relative
+   * path.
+   */
+  tsconfig?: string;
+}
+//#endregion
 //#region src/graphql/generate-resolver-types.d.ts
 
 /** The resolver types output. */
@@ -93,6 +117,11 @@ interface GraphqlOperationsOptions {
    */
   resolverTypes?: GraphqlResolverTypesOptions;
   /**
+   * Writes `GraphqlEffects`, the interface of effect names and payloads, generated from the object of effect
+   * handlers. Not written, and not checked, when omitted.
+   */
+  effectTypes?: GraphqlEffectTypesOptions;
+  /**
    * Writes and deletes nothing; `written` and `removed` of the result list the files a normal run would write
    * (created or changed) and delete. Empty lists mean the generated files are up to date.
    */
@@ -105,6 +134,8 @@ interface GraphqlOperationsResult {
   skipped: GraphqlSkippedOperation[];
   /** Absolute paths of the TypeScript files that hold inline operations. */
   inlineFiles: string[];
+  /** Absolute paths of the modules the effect types were read from; empty without `effectTypes`. */
+  effectSources: string[];
   /** Project-relative POSIX paths of files created or changed. */
   written: string[];
   /** Project-relative POSIX paths of stale generated files deleted. */
@@ -152,7 +183,6 @@ interface StorefrontNextGraphqlConfig {
 }
 //#endregion
 //#region src/plugins/graphqlOperations.d.ts
-
 /** Options of the transform-only plugin, which leaves generation to another tool; see the module description. */
 type GraphqlTransformOptions = Pick<GraphqlOperationsOptions, 'sourceDirectory' | 'exclude'> & {
   /** The in-process tree to transform for and watch. At least one of `inProcess` and `http` is required. */
@@ -167,5 +197,5 @@ type GraphqlOperationsPluginOptions = (GraphqlOperationsOptions & {
 }) | GraphqlTransformOptions;
 declare function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOptions): Plugin;
 //#endregion
-export { GraphqlOperationsOptions as a, GraphqlResolverTypesOptions as c, StorefrontNextGraphqlConfig as i, GraphqlTransformOptions as n, GraphqlOperationsResult as o, graphqlOperationsPlugin as r, generateGraphqlOperations as s, GraphqlOperationsPluginOptions as t };
+export { GraphqlOperationsOptions as a, GraphqlResolverTypesOptions as c, StorefrontNextGraphqlConfig as i, GraphqlEffectTypesOptions as l, GraphqlTransformOptions as n, GraphqlOperationsResult as o, graphqlOperationsPlugin as r, generateGraphqlOperations as s, GraphqlOperationsPluginOptions as t };
 //# sourceMappingURL=graphqlOperations.d.ts.map

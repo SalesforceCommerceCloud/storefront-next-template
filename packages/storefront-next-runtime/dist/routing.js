@@ -205,7 +205,7 @@ function findNearestRoute(routes, layoutId, rootPath = "") {
 			const found = findNearestRoute(route.children, layoutId, path$1);
 			if (found) return found;
 		}
-		if (route.id && layoutId.startsWith(route.id)) return {
+		if (route.id && (layoutId.startsWith(`${route.id}.`) || layoutId.startsWith(`${route.id}/`))) return {
 			routes,
 			routeIndex: i,
 			path: path$1

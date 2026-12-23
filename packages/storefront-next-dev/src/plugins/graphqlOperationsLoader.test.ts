@@ -149,16 +149,33 @@ describe('loadGraphqlOperationsPlugin', () => {
             ).resolves.toBeNull();
         });
 
-        it.each([
-            ['transform-only options', options],
-            ['a schema that is an SDL file', { ...generating, schema: 'out/schema.graphql' }],
-        ])('throws for %s, which name no schema module', async (_name, noModule) => {
+        it('throws for transform-only options, which name no schema source', async () => {
             const loader = vi.fn();
 
-            await expect(loadGraphqlOperationsPlugin(project(true), { options: noModule }, loader)).rejects.toThrow(
+            await expect(loadGraphqlOperationsPlugin(project(true), { options }, loader)).rejects.toThrow(
                 'name the schema module with `schemaModule`'
             );
             expect(loader).not.toHaveBeenCalled();
+        });
+
+        describe('with a schema that is an SDL file', () => {
+            const SDL = 'src/graphql/contract.graphql';
+            const sdl: GraphqlOperationsPluginOptions = { ...generating, schema: SDL };
+
+            it('creates the plugin when the SDL file exists', async () => {
+                await expect(loadGraphqlOperationsPlugin(projectWith(SDL), { options: sdl }, load)).resolves.toBe(
+                    plugin
+                );
+            });
+
+            it('returns no plugin and does not load the entry when the SDL file is absent', async () => {
+                const loader = vi.fn();
+
+                await expect(
+                    loadGraphqlOperationsPlugin(projectWith(SCHEMA_MODULE), { options: sdl }, loader)
+                ).resolves.toBeNull();
+                expect(loader).not.toHaveBeenCalled();
+            });
         });
     });
 

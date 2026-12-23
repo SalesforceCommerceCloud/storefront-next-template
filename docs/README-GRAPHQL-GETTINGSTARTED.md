@@ -1,56 +1,141 @@
 # GraphQL BFF: Getting Started
 
 > [!IMPORTANT]
+> Requires `SFDC_EXT_GRAPHQL_SCHEMA`. GraphiQL and public GraphQL requests require `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. Token examples use `SFDC_EXT_AUTH_SESSIONS`.
+
+> [!IMPORTANT]
 > GraphQL is available as a developer preview. GraphQL isn’t generally available unless or until Salesforce announces its general availability in documentation or in press releases or public statements. All commands, parameters, and other features are subject to change or deprecation at any time, with or without notice. Don’t implement functionality in production with these commands or tools.
+
+Working on a storefront route? [Enable the schema extension](#1-enable-it), then [compare a SCAPI loader with a GraphQL loader](#from-scapi-to-graphql-in-a-loader). For an HTTP client, continue to [GraphiQL](#2-graphiql) after setup.
 
 ## Introduction
 
-GraphQL is a query language for APIs. A client sends one request to a single endpoint and specifies exactly which fields it wants. The server returns JSON in that shape. Compared with REST, you make fewer round trips and get no unused fields. The server publishes a typed schema, so tools such as [GraphiQL](https://github.com/graphql/graphiql) and [Apollo Explorer](https://studio.apollographql.com/sandbox/explorer) can autocomplete and validate queries. Reads are **queries**; writes are **mutations**.
+GraphQL is a query language for APIs. A client sends one request to a single endpoint and specifies exactly which fields it wants. The server returns JSON in that shape. The response includes the fields you select. The number of upstream calls depends on how the resolvers fetch them. The server publishes a typed schema, so tools such as [GraphiQL](https://github.com/graphql/graphiql) and [Apollo Explorer](https://studio.apollographql.com/sandbox/explorer) can autocomplete and validate queries. Reads are **queries**; writes are **mutations**.
 
 Here, the GraphQL layer is a Backend for Frontend (BFF). It sits between the storefront (or any other client, such as a native app) and SCAPI. One GraphQL operation can fetch and combine data that would otherwise take several SCAPI calls. The implementation is provided **with the source code** in your project, so you can read and change the schema, resolvers, rules, and middleware. Because you own that code, use **non-intrusive techniques** to customize it. For example, use GraphQL fragments for your operations, and add your own SDL and resolvers (`extend type`) in an extension instead of editing the existing ones. Fewer edits to the provided files means easier upgrades. The BFF is a developer preview: the code is **not yet delivered as part of a release**, so you must create the storefront from the `main` branch (example in section 1).
 
 > **Use GraphQL wisely.** Aggregation is the main performance lever, and it can backfire. An operation that pulls everything is only as fast as its slowest SCAPI call, and every extra field can add an upstream call. Aggregate what the page needs to render first, and use incremental delivery for the rest:
 >
-> - **`@defer`** marks a fragment as non-critical (for example, inventory, pricing, promotions, and ratings and reviews). The server sends the main result first and the deferred parts as they resolve, so the page doesn't wait for the slowest field. Everything inside a `@defer` fragment is generally fetched by a second request, so don't also select those fields outside the fragment: the first request would fetch them again.
+> - **`@defer`** marks a fragment as non-critical (for example, inventory, pricing, promotions, and ratings and reviews). The server sends the main result first and the deferred parts as they resolve, so the page doesn't wait for the slowest field. For a product, the catalog resolver can fetch deferred expansions in a shared follow-up request. Fields also selected eagerly remain in the initial response.
 > - Streaming works over `/api/graphql` and in process. `@defer` and `@stream` are the only supported streaming methods. Subscriptions and WebSockets aren't supported. By default, `@defer` and `@stream` aren't allowed in mutations.
 > - For React applications, combine incremental delivery with the page's Suspense and loading-state patterns (`README-SUSPENSE.md`) so deferred data streams into the UI.
 
-The GraphQL implementation has two parts:
+Four extensions provide the BFF. Shopper sessions work independently of the three GraphQL extensions.
 
-| Part | What it is | Where it lives |
-|---|---|---|
-| **Engine** | Schema, resolvers, rules, middleware and in-process `execute`, called from loaders and actions | Part of the template code (`src/graphql/`) |
-| **HTTP endpoint** | `/api/graphql`, `/api/graphiql`, the GraphQL guard and the headless session API `/api/v1/sessions/*` | An **extension**, `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` (`src/extensions/graphql-transport-http/`) |
+| Extension | What it provides |
+|---|---|
+| `SFDC_EXT_GRAPHQL_SCHEMA` | The engine: schema, resolvers, rules, middleware, and in-process `execute`, called from loaders and actions (`src/graphql/`). Both transports depend on it |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` | `/api/graphql` and the optional `/api/graphiql` explorer |
+| `SFDC_EXT_AUTH_SESSIONS` | Headless shopper sessions at `/api/v1/sessions` and its subroutes |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE` | `/api/graphql-remote`, which lets a storefront in another project run `execute` here |
 
-As a developer preview, the extension is **not enabled by default** for storefront templates. Enabling it takes two steps: first **add** the extension when you create the storefront (`sfnext create-storefront`), then **enable** it in `/src/extensions/config.json` (section 1). Both are required. Today the extension key controls both parts: switching it off removes the engine too, and you cannot keep `execute` while dropping the HTTP endpoints.
+A storefront that calls `execute` only from its own loaders and actions needs just the schema extension. You can remove a transport later and keep the schema and `execute`.
 
-Deeper references (all under `src/extensions/graphql-transport-http/docs/`): `README-GRAPHQL.md`, `README-GRAPHQL-AUTH.md`, `README-GRAPHQL-CUSTOMIZATION.md`, `README-GRAPHQL-DEPLOYMENT.md`, `README-GRAPHQL-SECURITY.md`.
+As a developer preview, the extensions aren't **enabled by default** for storefront templates. Select them when you create the storefront (`sfnext create-storefront`). The installer enables your selection.
+
+Deeper references (all under `src/extensions/graphql-schema/docs/`): `README-GRAPHQL.md`, `README-GRAPHQL-AUTH.md`, `README-GRAPHQL-CUSTOMIZATION.md`, `README-GRAPHQL-INCREMENTAL-DELIVERY.md`, `README-GRAPHQL-DEPLOYMENT.md`, `README-GRAPHQL-EXECUTE.md`, `README-GRAPHQL-SECURITY.md`.
 
 ## 1. Enable it
 
-The extension `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` is off by default for storefront templates (`defaultOn: false`, `enabled: false`).
+The four extensions are off by default for storefront templates (`defaultOn: false`, `enabled: false`).
 
-Two steps, both required:
+To configure a project, follow these steps.
 
-1. **Add the extension at creation time.** Select it in `sfnext create-storefront`. A project created without it has no GraphQL code at all. (In an existing generated project, add it with `sfnext extensions install`.)
+1. **Add the extensions at creation time.** In the extensions prompt of `sfnext create-storefront`, select **GraphQL schema and engine (developer preview)**. To serve GraphQL over HTTP, also select **GraphQL HTTP transport (developer preview)**. To issue and refresh shopper tokens, select **Headless shopper sessions (developer preview)**. To let another project run `execute` here, select **GraphQL remote executor (developer preview)**. `create-storefront` adds the schema extension when you select a transport. A project created without them has no GraphQL code at all.
 
    **Because the BFF is a developer preview, its code isn't yet part of a release.** Therefore, `create-storefront` must generate from the `main` branch, not from the default release. Pass the branch with `-b` (`--template-branch`):
 
    ```bash
    pnpm dlx @salesforce/storefront-next-dev create-storefront -b main
    ```
-2. **Enable it.** In `/src/extensions/config.json`, set `"enabled": true` for the extension. The dev server restarts automatically.
+2. **Check the build configuration.** In `src/extensions/config.json`, set `"enabled": false` for any installed extension to omit from this build. The build fails when an enabled transport depends on a disabled schema extension. The dev server restarts automatically.
 
-When enabled, the extension provides:
+When enabled, the extensions provide:
 
-| Endpoint | Purpose |
-|---|---|
-| `/api/graphql` | The GraphQL endpoint (`POST` for queries and mutations, `GET` for queries) |
-| `/api/graphiql` | GraphiQL explorer (dev tool, see below) |
-| `/api/v1/sessions/*` | Headless session API: SLAS tokens as JSON |
-| `execute` (in process) | Call the BFF from Storefront Next loaders and actions with no HTTP hop |
+| Endpoint | Extension | Purpose |
+|---|---|---|
+| `/api/graphql` | HTTP transport | The GraphQL endpoint (`POST` for queries and mutations, `GET` for queries) |
+| `/api/graphiql` | HTTP transport | GraphiQL explorer (dev tool, see below) |
+| `/api/v1/sessions/*` | Headless shopper sessions | Headless session API: SLAS tokens as JSON |
+| `/api/graphql-remote` | Remote executor | Lets a storefront in another project run `execute` on this deployment |
+| `execute` (in process) | Schema | Call the BFF from Storefront Next loaders and actions with no HTTP hop |
 
 Then run `pnpm dev`. The endpoints are at `http://localhost:5173`. After you add your own operations, run `pnpm graphql:generate`, or save the file while `pnpm dev` runs.
+
+## From SCAPI to GraphQL in a loader
+
+Suppose a product page needs a name, a price with its currency, and whether the shopper can order the product. Start by loading everything together. The two examples below are alternative loaders for the same `product.$id.tsx` route. Both return `{ product }`, so the component can keep reading `loaderData.product.name`.
+
+This walkthrough requires only `SFDC_EXT_GRAPHQL_SCHEMA`. You can run the query in the loader without setting up GraphiQL, CORS or a separate BFF.
+
+### Start with the SCAPI lookup
+
+The template's product route uses `fetchProductById` from `src/lib/api/products.server.ts`. It calls `shopperProducts.getProduct` for you. Here is a smaller example that requests just the two expansions this page needs.
+
+```ts
+import { fetchProductById } from '@/lib/api/products.server';
+import type { Route } from './+types/product.$id';
+
+export async function loader({ context, params }: Route.LoaderArgs) {
+    const product = await fetchProductById(context, params.id, {
+        expand: ['prices', 'availability'],
+    });
+    if (!product) throw new Response('Not found', { status: 404 });
+    return { product };
+}
+```
+
+With SCAPI, you choose the expansions and the component reads the fields it needs from the product response. This example focuses on the successful lookup. In the template, the helper throws a normalized error for a SCAPI 404 and the route handles it.
+
+### Select the same fields with `gql`
+
+Replace the loader above with this one. The catalog resolver still calls SCAPI. It uses the selected fields to choose the expansions.
+
+```ts
+import { execute } from '@/graphql/execute.server';
+import { gql } from '@/graphql/generated/in-process/gql';
+import type { Route } from './+types/product.$id';
+
+export async function loader({ request, context, params }: Route.LoaderArgs) {
+    const { data } = await execute(
+        { request, context },
+        {
+            query: gql(`
+                query ProductOverview($id: ID!) {
+                    product(id: $id) {
+                        id
+                        name
+                        price
+                        currency
+                        inventory { orderable }
+                    }
+                }
+            `),
+            variables: { id: params.id },
+        }
+    );
+
+    if (!data.product) throw new Response('Not found', { status: 404 });
+    return { product: data.product };
+}
+```
+
+1. **Write the operation with `gql`.** Give it a unique name such as `ProductOverview`. The build validates the query against the schema and replaces the `gql` call with a typed document. Writing the query makes no network request.
+2. **Run it with `execute`.** Pass the loader's `request` and `context`. The query declares `$id: ID!`, a required product ID. Supply its value in `variables` so the same document works for every product.
+3. **Read the selected fields.** The root field `product` gives you `data.product`. A missing product returns `null`. Only the selected fields appear in the generated product type. If a component also needs `brand`, add it to the selection.
+
+| What the page needs | SCAPI loader | GraphQL loader |
+|---|---|---|
+| Product ID | Second argument of `fetchProductById` | `variables: { id: params.id }` |
+| Price and currency | `prices` expansion | `price` and `currency` |
+| Orderability | `availability` expansion | `inventory { orderable }` |
+| Product passed to the page | SCAPI product | Selected fields from `data.product` |
+
+### Try it and decide what can wait
+
+Save the route while `pnpm dev` is running or run `pnpm graphql:generate`. Open the route with a product ID from your catalog. The page can read `product.price`, `product.currency` and `product.inventory?.orderable` immediately after either loader returns.
+
+If the page needs all of those values before it renders, keep this query. If the name can render first, [defer pricing and availability independently](./README-GRAPHQL-INCREMENTAL-DELIVERY.md#build-a-product-page). The next example keeps the same product lookup and changes when the page receives each group of fields.
 
 ## 2. GraphiQL
 
@@ -158,7 +243,7 @@ There is no OAuth 2.0 authorization flow yet. Today, a caller is one of three ty
 - The session API is **cookie-free** and **refuses browsers** (`403` when `Origin`/`Sec-Fetch-*` is present, `415` for non-JSON `Content-Type`). Call it from a server, script, or native client.
 - The request selects the site, not the token: send the same `?site=` and `?lng=` on every call of a session.
 
-SLAS configuration: `PUBLIC__app__commerce__api__clientId`, `PUBLIC__app__commerce__api__privateKeyEnabled`, and `COMMERCE_API_SLAS_SECRET` (server env only, needed for a private client).
+Set `PUBLIC__app__commerce__api__clientId` for SLAS. For a private client, also set `COMMERCE_API_SLAS_SECRET` on the server. Leave it unset for a public client.
 
 ### Session API reference
 

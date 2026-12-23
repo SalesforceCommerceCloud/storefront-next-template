@@ -137,7 +137,12 @@ const reloadModule = async () => {
 };
 
 describe('trim-extensions', () => {
-    let trimExtensions: (dir: string, ext: Record<string, boolean>, config?: any) => Promise<void>;
+    let trimExtensions: (
+        dir: string,
+        ext: Record<string, boolean>,
+        config?: any,
+        options?: import('./trim-extensions').TrimOptions
+    ) => Promise<void>;
 
     beforeEach(async () => {
         vi.resetModules();
@@ -250,6 +255,33 @@ describe('trim-extensions', () => {
             ]);
         });
 
+        it('runs the script of a dependent before the script of the extension it depends on', async () => {
+            const runUninstallScript = vi.fn(() => Promise.resolve([]));
+            const { trim } = await load(runUninstallScript);
+            const dependentConfig = {
+                extensions: {
+                    SFDC_EXT_featureA: configWithScripts.extensions.SFDC_EXT_featureA,
+                    SFDC_EXT_featureB: {
+                        ...configWithScripts.extensions.SFDC_EXT_featureB,
+                        dependencies: ['SFDC_EXT_featureA'],
+                    },
+                    SFDC_EXT_featureC: configWithScripts.extensions.SFDC_EXT_featureC,
+                },
+            };
+            vol.writeFileSync('/mock/dir/src/extensions/config.json', JSON.stringify(dependentConfig));
+
+            await trim(
+                '/mock/dir',
+                { SFDC_EXT_featureA: false, SFDC_EXT_featureB: false, SFDC_EXT_featureC: false },
+                dependentConfig
+            );
+
+            expect(runUninstallScript.mock.calls).toEqual([
+                ['/mock/dir', 'instructions/b.mjs', false],
+                ['/mock/dir', 'instructions/a.mjs', false],
+            ]);
+        });
+
         it('does not run agent instructions', async () => {
             const runUninstallScript = vi.fn(() => Promise.resolve([]));
             const { trim } = await load(runUninstallScript);
@@ -354,6 +386,23 @@ describe('trim-extensions', () => {
             },
         };
 
+        it('removes one extension without activating other installed extensions', async () => {
+            const original = {
+                extensions: {
+                    ...registry.extensions,
+                    SFDC_EXT_featureC: { name: 'C', description: 'C', enabled: false },
+                },
+            };
+            vol.writeFileSync('/mock/dir/src/extensions/config.json', JSON.stringify(original));
+            await trimExtensions('/mock/dir', { SFDC_EXT_featureA: true, SFDC_EXT_featureC: true }, original as never, {
+                preserveEnabled: true,
+            });
+            expect(JSON.parse(readFile('/mock/dir/src/extensions/config.json') as string).extensions).toEqual({
+                SFDC_EXT_featureA: original.extensions.SFDC_EXT_featureA,
+                SFDC_EXT_featureC: original.extensions.SFDC_EXT_featureC,
+            });
+        });
+
         it('marks the selected extensions enabled, so an opt-in extension stays on in the trimmed project', async () => {
             vol.writeFileSync('/mock/dir/src/extensions/config.json', JSON.stringify(registry));
 
@@ -370,6 +419,30 @@ describe('trim-extensions', () => {
         const registry = (required?: number | string[]) => ({
             required,
             extensions: { SFDC_EXT_featureA: { name: 'A', description: 'A' } },
+        });
+
+        it.each([
+            { enabled: false },
+            { defaultOn: false },
+        ])('cannot keep only an inactive extension (%j) during removal', async (flags) => {
+            const original = {
+                required: 1,
+                extensions: {
+                    ...registry().extensions,
+                    SFDC_EXT_featureB: { name: 'B', description: 'B', ...flags },
+                },
+            };
+            const file = '/mock/dir/src/extensions/config.json';
+            const component = '/mock/dir/src/components/test.tsx';
+            const source = '// @sfdc-extension-line SFDC_EXT_featureA\nconst a = 1;';
+            vol.writeFileSync(file, JSON.stringify(original));
+            vol.writeFileSync(component, source);
+
+            await expect(
+                trimExtensions('/mock/dir', { SFDC_EXT_featureB: true }, original, { preserveEnabled: true })
+            ).rejects.toThrow(/at least 1 extension/);
+            expect(readFile(file)).toBe(JSON.stringify(original));
+            expect(readFile(component)).toBe(source);
         });
 
         it('refuses a selection below the minimum before touching any file', async () => {
@@ -1241,6 +1314,20 @@ describe('trim-extensions', () => {
             vol.mkdirSync('/mock/dir/src/extensions/feature-b/docs', { recursive: true });
             vol.writeFileSync('/mock/dir/src/extensions/feature-a/docs/README-A.md', 'doc a');
             vol.writeFileSync('/mock/dir/src/extensions/feature-b/docs/README-B.md', 'doc b');
+        });
+
+        it('keeps an inactive extension’s files inside its folder when removing a sibling', async () => {
+            const original = {
+                extensions: {
+                    ...registry.extensions,
+                    SFDC_EXT_featureA: { ...registry.extensions.SFDC_EXT_featureA, enabled: false },
+                },
+            };
+            vol.writeFileSync('/mock/dir/src/extensions/config.json', JSON.stringify(original));
+            await trimExtensions('/mock/dir', { SFDC_EXT_featureA: true }, original, { preserveEnabled: true });
+            expect(readFile('/mock/dir/src/extensions/feature-a/docs/README-A.md')).toBe('doc a');
+            expect(fileExists('/mock/dir/docs/README-A.md')).toBe(false);
+            expect(fileExists('/mock/dir/src/extensions/feature-b')).toBe(false);
         });
 
         it('moves the file of an enabled extension to its project path and drops the disabled extension with its file', async () => {

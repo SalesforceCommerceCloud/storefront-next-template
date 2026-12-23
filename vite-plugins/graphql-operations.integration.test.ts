@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/** @sfdc-extension-file SFDC_EXT_GRAPHQL_SCHEMA */
 /**
  * The build chain of the `gql` placeholder on the fixture schema: generate (a `.graphql` file plus an inline call) ->
  * Vite transform -> the generated operation runs against the fixture GraphQL. A real Vite build runs in a child

@@ -15,15 +15,9 @@
  */
 /**
  * Derives a static result-shape tree from a schema and document for `generate-in-process.ts`; `print-types.ts` turns
- * that tree into TypeScript. The tree describes the runtime executor's materialized data, not raw GraphQL wire data.
- *
- * It mirrors how the runtime in-process adapter (`createInProcessExecutor`) shapes a delivery: a field selected outside `@defer` is
- * a plain value, a field that only exists in one `@defer` fragment is a `Deferred`, and the outermost list of a
- * `@stream` field is `Streamed`. Variable `@skip` / `@include` selections become optional properties, a `@defer`
- * under such a condition gives an optional `Deferred`, and a `@defer(if: $variable)` gives the plain value or a
- * `Deferred` (`T | Deferred<T>`), as does a leaf selected both outside and inside a `@defer` when every selection is under a
- * variable condition. A `@stream(if: $variable)` gives the plain list or `Streamed`. Literal conditions are evaluated
- * statically. Unsupported or ambiguous shapes throw `UnsupportedOperationError`:
+ * that tree into TypeScript. describeOperation models the private field assembler. deliveryShapes separates
+ * the public initial data from promises grouped by fragment label and streams keyed by response field.
+ * Literal conditions are evaluated statically. Unsupported or ambiguous shapes throw UnsupportedOperationError:
  * - selections on interface or union types,
  * - the same response key selected both conditionally and unconditionally,
  * - an object field that only exists in two or more `@defer` fragments (its shape depends on which fragment arrives
@@ -37,6 +31,7 @@
  */
 import {
     getNamedType,
+    visit,
     isEnumType,
     isListType,
     isNonNullType,
@@ -83,9 +78,9 @@ export class UnmappedScalarError extends UnsupportedOperationError {
 /** Recursive result-type model, preserving nullability separately from deferred values and streamed list items. */
 export type Shape =
     | { kind: 'scalar'; ts: string }
-    | { kind: 'object'; fields: ShapeField[] }
+    | { kind: 'object'; fields: ShapeField[]; patches?: CollectedFields['patches'] }
     | { kind: 'list'; item: Shape }
-    | { kind: 'streamed'; item: Shape; maybe?: boolean }
+    | { kind: 'streamed'; item: Shape; maybe?: boolean; alternate?: Shape }
     | { kind: 'deferred'; of: Shape; maybe?: boolean }
     | { kind: 'nullable'; of: Shape };
 
@@ -120,8 +115,17 @@ interface Contribution {
 interface CollectedFields {
     /** Response key to the nodes selecting it outside any `@defer`. */
     eager: Map<string, Contribution[]>;
+    /** Keys present whichever conditional selection supplied this object. */
+    common?: Set<string>;
     /** One entry per `@defer` fragment found while collecting. */
-    patches: Array<{ chain: string[]; maybe: boolean; fields: Map<string, Contribution[]> }>;
+    patches: Array<{
+        label: string;
+        conditional: boolean;
+        scope: string;
+        chain: string[];
+        maybe: boolean;
+        fields: Map<string, Contribution[]>;
+    }>;
 }
 
 type Condition = 'always' | 'never' | 'variable';
@@ -230,6 +234,29 @@ export function describeOperation({
     const root = schema.getRootType(operation.operation);
     if (!root) throw new UnsupportedOperationError(`The schema has no ${operation.operation} type.`);
 
+    // Match labelDefers in the runtime, including labels reserved by later directives.
+    const taken = new Set<string>();
+    const labels = new Map<DirectiveNode, string>();
+    visit(document, {
+        Directive(node) {
+            const label = argumentOf(node, 'label')?.value;
+            if ((node.name.value === 'defer' || node.name.value === 'stream') && label?.kind === Kind.STRING) {
+                taken.add(label.value);
+                labels.set(node, label.value);
+            }
+        },
+    });
+    let counter = 0;
+    visit(document, {
+        Directive(node) {
+            if (node.name.value !== 'defer' || labels.has(node)) return;
+            let label;
+            do {
+                label = `__defer_${counter++}`;
+            } while (taken.has(label));
+            labels.set(node, label);
+        },
+    });
     let scopeCounter = 0;
 
     /**
@@ -252,16 +279,21 @@ export function describeOperation({
         conditional: boolean,
         chain: string[]
     ) {
-        for (const selectionSet of selectionSets) {
+        const alternatives = conditional && selectionSets.length > 1;
+        const selected = alternatives ? new Set<string>() : undefined;
+        // A directive reached through multiple spreads runs unconditionally if any path always selects it.
+        const pending = new Map<DirectiveNode, { body: SelectionSetNode; conditional: boolean; maybe: boolean }>();
+        function scan(selectionSet: SelectionSetNode, inherited: boolean) {
             for (const selection of selectionSet.selections) {
                 const condition = includeCondition(selection.directives);
                 if (condition === 'never') continue;
-                const isConditional = conditional || condition === 'variable';
+                const isConditional = inherited || condition === 'variable';
                 if (selection.kind === Kind.FIELD) {
                     const key = selection.alias?.value ?? selection.name.value;
+                    if (!isConditional) selected?.add(key);
                     const target = into ?? collected.eager;
                     const list = target.get(key) ?? [];
-                    list.push({ node: selection, conditional: isConditional });
+                    list.push({ node: selection, conditional: alternatives || isConditional });
                     target.set(key, list);
                     continue;
                 }
@@ -283,16 +315,33 @@ export function describeOperation({
                 }
                 const defer = directiveOf(selection.directives, 'defer');
                 const deferCondition = defer ? literalCondition(argumentOf(defer, 'if')?.value, '@defer') : 'never';
-                if (deferCondition !== 'never') {
-                    const fields = new Map<string, Contribution[]>();
-                    const scope = `defer${scopeCounter++}`;
-                    const enclosing = [...chain, scope];
-                    collected.patches.push({ chain: enclosing, maybe: deferCondition === 'variable', fields });
-                    collect(type, [body], collected, fields, isConditional, enclosing);
-                } else {
-                    collect(type, [body], collected, into, isConditional, chain);
-                }
+                if (defer && deferCondition !== 'never') {
+                    if (!isConditional || !pending.has(defer))
+                        pending.set(defer, { body, conditional: isConditional, maybe: deferCondition === 'variable' });
+                } else scan(body, isConditional);
             }
+        }
+        for (const set of selectionSets) {
+            selected?.clear();
+            scan(set, conditional && !alternatives);
+            if (selected) {
+                if (!collected.common) collected.common = new Set(selected);
+                else for (const key of collected.common) if (!selected.has(key)) collected.common.delete(key);
+            }
+        }
+        for (const [defer, entry] of pending) {
+            const fields = new Map<string, Contribution[]>();
+            const scope = `defer${scopeCounter++}`;
+            const enclosing = [...chain, scope];
+            collected.patches.push({
+                label: labels.get(defer) as string,
+                conditional: entry.conditional,
+                scope,
+                chain: enclosing,
+                maybe: entry.maybe,
+                fields,
+            });
+            collect(type, [entry.body], collected, fields, entry.conditional, enclosing);
         }
     }
 
@@ -301,20 +350,24 @@ export function describeOperation({
         contributions.every(({ node }) => !node.selectionSet && !directiveOf(node.directives, 'stream'));
 
     /**
-     * Collects the child selections of all field nodes contributing to one value of concrete `type`. Starts fresh
-     * eager/patch maps and condition state for that object level; fields without selection sets contribute no children.
+     * A single selection supplies all its children whenever the parent exists. With multiple conditional
+     * selections, another branch can supply the parent without those children. Mixed conditional and
+     * unconditional contributions are rejected in objectShape before descending into the child.
      * Returns the new accumulator, while patch scope allocation remains shared across this operation analysis.
      */
-    function collectNodes(type: GraphQLObjectType, nodes: FieldNode[]): CollectedFields {
+    function collectNodes(type: GraphQLObjectType, nodes: Contribution[]): CollectedFields {
         const collected: CollectedFields = { eager: new Map(), patches: [] };
         collect(
             type,
-            nodes.flatMap((node) => (node.selectionSet ? [node.selectionSet] : [])),
+            nodes.flatMap(({ node }) => (node.selectionSet ? [node.selectionSet] : [])),
             collected,
             undefined,
-            false,
+            nodes.length > 1 && nodes.every(({ conditional }) => conditional),
             []
         );
+        // A label can disappear with its parent selection, even though its payload is
+        // required once the fragment actually runs. This also applies to nested labels.
+        if (collected.common) for (const patch of collected.patches) patch.conditional = true;
         return collected;
     }
 
@@ -322,8 +375,8 @@ export function describeOperation({
      * Classifies the `@stream` of a key's contributing field nodes: `always` when any node streams unconditionally,
      * otherwise `variable` when any node's `if` is a variable, otherwise `never`.
      */
-    function streamMode(nodes: FieldNode[]): Condition {
-        const modes = nodes.map((node) => {
+    function streamMode(nodes: Contribution[]): Condition {
+        const modes = nodes.map(({ node }) => {
             const stream = directiveOf(node.directives, 'stream');
             return stream ? literalCondition(argumentOf(stream, 'if')?.value, '@stream') : 'never';
         });
@@ -339,7 +392,7 @@ export function describeOperation({
      * @returns A base shape for non-null types, otherwise a nullable wrapper around that shape.
      * @throws {UnsupportedOperationError} For unsupported selections/types/directives encountered in base analysis.
      */
-    function outputShape(type: GraphQLOutputType, nodes: FieldNode[], nested = false): Shape {
+    function outputShape(type: GraphQLOutputType, nodes: Contribution[], nested = false): Shape {
         if (isNonNullType(type)) return baseShape(type.ofType, nodes, nested);
         return { kind: 'nullable', of: baseShape(type, nodes, nested) };
     }
@@ -349,7 +402,7 @@ export function describeOperation({
      * only non-nested lists can become streamed. Scalars use the configured map, enums become literal unions, and
      * concrete objects recurse into `objectShape`. Abstract types and unknown scalar mappings are rejected.
      */
-    function baseShape(type: GraphQLOutputType, nodes: FieldNode[], nested: boolean): Shape {
+    function baseShape(type: GraphQLOutputType, nodes: Contribution[], nested: boolean): Shape {
         if (isListType(type)) {
             const item = outputShape(type.ofType as GraphQLOutputType, nodes, true);
             const stream = nested ? 'never' : streamMode(nodes);
@@ -416,7 +469,7 @@ export function describeOperation({
      * fragments that neither contain one another nor share their parent, multiple deferred-only owners, or any
      * unsupported recursive collection/field/type analysis.
      */
-    function objectShape(type: GraphQLObjectType, nodes: FieldNode[]): Shape {
+    function objectShape(type: GraphQLObjectType, nodes: Contribution[]): Shape {
         // Per response key: contributions outside any @defer, and per fragment those inside one.
         const eager = new Map<string, Contribution[]>();
         const deferred = new Map<string, Array<{ chain: string[]; maybe: boolean; contributions: Contribution[] }>>();
@@ -439,8 +492,10 @@ export function describeOperation({
             const eagerContributions = eager.get(key) ?? [];
             const deferredContributions = deferred.get(key) ?? [];
             const all = [...eagerContributions, ...deferredContributions.flatMap((d) => d.contributions)];
-            const conditional = all.every((c) => c.conditional);
-            if (!conditional && all.some((c) => c.conditional)) {
+            // With alternative parents, only eager keys selected in every branch are guaranteed.
+            // A fragment can require a field in its payload while its entire path is absent.
+            const conditional = own.common ? !own.common.has(key) : all.every((c) => c.conditional);
+            if (!own.common && !conditional && all.some((c) => c.conditional)) {
                 throw new UnsupportedOperationError(
                     `"${key}" is selected both with and without a @skip / @include condition.`
                 );
@@ -481,18 +536,13 @@ export function describeOperation({
                 fields.push({
                     key,
                     optional: conditional,
-                    shape: arrival(
-                        outputShape(
-                            output,
-                            eagerContributions.map((c) => c.node)
-                        )
-                    ),
+                    shape: arrival(outputShape(output, eagerContributions)),
                 });
             } else if (deferredContributions.length === 1 || deferredContributions.every(isLeaf)) {
                 // Several fragments deliver one leaf value once; it may also arrive plain when any fragment may be inlined.
                 const value = outputShape(
                     output,
-                    deferredContributions.flatMap((d) => d.contributions.map((c) => c.node))
+                    deferredContributions.flatMap((d) => d.contributions)
                 );
                 fields.push({
                     key,
@@ -505,7 +555,7 @@ export function describeOperation({
                 );
             }
         }
-        return { kind: 'object', fields };
+        return { kind: 'object', fields, patches: own.patches };
     }
 
     // The operation's selection set stands in as the selection of a synthetic field on the root type.
@@ -514,5 +564,107 @@ export function describeOperation({
         name: { kind: Kind.NAME, value: '_root' },
         selectionSet: operation.selectionSet,
     };
-    return objectShape(root, [rootField]);
+    return objectShape(root, [{ node: rootField, conditional: false }]);
+}
+
+/** Project the assembler's field shapes onto the two public result trees. */
+export function deliveryShapes(shape: Shape): { data: Shape; deferred?: Shape } {
+    if (shape.kind === 'nullable' || shape.kind === 'list') {
+        const child = deliveryShapes(shape.kind === 'list' ? shape.item : shape.of);
+        const wrap = (value: Shape): Shape =>
+            shape.kind === 'list' ? { kind: 'list', item: value } : { kind: 'nullable', of: value };
+        return { data: wrap(child.data), deferred: child.deferred && wrap(child.deferred) };
+    }
+    if (shape.kind === 'streamed') {
+        const item = deliveryShapes(shape.item);
+        let output = item.data;
+        if (item.deferred) {
+            const pair: Shape = {
+                kind: 'object',
+                fields: [
+                    { key: 'data', optional: false, shape: item.data },
+                    { key: 'deferred', optional: false, shape: item.deferred },
+                ],
+            };
+            output = shape.item.kind === 'nullable' ? { kind: 'nullable', of: pair } : pair;
+        }
+        // A disabled stream can still have deferred selections on the ordinary list items.
+        return {
+            data: { kind: 'list', item: item.data },
+            deferred: { kind: 'streamed', item: output, alternate: shape.maybe ? item.deferred : undefined },
+        };
+    }
+    if (shape.kind !== 'object') return { data: shape };
+    const initial: ShapeField[] = [];
+    const branches: ShapeField[] = [];
+    const values = new Map<string, Shape>();
+    const conditionalLists = new Set<string>();
+    for (const field of shape.fields) {
+        const { key, optional } = field;
+        const delayed = field.shape.kind === 'deferred' ? field.shape : undefined;
+        const value = delayed?.of ?? field.shape;
+        const bare = value.kind === 'nullable' ? value.of : value;
+        const conditionalStream = bare.kind === 'streamed' && bare.maybe;
+        const { data, deferred } = deliveryShapes(value);
+        if (bare.kind !== 'streamed' || conditionalStream) {
+            if (conditionalStream) conditionalLists.add(key);
+            values.set(key, data);
+            if (!delayed || delayed.maybe)
+                initial.push({ key, optional: optional || !!delayed || !!conditionalStream, shape: data });
+        }
+        if (deferred) {
+            branches.push({
+                key,
+                optional: optional || !!conditionalStream,
+                shape: delayed ? { kind: 'deferred', of: deferred, maybe: delayed.maybe } : deferred,
+            });
+        }
+    }
+    // Disabled defers inline into the nearest active ancestor, even across several levels.
+    const { patches = [] } = shape;
+    const children = new Map<string, CollectedFields['patches']>();
+    for (const patch of patches) {
+        const parent = patch.chain.at(-2);
+        if (!parent || !patch.maybe) continue;
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(patch);
+        else children.set(parent, [patch]);
+    }
+    for (const patch of patches) {
+        if (branches.some((branch) => branch.key === patch.label)) {
+            throw new UnsupportedOperationError(
+                `The @defer label "${patch.label}" conflicts with a deferred response path.`
+            );
+        }
+        const fields: ShapeField[] = [];
+        const selected = new Map(patch.fields);
+        function inherit(scope: string) {
+            for (const nested of children.get(scope) ?? []) {
+                for (const [key, items] of nested.fields) if (!selected.has(key)) selected.set(key, items);
+                inherit(nested.scope);
+            }
+        }
+        inherit(patch.scope);
+        for (const [key, contributions] of selected) {
+            const value = values.get(key);
+            if (value)
+                fields.push({
+                    key,
+                    optional:
+                        conditionalLists.has(key) ||
+                        contributions.every((c) => c.conditional) ||
+                        !patch.fields.has(key),
+                    shape: value,
+                });
+        }
+        branches.push({
+            key: patch.label,
+            optional: patch.maybe || patch.conditional,
+            shape: { kind: 'deferred', of: { kind: 'object', fields } },
+        });
+    }
+    return {
+        data: { kind: 'object', fields: initial },
+        deferred: branches.length ? { kind: 'object', fields: branches } : undefined,
+    };
 }

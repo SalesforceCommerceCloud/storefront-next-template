@@ -34,6 +34,7 @@ import type { ResultOf, VariablesOf } from '@graphql-typed-document-node/core';
 import type {
     Deferred,
     InProcessDocument,
+    InProcessDeferredOf,
     InProcessResultOf,
     InProcessVariablesOf,
     Streamed,
@@ -60,6 +61,7 @@ import {
 } from '@/graphql/__fixtures__/operations/generated/in-process/FileItems';
 import { InlineItemDocument } from '@/graphql/__fixtures__/operations/generated/in-process/InlineItem';
 import { syncSchemaInChild } from '@/graphql/__fixtures__/sync-schema';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { gql as httpGql, graphql as httpGraphql } from '@/graphql/generated/http/gql';
 import { gql as inProcessGql, graphql as inProcessGraphql } from '@/graphql/generated/in-process/gql';
 import { createGraphqlSchema } from './schema.server';
@@ -202,11 +204,13 @@ describe('operations generated from the schema contract', () => {
                 outputDirectory: 'src/graphql/generated/in-process',
                 graphqlModule: '@/graphql/generated/in-process/gql',
             },
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             http: {
                 outputDirectory: 'src/graphql/generated/http',
                 graphqlModule: '@/graphql/generated/http/gql',
                 manifest: 'src/graphql/generated/persisted-operations.json',
             },
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         });
         expect({ written, removed }, 'generated operations are out of date: run `pnpm graphql:generate`').toEqual({
             written: [],
@@ -284,7 +288,10 @@ describe('operations generated for the fixture schema', () => {
 
     test('type @defer as Deferred and @stream as Streamed in-process, and as plain JSON over HTTP', () => {
         expectTypeOf<DeferStreamQuery>().toEqualTypeOf<{
-            alphaItem: { id: string; tag: Deferred<string | null> } | null;
+            alphaItem: { id: string } | null;
+        }>();
+        expectTypeOf<InProcessDeferredOf<typeof DeferStreamDocument>>().toEqualTypeOf<{
+            alphaItem: { __defer_0: Deferred<{ tag: string | null }> } | null;
             alphaItems: Streamed<{ id: string }>;
         }>();
         expectTypeOf<DeferStreamQueryVariables>().toEqualTypeOf<Record<string, never>>();
@@ -294,7 +301,9 @@ describe('operations generated for the fixture schema', () => {
             alphaItems: Array<{ id: string }>;
         }>();
         expectTypeOf<VariablesOf<typeof HttpDeferStreamDocument>>().toEqualTypeOf<Record<string, never>>();
-        expectTypeOf(DeferStreamDocument).toExtend<InProcessDocument<DeferStreamQuery, DeferStreamQueryVariables>>();
+        expectTypeOf(DeferStreamDocument).toExtend<
+            InProcessDocument<DeferStreamQuery, DeferStreamQueryVariables, unknown>
+        >();
     });
 
     test('keep a document of one tree out of the other', () => {
@@ -305,12 +314,16 @@ describe('operations generated for the fixture schema', () => {
 
 describe.each([
     ['in-process', inProcessGql, inProcessGraphql],
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     ['http', httpGql, httpGraphql],
 ])('gql placeholder of the %s tree', (_tree, gql, graphql) => {
     test('throws when a call was not replaced at build time and names the start of the text', () => {
         const text = `query Q { ${'a '.repeat(50)}}`;
 
-        expect(() => gql(text)).toThrow(`gql() was not replaced at build time: ${text.slice(0, 60)}`);
+        // The generated overloads accept only the project's own operation texts, so the call takes the text as a plain string.
+        expect(() => (gql as (source: string) => unknown)(text)).toThrow(
+            `gql() was not replaced at build time: ${text.slice(0, 60)}`
+        );
     });
 
     test('graphql is the same function', () => {

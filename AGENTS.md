@@ -313,9 +313,12 @@ The docs below are where architectural detail lives — consult them for tasks i
 - [docs/README-ADAPTER-PATTERN-GUIDE.md](./docs/README-ADAPTER-PATTERN-GUIDE.md) — Adapter pattern for data fetching (Einstein, Active Data, custom)
 - [docs/README-SCAPI.md](./docs/README-SCAPI.md) — SCAPI client overrides and custom APIs
 - [docs/README-GRAPHQL.md](./docs/README-GRAPHQL.md) — Backend for Frontend (BFF) layer: GraphQL at `/api/graphql` and in-process `execute`: concept, getting started, calling it over HTTP and from loaders, defaults and limits, troubleshooting, pre-ship checklist
+- [docs/README-GRAPHQL-GETTINGSTARTED.md](./docs/README-GRAPHQL-GETTINGSTARTED.md) — Getting started with the GraphQL BFF: the three extensions, enabling them, GraphiQL, CORS, authentication, default schema reference, pre-ship checklist
+- [docs/README-GRAPHQL-EXECUTE.md](./docs/README-GRAPHQL-EXECUTE.md) — Running `execute` on a separate BFF deployment: split a storefront from its BFF, add effects, service binding, troubleshooting, protocol
 - [docs/README-GRAPHQL-CUSTOMIZATION.md](./docs/README-GRAPHQL-CUSTOMIZATION.md) — GraphQL customization how-tos: extending the schema, resolvers, limits, middleware, persisted operations, integrations, removal
-- [docs/README-GRAPHQL-AUTH.md](./docs/README-GRAPHQL-AUTH.md) — Headless session API (`/api/v1/sessions`): SLAS tokens as JSON for non-browser clients, refresh handling
-- [docs/README-GRAPHQL-DEPLOYMENT.md](./docs/README-GRAPHQL-DEPLOYMENT.md) — BFF deployment models: storefront BFF (in-process) vs BFF-only, calling a BFF-only deployment on MRT and Cloudflare, extension key, capabilities
+- [docs/README-GRAPHQL-INCREMENTAL-DELIVERY.md](./docs/README-GRAPHQL-INCREMENTAL-DELIVERY.md) — How the runtime maps incremental GraphQL results to loader promises and streamed lists
+- [docs/README-GRAPHQL-AUTH.md](./docs/README-GRAPHQL-AUTH.md) — GraphQL authentication with shopper cookies or SLAS bearer tokens, token refresh and customer mutations
+- [docs/README-GRAPHQL-DEPLOYMENT.md](./docs/README-GRAPHQL-DEPLOYMENT.md) — BFF deployment models: storefront BFF (in-process) vs BFF-only, split deployment (BFF project + storefront project), BFF-only on MRT and Cloudflare, extension keys, capabilities
 - [docs/README-GRAPHQL-SECURITY.md](./docs/README-GRAPHQL-SECURITY.md) — GraphQL security map: which protection acts at which stage of a request, which threat each answers, how the limits fit together, and what the defaults leave to you
 - [docs/README-CONFIG.md](./docs/README-CONFIG.md) — Configuration system (including `PUBLIC__` prefix behavior)
 - [docs/README-CONFIG-OPTIONS.md](./docs/README-CONFIG-OPTIONS.md) — Configuration options reference

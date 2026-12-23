@@ -164,6 +164,7 @@ describe('generateGraphqlOperations', () => {
             operations: ['Products'],
             skipped: [],
             inlineFiles: [],
+            effectSources: [],
             written: [],
             removed: [],
         });
@@ -510,6 +511,19 @@ describe('resolveOperationPaths', () => {
         expect(() => resolveOperationPaths(root, { ...options, ...override })).toThrow(/must be inside the project/);
     });
 
+    it('rejects an effect types tsconfig outside the project', () => {
+        const effectTypes = {
+            file: 'src/effect-types.ts',
+            handlers: { module: 'src/effects.ts', export: 'effectHandlers' },
+        };
+        expect(() =>
+            resolveOperationPaths(root, { ...options, effectTypes: { ...effectTypes, tsconfig: '../tsconfig.json' } })
+        ).toThrow(/effectTypes\.tsconfig must be inside the project/);
+        expect(() =>
+            resolveOperationPaths(root, { ...options, effectTypes: { ...effectTypes, tsconfig: 'tsconfig.json' } })
+        ).not.toThrow();
+    });
+
     it('matches exclude globs against the file and its parent directories', () => {
         const { isExcluded } = resolveOperationPaths(root, {
             ...options,
@@ -713,5 +727,126 @@ describe('generateGraphqlOperations with check', () => {
         expect(result.removed.sort()).toEqual([`${HTTP}/A.ts`, `${IN_PROCESS}/A.ts`]);
         expect(existsSync(join(root, IN_PROCESS, 'A.ts'))).toBe(true);
         expect(existsSync(join(root, HTTP, 'A.ts'))).toBe(true);
+    });
+});
+
+describe('effect types', () => {
+    const EFFECT_TYPES = 'src/generated/effect-types.ts';
+    const HANDLERS = 'src/effects.server.ts';
+    const withEffectTypes = (effectTypes: GraphqlOperationsOptions['effectTypes']) => ({ ...options, effectTypes });
+    const configured = withEffectTypes({
+        file: EFFECT_TYPES,
+        handlers: { module: HANDLERS, export: 'effectHandlers' },
+    });
+
+    beforeEach(() => {
+        put(
+            HANDLERS,
+            `import type { Basket } from '@/scapi';\nexport const effectHandlers = { basket: (c, basket: Basket) => undefined };`
+        );
+    });
+
+    it('writes GraphqlEffects, read from the handlers, with the header of generated files', async () => {
+        const result = await generateGraphqlOperations(root, configured);
+        expect(result.written).toContain(EFFECT_TYPES);
+        const text = read(EFFECT_TYPES);
+        expect(text).toContain('Copyright 2026 Salesforce, Inc.');
+        expect(text).toContain("import type { Basket } from '@/scapi';");
+        expect(text).toContain('export interface GraphqlEffects {\n    basket: Basket;\n}');
+        expect(result.effectSources).toEqual([join(root, HANDLERS)]);
+    });
+
+    it('writes no effect types when the option is omitted', async () => {
+        const result = await generateGraphqlOperations(root, options);
+        expect(result.written.some((file) => file.includes('effect-types'))).toBe(false);
+        expect(existsSync(join(root, EFFECT_TYPES))).toBe(false);
+    });
+
+    it('leaves a file that is up to date alone and rewrites one that changed', async () => {
+        await generateGraphqlOperations(root, configured);
+        expect((await generateGraphqlOperations(root, configured)).written).not.toContain(EFFECT_TYPES);
+        put(HANDLERS, `export const effectHandlers = { basket: (c, basket: string) => undefined };`);
+        expect((await generateGraphqlOperations(root, configured)).written).toContain(EFFECT_TYPES);
+        expect(read(EFFECT_TYPES)).toContain('basket: string;');
+    });
+
+    it('lists the file when it is out of date and writes nothing', async () => {
+        const missing = await generateGraphqlOperations(root, { ...configured, check: true });
+        expect(missing.written).toContain(EFFECT_TYPES);
+        expect(existsSync(join(root, EFFECT_TYPES))).toBe(false);
+        await generateGraphqlOperations(root, configured);
+        put(EFFECT_TYPES, '// stale\n');
+        const stale = await generateGraphqlOperations(root, { ...configured, check: true });
+        expect(stale.written).toContain(EFFECT_TYPES);
+        expect(read(EFFECT_TYPES)).toBe('// stale\n');
+        await generateGraphqlOperations(root, configured);
+        expect((await generateGraphqlOperations(root, { ...configured, check: true })).written).toEqual([]);
+    });
+
+    it('reports a handler it cannot read', async () => {
+        put(HANDLERS, `export const effectHandlers = { basket: (c, basket) => undefined };`);
+        await expect(generateGraphqlOperations(root, configured)).rejects.toThrow(
+            /Effect "basket": the payload parameter needs a type annotation/
+        );
+    });
+
+    it('does not scan the file for operations', async () => {
+        put(
+            EFFECT_TYPES,
+            "import { gql } from '@/gql';\nexport const x = gql('query X($ids: [String!]!) { products(ids: $ids) { id } }');"
+        );
+        const result = await generateGraphqlOperations(root, {
+            ...configured,
+            inProcess: { outputDirectory: IN_PROCESS, graphqlModule: '@/gql' },
+        });
+        expect(result.operations).toEqual([]);
+    });
+
+    it('resolves the file and the handlers module against the project root', () => {
+        const paths = resolveOperationPaths(root, configured);
+        expect(paths.effectTypes).toBe(join(root, EFFECT_TYPES));
+        expect(paths.effectHandlers).toBe(join(root, HANDLERS));
+        expect(resolveOperationPaths(root, options).effectTypes).toBeUndefined();
+    });
+
+    it('rejects paths outside the project', () => {
+        expect(() =>
+            resolveOperationPaths(
+                root,
+                withEffectTypes({ file: '../types.ts', handlers: { module: HANDLERS, export: 'h' } })
+            )
+        ).toThrow(/effectTypes\.file must be inside the project/);
+        expect(() =>
+            resolveOperationPaths(
+                root,
+                withEffectTypes({ file: EFFECT_TYPES, handlers: { module: '../h.ts', export: 'h' } })
+            )
+        ).toThrow(/effectTypes\.handlers\.module must be inside the project/);
+    });
+
+    it('rejects a file that is another generated file, an input or inside an output directory', () => {
+        const message =
+            /effectTypes\.file must not be the schema, the schema module, the manifest, the resolver types file or the handlers module, nor inside an output directory/;
+        const handlers = { module: HANDLERS, export: 'effectHandlers' };
+        for (const file of [
+            `${IN_PROCESS}/effects.ts`,
+            `${HTTP}/x/effects.ts`,
+            'src/schema.graphql',
+            MANIFEST,
+            HANDLERS,
+        ])
+            expect(() => resolveOperationPaths(root, withEffectTypes({ file, handlers }))).toThrow(message);
+        expect(() =>
+            resolveOperationPaths(root, {
+                ...withEffectTypes({ file: 'src/schema.ts', handlers }),
+                schema: { module: 'src/schema.ts', file: 'src/schema.graphql' },
+            })
+        ).toThrow(message);
+        expect(() =>
+            resolveOperationPaths(root, {
+                ...withEffectTypes({ file: 'src/resolvers.ts', handlers }),
+                resolverTypes: { file: 'src/resolvers.ts' },
+            })
+        ).toThrow(message);
     });
 });

@@ -54,7 +54,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                             : error;
                     });
                 const updated = requireBasket(data, 'addCouponToBasket');
-                session.setBasket(updated);
+                await session.apply('basket', updated);
                 return updated;
             });
         },
@@ -70,7 +70,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                     params: { path: { basketId, couponItemId } },
                 });
                 const updated = requireBasket(data, 'removeCouponFromBasket');
-                session.setBasket(updated);
+                await session.apply('basket', updated);
                 return updated;
             });
         },

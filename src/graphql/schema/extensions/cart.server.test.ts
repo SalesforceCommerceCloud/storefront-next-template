@@ -19,7 +19,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError } from '@/scapi';
-import { createExecutor } from '@/graphql/execute.server';
+import { createExecutor } from '@/graphql/execute/local.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
 import { loggerContext } from '@/lib/logger.server';
@@ -187,8 +187,8 @@ describe('Mutation.addToCart', () => {
             params: { path: { basketId: 'b1' } },
             body: [{ productId: 'p1', quantity: 2 }],
         });
-        expect(session.setBasket).toHaveBeenCalledTimes(1);
-        expect(session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'added' }));
+        expect(session.apply).toHaveBeenCalledTimes(1);
+        expect(session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'added' }));
     });
 
     test('ignores a client basketId when a basket exists', async () => {
@@ -212,7 +212,10 @@ describe('Mutation.addToCart', () => {
             params: { path: { basketId: 'new1' } },
             body: [{ productId: 'p1', quantity: 2 }],
         });
-        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['new1', 'added']);
+        expect(session.apply.mock.calls.map(([, basket]) => (basket as { basketId: string }).basketId)).toEqual([
+            'new1',
+            'added',
+        ]);
     });
 
     test('creates the basket in the site-context currency', async () => {
@@ -244,7 +247,7 @@ describe('Mutation.addToCart', () => {
         clients.shopperBasketsV2.createBasket.mockResolvedValueOnce({ data: {} });
         const { body } = await run(yoga, add(), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
         expect(clients.shopperBasketsV2.addItemToBasket).not.toHaveBeenCalled();
     });
 
@@ -253,7 +256,7 @@ describe('Mutation.addToCart', () => {
         clients.shopperBasketsV2.addItemToBasket.mockResolvedValueOnce({ data: undefined as never });
         const { body } = await run(yoga, add(), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('maps a SCAPI 4xx to a coded error', async () => {
@@ -292,7 +295,7 @@ describe('Mutation.addToCart', () => {
         expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
         expect(clients.shopperBasketsV2.createBasket).not.toHaveBeenCalled();
         expect(clients.shopperBasketsV2.addItemToBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('accepts a fractional quantity and forwards it unchanged', async () => {
@@ -418,7 +421,7 @@ describe('Mutation.updateCartItem', () => {
             body: { quantity: 3 },
         });
         expect(clients.shopperBasketsV2.removeItemFromBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'updated' }));
+        expect(session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'updated' }));
     });
 
     test('ignores a client basketId', async () => {
@@ -435,7 +438,7 @@ describe('Mutation.updateCartItem', () => {
             params: { path: { basketId: 'b1', itemId: 'i1' } },
         });
         expect(clients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'removed' }));
+        expect(session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'removed' }));
     });
 
     test('rejects a session without a basket', async () => {
@@ -444,7 +447,7 @@ describe('Mutation.updateCartItem', () => {
         expect(body.errors?.[0]?.message).toBe('There is no basket to update');
         expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
         expect(clients.shopperBasketsV2.getBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test.each([
@@ -462,7 +465,7 @@ describe('Mutation.updateCartItem', () => {
         expect(body.errors?.[0]?.message).toBe(message);
         expect(clients.shopperBasketsV2.updateItemInBasket).not.toHaveBeenCalled();
         expect(clients.shopperBasketsV2.removeItemFromBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('reports a basket SCAPI refuses with 403 as NOT_FOUND', async () => {
@@ -494,7 +497,7 @@ describe('Mutation.updateCartItem', () => {
         clients.shopperBasketsV2.removeItemFromBasket.mockResolvedValueOnce({ data: undefined as never });
         const { body } = await run(yoga, update(0), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('is rejected without a same-origin Origin and never reaches SCAPI', async () => {
@@ -531,7 +534,10 @@ describe('Mutation.transferBasket', () => {
             params: { path: { basketId: 'transferred' } },
             body: { currency: 'USD' },
         });
-        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred', 'repriced']);
+        expect(session.apply.mock.calls.map(([, basket]) => (basket as { basketId: string }).basketId)).toEqual([
+            'transferred',
+            'repriced',
+        ]);
     });
 
     test('passes merge and overrideExisting through', async () => {
@@ -549,7 +555,7 @@ describe('Mutation.transferBasket', () => {
             expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
         }
         expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('reprices in the site currency when the basket has none', async () => {
@@ -569,7 +575,7 @@ describe('Mutation.transferBasket', () => {
         expect(body.errors).toBeUndefined();
         expect(body.data?.transferBasket).toBeNull();
         expect(clients.shopperBasketsV2.updateBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('rejects a guest session without calling SCAPI', async () => {
@@ -577,7 +583,7 @@ describe('Mutation.transferBasket', () => {
         const { body } = await run(yoga, transfer(), SAME_ORIGIN);
         expect(body.errors?.[0]?.extensions?.code).toBe('REGISTERED_SESSION_REQUIRED');
         expect(clients.shopperBasketsV2.transferBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     describe('audit', () => {
@@ -664,7 +670,7 @@ describe('Mutation.transferBasket', () => {
         expect(body.errors).toBeUndefined();
         expect(body.data?.transferBasket.basketId).toBe('repriced');
         expect(clients.shopperBasketsV2.transferBasket).toHaveBeenCalledTimes(1);
-        expect(session.setBasket).toHaveBeenCalledTimes(2);
+        expect(session.apply).toHaveBeenCalledTimes(2);
     });
 
     test('reports a refused transfer (409) as CONFLICT without publishing a basket', async () => {
@@ -673,7 +679,7 @@ describe('Mutation.transferBasket', () => {
         const { body } = await run(yoga, transfer('merge: false'), SAME_ORIGIN);
         expect(body.errors?.[0]?.extensions?.code).toBe('CONFLICT');
         expect(JSON.stringify(body)).not.toContain('basket detail');
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('reports a 403 from the transfer as FORBIDDEN, because it means no registered token, not a missing basket', async () => {
@@ -681,7 +687,7 @@ describe('Mutation.transferBasket', () => {
         clients.shopperBasketsV2.transferBasket.mockRejectedValueOnce(apiError(403));
         const { body } = await run(yoga, transfer(), SAME_ORIGIN);
         expect(body.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('masks an unexpected failure', async () => {
@@ -698,7 +704,7 @@ describe('Mutation.transferBasket', () => {
         const { body } = await run(yoga, transfer(), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
         expect(clients.shopperBasketsV2.updateBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('keeps the transferred basket and names it when repricing fails', async () => {
@@ -708,7 +714,9 @@ describe('Mutation.transferBasket', () => {
         expect(body.errors?.[0]?.extensions?.code).toBe('BASKET_QUALIFICATION_UNAVAILABLE');
         expect(body.errors?.[0]?.extensions).toMatchObject({ basketId: 'transferred' });
         expect(JSON.stringify(body)).not.toContain('upstream secret');
-        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred']);
+        expect(session.apply.mock.calls.map(([, basket]) => (basket as { basketId: string }).basketId)).toEqual([
+            'transferred',
+        ]);
     });
 
     test.each([
@@ -730,7 +738,9 @@ describe('Mutation.transferBasket', () => {
         expect(body.errors).toHaveLength(1);
         expect(body.errors?.[0]?.extensions?.code).not.toBe('BASKET_QUALIFICATION_UNAVAILABLE');
         expect(JSON.stringify(body)).not.toContain('upstream secret');
-        expect(session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual(['transferred']);
+        expect(session.apply.mock.calls.map(([, basket]) => (basket as { basketId: string }).basketId)).toEqual([
+            'transferred',
+        ]);
     });
 
     test('does not report an abort during repricing as a repricing failure', async () => {

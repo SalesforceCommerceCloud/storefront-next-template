@@ -110,14 +110,14 @@ const resolvers: Resolvers<GraphqlContext> = {
                           'createBasket'
                       );
                 // Creation is already committed upstream. Publishing it now keeps a failed add from orphaning the basket.
-                if (!currentBasketId) session.setBasket(basket);
+                if (!currentBasketId) await session.apply('basket', basket);
                 signal.throwIfAborted();
                 const { data } = await baskets.addItemToBasket({
                     params: { path: { basketId: basket.basketId } },
                     body: [{ productId, quantity: input.quantity }],
                 });
                 const updated = requireBasket(data, 'addItemToBasket');
-                session.setBasket(updated);
+                await session.apply('basket', updated);
                 return updated;
             });
         },
@@ -149,7 +149,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                     data,
                     input.quantity === 0 ? 'removeItemFromBasket' : 'updateItemInBasket'
                 );
-                session.setBasket(updated);
+                await session.apply('basket', updated);
                 return updated;
             });
         },
@@ -181,7 +181,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                 });
             }
             // The transfer is already committed upstream. Publishing it now keeps a failed repricing from orphaning it.
-            session.setBasket(transferred);
+            await session.apply('basket', transferred);
             signal.throwIfAborted();
             let repriced: Basket | undefined;
             try {
@@ -202,7 +202,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                 });
             }
             const updated = requireBasket(repriced, 'updateBasket');
-            session.setBasket(updated);
+            await session.apply('basket', updated);
             return updated;
         },
     },

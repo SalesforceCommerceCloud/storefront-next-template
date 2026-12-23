@@ -1,5 +1,8 @@
 # GraphQL security
 
+> [!IMPORTANT]
+> Requires `SFDC_EXT_GRAPHQL_SCHEMA`. The public GraphQL endpoint requires `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. The independent `SFDC_EXT_AUTH_SESSIONS` extension protects `/api/v1/sessions`. The protections of `/api/graphql-remote` also require `SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE`.
+
 This page shows which protection acts at which stage of a request, which threat each protection answers, and what the defaults leave to you. Default values are in [Defaults and limits](./README-GRAPHQL.md#defaults-and-limits). The how-to steps are in [README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md). This page links to both and adds only how the request-size caps are derived.
 
 The endpoints are reference code that you own. The defaults suit a first deployment. Before you ship, review each row in the tables against your traffic.
@@ -23,6 +26,8 @@ A request passes through these stages from top to bottom. A request that's rejec
 | Response | Errors masked; `Cache-Control: no-store`; response headers allowlisted | [Restrict headers](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-restrict-headers) |
 
 In-process `execute()` skips the guard and the CORS, body, persisted-operation, parse, content-type-guard, and mutation-guard stages. It has no request, and it runs documents that are built at build time. Rules and middleware apply to both transports.
+
+The [executor](./README-GRAPHQL-EXECUTE.md) at `/api/graphql-remote` requires [platform service authentication](./README-GRAPHQL-DEPLOYMENT.md#service-authentication). Enabling `SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE` exposes the route. Deselect it for HTTP-only deployments. The guard requires a shopper bearer token or a guest session whose signed USID the BFF verifies against the site. GraphQL rules and limits apply and introspection is disabled. Responses can contain tokens. Use TLS and keep responses out of logs and browsers.
 
 ## Threats and the layer that answers them
 
@@ -106,7 +111,7 @@ The directive count cannot bound response time or patch count. A directive below
 - **Variables.** Rules see the document, not its variables. The catalog queries bound their own argument values (`ARGUMENT_LIMITS`). For any resolver that you add, bound the list and paging arguments in the resolver or in operation middleware.
 - **Response size.** No default limit caps the size of a response.
 - **Bearer tokens.** The guard decodes the claims and doesn't verify the signature, but SCAPI verifies the token on each call. Don't authorize an action from the claims alone.
-- **Rate of requests and sign-in attempts.** `/api/graphql` and [`/api/v1/sessions`](./README-GRAPHQL-AUTH.md) have no built-in rate limit or bot check. Apply rate limiting and bot control per route at your CDN or WAF.
+- **Rate of requests and sign-in attempts.** `/api/graphql` and the optional `/api/v1/sessions` routes have no built-in rate limit or bot check. Apply rate limiting and bot control per route at your CDN or WAF.
 - **Your own fields.** A field that you add inherits the preceding limits and nothing more. Authorization, input validation, and error messages are your responsibility. See [How do I add a field?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-add-a-field).
 
 ## Sources
@@ -125,7 +130,7 @@ No source names a limit on bytes, tokens, or characters of a document, or a budg
 
 - [README-GRAPHQL.md](./README-GRAPHQL.md): defaults and limits, troubleshooting, checklist
 - [README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md): limits, rules, middleware, persisted operations
-- [README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md): the headless session API
+- [README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md): GraphQL bearer and cookie authentication
 - [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md): where the endpoints run
 - [README-SECURITY-HEADERS.md](./README-SECURITY-HEADERS.md): the response headers around the BFF
 

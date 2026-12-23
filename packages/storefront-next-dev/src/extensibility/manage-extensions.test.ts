@@ -210,7 +210,7 @@ describe('manageExtensions', () => {
                     },
                 },
             },
-            { strict: false }
+            { strict: false, preserveEnabled: true }
         );
         expect(console.log).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Extensions uninstalled.'));
     });
@@ -222,7 +222,10 @@ describe('manageExtensions', () => {
             extensions: ['SFDC_EXT_STORE_LOCATOR'],
             strict: true,
         });
-        expect(trimExtensions).toHaveBeenCalledWith('/test-project', {}, expect.anything(), { strict: true });
+        expect(trimExtensions).toHaveBeenCalledWith('/test-project', {}, expect.anything(), {
+            strict: true,
+            preserveEnabled: true,
+        });
     });
 
     it('should prompt and uninstall dependents when uninstalling a dependency', async () => {
@@ -310,7 +313,7 @@ describe('manageExtensions', () => {
             '/test-project',
             { SFDC_EXT_STORE_LOCATOR: true },
             expect.anything(),
-            { strict: false }
+            { strict: false, preserveEnabled: true }
         );
         expect(console.log).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Extensions uninstalled.'));
     });
@@ -1251,6 +1254,26 @@ describe('manageExtensions', () => {
             });
         };
 
+        it('does not count a retained disabled extension towards the active minimum', async () => {
+            vi.spyOn(fs, 'readFileSync').mockImplementation((file) =>
+                file === getExtensionConfigPath('/test-project')
+                    ? JSON.stringify({
+                          required: 1,
+                          extensions: {
+                              SFDC_EXT_A: { name: 'A', description: 'A', folder: 'a' },
+                              SFDC_EXT_B: { name: 'B', description: 'B', folder: 'b', enabled: false },
+                          },
+                      })
+                    : '{}'
+            );
+            await manageExtensions({ projectDirectory: '/test-project', uninstall: true, extensions: ['SFDC_EXT_A'] });
+            expect(console.error).toHaveBeenCalledWith(
+                expect.stringContaining('[sfnext:error]'),
+                expect.stringContaining('requires at least 1 extension')
+            );
+            expect(trimExtensions).not.toHaveBeenCalled();
+        });
+
         it('should refuse an uninstall that leaves fewer extensions than required, without deleting anything', async () => {
             mockRegistry(2);
 
@@ -1310,7 +1333,7 @@ describe('manageExtensions', () => {
                 '/test-project',
                 { SFDC_EXT_B: true },
                 expect.objectContaining({ required: 1 }),
-                { strict: false }
+                { strict: false, preserveEnabled: true }
             );
         });
 
@@ -1372,7 +1395,7 @@ describe('manageExtensions', () => {
                 '/test-project',
                 { SFDC_EXT_A: true },
                 expect.objectContaining({ required: ['SFDC_EXT_A'] }),
-                { strict: false }
+                { strict: false, preserveEnabled: true }
             );
         });
 
@@ -1415,6 +1438,7 @@ describe('manageExtensions', () => {
 
             expect(trimExtensions).toHaveBeenCalledWith('/test-project', {}, expect.any(Object), {
                 strict: false,
+                preserveEnabled: true,
             });
         });
 

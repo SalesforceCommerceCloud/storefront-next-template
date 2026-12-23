@@ -22,12 +22,7 @@ import type { createContextFactory } from './context/context.server';
 import type { GraphqlServices, GraphqlSession } from './context/types';
 import type { GraphqlFieldMiddleware, GraphqlOperationMiddleware } from './middleware/types';
 
-export type {
-    Deferred,
-    InProcessDocument,
-    InProcessResult as GraphqlExecution,
-    Streamed,
-} from '@salesforce/storefront-next-runtime/graphql';
+export type { Deferred, InProcessDocument, Streamed } from '@salesforce/storefront-next-runtime/graphql';
 
 /** What a transport runs operations with: the engine, and the factory of the resolver context of one operation. */
 export interface GraphqlEngine {

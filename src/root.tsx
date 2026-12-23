@@ -110,8 +110,14 @@ import { modeDetectionMiddlewareServer, modeDetectionMiddlewareClient } from '@/
 import { maintenanceMiddleware } from '@/middlewares/maintenance.server';
 import { securityHeadersMiddleware } from '@/middlewares/security-headers.server';
 import { routeAvailabilityMiddlewares } from '@/middlewares/route-availability.server';
+// @sfdc-extension-line SFDC_EXT_AUTH_SESSIONS
+import sessionGuardMiddleware from '@/extensions/auth-sessions/lib/session-guard.server';
 // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+import graphqlExecutorGuardMiddleware from '@/extensions/graphql-transport-remote/lib/executor-guard.server';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+import graphqlExecutorGuestSessionMiddleware from '@/extensions/graphql-transport-remote/lib/guest-session.server';
 import { getSecurityNonce } from '@salesforce/storefront-next-runtime/security';
 import { useSecurityNonceFromContext } from '@salesforce/storefront-next-runtime/security/react';
 import { errorCacheControlMiddleware } from '@/middlewares/error-cache-control.server';
@@ -223,14 +229,20 @@ export const middleware: MiddlewareFunction<Response>[] = [
     appConfigMiddlewareServer,
     securityHeadersMiddleware,
     ...routeAvailabilityMiddlewares,
+    // @sfdc-extension-line SFDC_EXT_AUTH_SESSIONS
+    sessionGuardMiddleware,
     // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     graphqlGuardMiddleware,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+    graphqlExecutorGuardMiddleware,
     // Registers the lazy DAL sites loader, then (behind commerce.sitesFromDal) rewrites
     // commerce.sites before siteContextMiddleware reads it. Both must run after appConfig
     // populates the config contexts and before siteContextMiddleware resolves the site.
     sitesMiddlewareLazy,
     sitesConfigMiddleware,
     siteContextMiddleware, // Must run after appConfig, before i18next and currency
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+    graphqlExecutorGuestSessionMiddleware, // Must run after siteContextMiddleware (the USID signature is site-bound), before authMiddlewareServer
     ...dataStoreMiddlewareLazy,
     ...rootCommercePreferenceMiddlewares,
     siteUrlConfigMiddleware, // Must run after siteContextMiddleware (entry key uses site id)

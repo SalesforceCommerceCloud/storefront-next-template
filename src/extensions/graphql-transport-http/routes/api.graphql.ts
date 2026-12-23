@@ -16,7 +16,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import type { createGraphqlServer } from '@/graphql/graphql.server';
 import routes from '@/extensions/graphql-transport-http/lib/routes';
-import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server';
+import { noStore } from '@/lib/response/headers.server';
 
 let server: ReturnType<typeof createGraphqlServer> | undefined;
 

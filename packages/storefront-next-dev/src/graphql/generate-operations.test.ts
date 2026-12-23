@@ -343,7 +343,7 @@ function diagnostics(consumer: string): string[] {
 }
 
 const PRELUDE = `
-import type { Deferred, InProcessDocument, InProcessResultOf, InProcessVariablesOf, Streamed } from '@salesforce/storefront-next-runtime/graphql';
+import type { Deferred, InProcessDeferredOf, InProcessDocument, InProcessResultOf, InProcessVariablesOf, Streamed } from '@salesforce/storefront-next-runtime/graphql';
 import type { ResultOf, TypedDocumentNode, VariablesOf } from '@graphql-typed-document-node/core';
 import type { DocumentNode } from 'graphql';
 import { ProductPageDocument as InProcessProductPage, type ProductPageQuery as InProcessProductPageQuery, type ProductPageQueryVariables as InProcessProductPageVariables } from './in-process';
@@ -352,7 +352,7 @@ import { Rename_ProductDocument as InProcessRename, type Rename_ProductMutation 
 import { Rename_ProductDocument as HttpRename, type Rename_ProductMutation as HttpRenameMutation } from './http';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-declare function execute<R, V>(operation: { query: InProcessDocument<R, V>; variables?: V }): R;
+declare function execute<R, V, D>(operation: { query: InProcessDocument<R, V, D>; variables?: V }): R;
 declare const plain: DocumentNode;
 `;
 
@@ -396,9 +396,9 @@ describe('generateOperations trees as seen by their consumers', { timeout: 30_00
             const persistedResult: Equal<ResultOf<typeof ProductPagePersisted>, HttpProductPageQuery> = true;
             const typed: TypedDocumentNode<HttpProductPageQuery, HttpProductPageVariables> = HttpProductPage;
             const modelsDiffer: Equal<InProcessProductPageQuery, HttpProductPageQuery> = false;
-            const streamedInProcess: Equal<NonNullable<InProcessProductPageQuery['product']>['reviews'], Streamed<string>> = true;
+            const streamedInProcess: Equal<NonNullable<InProcessDeferredOf<typeof InProcessProductPage>['product']>['reviews'], Streamed<string>> = true;
             const streamedHttp: Equal<NonNullable<HttpProductPageQuery['product']>['reviews'], Array<string>> = true;
-            const deferredInProcess: Equal<NonNullable<InProcessProductPageQuery['product']>['name'], Deferred<string>> = true;
+            const deferredInProcess: Equal<NonNullable<InProcessDeferredOf<typeof InProcessProductPage>['product']>['__defer_0'], Deferred<{name:string}>> = true;
             const mutation: Equal<InProcessRenameMutation, HttpRenameMutation> = true;
             void [inProcessResult, inProcessVariables, httpResult, httpVariables, fetchResult, persistedResult, typed, modelsDiffer, streamedInProcess, streamedHttp, deferredInProcess, mutation];
         `)

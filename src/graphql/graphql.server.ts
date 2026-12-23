@@ -33,7 +33,7 @@
  * signature. SCAPI verifies it on every call, so a resolver must not authorize anything from the session's claims
  * without a SCAPI round trip.
  *
- * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`; what it removes and the
+ * To remove the feature, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_SCHEMA` (it also removes the two transports that depend on it); what it removes and the
  * general-purpose hooks it leaves in the core are listed in docs/README-GRAPHQL-CUSTOMIZATION.md ("How do I remove
  * the GraphQL feature?").
  */
@@ -58,6 +58,7 @@ import { createYogaLogging } from './plugins/yoga-logging.server';
 import { createPhaseTimingPlugin, timeContext } from './plugins/phase-timing.server';
 import { createPersistedRejectionLogging } from './plugins/persisted-rejection.server';
 import { createMutationGuard } from './plugins/mutation-guard.server';
+import type { GraphqlTransport } from './context/types';
 import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from './types';
 
 /**
@@ -69,7 +70,8 @@ import type { GraphqlEngine, GraphqlServerContext, GraphqlServerOptions } from '
  * options. `introspection` allows `__schema` and `__type`; `endpoint` is the route path the instance serves;
  * `hideSuggestions` (default true) omits "Did you mean" hints from validation and variable errors; `capErrors`
  * (default true) applies `DEFAULT_MAX_VALIDATION_ERRORS` and `DEFAULT_MAX_COERCION_ERRORS`, and false leaves
- * graphql-js's own limits for an instance whose reader wants every error, as the explorer does.
+ * graphql-js's own limits for an instance whose reader wants every error, as the explorer does; `transport` (default
+ * `'http'`) is the transport the resolvers see in `context.transport`.
  */
 export function createSharedYogaOptions(
     { engine, createContext }: GraphqlEngine,
@@ -78,7 +80,14 @@ export function createSharedYogaOptions(
         endpoint,
         hideSuggestions,
         capErrors = true,
-    }: { introspection: boolean; endpoint: string; hideSuggestions?: boolean; capErrors?: boolean }
+        transport = 'http',
+    }: {
+        introspection: boolean;
+        endpoint: string;
+        hideSuggestions?: boolean;
+        capErrors?: boolean;
+        transport?: GraphqlTransport;
+    }
 ) {
     const corsSetup = createCors({ allowedOrigins: DEFAULT_CORS_ALLOWED_ORIGINS });
     const yogaLogging = createYogaLogging();
@@ -103,7 +112,7 @@ export function createSharedYogaOptions(
         // Validation runs after parsing, so the body is bounded here and the document's tokens by the engine plugin.
         maxRequestBodySize: DEFAULT_MAX_REQUEST_BODY_BYTES,
         context: ({ request, routerContext }) =>
-            timeContext(request, () => createContext(routerContext, request, 'http')),
+            timeContext(request, () => createContext(routerContext, request, transport)),
         plugins: [
             yogaLogging.plugin,
             createPhaseTimingPlugin(),

@@ -30,6 +30,7 @@ import {
     authStorageContext,
     MAX_GUEST_SESSION_EXPIRY,
     authTokenInvalidApiContext,
+    signedUsidContext,
     supersededCredentialsContext,
 } from '@/middlewares/auth.utils';
 import { fingerprintCredential } from '@/lib/auth/credential-fingerprint';
@@ -47,6 +48,8 @@ import { buildMockAccessToken, buildMockTokenResponse } from '@/test-utils/auth'
 import { TrackingConsent } from '@/types/tracking-consent';
 import { getBasePath } from '@/lib/utils';
 import { advanceAuthGeneration } from '@/lib/auth/auth-generation.server';
+// @sfdc-extension-line SFDC_EXT_AUTH_SESSIONS
+import sessionGuardMiddleware from '@/extensions/auth-sessions/lib/session-guard.server';
 // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import graphqlGuardMiddleware from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
 import authMiddleware, {
@@ -2665,6 +2668,57 @@ describe('auth middleware (server)', () => {
             expect(mockAuth.resolveClientContextToken).toHaveBeenCalledWith(
                 expect.objectContaining({ lifetimeSeconds: 1_800 })
             );
+        });
+
+        it('publishes the signed USID of a renewed client-context guest', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+                cookieAction: { value: 'v1.renewed.signature', expiresAt: Date.now() + 3_600_000 },
+            });
+            const set = vi.spyOn(context, 'set');
+            const request = new Request('https://example.com/test');
+
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(set).toHaveBeenCalledWith(signedUsidContext, 'v1.renewed.signature');
+        });
+
+        it('publishes the signed USID cookie of a client-context guest whose USID stays valid', async () => {
+            const { provider: context, appConfig } = mockContext({});
+            appConfig.auth.clientContextTokenEnabled = true;
+            mockParseAllCookies.mockReturnValue({ usid: 'v1.signed.value' });
+            mockAuth.resolveClientContextToken.mockResolvedValue({
+                session: { authMode: 'client-context-token', userType: 'guest', usid: 'usid-a' },
+            });
+            const set = vi.spyOn(context, 'set');
+            const request = new Request('https://example.com/test');
+
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(set).toHaveBeenCalledWith(signedUsidContext, 'v1.signed.value');
+        });
+
+        it('publishes no signed USID when client-context tokens are off', async () => {
+            const { provider: context } = mockContext({});
+            mockParseAllCookies.mockReturnValue({ usid: 'v1.signed.value' });
+            mockAuth.loginAsGuest.mockResolvedValue(getMockAuthResponse(getMockTokenResponse()));
+            const set = vi.spyOn(context, 'set');
+            const request = new Request('https://example.com/test');
+
+            await authMiddleware(
+                { request, context, params: {}, pattern: '/', url: new URL(request.url) },
+                vi.fn().mockResolvedValue(new Response('OK'))
+            );
+
+            expect(set.mock.calls.map(([key]) => key)).not.toContain(signedUsidContext);
         });
 
         it('caps the guest session override at the existing 30-day limit', async () => {
@@ -5672,21 +5726,15 @@ describe('auth middleware (server)', () => {
                 expect(next).toHaveBeenCalledOnce();
             });
 
-            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-            describe('behind the GraphQL guard', () => {
-                const runGuarded = async (
-                    url: string,
-                    init: RequestInit,
-                    cookies: Record<string, string>,
-                    allowCookieSessions = true
-                ) => {
+            // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+            describe('behind the session guard', () => {
+                const runGuarded = async (url: string, init: RequestInit, cookies: Record<string, string>) => {
                     vi.mocked(staticParseAllCookies).mockReturnValue(cookies);
                     vi.mocked(staticGetCookieNameWithSiteId).mockImplementation((name: string) => name);
                     const request = new Request(url, init);
                     const context = new RouterContextProvider();
                     const config = structuredClone(mockConfig);
-                    config.security = { ...config.security, graphql: { allowCookieSessions } };
-                    config.url = { ...config.url, excludeRoutes: ['/api/graphql/**', '/api/v1/sessions/**'] };
+                    config.url = { ...config.url, excludeRoutes: ['/api/v1/sessions/**'] };
                     const originalGet = context.get.bind(context);
                     vi.spyOn(context, 'get').mockImplementation((key) => {
                         if (key === performanceTimerContext) return mockPerformanceTimer;
@@ -5695,7 +5743,7 @@ describe('auth middleware (server)', () => {
                     });
                     const downstream = vi.fn().mockResolvedValue(new Response('OK'));
                     const args = { request, context, params: {}, pattern: '/', url: new URL(request.url) };
-                    const response = (await graphqlGuardMiddleware(
+                    const response = (await sessionGuardMiddleware(
                         args,
                         () => authMiddleware(args, downstream) as Promise<Response>
                     )) as Response;
@@ -5726,7 +5774,38 @@ describe('auth middleware (server)', () => {
                     expect(response.status).toBe(200);
                     expect(downstream).toHaveBeenCalledOnce();
                 });
+            });
+            // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
 
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            describe('behind the GraphQL guard', () => {
+                const runGuarded = async (
+                    url: string,
+                    init: RequestInit,
+                    cookies: Record<string, string>,
+                    allowCookieSessions = true
+                ) => {
+                    vi.mocked(staticParseAllCookies).mockReturnValue(cookies);
+                    vi.mocked(staticGetCookieNameWithSiteId).mockImplementation((name: string) => name);
+                    const request = new Request(url, init);
+                    const context = new RouterContextProvider();
+                    const config = structuredClone(mockConfig);
+                    config.security = { ...config.security, graphql: { allowCookieSessions } };
+                    config.url = { ...config.url, excludeRoutes: ['/api/graphql/**'] };
+                    const originalGet = context.get.bind(context);
+                    vi.spyOn(context, 'get').mockImplementation((key) => {
+                        if (key === performanceTimerContext) return mockPerformanceTimer;
+                        if (key === appConfigContext) return config;
+                        return originalGet(key);
+                    });
+                    const downstream = vi.fn().mockResolvedValue(new Response('OK'));
+                    const args = { request, context, params: {}, pattern: '/', url: new URL(request.url) };
+                    const response = (await graphqlGuardMiddleware(
+                        args,
+                        () => authMiddleware(args, downstream) as Promise<Response>
+                    )) as Response;
+                    return { response, downstream };
+                };
                 test('a GraphQL bearer request does not touch cookies even when cookie sessions are allowed', async () => {
                     const token = buildMockAccessToken({ exp: Math.floor(Date.now() / 1000) + 1800 });
 

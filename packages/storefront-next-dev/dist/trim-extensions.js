@@ -4,7 +4,7 @@ import { o as readAllSchemaMetadata } from "./schema-utils.js";
 import { t as generateCustomClientsFile } from "./generate-custom-clients.js";
 import { t as aggregateExtensionLocales } from "./aggregate-extension-locales.js";
 import path from "path";
-import { trimSource } from "@salesforce/storefront-next-runtime/extensions";
+import { isExtensionEnabled, trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import fs from "fs";
 import { pathToFileURL } from "url";
 
@@ -671,18 +671,19 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 		if (meta.folder) resolveExtensionFolder(extensionsDirectory, meta.folder);
 		validateExtensionFiles(meta);
 	}
-	assertRequiredExtensions(Object.keys(extensions).filter((key) => extensions[key]), extensionConfig?.required);
+	const enabledKeys = Object.keys(extensions).filter((key) => extensions[key] && (!options.preserveEnabled || isExtensionEnabled(configuredExtensions[key])));
+	assertRequiredExtensions(enabledKeys, extensionConfig?.required);
 	if (Object.keys(extensions).length === 0) {
 		logger.debug("No targets found, skipping trim");
 		return;
 	}
 	const disabledKeys = Object.keys(extensions).filter((key) => extensions[key] === false);
-	const enabledKeys = Object.keys(extensions).filter((key) => extensions[key]);
 	for (const key of disabledKeys) assertExtensionFilesRemovable(directory, configuredExtensions[key]);
 	for (const key of enabledKeys) assertExtensionFilesHoistable(directory, configuredExtensions[key]);
 	for (const key of enabledKeys) hoistExtensionFiles(directory, configuredExtensions[key]);
 	const scriptEdits = [];
-	for (const key of disabledKeys) {
+	const scriptOrder = resolveDependentsForMultiple(disabledKeys, { extensions: configuredExtensions }).filter((key) => disabledKeys.includes(key));
+	for (const key of scriptOrder) {
 		const script = configuredExtensions[key]?.uninstallationInstructions;
 		if (isUninstallScript(script)) {
 			const edited = await runUninstallScript(directory, script, options.strict === true);
@@ -691,11 +692,11 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 	}
 	const modifiedFiles = [...scriptEdits, ...processSourceDirectory(directory, (filePath) => processFile(filePath, extensions))];
 	if (extensionConfig?.extensions) {
-		modifiedFiles.push(updateExtensionConfig(directory, extensions));
+		modifiedFiles.push(updateExtensionConfig(directory, extensions, options.preserveEnabled));
 		for (const key of disabledKeys) removeExtensionFiles(directory, configuredExtensions[key]);
 		deleteExtensionFolders(directory, extensions, extensionConfig);
 	}
-	await regenerateExtensionOutputs(directory, extensions, configuredExtensions);
+	await regenerateExtensionOutputs(directory, extensions, configuredExtensions, enabledKeys);
 	formatFilesWithBundledBiome(directory, modifiedFiles.filter((filePath) => fs.existsSync(filePath)));
 	const endTime = Date.now();
 	logger.debug(`Trim extensions took ${endTime - startTime}ms`);
@@ -707,7 +708,7 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 * A schema whose metadata names a disabled extension (`"extension": "<key>"` in its
 * `.meta.json`) is deleted, with its generated types, before the registry is rebuilt.
 */
-async function regenerateExtensionOutputs(directory, extensions, configuredExtensions) {
+async function regenerateExtensionOutputs(directory, extensions, configuredExtensions, enabledKeys) {
 	const scapiDir = path.join(directory, "src", "scapi");
 	if (fs.existsSync(path.join(scapiDir, "custom-clients.ts"))) {
 		const schemasDir = path.join(scapiDir, "schemas");
@@ -720,7 +721,7 @@ async function regenerateExtensionOutputs(directory, extensions, configuredExten
 	}
 	await aggregateExtensionLocales({
 		projectDirectory: directory,
-		selectedExtensions: Object.fromEntries(Object.entries(configuredExtensions).filter(([key, meta]) => extensions[key] && meta.folder).map(([, meta]) => [meta.folder, true])),
+		selectedExtensions: Object.fromEntries(enabledKeys.map((key) => configuredExtensions[key].folder).filter(Boolean).map((folder) => [folder, true])),
 		silent: true
 	});
 }
@@ -729,12 +730,12 @@ async function regenerateExtensionOutputs(directory, extensions, configuredExten
 * @param projectDirectory - The project directory
 * @param extensionSelections - The selected extensions
 */
-function updateExtensionConfig(projectDirectory, extensionSelections) {
+function updateExtensionConfig(projectDirectory, extensionSelections, preserveEnabled = false) {
 	const extensionConfigPath = path.join(projectDirectory, "src", "extensions", "config.json");
 	const extensionConfig = JSON.parse(fs.readFileSync(extensionConfigPath, "utf8"));
 	Object.keys(extensionConfig.extensions).forEach((extensionKey) => {
 		if (!extensionSelections[extensionKey]) delete extensionConfig.extensions[extensionKey];
-		else extensionConfig.extensions[extensionKey].enabled = true;
+		else if (!preserveEnabled) extensionConfig.extensions[extensionKey].enabled = true;
 	});
 	const json = JSON.stringify(extensionConfig, null, 4);
 	fs.writeFileSync(extensionConfigPath, json, "utf8");

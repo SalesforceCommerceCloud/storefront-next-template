@@ -278,6 +278,101 @@ describe('graphqlOperationsPlugin', () => {
         expect(existsSync(generated)).toBe(false);
     });
 
+    it('watches the effect handlers module and regenerates the effect types when it changes', async () => {
+        put('src/effects.server.ts', 'export const effectHandlers = { basket: (c, p: string) => undefined };');
+        const effects = {
+            ...options,
+            effectTypes: {
+                file: 'src/generated/effect-types.ts',
+                handlers: { module: 'src/effects.server.ts', export: 'effectHandlers' },
+            },
+        };
+        const { buildStart, configureServer, server, watcher, ws } = setup(effects);
+        await buildStart({});
+        configureServer(server);
+        expect(watcher.add).toHaveBeenCalledWith(join(root, 'src/effects.server.ts'));
+        const types = join(root, 'src/generated/effect-types.ts');
+        expect(readFileSync(types, 'utf8')).toContain('basket: string;');
+        put('src/effects.server.ts', 'export const effectHandlers = { basket: (c, p: number) => undefined };');
+        watcher.emit('change', join(root, 'src/effects.server.ts'));
+        await vi.waitFor(() => expect(ws).toHaveBeenCalled());
+        expect(readFileSync(types, 'utf8')).toContain('basket: number;');
+    });
+
+    it('regenerates the effect types when a module an effect handler is imported from changes', async () => {
+        put('src/handlers/basket.ts', 'export const onBasket = (c, p: string) => undefined;');
+        put(
+            'src/effects.server.ts',
+            "import { onBasket } from './handlers/basket';\nexport const effectHandlers = { basket: onBasket };"
+        );
+        const effects = {
+            ...options,
+            effectTypes: {
+                file: 'src/generated/effect-types.ts',
+                handlers: { module: 'src/effects.server.ts', export: 'effectHandlers' },
+            },
+        };
+        const { buildStart, configureServer, server, watcher, ws } = setup(effects);
+        await buildStart({});
+        configureServer(server);
+        expect(watcher.add).toHaveBeenCalledWith(join(root, 'src/handlers/basket.ts'));
+        const types = join(root, 'src/generated/effect-types.ts');
+        expect(readFileSync(types, 'utf8')).toContain('basket: string;');
+        put('src/handlers/basket.ts', 'export const onBasket = (c, p: number) => undefined;');
+        watcher.emit('change', join(root, 'src/handlers/basket.ts'));
+        await vi.waitFor(() => expect(ws).toHaveBeenCalled());
+        expect(readFileSync(types, 'utf8')).toContain('basket: number;');
+    });
+
+    it('regenerates when the handlers module is fixed after the first generation failed', async () => {
+        put('src/effects.server.ts', 'export const effectHandlers = { basket: (c, p) => undefined };');
+        const effects = {
+            ...options,
+            effectTypes: {
+                file: 'src/generated/effect-types.ts',
+                handlers: { module: 'src/effects.server.ts', export: 'effectHandlers' },
+            },
+        };
+        const { buildStart, configureServer, server, watcher, ws } = setup(effects);
+        await buildStart({ environment: { mode: 'dev' } });
+        const types = join(root, 'src/generated/effect-types.ts');
+        expect(existsSync(types)).toBe(false);
+        configureServer(server);
+        put('src/effects.server.ts', 'export const effectHandlers = { basket: (c, p: string) => undefined };');
+        watcher.emit('change', join(root, 'src/effects.server.ts'));
+        await vi.waitFor(() => expect(ws).toHaveBeenCalled());
+        expect(readFileSync(types, 'utf8')).toContain('basket: string;');
+    });
+
+    it('watches a module the handlers module starts to take handlers from', async () => {
+        put('src/handlers/basket.ts', 'export const onBasket = (c, p: string) => undefined;');
+        put('src/effects.server.ts', 'export const effectHandlers = { basket: (c, p: string) => undefined };');
+        const effects = {
+            ...options,
+            effectTypes: {
+                file: 'src/generated/effect-types.ts',
+                handlers: { module: 'src/effects.server.ts', export: 'effectHandlers' },
+            },
+        };
+        const { buildStart, configureServer, server, watcher, ws } = setup(effects);
+        await buildStart({});
+        configureServer(server);
+        expect(watcher.add).not.toHaveBeenCalledWith(join(root, 'src/handlers/basket.ts'));
+        put(
+            'src/effects.server.ts',
+            "import { onBasket } from './handlers/basket';\nexport const effectHandlers = { basket: onBasket };"
+        );
+        watcher.emit('change', join(root, 'src/effects.server.ts'));
+        await vi.waitFor(() => expect(watcher.add).toHaveBeenCalledWith(join(root, 'src/handlers/basket.ts')));
+        expect(ws).not.toHaveBeenCalled();
+    });
+
+    it('does not watch a handlers module without the option', () => {
+        const { configureServer, server, watcher } = setup();
+        configureServer(server);
+        expect(watcher.add).toHaveBeenCalledTimes(1);
+    });
+
     it('regenerates for added and removed documents', async () => {
         const { buildStart, configureServer, server, watcher, ws } = setup();
         await buildStart({});

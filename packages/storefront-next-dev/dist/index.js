@@ -3198,8 +3198,13 @@ const ALLOWED_VAR_PREFIXES = [
 *
 * - `DIS_HOST`     — DIS host override.
 * - `NODE_ENV`     — runtime env marker.
+* - `SFNEXT_GRAPHQL_REMOTE_TARGET` — server-side GraphQL executor target.
 */
-const ALLOWED_VAR_EXACT = ["DIS_HOST", "NODE_ENV"];
+const ALLOWED_VAR_EXACT = [
+	"DIS_HOST",
+	"NODE_ENV",
+	"SFNEXT_GRAPHQL_REMOTE_TARGET"
+];
 const REQUIRED_ENV_VARS = [
 	{
 		name: "PUBLIC__app__commerce__api__organizationId",

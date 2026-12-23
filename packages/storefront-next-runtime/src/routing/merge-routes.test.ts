@@ -20,6 +20,16 @@ import { mergeRoutes } from './merge-routes';
 describe('mergeRoutes', () => {
     const extensionIdPrefix = 'extensions/test-extension/';
 
+    it('keeps hyphenated siblings separate from routes with a shared prefix', () => {
+        const routes: RouteConfigEntry[] = [{ id: 'routes/api.graphql', file: 'graphql.ts', path: 'api/graphql' }];
+        const remote = { id: 'routes/api.graphql-remote', file: 'remote.ts', path: 'api/graphql-remote' };
+
+        mergeRoutes(routes, [{ ...remote, id: extensionIdPrefix + remote.id }], extensionIdPrefix);
+
+        expect(routes).toHaveLength(2);
+        expect(routes).toContainEqual(remote);
+    });
+
     describe('simple child route addition', () => {
         it('should add a child route to an existing parent route', () => {
             const routes: RouteConfigEntry[] = [

@@ -52,6 +52,27 @@ beforeEach(() => {
 });
 
 describe('graphql generate', () => {
+    describe('without a GraphQL plugin', () => {
+        beforeEach(() => {
+            vi.mocked(loadGraphqlOperationsApi).mockResolvedValue(undefined);
+        });
+
+        it('fails by default', async () => {
+            const { cmd } = createCommand();
+            await expect(cmd.run()).rejects.toThrow(/No generating GraphQL operations plugin/);
+        });
+
+        it.each([
+            false,
+            true,
+        ])('with --if-present it reports nothing to generate and succeeds (check: %s)', async (check) => {
+            const { cmd, log, error } = createCommand({ 'if-present': true, check });
+            await cmd.run();
+            expect(error).not.toHaveBeenCalled();
+            expect(log).toHaveBeenCalledWith(expect.stringMatching(/nothing to generate/i));
+        });
+    });
+
     it('loads the api of the project directory', async () => {
         api.generate.mockResolvedValue({ result: result() });
         await createCommand().cmd.run();

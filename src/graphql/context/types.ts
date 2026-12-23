@@ -17,15 +17,19 @@
  * The resolver context and the members it is made of: the types every resolver, operation middleware and extension
  * shares. Each member is built by the module of the same name in this folder.
  */
-import type { OperationContext } from '@salesforce/storefront-next-runtime/graphql';
+import type { EffectArgs, OperationContext } from '@salesforce/storefront-next-runtime/graphql';
 import type { ResolvedSiteContext } from '@salesforce/storefront-next-runtime/site-context';
 import type { ScapiAuthentication } from '@/lib/api-clients.server';
 import type { Logger } from '@/lib/logger';
-import type { AppClients, ShopperBasketsV2 } from '@/scapi';
+import type { AppClients } from '@/scapi';
+import type { GraphqlEffects } from '@/graphql/generated/effect-types';
 import type { ScapiProduct } from '@/graphql/schema/types';
 
-/** How an operation reached the engine: a request to `/api/graphql`, or `execute()` from a loader or action. */
-export type GraphqlTransport = 'http' | 'in-process';
+/**
+ * How an operation reached the engine: a request to `/api/graphql`, `execute()` from a loader or action, or a request
+ * to the executor endpoint that another deployment's `execute()` sent.
+ */
+export type GraphqlTransport = 'http' | 'in-process' | 'executor';
 
 /** Which upstream calls a count or limit covers: those of the whole request, or only of the operation. */
 export type UpstreamScope = 'request' | 'operation';
@@ -64,13 +68,12 @@ export interface GraphqlSession {
      * `_` or `-`
      */
     basketId(explicit?: string | null): string | null;
-    /** Makes `basket` the session's basket; the response then carries the basket cookie. A bearer session ignores it. */
-    setBasket(basket: ShopperBasketsV2.schemas['Basket']): void;
     /**
-     * Forgets the session's basket (for example once it became an order); the response then clears the cookie. A
-     * bearer session ignores it.
+     * Applies an effect declared by the handlers in `src/graphql/execute/effects.server.ts` (for example `basket`: make this the session's basket).
+     * A cookie session applies it to the request, so the response carries the cookies; a bearer session ignores it;
+     * the executor of a remote `execute` sends it to the storefront that called.
      */
-    clearBasket(): void;
+    apply<K extends keyof GraphqlEffects & string>(name: K, ...payload: EffectArgs<GraphqlEffects, K>): Promise<void>;
     /** True when the session belongs to a registered customer. */
     isRegistered(): Promise<boolean>;
     /** The registered customer that owns the session, or null for a guest session. `login` is null when unresolvable. */

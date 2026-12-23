@@ -22,5 +22,10 @@
 export { graphqlOperationsPlugin } from '../plugins/graphqlOperations';
 export { generateGraphqlOperations } from './generate';
 export { syncSchemaFile } from './sync-schema';
-export type { GraphqlOperationsOptions, GraphqlOperationsResult, GraphqlResolverTypesOptions } from './generate';
+export type {
+    GraphqlEffectTypesOptions,
+    GraphqlOperationsOptions,
+    GraphqlOperationsResult,
+    GraphqlResolverTypesOptions,
+} from './generate';
 export type { GraphqlOperationsPluginOptions, GraphqlTransformOptions } from '../plugins/graphqlOperations';

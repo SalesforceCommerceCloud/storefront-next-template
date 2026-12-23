@@ -54,6 +54,7 @@ const TRACKED_ENV_VARS = [
     'SCAPI_PROXY_HOST',
     'DIS_HOST',
     'NODE_ENV',
+    'SFNEXT_GRAPHQL_REMOTE_TARGET',
     'SFNEXT_CLOUDFLARE_DUMP_CONFIG',
     'PUBLIC_FOO',
     'PUBLIC__bar__baz',
@@ -127,6 +128,14 @@ describe('loadWorkerConfig', () => {
             const vars = workerConfig.vars as Record<string, string>;
             expect(vars.DIS_HOST).toBe('images.example.test');
             expect(vars.NODE_ENV).toBe('production');
+        });
+
+        it('passes the configured GraphQL target to the dev worker', async () => {
+            setRequiredEnv();
+            const target = 'service://graphql-engine/api/graphql-remote';
+            process.env.SFNEXT_GRAPHQL_REMOTE_TARGET = target;
+            const { workerConfig } = await loadWorkerConfig({ cwd: tmpRoot, mode: 'dev' });
+            expect(workerConfig.vars).toMatchObject({ SFNEXT_GRAPHQL_REMOTE_TARGET: target });
         });
 
         it('echoes additional PUBLIC_, PUBLIC__, and SCAPI_ prefixed vars', async () => {

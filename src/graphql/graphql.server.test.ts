@@ -23,19 +23,22 @@
  * SCAPI is stubbed; nothing touches the network.
  */
 import { createHash } from 'node:crypto';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { resolve as resolvePath } from 'node:path';
 import { convertFactory } from '@graphql-codegen/visitor-plugin-common';
 import { usePersistedOperations } from '@graphql-yoga/plugin-persisted-operations';
 import { RouterContextProvider } from 'react-router';
 import { GraphQLError, Kind, parse, print, type DocumentNode } from 'graphql';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { generateGraphqlOperations } from '@salesforce/storefront-next-dev/graphql';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
-import { createExecutor } from './execute.server';
+import { createExecutor } from './execute/local.server';
 import { createOperationDeadline, createUpstreamCallLimit } from './middleware/limits.server';
 import { createLimitsRule } from './rules/limits.server';
 import type { GraphqlOperationMiddleware } from './middleware/types';
 import { getGraphqlEngine } from './engine.server';
+import { createSharedYogaOptions } from './graphql.server';
 import {
     DEFAULT_GRAPHQL_RULES,
     DEFAULT_ALLOWED_CONTENT_TYPES,
@@ -50,6 +53,7 @@ import {
 } from './__fixtures__/operations/generated/http/index';
 import { DeferStreamDocument, type DeferStreamQuery } from './__fixtures__/operations/generated/in-process/DeferStream';
 import fixtureManifest from './__fixtures__/operations/persisted-operations.json';
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import storefrontManifest from './generated/persisted-operations.json';
 import { fakeSession } from './__fixtures__/session';
 import {
@@ -1272,6 +1276,23 @@ describe('Yoga settings', () => {
             { routerContext: createRouterContext() }
         );
 
+    test.each([
+        [undefined, 'http'],
+        ['executor' as const, 'executor'],
+    ])('builds the context for the transport %s as %s', (transport, expected) => {
+        const createContext = vi.fn(() => ({ signal: new AbortController().signal }) as never);
+        const options = createSharedYogaOptions(
+            { engine: createTestGraphql().gql.engine, createContext },
+            { introspection: false, endpoint: '/api/x', transport }
+        );
+        const request = new Request('http://localhost/api/x');
+        const routerContext = createRouterContext();
+
+        options.context({ request, routerContext } as never);
+
+        expect(createContext).toHaveBeenCalledWith(routerContext, request, expected);
+    });
+
     test('rejects an extra request param that Yoga does not know', async () => {
         const body = JSON.stringify({ query: '{ __typename }', doc_id: 'abc' });
 
@@ -1466,17 +1487,17 @@ describe('the generated trees against what each transport delivers', () => {
     test('in-process, the executor returns the in-process type: @defer as a Promise, @stream as a chain', async () => {
         const execute = createExecutor(createTestGraphql().gql);
 
-        const { data } = await execute(
+        const { data, deferred } = await execute(
             { request: new Request('http://localhost/page'), context: createRouterContext() },
             { query: DeferStreamDocument }
         );
 
         expectTypeOf(data).toEqualTypeOf<DeferStreamQuery>();
         expect(data.alphaItem?.id).toBe('a1');
-        expect(data.alphaItem?.tag).toBeInstanceOf(Promise);
-        expect(await data.alphaItem?.tag).toBe('alpha:a1');
-        const ids = data.alphaItems.items.map((item) => item.id);
-        for (let chunk = await data.alphaItems.next; chunk; chunk = await chunk.next)
+        expect(data.alphaItem).toEqual({ id: 'a1' });
+        expect(await deferred.alphaItem?.__defer_0).toEqual({ tag: 'alpha:a1' });
+        const ids = deferred.alphaItems.items.map((item) => item.id);
+        for (let chunk = await deferred.alphaItems.next; chunk; chunk = await chunk.next)
             ids.push(...chunk.items.map((item) => item.id));
         expect(ids).toEqual(['a1', 'a2', 'a3']);
     });
@@ -1514,6 +1535,7 @@ interface ManifestEntry {
 // Namespace imports are prohibited by lint, so the generated barrels load dynamically.
 const fixtureHttp: object = await import('./__fixtures__/operations/generated/http/index');
 const fixtureInProcess: object = await import('./__fixtures__/operations/generated/in-process/index');
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 const storefrontHttp: object = await import('./generated/http');
 const storefrontInProcess: object = await import('./generated/in-process');
 
@@ -1534,6 +1556,7 @@ const storefrontNotInProcess = (
         },
     })
 ).skipped.map(({ name }) => name);
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 const storefrontEngine = () => getGraphqlEngine().engine;
 let fixtureEngineInstance: ReturnType<typeof createTestGraphql>['gql']['engine'] | undefined;
@@ -1541,6 +1564,7 @@ const fixtureEngine = () =>
     (fixtureEngineInstance ??= createTestGraphql({ rules: storefrontEngine().rules }).gql.engine);
 
 const sources = [
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     {
         label: 'storefront',
         manifest: storefrontManifest as ManifestEntry[],
@@ -1549,6 +1573,7 @@ const sources = [
         notInProcess: storefrontNotInProcess,
         validate: (document: DocumentNode) => storefrontEngine().validate(document),
     },
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     {
         label: 'fixture',
         manifest: fixtureManifest as ManifestEntry[],

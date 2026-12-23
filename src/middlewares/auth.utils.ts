@@ -240,6 +240,13 @@ export const authStorageContext = createContext<Map<keyof AuthStorageData, AuthS
 export const authCacheContext = createContext<{ ref: AuthData | undefined }>();
 
 /**
+ * The signed USID (the `usid` cookie value) of a client-context-token guest, set by the auth middleware. The session
+ * holds only the verified raw USID; code that vouches for the guest to another deployment (the remote GraphQL
+ * `execute`) needs the signed value, which that deployment verifies itself. Null for every other session.
+ */
+export const signedUsidContext = createContext<string | null>(null);
+
+/**
  * Lets an earlier middleware shape how the auth middleware treats a request, without the auth middleware knowing why.
  * Unset, the auth middleware runs its cookie session flow unchanged.
  */

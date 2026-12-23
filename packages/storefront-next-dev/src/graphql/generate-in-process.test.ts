@@ -25,7 +25,7 @@ const schema = buildSchema(`
     directive @stream(if: Boolean! = true, label: String, initialCount: Int = 0) on FIELD
     type Product { id: ID! name: String price: Float }
     union Result = Product
-    type Query { product(id: ID!): Product products(ids: [String!]!): [Product!]! result: Result }
+    type Query { sparse: [Product]! product(id: ID!): Product products(ids: [String!]!): [Product!]! result: Result }
     type Mutation { rename(id: ID!, name: String!): Product }
 `);
 
@@ -104,6 +104,136 @@ describe('renderInProcessTree', () => {
         expect(files['index.ts']).toContain('export * from "./productPage";');
     });
 
+    it('uses response paths and one promise per fragment, including aliases, list items and root labels', () => {
+        const { files } = render([
+            {
+                file: 'product.graphql',
+                text: `query Page {
+            primary: product(id:"1") {id ... @defer(label:"pricing"){ amount:price name }}
+            rows: products(ids:[]) {id ... @defer(label:"display"){ name }}
+            ... @defer(label:"secondary"){ other: product(id:"2"){id} }
+        }`,
+            },
+        ]);
+        const page = files['Page.ts'];
+        expect(page).toContain(
+            'export type PageQuery = { primary: { id: string; } | null; rows: Array<{ id: string; }>; };'
+        );
+        expect(page).toContain(
+            'primary: { pricing: Deferred<{ amount: number | null; name: string | null; }>; } | null;'
+        );
+        expect(page).toContain('rows: Array<{ display: Deferred<{ name: string | null; }>; }>;');
+        expect(page).toContain('secondary: Deferred<{ other: { id: string; } | null; }>;');
+        expect(page).toContain('InProcessDocument<PageQuery, PageQueryVariables, PageQueryDeferred>');
+    });
+
+    it('includes fields inherited across disabled defers up to the nearest active boundary', () => {
+        const { files } = render([
+            {
+                file: 'nested.graphql',
+                text: `query Nested($later: Boolean!) {
+                    product(id:"1") {
+                        ... @defer(label:"outer") {
+                            id
+                            ... @defer(label:"middle", if:$later) {
+                                name
+                                ... @defer(label:"inner", if:$later) {
+                                    price
+                                    ... @defer(label:"fixed") { other:name }
+                                }
+                            }
+                        }
+                    }
+                }`,
+            },
+        ]);
+        expect(files['Nested.ts']).toContain(
+            'outer: Deferred<{ id: string; name?: string | null; price?: number | null; }>;'
+        );
+    });
+
+    it('groups a defer reached through two fragment spreads once per response path', () => {
+        const { files } = render([
+            {
+                file: 'reuse.graphql',
+                text: `query Reuse($show:Boolean!) { product(id:"1") { id ...A @include(if:$show) ...B } other: product(id:"2") { ...B ...A @include(if:$show) } }
+                    fragment A on Product { ...F }
+                    fragment B on Product { ...F }
+                    fragment F on Product { ... @defer(label:"pricing") { price } }`,
+            },
+        ]);
+        const pricing = '{ pricing: Deferred<{ price: number | null; }>; } | null;';
+        expect(files['Reuse.ts']).toContain(`product: ${pricing} other: ${pricing}`);
+    });
+
+    it('types deferred stream handles, nullable items and the disabled stream alternative', () => {
+        const { files } = render([
+            {
+                file: 'lists.graphql',
+                text: `query Lists($stream: Boolean!) {
+                    sparse @stream(if:$stream) { id ... @defer(label:"info") { name } }
+                    ... @defer(label:"more") {
+                        products(ids:[]) @stream { id ... @defer(label:"cost") { price } }
+                    }
+                }`,
+            },
+        ]);
+        const lists = files['Lists.ts'];
+        expect(lists).toContain('sparse?: Array<{ id: string; } | null>;');
+        expect(lists).toContain('sparse?: Array<{ info: Deferred<{ name: string | null; }>; } | null> | Streamed<');
+        expect(lists).toContain(
+            'products: Deferred<Streamed<{ data: { id: string; }; deferred: { cost: Deferred<{ price: number | null; }>; }; }>>;'
+        );
+        expect(lists).toContain('more: Deferred<Record<string, never>>;');
+    });
+
+    it('keeps a shared field required when conditional sibling fragments also select it', () => {
+        const { files } = render([
+            {
+                file: 'siblings.graphql',
+                text: `query Siblings($later:Boolean!) {
+                product(id:"1") { ... @defer(label:"outer") {
+                    id
+                    ... @defer(label:"first",if:$later) { id name }
+                    ... @defer(label:"second",if:$later) { price }
+                } }
+            }`,
+            },
+        ]);
+        expect(files['Siblings.ts']).toContain(
+            'outer: Deferred<{ id: string; name?: string | null; price?: number | null; }>;'
+        );
+    });
+
+    it('makes a label optional when another selection can supply the same parent without it', () => {
+        const { files } = render([
+            {
+                file: 'alternate.graphql',
+                text: `query Alternate($show: Boolean!) {
+                item: product(id:"1") @include(if:$show) { id ... @defer(label:"info") { title:name } }
+                item: product(id:"1") @skip(if:$show) { id }
+            }`,
+            },
+        ]);
+        expect(files['Alternate.ts']).toContain('export type AlternateQuery = { item?: { id: string; } | null; };');
+        expect(files['Alternate.ts']).toContain(
+            'export type AlternateQueryDeferred = { item?: { info?: Deferred<{ title: string | null; }>; } | null; };'
+        );
+    });
+
+    it('rejects a label that would replace a deferred child path', () => {
+        const { skipped } = render([
+            {
+                file: 'bad.graphql',
+                text: `query Bad {
+            product(id:"1") {id ... @defer(label:"details"){name}}
+            ... @defer(label:"product"){ products(ids:[]){id} }
+        }`,
+            },
+        ]);
+        expect(skipped[0]?.reason).toContain('conflicts with a deferred response path');
+    });
+
     it('imports Deferred and Streamed for the operations that use them', () => {
         const { files } = render([
             {
@@ -116,7 +246,7 @@ describe('renderInProcessTree', () => {
         expect(files['P.ts']).not.toContain('Deferred');
     });
 
-    it('generates a plain-or-Deferred type for a variable @defer(if:)', () => {
+    it('generates optional initial fields and a fragment promise for a variable @defer(if:)', () => {
         const module = render([
             {
                 file: 'a.graphql',
@@ -124,15 +254,17 @@ describe('renderInProcessTree', () => {
             },
         ]).files['V.ts'] as string;
         expect(module).toContain('import type { Deferred, InProcessDocument } from');
-        expect(module).toContain('name: string | null | Deferred<string | null>;');
+        expect(module).toContain('name?: string | null;');
+        expect(module).toContain('__defer_0?: Deferred<{ name: string | null; }>;');
     });
 
-    it('generates a plain-or-Streamed type for a variable @stream(if:)', () => {
+    it('generates optional initial and streamed branches for a variable @stream(if:)', () => {
         const module = render([
             { file: 'a.graphql', text: 'query S($s: Boolean!) { products(ids: []) @stream(if: $s) { id } }' },
         ]).files['S.ts'] as string;
         expect(module).toContain('import type { Streamed, InProcessDocument } from');
-        expect(module).toContain('products: Array<{ id: string; }> | Streamed<{ id: string; }>;');
+        expect(module).toContain('products?: Array<{ id: string; }>;');
+        expect(module).toContain('products?: Streamed<{ id: string; }>;');
     });
 
     it('reads the type imports from the given module', () => {

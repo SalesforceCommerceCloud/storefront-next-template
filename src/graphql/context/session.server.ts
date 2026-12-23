@@ -18,16 +18,23 @@
  * derive both from here instead of taking ids from the client (a bearer session is the exception for baskets: it
  * tracks none, so the client names the basket), and never see tokens or cookies.
  *
- * Two kinds of session exist. A cookie session is backed by the router context (browser requests). A bearer session is
+ * Three kinds of session exist. A cookie session is backed by the router context (browser requests). A bearer session is
  * backed by the SLAS access token of an `Authorization: Bearer` request; it keeps no state and reports new tokens to
- * the caller instead of setting cookies.
+ * the caller instead of setting cookies. A forwarded session is the one of an executor request: the storefront sends
+ * its session state along and receives every change back as an effect.
  */
-import type { RouterContextProvider } from 'react-router';
+import { createContext, type RouterContextProvider } from 'react-router';
+import { getGraphqlLogger } from '@/graphql/logger.server';
+import { logAuthAudit } from '@/lib/auth/audit.server';
 import type { AuthResponse } from '@/scapi';
-import { loginRegisteredUser, updateAuth } from '@/middlewares/auth.server';
+import { loginRegisteredUser } from '@/middlewares/auth.server';
 import { authContext, getLoginEmailFromToken } from '@/middlewares/auth.utils';
-import { destroyBasket, getBasketSnapshot, updateBasketResource } from '@/middlewares/basket.server';
+import { getBasketSnapshot } from '@/middlewares/basket.server';
+import { effectHandlers } from '@/graphql/execute/effects.server';
+import type { GraphqlEffects } from '@/graphql/generated/effect-types';
+import type { GraphqlExecutorState } from '@/graphql/execute/types';
 import { badInput } from '@/graphql/scapi/errors.server';
+import type { EffectEmitter } from '@salesforce/storefront-next-runtime/graphql';
 import type { GraphqlSession, SessionTokens } from './types';
 
 /** Maps a SLAS token response onto {@link SessionTokens}. */
@@ -49,10 +56,15 @@ export function createRouterSession(
     signal?: AbortSignal
 ): GraphqlSession {
     const auth = () => routerContext.get(authContext).ref;
+    const apply: GraphqlSession['apply'] = async (name, ...[payload]) => {
+        await (effectHandlers[name] as (context: unknown, payload: unknown) => void | Promise<void>)(
+            { routerContext },
+            payload
+        );
+    };
     return {
         basketId: () => getBasketSnapshot(routerContext)?.basketId || null,
-        setBasket: (basket) => updateBasketResource(routerContext, basket),
-        clearBasket: () => destroyBasket(routerContext),
+        apply,
         async isRegistered() {
             return (await auth())?.userType === 'registered';
         },
@@ -62,14 +74,14 @@ export function createRouterSession(
             return { customerId: session.customerId, login: getLoginEmailFromToken(session.accessToken) };
         },
         async signIn(login, password) {
-            updateAuth(routerContext, await loginRegisteredUser(routerContext, login, password, { signal }));
+            await apply('auth', await loginRegisteredUser(routerContext, login, password, { signal }));
             return null;
         },
     };
 }
 
 /** Basket ids are SCAPI-generated; anything outside this shape is rejected before it reaches a request path. */
-const BASKET_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export const BASKET_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * The session of an `Authorization: Bearer` request. The customer comes from the auth state the GraphQL guard
@@ -95,12 +107,70 @@ export function createBearerSession(
             if (!BASKET_ID.test(id)) badInput('basketId is malformed');
             return id;
         },
-        setBasket: () => undefined,
-        clearBasket: () => undefined,
+        apply: () => Promise.resolve(),
         isRegistered: async () => (await registered()) !== null,
         customer: registered,
         async signIn(login, password) {
             return toSessionTokens(await loginRegisteredUser(routerContext, login, password, { signal }));
+        },
+    };
+}
+
+/**
+ * The request of the executor endpoint: the session state the storefront forwarded and the emitter that carries
+ * effects back. The endpoint sets it; while it is set, the engine builds a forwarded session from it.
+ */
+export const forwardedSessionContext = createContext<{
+    state: GraphqlExecutorState;
+    emit: EffectEmitter<GraphqlEffects>;
+} | null>(null);
+
+/**
+ * The session of an executor request: the storefront's session as the storefront forwarded it. The customer comes from
+ * the bearer token like a bearer session; the basket id comes from the forwarded `state`, and a client-named id is
+ * ignored, like for a cookie session. Everything an operation changes in the session leaves as an effect that the
+ * storefront applies to its own cookies and basket resource: this endpoint stores nothing and writes no cookie.
+ *
+ * - `apply` emits the effect; the `basket` and `basketCleared` effects also update the basket this session tracks for
+ *   the rest of the request.
+ * - `signIn` emits the new tokens and resolves null, like a cookie session; it needs the same SLAS client as the
+ *   storefront's.
+ */
+export function createForwardedSession(
+    routerContext: Readonly<RouterContextProvider>,
+    state: GraphqlExecutorState,
+    emit: EffectEmitter<GraphqlEffects>,
+    signal?: AbortSignal
+): GraphqlSession {
+    const bearer = createBearerSession(routerContext, signal);
+    let basketId = state.basketId && BASKET_ID.test(state.basketId) ? state.basketId : null;
+    return {
+        basketId: () => basketId,
+        apply(name, ...payload) {
+            if (name === 'basket') basketId = (payload[0] as GraphqlEffects['basket']).basketId ?? null;
+            if (name === 'basketCleared') basketId = null;
+            emit(name, ...payload);
+            return Promise.resolve();
+        },
+        isRegistered: () => bearer.isRegistered(),
+        customer: () => bearer.customer(),
+        async signIn(login, password) {
+            const logger = getGraphqlLogger(routerContext);
+            const event = {
+                action: 'forwarded-session-sign-in',
+                target: 'authenticated-session',
+                actor: 'registered-shopper',
+            } as const;
+            let response: AuthResponse;
+            try {
+                response = await loginRegisteredUser(routerContext, login, password, { signal });
+            } catch (error) {
+                logAuthAudit(logger, { ...event, outcome: 'failure' });
+                throw error;
+            }
+            logAuthAudit(logger, { ...event, outcome: 'success' });
+            emit('auth', response);
+            return null;
         },
     };
 }

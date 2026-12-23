@@ -39,8 +39,8 @@ function findNearestRoute(
                 return found;
             }
         }
-        // Check if route.id is a prefix of layoutId, indicating a nested route
-        if (route.id && layoutId.startsWith(route.id)) {
+        // Only a complete route segment can be a parent. Hyphenated siblings share a text prefix.
+        if (route.id && (layoutId.startsWith(`${route.id}.`) || layoutId.startsWith(`${route.id}/`))) {
             return { routes, routeIndex: i, path };
         }
     }

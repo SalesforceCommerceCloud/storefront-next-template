@@ -94,6 +94,8 @@ type TrimOptions = {
    * matches nothing in the project.
    */
   strict?: boolean;
+  /** Removal keeps the activation state of retained extensions. Generation enables the selected ones. */
+  preserveEnabled?: boolean;
 };
 declare function trimExtensions(directory: string, selectedExtensions?: Partial<ExtensionStates>, extensionConfig?: typeof ExtensionConfig, options?: TrimOptions): Promise<void>;
 //#endregion

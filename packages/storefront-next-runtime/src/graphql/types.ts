@@ -159,7 +159,7 @@ export interface Engine<TServices> {
     ): Promise<ExecutionResult | AsyncGenerator<ExecutionResult | SubsequentIncrementalExecutionResult, void, void>>;
 }
 
-/** A field delivered by a `@defer` fragment. */
+/** One fragment payload, keyed by its @defer label in the deferred tree. */
 export type Deferred<T> = Promise<T>;
 
 /**
@@ -174,37 +174,47 @@ export interface Streamed<T> {
 }
 
 /**
- * A document that carries the result and variable types of its in-process delivery: `@defer` fields are `Deferred`
- * and `@stream` lists are `Streamed`. The required brand keeps documents typed for HTTP clients (JSON results) and
- * untyped documents out of the in-process executor.
+ * A document carrying the initial data, variables and separate asynchronous result tree. The required brand
+ * keeps HTTP client documents and untyped documents out of the in-process executor.
  */
-export interface InProcessDocument<TData, TVariables> extends DocumentNode {
+export interface InProcessDocument<TData, TVariables, TDeferred = Record<string, never>> extends DocumentNode {
     __inProcessType: (variables: TVariables) => TData;
+    __deferredType: TDeferred;
 }
 
 /** The result type of an `InProcessDocument`. */
-export type InProcessResultOf<T> = T extends InProcessDocument<infer TData, never> ? TData : never;
+export type InProcessResultOf<T> = T extends InProcessDocument<infer TData, never, unknown> ? TData : never;
+
+/** The separate fragment and stream tree of a generated document. */
+export type InProcessDeferredOf<T> = T extends InProcessDocument<unknown, never, infer D> ? D : never;
 
 /** The variables type of an `InProcessDocument`. */
-export type InProcessVariablesOf<T> = T extends InProcessDocument<unknown, infer TVariables> ? TVariables : never;
+export type InProcessVariablesOf<T> =
+    T extends InProcessDocument<unknown, infer TVariables, unknown> ? TVariables : never;
 
 /** How an in-process operation treats GraphQL errors. */
 export type ErrorPolicy = 'throw' | 'return';
 
-export type InProcessOperation<TData, TVariables, TPolicy extends ErrorPolicy = 'throw'> = {
-    query: InProcessDocument<TData, TVariables>;
+export type InProcessOperation<
+    TData,
+    TVariables,
+    TPolicy extends ErrorPolicy = 'throw',
+    TDeferred = Record<string, never>,
+> = {
+    query: InProcessDocument<TData, TVariables, TDeferred>;
     operationName?: string;
     /** `'throw'` (default) throws or rejects on GraphQL errors; `'return'` collects them in `errors` / `completed`. */
     errorPolicy?: TPolicy;
 } & (Record<string, never> extends TVariables ? { variables?: TVariables } : { variables: TVariables });
 
-export interface InProcessResult<TData, TPolicy extends ErrorPolicy = 'throw'> {
+export interface InProcessResult<TData, TPolicy extends ErrorPolicy = 'throw', TDeferred = Record<string, never>> {
     /**
-     * The operation's data. Under `'return'` it is `null` when an error nulls the whole result (a failed non-null root
-     * field, an invalid document), nullable fields hold `null` for errors, and a deferred field the error fails
-     * resolves with `undefined`.
+     * Plain initial data. Deferred deliveries never mutate this snapshot. Under `'return'` it is `null` when an error nulls the whole result (a failed non-null root
+     * field, an invalid document), nullable fields hold `null` for errors.
      */
     data: TPolicy extends 'return' ? TData | null : TData;
+    /** Response paths leading to fragment promises by label and streamed lists by field name. */
+    deferred: TPolicy extends 'return' ? TDeferred | null : TDeferred;
     /** Errors of the initial part (policy `'return'` only). */
     errors?: ReadonlyArray<GraphQLError>;
     /**
@@ -227,9 +237,52 @@ export interface InProcessExecutorOptions<THost, TServices> {
     toThrown?: (errors: ReadonlyArray<GraphQLError>) => Error;
 }
 
+/** The executor `createInProcessExecutor` returns, over any engine: `execute({ request, context }, { query, variables })`. */
+export type InProcessExecutor<THost> = <
+    TData,
+    TVariables,
+    TPolicy extends ErrorPolicy = 'throw',
+    TDeferred = Record<string, never>,
+>(
+    args: InProcessArgs<THost>,
+    operation: InProcessOperation<TData, TVariables, TPolicy, TDeferred>
+) => Promise<InProcessResult<TData, TPolicy, TDeferred>>;
+
 export interface InProcessArgs<THost> {
     /** The page request. */
     request: Request;
     /** The host state the engine's services are built from (e.g. the router context). */
     context: THost;
 }
+
+/**
+ * One line of a remote executor response (media type `application/x-ndjson`), in the order the executor produced it.
+ * `result` carries the initial result, `next` each later part of a `@defer` / `@stream` response and `effect` a change
+ * to the caller's session that the executor made while it ran (`n` its name, `p` its payload, absent for a payload-free
+ * effect); the effects of a part precede that part. `fail` ends
+ * the response when the executor's stream broke after it started.
+ */
+export type RemoteFrame =
+    | { t: 'effect'; n: string; p?: unknown }
+    | { t: 'result'; r: object }
+    | { t: 'next'; r: object }
+    | { t: 'fail'; m: string };
+
+/**
+ * The arguments that follow the name of an effect: its payload, or nothing when the effect is declared with `void`.
+ * `TEffects` maps each effect name to the type of its payload.
+ */
+export type EffectArgs<TEffects, K extends keyof TEffects> = [TEffects[K]] extends [void]
+    ? [payload?: undefined]
+    : [payload: TEffects[K]];
+
+/** Reports one effect of an operation by name; what the executor calls where the caller has to react. */
+export type EffectEmitter<TEffects> = <K extends keyof TEffects & string>(
+    name: K,
+    ...payload: EffectArgs<TEffects, K>
+) => void;
+
+/** How a caller applies each effect of `TEffects` to its own session; one handler per effect. */
+export type EffectHandlers<TEffects, TContext> = {
+    [K in keyof TEffects & string]: (context: TContext, payload: TEffects[K]) => void | Promise<void>;
+};

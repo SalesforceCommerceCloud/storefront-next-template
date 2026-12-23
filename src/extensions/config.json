@@ -70,19 +70,47 @@
             "folder": "delivery-slots",
             "dependencies": []
         },
-        "SFDC_EXT_GRAPHQL_TRANSPORT_HTTP": {
-            "name": "GraphQL BFF (developer preview)",
-            "description": "Adds the whole GraphQL Backend for Frontend: the engine, in-process execute, the /api/graphql endpoint and the /api/v1/sessions headless session API. Developer preview.",
-            "folder": "graphql-transport-http",
-            "uninstallationInstructions": "instructions/uninstall-graphql-transport-http.mjs",
+        "SFDC_EXT_GRAPHQL_SCHEMA": {
+            "name": "GraphQL schema and engine (developer preview)",
+            "description": "Adds the GraphQL engine: schema, resolvers, context, the Yoga server with its protections and the schema tooling, plus the local in-process execute. The transports build on it. Developer preview.",
+            "folder": "graphql-schema",
+            "uninstallationInstructions": "instructions/uninstall-graphql-schema.mjs",
             "files": [
                 "docs/README-GRAPHQL.md",
                 "docs/README-GRAPHQL-CUSTOMIZATION.md",
+                "docs/README-GRAPHQL-INCREMENTAL-DELIVERY.md",
                 "docs/README-GRAPHQL-DEPLOYMENT.md",
-                "docs/README-GRAPHQL-AUTH.md",
+                "docs/README-GRAPHQL-EXECUTE.md",
                 "docs/README-GRAPHQL-SECURITY.md",
-                "docs/README-GRAPHQL-GETTINGSTARTED.md"
+                "docs/README-GRAPHQL-GETTINGSTARTED.md",
+                "docs/README-GRAPHQL-AUTH.md"
             ],
+            "defaultOn": false,
+            "enabled": false
+        },
+        "SFDC_EXT_GRAPHQL_TRANSPORT_HTTP": {
+            "name": "GraphQL HTTP transport (developer preview)",
+            "description": "Adds /api/graphql and the optional GraphiQL explorer. Developer preview.",
+            "folder": "graphql-transport-http",
+            "uninstallationInstructions": "instructions/uninstall-graphql-transport-http.mjs",
+            "dependencies": ["SFDC_EXT_GRAPHQL_SCHEMA"],
+            "defaultOn": false,
+            "enabled": false
+        },
+        "SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE": {
+            "name": "GraphQL remote executor (developer preview)",
+            "description": "Adds the /api/graphql-remote endpoint a storefront project calls to run its execute() against this deployment. Developer preview.",
+            "folder": "graphql-transport-remote",
+            "uninstallationInstructions": "instructions/uninstall-graphql-transport-remote.mjs",
+            "dependencies": ["SFDC_EXT_GRAPHQL_SCHEMA"],
+            "defaultOn": false,
+            "enabled": false
+        },
+        "SFDC_EXT_AUTH_SESSIONS": {
+            "name": "Headless shopper sessions (developer preview)",
+            "description": "Manage shopper sessions using SLAS tokens under /api/v1/sessions, independently of GraphQL.",
+            "folder": "auth-sessions",
+            "uninstallationInstructions": "instructions/uninstall-auth-sessions.mjs",
             "defaultOn": false,
             "enabled": false
         }

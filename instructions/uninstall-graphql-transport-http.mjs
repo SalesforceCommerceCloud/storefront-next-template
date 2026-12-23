@@ -15,11 +15,12 @@
  */
 
 /**
- * Uninstall script of the GraphQL BFF extension (SFDC_EXT_GRAPHQL_TRANSPORT_HTTP).
+ * Uninstall script of the GraphQL HTTP transport extension (SFDC_EXT_GRAPHQL_TRANSPORT_HTTP).
  *
+ * The extension adds the `/api/graphql` endpoint and the GraphiQL explorer.
  * Markers only reach `.ts`/`.tsx` files and the trimmer only deletes `src/extensions/<folder>`, so this script
- * removes the rest: the engine and its tooling, `package.json` entries and single lines or line ranges in text files.
- * The guides under `docs/` are `files` in the registry, which the trimmer deletes, so no rule here names them.
+ * removes what lives outside the folder: the HTTP operation modules, the persisted-operation manifest and the
+ * lines that list its routes. The guides, including the session API guide, belong to the schema extension.
  *
  * The contract of an uninstall script is documented in `src/extensions/README.md`. Besides the default export it
  * exports `paths` and `packageJson`, the files and `package.json` entries the extension owns.
@@ -31,56 +32,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** Files, directories and globs the extension owns, relative to the project root. */
-export const paths = ['src/graphql', 'vite-plugins/graphql-operations*.ts', 'scripts/generate-graphql-fixtures.mjs'];
+export const paths = ['src/graphql/generated/http', 'src/graphql/generated/persisted-operations.json'];
 
 /** The `package.json` entries the extension owns. */
-export const packageJson = {
-    scripts: ['graphql:generate', 'graphql:check'],
-    dependencies: [
-        '@graphql-hive/logger',
-        '@graphql-tools/schema',
-        '@graphql-tools/utils',
-        '@graphql-yoga/plugin-persisted-operations',
-        'graphql',
-        'graphql-yoga',
-    ],
-    devDependencies: [
-        '@graphql-codegen/core',
-        '@graphql-codegen/typed-document-node',
-        '@graphql-codegen/typescript',
-        '@graphql-codegen/typescript-operations',
-        '@graphql-codegen/typescript-resolvers',
-        '@graphql-codegen/visitor-plugin-common',
-        '@graphql-inspector/core',
-        '@graphql-typed-document-node/core',
-    ],
-};
-
-/** Removed from every script that contains it, e.g. `pnpm graphql:generate && vite build`. */
-const SCRIPT_PREFIX = 'pnpm graphql:generate && ';
+export const packageJson = { scripts: [], dependencies: [], devDependencies: [] };
 
 /**
  * Line rules. `contains` removes every line containing one of the strings; `from`/`to` removes the inclusive
  * range from the first line containing `from` to the next line containing `to`.
  */
-const LINES = [
-    { file: 'AGENTS.md', contains: ['pnpm graphql:generate', 'docs/README-GRAPHQL'] },
-    { file: 'CLAUDE.md', contains: ['pnpm graphql:generate', 'docs/README-GRAPHQL'] },
-    { file: '.gitignore', contains: ['GraphQL schema contract', 'src/graphql/generated/schema.'] },
-    { file: 'biome.json', contains: ['src/graphql/'] },
-    { file: '.oxlintrc.json', contains: ['src/graphql/'] },
-    { file: 'scripts/a11yScanCoverage.js', contains: ["'api.graphql'", "'api.graphiql'", "'api.v1.sessions"] },
-    {
-        file: 'pnpm-workspace.yaml.hbs',
-        from: '# GraphQL Hive and Mesh devDependencies',
-        to: 'plugin-persisted-operations>graphql-yoga',
-    },
-    {
-        file: 'pnpm-workspace.yaml',
-        from: '# GraphQL Hive and Mesh devDependencies',
-        to: 'plugin-persisted-operations>graphql-yoga',
-    },
-];
+const LINES = [{ file: 'scripts/a11yScanCoverage.js', contains: ["'api.graphql'", "'api.graphiql'"] }];
 
 /** Refuse a path that resolves outside the project, e.g. a directory or file that is a symlink to elsewhere. */
 function assertInside(root, target) {
@@ -105,40 +66,6 @@ function planDeletions(root, warnings) {
         }
     }
     return targets;
-}
-
-function planPackageJson(root, warnings) {
-    const filePath = path.join(root, 'package.json');
-    if (!fs.existsSync(filePath)) {
-        return undefined;
-    }
-    assertInside(root, filePath);
-    const text = fs.readFileSync(filePath, 'utf8');
-    const pkg = JSON.parse(text);
-    for (const section of ['scripts', 'dependencies', 'devDependencies']) {
-        for (const key of packageJson[section]) {
-            if (pkg[section] && key in pkg[section]) {
-                delete pkg[section][key];
-            } else {
-                warnings.push(`package.json ${section}: "${key}" is not there`);
-            }
-        }
-    }
-    let replaced = false;
-    for (const [name, command] of Object.entries(pkg.scripts ?? {})) {
-        if (typeof command === 'string' && command.includes(SCRIPT_PREFIX)) {
-            pkg.scripts[name] = command.split(SCRIPT_PREFIX).join('');
-            replaced = true;
-        }
-    }
-    if (!replaced) {
-        warnings.push(`package.json scripts: no script contains "${SCRIPT_PREFIX}"`);
-    }
-    const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 4;
-    // JSON.stringify emits LF; a package.json checked out with CRLF keeps its line endings.
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const next = JSON.stringify(pkg, null, indent).replaceAll('\n', eol) + (text.endsWith('\n') ? eol : '');
-    return { filePath, text, next };
 }
 
 /** Apply one line rule; a rule that finds nothing is drift, a range that starts but never ends is an error. */
@@ -192,14 +119,13 @@ export default function uninstall({ projectDirectory, strict = false }) {
 
     // Plan: nothing is written until every rule has been evaluated.
     const deletions = planDeletions(root, warnings);
-    const packageJsonEdit = planPackageJson(root, warnings);
     const lineEdits = planLineEdits(root, warnings);
     if (strict && warnings.length > 0) {
-        throw new Error(`GraphQL BFF uninstall does not fit the project:\n  ${warnings.join('\n  ')}`);
+        throw new Error(`GraphQL HTTP transport uninstall does not fit the project:\n  ${warnings.join('\n  ')}`);
     }
 
     const modified = [];
-    for (const { filePath, text, next } of [...(packageJsonEdit ? [packageJsonEdit] : []), ...lineEdits]) {
+    for (const { filePath, text, next } of lineEdits) {
         if (next !== text) {
             fs.writeFileSync(filePath, next);
             modified.push(filePath);

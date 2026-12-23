@@ -68,11 +68,11 @@ export default defineConfig((configEnv) =>
                         replacement: resolve(__dirname, 'src/test-utils/__mocks__/virtual-action-hooks.ts'),
                     },
                 ],
-                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_SCHEMA
                 // Runtime sources are transformed by Vite while GraphQL packages would otherwise load through Node's
                 // CJS loader; inline them so `graphql` resolves to a single module instance.
                 server: { deps: { inline: [/graphql(-yoga)?\//, /@graphql-/, /@envelop\//, /@whatwg-node\//] } },
-                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_SCHEMA
                 globals: true,
                 environment: 'jsdom',
                 // Exercise real close-button visibility rather than Vitest's default empty CSS stub.
@@ -97,7 +97,7 @@ export default defineConfig((configEnv) =>
                     reporter: [...new Set([...coverageConfigDefaults.reporter, 'json', 'json-summary'])],
                     include: [
                         'src/**/*.{ts,tsx}',
-                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
                         'vite-plugins/graphql-operations.ts',
                     ],
                     exclude: [
@@ -107,7 +107,7 @@ export default defineConfig((configEnv) =>
                         'src/**/*-snapshot.tsx',
                         'src/**/mocks/**/*',
                         'src/**/__mocks__/**/*',
-                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        // @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
                         'src/graphql/__fixtures__/**',
                         'src/**/__snapshots__/**/*',
                         'src/**/*.test.{ts,tsx}',
@@ -129,7 +129,7 @@ export default defineConfig((configEnv) =>
                             functions: 100,
                             branches: 100,
                         },
-                        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_SCHEMA
                         // GraphQL: fully covered, matching files are excluded from the global thresholds above.
                         'src/graphql/**': { statements: 100, branches: 100, functions: 100, lines: 100 },
                         'vite-plugins/graphql-operations.ts': {
@@ -138,6 +138,8 @@ export default defineConfig((configEnv) =>
                             functions: 100,
                             lines: 100,
                         },
+                        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_SCHEMA
+                        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                         'src/extensions/graphql-transport-http/routes/api.graphql.ts': {
                             statements: 100,
                             branches: 100,

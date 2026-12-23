@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,7 +29,7 @@ const { storefrontNextSdk, sdkPlugins, packageMetadata } = vi.hoisted(() => {
 vi.mock('@salesforce/storefront-next-dev', () => ({ default: storefrontNextSdk }));
 vi.mock('../package.json', () => ({ default: packageMetadata }));
 
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 import { graphqlOperationsConfig } from './graphql-operations';
 import { storefrontNext } from './storefront-next';
 
@@ -50,7 +50,7 @@ describe('storefrontNext', () => {
                 registryPath: 'src/lib/page-designer/static-registry.ts',
                 preloadManifest: true,
             },
-            // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            // @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
             graphql: graphqlOperationsConfig(resolve(import.meta.dirname, '..')),
         });
     });

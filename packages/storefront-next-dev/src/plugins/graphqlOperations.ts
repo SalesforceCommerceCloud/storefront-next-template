@@ -289,6 +289,10 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
     const appBuild = new AsyncLocalStorage<AppBuild>();
     let alias: AliasOptions | undefined;
     let schemaDependencies = new Set<string>();
+    /** The modules the effect types were read from at the last generation, handlers module included. */
+    let effectDependencies = new Set<string>();
+    /** Adds files to the dev server's watcher; set once the server is configured. */
+    let watchFiles: ((files: string[]) => void) | undefined;
     /** What the schema sync left in the contract and the exceptions file; a watcher event for that content is the sync's own echo. */
     const syncedContent = new Map<string, string | undefined>();
 
@@ -344,6 +348,8 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
             schemaReady = !blocked;
         }
         const result = await generateGraphqlOperations(root, options, index);
+        effectDependencies = new Set(result.effectSources.map(canonical));
+        watchFiles?.(result.effectSources);
         for (const skipped of result.skipped) logger.warn(skippedOperationWarning(skipped));
         if (result.written.length || result.removed.length)
             logger.info(
@@ -383,6 +389,13 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
             server.watcher.add(paths.schemaModule);
             server.watcher.add(exceptions);
         }
+        // The effect types are read from the handlers module and the modules its handlers come from, so a change in any of them regenerates them.
+        const handlersModule = paths.effectHandlers && canonical(paths.effectHandlers);
+        if (paths.effectHandlers) server.watcher.add(paths.effectHandlers);
+        watchFiles = (files) => {
+            for (const file of files) server.watcher.add(file);
+        };
+        watchFiles([...effectDependencies]);
         const modules = graphqlModules();
 
         /** Whether the file is a TypeScript file that has placeholders now or had them at the last generation. */
@@ -405,6 +418,8 @@ export function graphqlOperationsPlugin(pluginOptions: GraphqlOperationsPluginOp
             if (absolute === draft) return false;
             return (
                 absolute === paths.schema ||
+                absolute === handlersModule ||
+                effectDependencies.has(absolute) ||
                 // Approving a breaking change in the exceptions file is what unblocks the schema sync.
                 (paths.schemaModule !== undefined && absolute === exceptionsFile) ||
                 schemaDependencies.has(absolute) ||

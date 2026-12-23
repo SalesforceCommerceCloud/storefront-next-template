@@ -13,15 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 import { dirname, resolve } from 'node:path';
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 import { fileURLToPath } from 'node:url';
 import storefrontNextSdk from '@salesforce/storefront-next-dev';
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 import { graphqlOperationsConfig } from './graphql-operations';
 
-// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
@@ -43,7 +43,7 @@ export function storefrontNext() {
             registryPath: 'src/lib/page-designer/static-registry.ts',
             preloadManifest: true,
         },
-        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_SCHEMA
         graphql: graphqlOperationsConfig(projectRoot),
     });
 }

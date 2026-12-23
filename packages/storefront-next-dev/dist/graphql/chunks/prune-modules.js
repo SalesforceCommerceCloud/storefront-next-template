@@ -135,6 +135,24 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 	for (const definition of document.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments[definition.name.value] = definition;
 	const root = schema.getRootType(operation.operation);
 	if (!root) throw new UnsupportedOperationError(`The schema has no ${operation.operation} type.`);
+	const taken = /* @__PURE__ */ new Set();
+	const labels = /* @__PURE__ */ new Map();
+	visit(document, { Directive(node) {
+		const label = argumentOf(node, "label")?.value;
+		if ((node.name.value === "defer" || node.name.value === "stream") && label?.kind === Kind.STRING) {
+			taken.add(label.value);
+			labels.set(node, label.value);
+		}
+	} });
+	let counter = 0;
+	visit(document, { Directive(node) {
+		if (node.name.value !== "defer" || labels.has(node)) return;
+		let label;
+		do
+			label = `__defer_${counter++}`;
+		while (taken.has(label));
+		labels.set(node, label);
+	} });
 	let scopeCounter = 0;
 	/**
 	* Flattens selections into eager fields and separately scoped deferred patches. Inherited variable conditions
@@ -149,53 +167,78 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 	* @throws {UnsupportedOperationError} For unknown/mismatched fragments or invalid directive conditions.
 	*/
 	function collect(type, selectionSets, collected, into, conditional, chain) {
-		for (const selectionSet of selectionSets) for (const selection of selectionSet.selections) {
-			const condition = includeCondition(selection.directives);
-			if (condition === "never") continue;
-			const isConditional = conditional || condition === "variable";
-			if (selection.kind === Kind.FIELD) {
-				const key = selection.alias?.value ?? selection.name.value;
-				const target = into ?? collected.eager;
-				const list = target.get(key) ?? [];
-				list.push({
-					node: selection,
-					conditional: isConditional
-				});
-				target.set(key, list);
-				continue;
+		const alternatives = conditional && selectionSets.length > 1;
+		const selected = alternatives ? /* @__PURE__ */ new Set() : void 0;
+		const pending = /* @__PURE__ */ new Map();
+		function scan(selectionSet, inherited) {
+			for (const selection of selectionSet.selections) {
+				const condition = includeCondition(selection.directives);
+				if (condition === "never") continue;
+				const isConditional = inherited || condition === "variable";
+				if (selection.kind === Kind.FIELD) {
+					const key = selection.alias?.value ?? selection.name.value;
+					if (!isConditional) selected?.add(key);
+					const target = into ?? collected.eager;
+					const list = target.get(key) ?? [];
+					list.push({
+						node: selection,
+						conditional: alternatives || isConditional
+					});
+					target.set(key, list);
+					continue;
+				}
+				let body;
+				let typeCondition;
+				if (selection.kind === Kind.INLINE_FRAGMENT) {
+					body = selection.selectionSet;
+					typeCondition = selection.typeCondition?.name.value;
+				} else {
+					const fragment = fragments[selection.name.value];
+					if (!fragment) throw new UnsupportedOperationError(`Unknown fragment "${selection.name.value}".`);
+					body = fragment.selectionSet;
+					typeCondition = fragment.typeCondition.name.value;
+				}
+				if (typeCondition !== void 0 && typeCondition !== type.name) throw new UnsupportedOperationError(`A fragment on "${typeCondition}" inside "${type.name}": selections on abstract types are not supported.`);
+				const defer = directiveOf(selection.directives, "defer");
+				const deferCondition = defer ? literalCondition(argumentOf(defer, "if")?.value, "@defer") : "never";
+				if (defer && deferCondition !== "never") {
+					if (!isConditional || !pending.has(defer)) pending.set(defer, {
+						body,
+						conditional: isConditional,
+						maybe: deferCondition === "variable"
+					});
+				} else scan(body, isConditional);
 			}
-			let body;
-			let typeCondition;
-			if (selection.kind === Kind.INLINE_FRAGMENT) {
-				body = selection.selectionSet;
-				typeCondition = selection.typeCondition?.name.value;
-			} else {
-				const fragment = fragments[selection.name.value];
-				if (!fragment) throw new UnsupportedOperationError(`Unknown fragment "${selection.name.value}".`);
-				body = fragment.selectionSet;
-				typeCondition = fragment.typeCondition.name.value;
+		}
+		for (const set of selectionSets) {
+			selected?.clear();
+			scan(set, conditional && !alternatives);
+			if (selected) {
+				if (!collected.common) collected.common = new Set(selected);
+				else for (const key of collected.common) if (!selected.has(key)) collected.common.delete(key);
 			}
-			if (typeCondition !== void 0 && typeCondition !== type.name) throw new UnsupportedOperationError(`A fragment on "${typeCondition}" inside "${type.name}": selections on abstract types are not supported.`);
-			const defer = directiveOf(selection.directives, "defer");
-			const deferCondition = defer ? literalCondition(argumentOf(defer, "if")?.value, "@defer") : "never";
-			if (deferCondition !== "never") {
-				const fields = /* @__PURE__ */ new Map();
-				const scope = `defer${scopeCounter++}`;
-				const enclosing = [...chain, scope];
-				collected.patches.push({
-					chain: enclosing,
-					maybe: deferCondition === "variable",
-					fields
-				});
-				collect(type, [body], collected, fields, isConditional, enclosing);
-			} else collect(type, [body], collected, into, isConditional, chain);
+		}
+		for (const [defer, entry] of pending) {
+			const fields = /* @__PURE__ */ new Map();
+			const scope = `defer${scopeCounter++}`;
+			const enclosing = [...chain, scope];
+			collected.patches.push({
+				label: labels.get(defer),
+				conditional: entry.conditional,
+				scope,
+				chain: enclosing,
+				maybe: entry.maybe,
+				fields
+			});
+			collect(type, [entry.body], collected, fields, entry.conditional, enclosing);
 		}
 	}
 	/** A field without a selection set or `@stream`: every fragment delivering it delivers the same value. */
 	const isLeaf = ({ contributions }) => contributions.every(({ node }) => !node.selectionSet && !directiveOf(node.directives, "stream"));
 	/**
-	* Collects the child selections of all field nodes contributing to one value of concrete `type`. Starts fresh
-	* eager/patch maps and condition state for that object level; fields without selection sets contribute no children.
+	* A single selection supplies all its children whenever the parent exists. With multiple conditional
+	* selections, another branch can supply the parent without those children. Mixed conditional and
+	* unconditional contributions are rejected in objectShape before descending into the child.
 	* Returns the new accumulator, while patch scope allocation remains shared across this operation analysis.
 	*/
 	function collectNodes(type, nodes) {
@@ -203,7 +246,8 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 			eager: /* @__PURE__ */ new Map(),
 			patches: []
 		};
-		collect(type, nodes.flatMap((node) => node.selectionSet ? [node.selectionSet] : []), collected, void 0, false, []);
+		collect(type, nodes.flatMap(({ node }) => node.selectionSet ? [node.selectionSet] : []), collected, void 0, nodes.length > 1 && nodes.every(({ conditional }) => conditional), []);
+		if (collected.common) for (const patch of collected.patches) patch.conditional = true;
 		return collected;
 	}
 	/**
@@ -211,7 +255,7 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 	* otherwise `variable` when any node's `if` is a variable, otherwise `never`.
 	*/
 	function streamMode(nodes) {
-		const modes = nodes.map((node) => {
+		const modes = nodes.map(({ node }) => {
 			const stream = directiveOf(node.directives, "stream");
 			return stream ? literalCondition(argumentOf(stream, "if")?.value, "@stream") : "never";
 		});
@@ -322,8 +366,8 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 			const eagerContributions = eager.get(key) ?? [];
 			const deferredContributions = deferred.get(key) ?? [];
 			const all = [...eagerContributions, ...deferredContributions.flatMap((d) => d.contributions)];
-			const conditional = all.every((c) => c.conditional);
-			if (!conditional && all.some((c) => c.conditional)) throw new UnsupportedOperationError(`"${key}" is selected both with and without a @skip / @include condition.`);
+			const conditional = own.common ? !own.common.has(key) : all.every((c) => c.conditional);
+			if (!own.common && !conditional && all.some((c) => c.conditional)) throw new UnsupportedOperationError(`"${key}" is selected both with and without a @skip / @include condition.`);
 			if (new Set(all.map((c) => c.node.name.value)).size > 1) throw new UnsupportedOperationError(`"${key}" selects different fields under one response key.`);
 			const sample = all[0]?.node;
 			const eitherWay = conditional && deferredContributions.length > 0;
@@ -354,10 +398,10 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 			if (eagerContributions.length) fields.push({
 				key,
 				optional: conditional,
-				shape: arrival(outputShape(output, eagerContributions.map((c) => c.node)))
+				shape: arrival(outputShape(output, eagerContributions))
 			});
 			else if (deferredContributions.length === 1 || deferredContributions.every(isLeaf)) {
-				const value = outputShape(output, deferredContributions.flatMap((d) => d.contributions.map((c) => c.node)));
+				const value = outputShape(output, deferredContributions.flatMap((d) => d.contributions));
 				fields.push({
 					key,
 					optional: conditional,
@@ -371,17 +415,152 @@ function describeOperation({ schema, document, operationName, scalars = DEFAULT_
 		}
 		return {
 			kind: "object",
-			fields
+			fields,
+			patches: own.patches
 		};
 	}
 	return objectShape(root, [{
-		kind: Kind.FIELD,
-		name: {
-			kind: Kind.NAME,
-			value: "_root"
+		node: {
+			kind: Kind.FIELD,
+			name: {
+				kind: Kind.NAME,
+				value: "_root"
+			},
+			selectionSet: operation.selectionSet
 		},
-		selectionSet: operation.selectionSet
+		conditional: false
 	}]);
+}
+/** Project the assembler's field shapes onto the two public result trees. */
+function deliveryShapes(shape) {
+	if (shape.kind === "nullable" || shape.kind === "list") {
+		const child = deliveryShapes(shape.kind === "list" ? shape.item : shape.of);
+		const wrap = (value) => shape.kind === "list" ? {
+			kind: "list",
+			item: value
+		} : {
+			kind: "nullable",
+			of: value
+		};
+		return {
+			data: wrap(child.data),
+			deferred: child.deferred && wrap(child.deferred)
+		};
+	}
+	if (shape.kind === "streamed") {
+		const item = deliveryShapes(shape.item);
+		let output = item.data;
+		if (item.deferred) {
+			const pair = {
+				kind: "object",
+				fields: [{
+					key: "data",
+					optional: false,
+					shape: item.data
+				}, {
+					key: "deferred",
+					optional: false,
+					shape: item.deferred
+				}]
+			};
+			output = shape.item.kind === "nullable" ? {
+				kind: "nullable",
+				of: pair
+			} : pair;
+		}
+		return {
+			data: {
+				kind: "list",
+				item: item.data
+			},
+			deferred: {
+				kind: "streamed",
+				item: output,
+				alternate: shape.maybe ? item.deferred : void 0
+			}
+		};
+	}
+	if (shape.kind !== "object") return { data: shape };
+	const initial = [];
+	const branches = [];
+	const values = /* @__PURE__ */ new Map();
+	const conditionalLists = /* @__PURE__ */ new Set();
+	for (const field of shape.fields) {
+		const { key, optional } = field;
+		const delayed = field.shape.kind === "deferred" ? field.shape : void 0;
+		const value = delayed?.of ?? field.shape;
+		const bare = value.kind === "nullable" ? value.of : value;
+		const conditionalStream = bare.kind === "streamed" && bare.maybe;
+		const { data, deferred } = deliveryShapes(value);
+		if (bare.kind !== "streamed" || conditionalStream) {
+			if (conditionalStream) conditionalLists.add(key);
+			values.set(key, data);
+			if (!delayed || delayed.maybe) initial.push({
+				key,
+				optional: optional || !!delayed || !!conditionalStream,
+				shape: data
+			});
+		}
+		if (deferred) branches.push({
+			key,
+			optional: optional || !!conditionalStream,
+			shape: delayed ? {
+				kind: "deferred",
+				of: deferred,
+				maybe: delayed.maybe
+			} : deferred
+		});
+	}
+	const { patches = [] } = shape;
+	const children = /* @__PURE__ */ new Map();
+	for (const patch of patches) {
+		const parent = patch.chain.at(-2);
+		if (!parent || !patch.maybe) continue;
+		const siblings = children.get(parent);
+		if (siblings) siblings.push(patch);
+		else children.set(parent, [patch]);
+	}
+	for (const patch of patches) {
+		if (branches.some((branch) => branch.key === patch.label)) throw new UnsupportedOperationError(`The @defer label "${patch.label}" conflicts with a deferred response path.`);
+		const fields = [];
+		const selected = new Map(patch.fields);
+		function inherit(scope) {
+			for (const nested of children.get(scope) ?? []) {
+				for (const [key, items] of nested.fields) if (!selected.has(key)) selected.set(key, items);
+				inherit(nested.scope);
+			}
+		}
+		inherit(patch.scope);
+		for (const [key, contributions] of selected) {
+			const value = values.get(key);
+			if (value) fields.push({
+				key,
+				optional: conditionalLists.has(key) || contributions.every((c) => c.conditional) || !patch.fields.has(key),
+				shape: value
+			});
+		}
+		branches.push({
+			key: patch.label,
+			optional: patch.maybe || patch.conditional,
+			shape: {
+				kind: "deferred",
+				of: {
+					kind: "object",
+					fields
+				}
+			}
+		});
+	}
+	return {
+		data: {
+			kind: "object",
+			fields: initial
+		},
+		deferred: branches.length ? {
+			kind: "object",
+			fields: branches
+		} : void 0
+	};
 }
 
 //#endregion
@@ -834,6 +1013,7 @@ function printShape(shape) {
 		case "list": return `Array<${printShape(shape.item)}>`;
 		case "streamed": {
 			const item = printShape(shape.item);
+			if (shape.alternate) return `Array<${printShape(shape.alternate)}> | Streamed<${item}>`;
 			return shape.maybe ? `Array<${item}> | Streamed<${item}>` : `Streamed<${item}>`;
 		}
 		case "deferred": {
@@ -933,14 +1113,17 @@ function renderInProcessTree(options) {
 		const names = operationExportNames(name, operation.node.operation);
 		const { owned, member } = inlineMembership(source, graphqlModules);
 		let data;
+		let deferred;
 		let variables;
 		try {
-			data = printShape(describeOperation({
+			const trees = deliveryShapes(describeOperation({
 				schema,
 				document,
 				operationName: name,
 				scalars
 			}));
+			data = printShape(trees.data);
+			deferred = trees.deferred && printShape(trees.deferred);
 			variables = printVariables({
 				schema,
 				document,
@@ -957,13 +1140,13 @@ function renderInProcessTree(options) {
 			});
 			continue;
 		}
-		const helpers = ["Deferred", "Streamed"].filter((helper) => (/* @__PURE__ */ new RegExp(`\\b${helper}<`)).test(data));
+		const helpers = ["Deferred", "Streamed"].filter((helper) => (/* @__PURE__ */ new RegExp(`\\b${helper}<`)).test(deferred ?? ""));
 		files[`${name}.ts`] = `${header}import type { ${[...helpers, "InProcessDocument"].join(", ")} } from ${JSON.stringify(typesModule)};
 
 export type ${names.result} = ${data};
-export type ${names.variables} = ${variables};
+${deferred ? `export type ${names.result}Deferred = ${deferred};\n` : ""}export type ${names.variables} = ${variables};
 
-export const ${names.document} = ${JSON.stringify(document)} as unknown as InProcessDocument<${names.result}, ${names.variables}>;
+export const ${names.document} = ${JSON.stringify(document)} as unknown as InProcessDocument<${names.result}, ${names.variables}${deferred ? `, ${names.result}Deferred` : ""}>;
 `;
 		if (member) inline.push({
 			file: name,

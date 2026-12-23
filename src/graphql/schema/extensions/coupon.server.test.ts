@@ -101,7 +101,7 @@ describe('Mutation.applyCoupon', () => {
             params: { path: { basketId: 'b1' } },
             body: { code: 'SAVE10' },
         });
-        expect(session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'applied' }));
+        expect(session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'applied' }));
     });
 
     test('ignores a client basketId', async () => {
@@ -133,7 +133,7 @@ describe('Mutation.applyCoupon', () => {
         expect(body.errors?.[0]?.message).toBe('Coupon code must not be blank');
         expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
         expect(clients.shopperBasketsV2.addCouponToBasket).not.toHaveBeenCalled();
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('rejects a session without a basket', async () => {
@@ -156,7 +156,7 @@ describe('Mutation.applyCoupon', () => {
         expect(body.errors?.[0]?.message).toBe('Coupon code is not valid.');
         expect(body.errors?.[0]?.extensions?.code).toBe('COUPON_NOT_VALID');
         expect(JSON.stringify(body)).not.toContain(detail);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('maps a SCAPI 404 to NOT_FOUND and a 403 to the same NOT_FOUND', async () => {
@@ -173,7 +173,7 @@ describe('Mutation.applyCoupon', () => {
         clients.shopperBasketsV2.addCouponToBasket.mockResolvedValueOnce({ data: undefined });
         const { body } = await run(yoga, apply(), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('masks other SCAPI failures', async () => {
@@ -223,7 +223,7 @@ describe('Mutation.removeCoupon', () => {
         expect(clients.shopperBasketsV2.removeCouponFromBasket).toHaveBeenCalledWith({
             params: { path: { basketId: 'b1', couponItemId: 'c1' } },
         });
-        expect(session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'removed' }));
+        expect(session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'removed' }));
     });
 
     test('rejects a blank coupon item id and a session without a basket, without calling SCAPI', async () => {
@@ -241,7 +241,7 @@ describe('Mutation.removeCoupon', () => {
         clients.shopperBasketsV2.removeCouponFromBasket.mockRejectedValueOnce(apiError(404, 'Coupon item not found'));
         const { body } = await run(yoga, remove('zzz'), SAME_ORIGIN);
         expect(body.errors?.[0]?.extensions?.code).toBe('NOT_FOUND');
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('fails without publishing when SCAPI answers without a basket', async () => {
@@ -249,7 +249,7 @@ describe('Mutation.removeCoupon', () => {
         clients.shopperBasketsV2.removeCouponFromBasket.mockResolvedValueOnce({ data: undefined });
         const { body } = await run(yoga, remove(), SAME_ORIGIN);
         expect(body.errors).toHaveLength(1);
-        expect(session.setBasket).not.toHaveBeenCalled();
+        expect(session.apply).not.toHaveBeenCalled();
     });
 
     test('is rejected without a same-origin Origin and never reaches SCAPI', async () => {

@@ -140,7 +140,7 @@ async function fetchGroup(
                     params: { query: { ids: chunk, ...query } },
                 });
                 for (const product of data?.data ?? []) results.set(product.id, product);
-                for (const id of chunk) if (!results.has(id)) results.set(id, null);
+                for (const id of chunk) results.set(id, results.get(id) ?? null);
             } catch (error) {
                 for (const id of chunk) results.set(id, asError(error));
             }

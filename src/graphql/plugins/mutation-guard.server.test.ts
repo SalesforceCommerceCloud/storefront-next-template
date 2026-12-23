@@ -15,7 +15,7 @@
  */
 /**
  * `createMutationGuard`: the Origin and content-type checks for mutations, directly and through the HTTP endpoint, and
- * the exemption of bearer requests from the Origin check.
+ * the exemption of bearer and executor requests from the Origin check.
  */
 import { GraphQLError, parse } from 'graphql';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -25,6 +25,7 @@ import {
     createRouterContext,
     createTestGraphql,
     ENDPOINT,
+    JSON_HEADERS,
     post,
 } from '@/graphql/__fixtures__/harness';
 import { createMutationGuard } from './mutation-guard.server';
@@ -365,5 +366,37 @@ describe('bearer requests', () => {
 
         expect(response.status).toBe(403);
         expect(await codeOf(response)).toBe('MUTATION_ORIGIN_FORBIDDEN');
+    });
+});
+
+describe('executor requests', () => {
+    /** Runs the guard's `onExecute` for a mutation that arrived over `transport` as a session (cookie-less) request. */
+    function runGuard(transport: 'http' | 'executor', headers: Record<string, string> = {}) {
+        const setResultAndStopExecution = vi.fn();
+        const request = new Request(ENDPOINT, { method: 'POST', headers: { ...JSON_HEADERS, ...headers } });
+        const plugin = createMutationGuard();
+        (plugin.onExecute as (payload: unknown) => void)({
+            args: {
+                document: parse(mutation),
+                operationName: undefined,
+                contextValue: { request, transport, authentication: { type: 'session' }, logger },
+            },
+            setResultAndStopExecution,
+        });
+        return setResultAndStopExecution;
+    }
+
+    test('run a session mutation without Origin or Referer', () => {
+        expect(runGuard('executor')).not.toHaveBeenCalled();
+    });
+
+    test('still need a JSON content type for a mutation', () => {
+        const stop = runGuard('executor', { 'content-type': 'text/plain' });
+
+        expect(stop).toHaveBeenCalledOnce();
+    });
+
+    test('are the only session requests exempt from the Origin check', () => {
+        expect(runGuard('http')).toHaveBeenCalledOnce();
     });
 });

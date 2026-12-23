@@ -33,7 +33,7 @@ import {
     DEFAULT_OPERATION_DEADLINE_MS,
     DEFAULT_OPERATION_MIDDLEWARE,
 } from './config.server';
-import { createExecutor } from './execute.server';
+import { createExecutor } from './execute/local.server';
 import { runWithInjectedExtensions } from './__fixtures__/schema-extensions';
 import {
     bearerRouterContext,
@@ -199,6 +199,26 @@ describe('default SCAPI clients', () => {
         await ping({}, routerContext());
 
         expect(spy.mock.calls[0]).toEqual([expect.any(RouterContextProvider), expect.any(AbortSignal)]);
+    });
+
+    test('builds a forwarded session from the executor request over the defaults, which reports its effects through the emitter', async () => {
+        const { forwardedSessionContext } = await import('./context/session.server');
+        const emit = vi.fn();
+        const routerContext = freshBearerRouterContext();
+        routerContext.set(forwardedSessionContext, { state: { basketId: 'abc123', currency: 'USD' }, emit });
+        createRouterSessionSpy.mockClear();
+
+        const { session } = createServer().createContext(
+            routerContext,
+            new Request('http://localhost/api/graphql'),
+            'executor'
+        );
+
+        expect(session.basketId()).toBe('abc123');
+        await session.apply('basketCleared');
+        expect(session.basketId()).toBeNull();
+        expect(emit).toHaveBeenCalledWith('basketCleared');
+        expect(createRouterSessionSpy).not.toHaveBeenCalled();
     });
 
     test('exposes the count and the limit of the request clients as context.upstream', async () => {

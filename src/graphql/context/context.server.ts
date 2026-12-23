@@ -19,7 +19,7 @@
  * its own module of this folder.
  */
 import type { RouterContextProvider } from 'react-router';
-import type { OperationContext } from '@salesforce/storefront-next-runtime/graphql';
+import { createOperationContext } from './operation-context.server';
 import { getGraphqlLogger } from '@/graphql/logger.server';
 import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { createLoaders } from './loaders.server';
@@ -27,36 +27,6 @@ import { requestSiteContext } from './site-context.server';
 import type { GraphqlEngineOptions } from '@/graphql/types';
 import type { GraphqlTransport } from './types';
 import { createUpstream } from './upstream.server';
-
-const CREDENTIAL_HEADERS = ['cookie', 'authorization'];
-
-/** A bodiless copy of `request` without credential headers, tied to `signal`. */
-function withoutCredentials(request: Request, signal: AbortSignal): Request {
-    const headers = new Headers();
-    for (const [name, value] of request.headers) {
-        if (!CREDENTIAL_HEADERS.includes(name)) headers.append(name, value);
-    }
-    return new Request(request.url, { method: request.method, headers, signal });
-}
-
-/**
- * Builds the context for one request. `createServices` receives the original request, credentials included, and the
- * signal, which aborts when the request aborts or when `abort` is called. Resolvers only see the stripped request, tied
- * to the same signal.
- */
-export function createOperationContext<TServices>(
-    request: Request,
-    createServices: (scope: { request: Request; signal: AbortSignal }) => TServices
-): OperationContext<TServices> {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([request.signal, controller.signal]);
-    return {
-        ...createServices({ request, signal }),
-        request: withoutCredentials(request, signal),
-        signal,
-        abort: (reason) => controller.abort(reason),
-    };
-}
 
 /** The operation context of one request; HTTP and in-process execution both build theirs with this. */
 export function createContextFactory({

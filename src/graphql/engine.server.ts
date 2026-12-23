@@ -35,7 +35,12 @@ import { createApiClients } from '@/lib/api-clients.server';
 import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { DEFAULT_GRAPHQL_RULES, DEFAULT_OPERATION_MIDDLEWARE } from './config.server';
 import { createContextFactory } from './context/context.server';
-import { createBearerSession, createRouterSession } from './context/session.server';
+import {
+    createBearerSession,
+    createForwardedSession,
+    createRouterSession,
+    forwardedSessionContext,
+} from './context/session.server';
 import type { GraphqlServices } from './context/types';
 import { createGraphqlSchema } from './schema/schema.server';
 import extensions from './schema/extensions/index.server';
@@ -45,10 +50,13 @@ import type { GraphqlEngine, GraphqlEngineOptions } from './types';
 export function createGraphqlEngine(options: GraphqlEngineOptions = {}): GraphqlEngine {
     const {
         createClients = (routerContext, signal) => createApiClients(routerContext, { signal }),
-        createSession = (routerContext, signal) =>
-            routerContext.get(scapiAuthenticationContext).type === 'bearer'
+        createSession = (routerContext, signal) => {
+            const executor = routerContext.get(forwardedSessionContext);
+            if (executor) return createForwardedSession(routerContext, executor.state, executor.emit, signal);
+            return routerContext.get(scapiAuthenticationContext).type === 'bearer'
                 ? createBearerSession(routerContext, signal)
-                : createRouterSession(routerContext, signal),
+                : createRouterSession(routerContext, signal);
+        },
         rules = DEFAULT_GRAPHQL_RULES,
         middleware: { operation = DEFAULT_OPERATION_MIDDLEWARE, field } = {},
     } = options;

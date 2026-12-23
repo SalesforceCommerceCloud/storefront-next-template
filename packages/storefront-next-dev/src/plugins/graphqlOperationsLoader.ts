@@ -68,13 +68,18 @@ function isPeerMissing(error: unknown): boolean {
     return specifier !== undefined && ENTRY_PEERS.has(specifier);
 }
 
-/** The schema module that marks the feature as installed: the configured one, else the one the options generate from. */
-function schemaModuleOf({ schemaModule, options }: Pick<StorefrontNextGraphqlConfig, 'schemaModule' | 'options'>) {
+/**
+ * The file that marks the feature as installed: the configured schema module, else the schema module of the options,
+ * else the schema file itself when the options generate from an SDL file (a project that takes its schema contract from
+ * elsewhere has no module).
+ */
+function schemaSourceOf({ schemaModule, options }: Pick<StorefrontNextGraphqlConfig, 'schemaModule' | 'options'>) {
     if (schemaModule) return schemaModule;
     const schema = 'schema' in options ? options.schema : undefined;
     if (typeof schema === 'object') return schema.module;
+    if (typeof schema === 'string') return schema;
     throw new Error(
-        'graphql: name the schema module with `schemaModule`; the options have no `schema.module` to take it from.'
+        'graphql: name the schema module with `schemaModule`; the options have no `schema` to take it from.'
     );
 }
 
@@ -86,7 +91,7 @@ function isExtensionDisabled(root: string, key: string): boolean {
 
 /**
  * Creates the GraphQL operations plugin, or `null` when the project does not use GraphQL: the `extension` is
- * disabled (unless a tool only resolves the config, see `GRAPHQL_RESOLVE_ONLY_ENV`), the schema module does not exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
+ * disabled (unless a tool only resolves the config, see `GRAPHQL_RESOLVE_ONLY_ENV`), the schema module (or, for options that generate from an SDL file, that file) does not exist, or `graphql` or `@graphql-codegen/visitor-plugin-common` is not installed (a warning is logged). The entry
  * is loaded on demand, so a project without the feature never loads the `graphql` package. Any other load failure,
  * such as a module missing inside the SDK, is rethrown.
  *
@@ -103,7 +108,7 @@ export async function loadGraphqlOperationsPlugin(
     if (config.extension && !process.env[GRAPHQL_RESOLVE_ONLY_ENV] && isExtensionDisabled(root, config.extension)) {
         return null;
     }
-    if (!existsSync(resolve(root, schemaModuleOf(config)))) return null;
+    if (!existsSync(resolve(root, schemaSourceOf(config)))) return null;
     try {
         return (await load()).graphqlOperationsPlugin(config.options);
     } catch (error) {

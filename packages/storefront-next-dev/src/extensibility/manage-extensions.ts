@@ -186,7 +186,10 @@ const handleUninstall = async (
     const extensionsToUninstallSet = new Set(extensionsToUninstall);
     installedExtensions = installedExtensions.filter((ext) => !extensionsToUninstallSet.has(ext));
     try {
-        assertRequiredExtensions(installedExtensions, required);
+        assertRequiredExtensions(
+            installedExtensions.filter((key) => isExtensionEnabled(extensionConfig[key])),
+            required
+        );
     } catch (e) {
         consoleLog(`\n ${(e as Error).message}`, 'error');
         return;
@@ -232,7 +235,7 @@ const handleUninstall = async (
         options.projectDirectory,
         Object.fromEntries(installedExtensions.map((ext) => [ext, true])),
         { extensions: extensionConfig, required },
-        { strict: Boolean(options.strict) }
+        { strict: Boolean(options.strict), preserveEnabled: true }
     );
     consoleLog(' Extensions uninstalled.', 'success');
 };

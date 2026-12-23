@@ -29,7 +29,7 @@ import {
     type DocumentNode,
 } from 'graphql';
 import { createEngine } from './engine';
-import { createInProcessExecutor } from './in-process';
+import { createFieldExecutor, createInProcessExecutor } from './in-process';
 import type { Engine, InProcessDocument, InProcessResultOf, InProcessVariablesOf, Streamed } from './types';
 import { composeSchema } from './schema';
 
@@ -163,7 +163,7 @@ const executorFor = (
     e: ReturnType<typeof createEngine<object>>,
     options: { toThrown?: (errors: readonly GraphQLError[]) => Error; deadlineMs?: number } = {}
 ) =>
-    createInProcessExecutor<undefined, object>(e, {
+    createFieldExecutor<undefined, object>(e, {
         createContext: ({ request }) => {
             const controller = new AbortController();
             return {
@@ -627,11 +627,11 @@ describe('nested @defer and @stream', () => {
         expect((await collect(group.members)).map(({ id }) => id)).toEqual([70, 71, 72, 73, 74]);
     });
 
-    test('streams lists inside the items of a streamed list', async () => {
+    test.each([1, 6])('streams lists inside the items of a streamed list (inner initialCount %i)', async (count) => {
         type Groups = Chunk<{ id: number; members: Rows }>;
         const { data } = await run(page(), {
             query: doc<{ groups: Groups }>(
-                '{ groups @stream(initialCount: 1) { id members @stream(initialCount: 1) { id } } }'
+                `{ groups @stream(initialCount: 1) { id members @stream(initialCount: ${count}) { id } } }`
             ),
         });
 
@@ -1339,6 +1339,50 @@ describe('deliveries the engine does not normally produce', () => {
         return { executor, close };
     }
 
+    test('delivers scalar stream tails without an item selection set', async () => {
+        const { executor } = scripted({ data: { gated: ['first'] }, pending: [{ id: '0', path: ['gated'] }] }, [
+            { incremental: [{ id: '0', items: ['second'] }], completed: [{ id: '0' }] },
+        ]);
+        const { data } = await executor(page(), {
+            query: doc<{ gated: Streamed<string> }>('{ gated @stream(initialCount:1) }'),
+        });
+        expect(data.gated.items).toEqual(['first']);
+        const tail = await data.gated.next;
+        expect(tail?.items).toEqual(['second']);
+        expect(await tail?.next).toBeNull();
+    });
+
+    test('projects a partial result with a missing fragment and an undelivered selection', async () => {
+        const partial = createInProcessExecutor<undefined, object>(
+            {
+                ...engine,
+                validate: accepted,
+                executeIncrementally: () => Promise.resolve({ data: { gated: ['ok'] } }),
+            } as unknown as Engine<object>,
+            {
+                createContext: ({ request }) => ({ request, signal: request.signal, abort: () => undefined }),
+            }
+        );
+        const result = await partial(page(), {
+            query: parse(
+                '{ gated @stream(initialCount:2) ...Missing ... @defer(label:"extra"){ hang } }'
+            ) as unknown as InProcessDocument<
+                unknown,
+                Record<string, never>,
+                { extra: Promise<unknown>; gated: Streamed<string> }
+            >,
+        });
+        expect(result.deferred.gated.items).toEqual(['ok']);
+        expect(await result.deferred.gated.next).toBeNull();
+        expect(await result.deferred.extra).toStrictEqual({ hang: undefined });
+    });
+
+    test('leaves a response alone when a replay has no selected operation', async () => {
+        const { executor } = scripted({ data: { gated: ['ok'] } });
+        const result = await executor(page(), { query: doc('query A { gated @stream } query B { must }') });
+        expect(result.data).toEqual({ gated: ['ok'] });
+    });
+
     const deferredItem = {
         data: { item: { id: 'x' } },
         pending: [{ id: '0', path: ['item'], label: '__defer_0' }],
@@ -1346,6 +1390,51 @@ describe('deliveries the engine does not normally produce', () => {
     const titleOfItem = doc<{ item: { id: string; title: Promise<string | undefined> } }>(
         '{ item { id ... @defer { title } } }'
     );
+
+    test.each([
+        'throw',
+        'return',
+    ] as const)('applies a top-level error to all pending fragments and stream tails (%s)', async (errorPolicy) => {
+        const deadline = new GraphQLError('Deadline exceeded', { extensions: { code: 'DEADLINE_EXCEEDED' } });
+        const { executor } = scripted(
+            {
+                data: { ...deferredItem.data, gated: ['first'] },
+                pending: [...deferredItem.pending, { id: '1', path: ['gated'] }],
+            },
+            [{ errors: [deadline], hasNext: false }]
+        );
+        const { data, completed } = await executor(page(), {
+            query: doc<{ item: { title: Promise<string | undefined> }; gated: Streamed<string> }>(
+                '{ item { id ... @defer { title } } gated @stream(initialCount: 1) }'
+            ),
+            errorPolicy,
+        });
+
+        if (!data) throw new Error('expected initial data');
+        expect(data.gated.items).toEqual(['first']);
+        if (errorPolicy === 'throw') {
+            await expect(data.item.title).rejects.toBe(deadline);
+            await expect(data.gated.next).rejects.toBe(deadline);
+            expect(await completed).toEqual([]);
+        } else {
+            await expect(data.item.title).resolves.toBeUndefined();
+            await expect(data.gated.next).resolves.toBeNull();
+            expect(await completed).toEqual([deadline]);
+        }
+    });
+
+    test('collects a top-level error when every delivery has already settled', async () => {
+        const deadline = new GraphQLError('Deadline exceeded');
+        const { executor } = scripted(deferredItem, [
+            { incremental: [{ id: '0', data: { title: 'delivered' } }], completed: [{ id: '0' }] },
+            { errors: [deadline], hasNext: false },
+        ]);
+
+        const { data, completed } = await executor(page(), { query: titleOfItem });
+
+        expect(await completed).toEqual([deadline]);
+        expect(await data.item.title).toBe('delivered');
+    });
 
     test('settles the fields of a nested fragment with undefined when the stream ends before its parent completes', async () => {
         type Item = { title: Promise<string | undefined>; detail: Promise<unknown> };
@@ -1358,6 +1447,32 @@ describe('deliveries the engine does not normally produce', () => {
         expect(await data.item.title).toBeUndefined();
         expect(await data.item.detail).toBeUndefined();
         expect(await completed).toEqual([]);
+    });
+
+    test('arms multiple child fragments when their parent first appears in the same patch batch', async () => {
+        const { executor } = scripted({ data: {}, pending: [{ id: 'p', path: [], label: 'parent' }] }, [
+            {
+                pending: [
+                    { id: 'a', path: ['item'], label: 'first' },
+                    { id: 'b', path: ['item'], label: 'second' },
+                ],
+                incremental: [
+                    { id: 'p', data: { item: { id: 'x' } } },
+                    { id: 'b', data: { late: 'second' } },
+                    { id: 'a', data: { title: 'first' } },
+                ],
+                completed: [{ id: 'p' }, { id: 'a' }, { id: 'b' }],
+            },
+        ]);
+        const { data } = await executor(page(), {
+            query: doc<{ item: Promise<{ title: Promise<string>; late: Promise<string> }> }>(
+                '{... @defer(label:"parent") {item{id ... @defer(label:"first"){title} ... @defer(label:"second"){late}}}}'
+            ),
+        });
+        const item = await data.item;
+        expect(item.title).toBeInstanceOf(Promise);
+        expect(item.late).toBeInstanceOf(Promise);
+        expect(await Promise.all([item.title, item.late])).toEqual(['first', 'second']);
     });
 
     test('ignores deliveries and completions for ids it never announced', async () => {
@@ -1589,6 +1704,41 @@ describe('deliveries the engine does not normally produce', () => {
 
         await expect(data.item.title).rejects.toThrow('first failure');
         expect((await completed).map((error) => error.message)).toEqual(['second failure']);
+    });
+
+    test('hands shared fields only to still pending fragments announced after another row fails', async () => {
+        const { executor } = scripted(
+            {
+                data: { items: [{ id: 'a' }, { id: 'b' }] },
+                pending: [
+                    { id: '0', path: ['items', 0], label: 'main' },
+                    { id: '1', path: ['items', 1], label: 'main' },
+                ],
+            },
+            [
+                { completed: [{ id: '0', errors: [new GraphQLError('first failed')] }] },
+                {
+                    pending: [
+                        { id: '2', path: ['items', 1], label: 'old' },
+                        { id: '3', path: ['items', 1], label: 'replacement' },
+                    ],
+                    completed: [{ id: '2' }, { id: '1', errors: [new GraphQLError('second failed')] }],
+                },
+                { completed: [{ id: '3', errors: [new GraphQLError('replacement failed')] }] },
+            ]
+        );
+        const { data } = await executor(page(), {
+            query: doc<{ items: Array<{ title: Promise<string> }> }>(`{
+                items {
+                    id
+                    ... @defer(label:"main") { title }
+                    ... @defer(label:"old") { title }
+                    ... @defer(label:"replacement") { title }
+                }
+            }`),
+        });
+        await expect(data.items[0].title).rejects.toThrow('first failed');
+        await expect(data.items[1].title).rejects.toThrow('replacement failed');
     });
 
     test('hands a failed fragment’s field only to a fragment at the same object', async () => {
@@ -2057,5 +2207,241 @@ describe('scalars that serialize to class instances', () => {
         });
         const first = await data.events.next;
         expect(first?.items[0]?.at).toBe(when);
+    });
+});
+
+describe('public incremental delivery', () => {
+    const execute = createInProcessExecutor<undefined, object>(engine, {
+        createContext: ({ request }) => ({ request, signal: request.signal, abort: () => undefined }),
+    });
+    const query = <D, V = Record<string, never>>(text: string) =>
+        parse(text) as unknown as InProcessDocument<unknown, V, D>;
+
+    test('keeps cached plans separate by operation and creates fresh promises per execution', async () => {
+        const document = query<{ item: Record<string, Promise<unknown>> }>(`
+          query A { item { id ... @defer(label:"first"){title} } }
+          query B { item { id ... @defer(label:"second"){late} } }
+        `);
+        const runNamed = (operationName: string) => execute(page(), { query: document, operationName });
+        const first = await runNamed('A');
+        const second = await runNamed('B');
+        const again = await runNamed('A');
+        expect(Object.keys(second.deferred.item)).toEqual(['second']);
+        expect(again.deferred.item.first).not.toBe(first.deferred.item.first);
+        expect(await again.deferred.item.first).toEqual({ title: 'title i1' });
+        expect(await second.deferred.item.second).toEqual({ late: 'late' });
+    });
+
+    test('re-evaluates delivery conditions on a reused document', async () => {
+        const document = query<
+            { item: { titlePart?: Promise<unknown> }; items?: Streamed<unknown> },
+            { later: boolean }
+        >(`
+          query Mixed($later:Boolean!) {
+            item {id ... @defer(label:"titlePart",if:$later){title}}
+            items @stream(initialCount:1,if:$later){id}
+          }
+        `);
+        for (const later of [true, false, true]) {
+            const { deferred, completed } = await execute(page(), { query: document, variables: { later } });
+            expect(!!deferred.item.titlePart).toBe(later);
+            expect(!!deferred.items?.next).toBe(later);
+            await completed;
+        }
+    });
+
+    test('returns a plain snapshot and groups aliased fields independently of a stalled sibling', async () => {
+        const controller = new AbortController();
+        const result = await execute(page(controller.signal), {
+            query: query<{
+                primary: { summary: Promise<{ name: string; detail: { text: string } }>; delayed: Promise<unknown> };
+            }>(`{ primary:item { id ... @defer(label:"delayed") { slow }
+            ... @defer(label:"summary") { name:title detail { text } } } }`),
+        });
+        const expected = { primary: { id: 'i1' } };
+        expect(result.data).toEqual(expected);
+        expect(result.deferred.primary.summary).toBeInstanceOf(Promise);
+        expect(await result.deferred.primary.summary).toEqual({ name: 'title i1', detail: { text: 'text' } });
+        controller.abort(new Error('gone'));
+        await expect(result.deferred.primary.delayed).rejects.toThrow('gone');
+        expect(await result.completed).toEqual([]);
+        expect(result.data).toEqual(expected);
+    });
+
+    test('preserves sparse indices, aliases and fragment spread labels', async () => {
+        const result = await execute(page(), {
+            query: query<{ rows: Array<{ info: Promise<{ name: string }> } | null> }>(
+                '{ rows:sparse { id ...Info @defer(label:"info") } } fragment Info on Item { name:title }'
+            ),
+        });
+        expect(result.data).toEqual({ rows: [{ id: 'a' }, null, { id: 'c' }] });
+        expect(await Promise.all(result.deferred.rows.map((row) => (row ? row.info : Promise.resolve(null))))).toEqual([
+            { name: 'title a' },
+            null,
+            { name: 'title c' },
+        ]);
+    });
+
+    test.each([
+        [true, true],
+        [false, true],
+        [true, false],
+    ])('evaluates defer=%s and include=%s', async (later, show) => {
+        const result = await execute(page(), {
+            query: query<{ item: { info?: Promise<{ title: string }> } }, { later: boolean; show: boolean }>(
+                'query($later:Boolean!, $show:Boolean!){item{id ... @include(if:$show) @defer(if:$later,label:"info"){title}}}'
+            ),
+            variables: { later, show },
+        });
+        expect(result.data).toEqual({ item: show && !later ? { id: 'i1', title: 'title i1' } : { id: 'i1' } });
+        if (later && show) expect(await result.deferred.item.info).toEqual({ title: 'title i1' });
+        else expect(result.deferred.item).toEqual({});
+    });
+
+    test('keeps nested deliveries separate from the resolved parent payload', async () => {
+        const result = await execute(page(), {
+            query: query<{
+                item: {
+                    summary: Promise<unknown>;
+                    extra: Promise<unknown>;
+                    detail: Promise<{ inner: Promise<unknown> }>;
+                };
+            }>(
+                '{ item { id ... @defer(label:"summary"){title detail{text ... @defer(label:"inner"){more}} ... @defer(label:"extra"){late}} } }'
+            ),
+        });
+        const { summary, extra, detail } = result.deferred.item;
+        expect(await summary).toEqual({ title: 'title i1', detail: { text: 'text' } });
+        expect(await (await detail).inner).toEqual({ more: 'more' });
+        expect(await extra).toEqual({ late: 'late' });
+    });
+
+    test('preserves null rows and projects streams delivered inside a fragment', async () => {
+        const { deferred } = await execute(page(), {
+            query: query<{ rowsPart: Promise<unknown>; sparse: Promise<Streamed<unknown>> }>(
+                '{ ... @defer(label:"rowsPart") { sparse @stream(initialCount:2) {id ... @defer(label:"info"){title}} } }'
+            ),
+        });
+        expect(await deferred.rowsPart).toEqual({});
+        const rows = await deferred.sparse;
+        expect(rows.items[1]).toBeNull();
+        expect((await rows.next)?.items[0]).toMatchObject({ data: { id: 'c' } });
+    });
+
+    test('returns a null projection for a failed non-null root', async () => {
+        const result = await execute(page(), {
+            query: query<unknown>('{ must ... @defer { items {id} } }'),
+            errorPolicy: 'return',
+        });
+        expect(result.data).toBeNull();
+        expect(result.deferred).toBeNull();
+        expect(result.errors?.[0].message).toContain('must failed');
+    });
+
+    test('includes eager fields repeated in a fragment and inlines disabled descendants', async () => {
+        const { deferred } = await execute(page(), {
+            query: query<{ item: { info: Promise<unknown> } }>(
+                '{ item { id ... @defer(label:"info") { id ... @defer(if:false) { title } } } }'
+            ),
+        });
+        expect(await deferred.item.info).toEqual({ id: 'i1', title: 'title i1' });
+    });
+
+    test.each([0, 10])('rejects label collisions even when the stream fits its initial count of %i', async (count) => {
+        await expect(
+            execute(page(), {
+                query: query<unknown>(
+                    `{ __typename items @stream(initialCount:${count}) {id} ... @defer(label:"items"){ __typename } }`
+                ),
+            })
+        ).rejects.toThrow('conflicts with a deferred response path');
+    });
+
+    test('keeps stream items plain when a literal condition excludes the only nested defer', async () => {
+        const { deferred } = await execute(page(), {
+            query: query<{ items: Streamed<{ id: string }> }>(`{
+                items @stream(initialCount:1) {
+                    id
+                    ... @skip(if:true) @defer(label:"info") { title }
+                    ... @include(if:false) { ... @defer(label:"extra") { late } }
+                }
+            }`),
+        });
+        expect(deferred.items.items[0]).toEqual({ id: 'a' });
+        expect((await deferred.items.next)?.items[0]).toEqual({ id: 'b' });
+    });
+
+    test('keeps stream item pairs when a variable excludes a nested defer', async () => {
+        const { deferred } = await execute(page(), {
+            query: query<{ items: Streamed<unknown> }, { skip: boolean }>(`query Rows($skip:Boolean!) {
+                items @stream(initialCount:1) { id ... @skip(if:$skip) @defer(label:"info") { title } }
+            }`),
+            variables: { skip: true },
+        });
+        expect(deferred.items.items[0]).toEqual({ data: { id: 'a' }, deferred: {} });
+        expect((await deferred.items.next)?.items[0]).toEqual({ data: { id: 'b' }, deferred: {} });
+    });
+
+    test('keeps stream item pairs when a variable hides the parent of a deferred selection', async () => {
+        const { deferred } = await execute(page(), {
+            query: query<{ items: Streamed<unknown> }, { show: boolean }>(`query Rows($show:Boolean!) {
+                items @stream(initialCount:1) {
+                    id
+                    detail @include(if:$show) { text ... @defer(label:"extra") { more } }
+                }
+            }`),
+            variables: { show: false },
+        });
+        expect(deferred.items.items[0]).toEqual({ data: { id: 'a' }, deferred: {} });
+        expect((await deferred.items.next)?.items[0]).toEqual({ data: { id: 'b' }, deferred: {} });
+    });
+
+    test('keeps a skipped fragment inactive when another selection supplies its parent', async () => {
+        const document = query<{ item: { info?: Promise<unknown> } }, { show: boolean }>(`
+            query Alternate($show:Boolean!) {
+                item @include(if:$show) { id ... @defer(label:"info") { title } }
+                item @skip(if:$show) { id }
+            }
+        `);
+        const hidden = await execute(page(), { query: document, variables: { show: false } });
+        expect(hidden.data).toEqual({ item: { id: 'i1' } });
+        expect(hidden.deferred.item).toEqual({});
+        const shown = await execute(page(), { query: document, variables: { show: true } });
+        expect(await shown.deferred.item.info).toEqual({ title: 'title i1' });
+    });
+
+    test('separates stream chunks and their nested fragment promises', async () => {
+        const result = await execute(page(), {
+            query: query<{ items: Streamed<{ data: { id: string }; deferred: { info: Promise<unknown> } }> }>(
+                '{items @stream(initialCount:1){id ... @defer(label:"info"){title}}}'
+            ),
+        });
+        expect(result.data).toEqual({});
+        expect(result.deferred.items.items[0]?.data).toEqual({ id: 'a' });
+        expect(await result.deferred.items.items[0]?.deferred.info).toEqual({ title: 'title a' });
+        const next = await result.deferred.items.next;
+        expect(await next?.items[0]?.deferred.info).toEqual({ title: 'title b' });
+    });
+
+    test('propagates fragment errors under both policies', async () => {
+        const operation = query<{ item: { bad: Promise<unknown>; good: Promise<unknown> } }>(
+            '{item{id ... @defer(label:"bad"){boom} ... @defer(label:"good"){title}}}'
+        );
+        const throwing = await execute(page(), { query: operation });
+        await expect(throwing.deferred.item.bad).rejects.toThrow('boom');
+        expect(await throwing.deferred.item.good).toEqual({ title: 'title i1' });
+        const returning = await execute(page(), { query: operation, errorPolicy: 'return' });
+        expect(await returning.deferred?.item.bad).toEqual({ boom: null });
+        expect(await returning.completed).toHaveLength(1);
+    });
+
+    test('preserves __proto__ as an own response key and label', async () => {
+        const result = await execute(page(), {
+            query: query<{ __proto__: { __proto__: Promise<unknown> } }>(
+                '{__proto__:item{id ... @defer(label:"__proto__"){__proto__:title}}}'
+            ),
+        });
+        expect(Object.hasOwn(result.deferred, '__proto__')).toBe(true);
+        expect(await result.deferred.__proto__.__proto__).toEqual({ ['__proto__']: 'title i1' });
     });
 });

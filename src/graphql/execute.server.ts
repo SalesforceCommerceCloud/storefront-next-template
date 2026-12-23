@@ -14,28 +14,29 @@
  * limitations under the License.
  */
 /**
- * Binds the in-process adapter to the GraphQL engine, so loaders and actions run operations through the same
- * schema, validation rules and context as HTTP clients. `@defer` fields arrive as Promises and `@stream` lists as
- * `Streamed` chains.
+ * `execute` runs an operation from a loader or action: `execute({ request, context }, { query, variables })`.
+ * Where it runs is configuration, not code:
+ * - `SFNEXT_GRAPHQL_REMOTE_TARGET` set: on the BFF deployment at that target ([remote executor](./execute/remote.server.ts)).
+ * - Otherwise in this project, against its own schema.
+ *
+ * Both variants are loaded on first use, so routes that never run an operation do not load either.
  */
-import type { RouterContextProvider } from 'react-router';
-import { createInProcessExecutor } from '@salesforce/storefront-next-runtime/graphql';
-import type { GraphqlServices } from './context/types';
-import type { GraphqlEngine } from './types';
+import { resolveExecutor } from './execute/resolve.server';
+import type { GraphqlExecutor } from './execute/types';
 
-/** GraphQL errors surface as the first error; aborts and transport failures as an `Error`. */
-export function createExecutor(gql: GraphqlEngine) {
-    return createInProcessExecutor<Readonly<RouterContextProvider>, GraphqlServices>(gql.engine, {
-        createContext: ({ request, context }) => gql.createContext(context, request, 'in-process'),
+// The glob matches only while the schema extension keeps `execute/local.server.ts` in the project.
+const ownModules = import.meta.glob<{ execute: GraphqlExecutor }>('./execute/local.server.ts');
+
+let instance: Promise<GraphqlExecutor> | undefined;
+
+/** The shared executor, resolved on first use; a failed resolution is not kept. */
+function getExecutor(): Promise<GraphqlExecutor> {
+    instance ??= resolveExecutor(ownModules).catch((error: unknown) => {
+        instance = undefined;
+        throw error;
     });
+    return instance;
 }
 
-let executor: ReturnType<typeof createExecutor> | undefined;
-
-/** Runs an operation in-process from a loader or action: `execute({ request, context }, { query, variables })`. */
-export const execute: ReturnType<typeof createExecutor> = async (args, operation) => {
-    // Ordinary storefront routes do not need to initialize the schema or HTTP GraphQL server.
-    const { getGraphqlEngine } = await import('./engine.server');
-    executor ??= createExecutor(getGraphqlEngine());
-    return executor(args, operation);
-};
+/** Runs a typed GraphQL operation from a loader or action, locally or on the configured BFF. */
+export const execute: GraphqlExecutor = async (args, operation) => (await getExecutor())(args, operation);

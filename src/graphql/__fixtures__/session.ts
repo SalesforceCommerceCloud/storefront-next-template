@@ -18,7 +18,7 @@ import { vi } from 'vitest';
 import type { GraphqlSession, SessionTokens } from '@/graphql/context/types';
 
 export interface FakeSessionOptions {
-    /** `bearer` mimics a bearer session: no tracked basket, the explicit id wins, set/clear do nothing. Default cookie. */
+    /** `bearer` mimics a bearer session: no tracked basket, the explicit id wins, effects do nothing. Default cookie. */
     mode?: 'cookie' | 'bearer';
     /** The session's basket id (cookie mode). Default none. */
     basketId?: string | null;
@@ -41,11 +41,10 @@ export function fakeSession({
     const bearer = mode === 'bearer';
     return {
         basketId: vi.fn((explicit?: string | null) => (bearer ? explicit?.trim() || null : current)),
-        setBasket: vi.fn((basket: { basketId: string }) => {
-            if (!bearer) current = basket.basketId;
-        }),
-        clearBasket: vi.fn(() => {
-            if (!bearer) current = null;
+        apply: vi.fn((name: string, payload?: unknown) => {
+            if (!bearer && name === 'basket') current = (payload as { basketId: string }).basketId;
+            if (!bearer && name === 'basketCleared') current = null;
+            return Promise.resolve();
         }),
         isRegistered: vi.fn(() => Promise.resolve(registered ?? customer !== null)),
         customer: vi.fn(() => Promise.resolve(customer)),

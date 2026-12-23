@@ -17,7 +17,7 @@
  * The base schema, backed by the SCAPI clients carried on the request
  * context. Customers add fields by passing {@link SchemaExtension}s (see `types.ts`).
  */
-import { GraphQLSchema, GraphQLScalarType, valueFromASTUntyped } from 'graphql';
+import { GraphQLSchema, GraphQLScalarType, valueFromASTUntyped, type GraphQLObjectType } from 'graphql';
 import { composeSchema } from '@salesforce/storefront-next-runtime/graphql';
 import type { GraphqlContext } from '@/graphql/context/types';
 import { mapResolverErrors } from '@/graphql/scapi/errors.server';
@@ -80,7 +80,8 @@ export function createGraphqlSchema(extensions: readonly SchemaExtension[]) {
         )
     );
     // Fail with a clear message when the schema is built, instead of an opaque GraphQL error on the first request, if no extension gives the schema its required `Query` root fields.
-    if (Object.keys(schema.getQueryType()?.getFields() ?? {}).length === 0) {
+    // The base SDL declares `Query`, so the schema always has the type.
+    if (Object.keys((schema.getQueryType() as GraphQLObjectType).getFields()).length === 0) {
         throw new Error(
             'The GraphQL schema has no Query fields. Add an extension that declares them with `extend type Query { ... }` to the list in `schema/extensions/index.server.ts`.'
         );

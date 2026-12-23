@@ -17,7 +17,7 @@ import { renderGraphiQL } from 'graphql-yoga';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { getGraphiqlServer } from '@/extensions/graphql-transport-http/lib/graphiql.server';
 import { isGraphiqlAllowed, isGraphiqlPageRequest } from '@/extensions/graphql-transport-http/lib/graphql-guard.server';
-import { noStore } from '@/extensions/graphql-transport-http/lib/no-store.server';
+import { noStore } from '@/lib/response/headers.server';
 
 /**
  * GraphiQL explorer for the storefront GraphQL: a GET without a `query` parameter serves the IDE whatever its `Accept`

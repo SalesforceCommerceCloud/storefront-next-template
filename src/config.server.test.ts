@@ -57,12 +57,16 @@ describe('deliverySlots.mode config', () => {
 });
 // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
 
+// @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+it('keeps shopper sessions out of the site/locale prefix', () => {
+    expect(config.app.url?.excludeRoutes).toContain('/api/v1/sessions/**');
+});
+// @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
+
 // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 describe('url.excludeRoutes', () => {
-    it('keeps every BFF endpoint out of the site/locale prefix', () => {
-        expect(config.app.url?.excludeRoutes).toEqual(
-            expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**', '/api/v1/sessions/**'])
-        );
+    it('keeps GraphQL and GraphiQL out of the site/locale prefix', () => {
+        expect(config.app.url?.excludeRoutes).toEqual(expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**']));
     });
 });
 
@@ -86,3 +90,11 @@ describe('security-relevant config paths', () => {
     });
 });
 // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+describe('url.excludeRoutes of the remote executor', () => {
+    it('keeps the executor endpoint out of the site/locale prefix', () => {
+        expect(config.app.url?.excludeRoutes).toEqual(expect.arrayContaining(['/api/graphql-remote/**']));
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE

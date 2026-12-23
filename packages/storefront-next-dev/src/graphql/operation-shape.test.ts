@@ -15,7 +15,13 @@
  */
 import { buildSchema, parse, GraphQLEnumType, GraphQLObjectType, GraphQLSchema } from 'graphql';
 import { describe, expect, test } from 'vitest';
-import { describeOperation, findOperation, scalarTs, UnsupportedOperationError } from './operation-shape';
+import {
+    deliveryShapes,
+    describeOperation,
+    findOperation,
+    scalarTs,
+    UnsupportedOperationError,
+} from './operation-shape';
 import { printShape, printVariables } from './print-types';
 
 export const schema = buildSchema(`
@@ -221,6 +227,54 @@ describe('describeOperation', () => {
         expect(shapeOf('{ ... @defer { products @stream(initialCount: 1) { id } } }')).toBe(
             '{ products: Deferred<Streamed<{ id: string; }>>; }'
         );
+    });
+
+    test('keeps branch-specific fields optional when conditional spreads merge a list', () => {
+        const document = parse(`query Alternate($show: Boolean!) {
+            ... @include(if: $show) { products { name ... @defer(label: "info") { rating } } }
+            ... @skip(if: $show) { products { id } }
+        }`);
+        const { data, deferred } = deliveryShapes(describeOperation({ schema, document }));
+        expect(printShape(data)).toBe('{ products?: Array<{ name?: string; id?: string; }>; }');
+        expect(deferred && printShape(deferred)).toContain('products?: Array<{ info?: Deferred<');
+    });
+
+    test('keeps a shared eager key required when an alternative also defers it', () => {
+        const document = parse(`query Shared($show: Boolean!) {
+            product @include(if: $show) { id ... @defer(label: "info") { id name } }
+            product @skip(if: $show) { id }
+        }`);
+        const { data, deferred } = deliveryShapes(describeOperation({ schema, document }));
+        expect(printShape(data)).toBe('{ product?: { id: string; } | null; }');
+        expect(deferred && printShape(deferred)).toBe(
+            '{ product?: { info?: Deferred<{ id: string; name: string; }>; } | null; }'
+        );
+    });
+
+    test('makes nested deferred paths optional when a different branch supplies the parent', () => {
+        const document = parse(`query Alternate($show: Boolean!) {
+            product @include(if: $show) {
+                id
+                ... @defer(label: "info") {
+                    reviews { stars ... @defer(label: "details") { text } }
+                    tags @stream(initialCount: 1)
+                }
+            }
+            product @skip(if: $show) { id }
+        }`);
+        const { deferred } = deliveryShapes(describeOperation({ schema, document }));
+        const output = deferred && printShape(deferred);
+        expect(output).toContain('reviews?: Deferred<Array<{ details: Deferred<{ text: string; }>; }>>;');
+        expect(output).toContain('tags?: Deferred<Streamed<string | null> | null>;');
+        expect(output).toContain('info?: Deferred<{ reviews: Array<{ stars: number | null; }>; }>;');
+    });
+
+    test('keeps nested labels required once a single conditional parent is present', () => {
+        const document = parse(`query Single($show: Boolean!) {
+            product @include(if: $show) { id ... @defer(label: "info") { name } }
+        }`);
+        const { deferred } = deliveryShapes(describeOperation({ schema, document }));
+        expect(deferred && printShape(deferred)).toBe('{ product?: { info: Deferred<{ name: string; }>; } | null; }');
     });
 
     test('makes a field optional under a variable @skip / @include', () => {

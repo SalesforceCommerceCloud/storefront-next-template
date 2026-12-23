@@ -1737,6 +1737,25 @@ describe('root.tsx', () => {
     });
 
     describe('middleware exports', () => {
+        // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+        it('isolates session cookies after app config and before cookie readers', async () => {
+            const { middleware } = await import('./root');
+            const { sitesMiddlewareLazy } = await import('@salesforce/storefront-next-runtime/data-store');
+            const { default: sessionGuard } = await import('@/extensions/auth-sessions/lib/session-guard.server');
+            const { appConfigMiddlewareServer } = await import('@/middlewares/app-config.server');
+            const { default: auth } = await import('@/middlewares/auth.server');
+            const { siteContextMiddleware } = await import('@/middlewares/site-context.server');
+
+            const config = middleware.indexOf(appConfigMiddlewareServer);
+            const guard = middleware.indexOf(sessionGuard);
+            expect(config).toBeGreaterThanOrEqual(0);
+            expect(guard).toBeGreaterThan(config);
+            expect(middleware.indexOf(sitesMiddlewareLazy)).toBeGreaterThan(guard);
+            expect(middleware.indexOf(siteContextMiddleware)).toBeGreaterThan(guard);
+            expect(middleware.indexOf(auth)).toBeGreaterThan(guard);
+        });
+        // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
+
         it('should export server middleware array', async () => {
             const { middleware } = await import('./root');
             expect(Array.isArray(middleware)).toBe(true);

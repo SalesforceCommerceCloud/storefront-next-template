@@ -203,6 +203,19 @@ describe('createLimitsRule', () => {
             ]);
         });
 
+        test('counts a root without a selection set as one field and one level', () => {
+            const limitMessages = (limits: LimitsOptions) =>
+                introspectionMessages('{ __schema }', limits).filter((message) => message.startsWith('Introspection'));
+
+            expect(limitMessages({ introspection: { maxFieldCount: 0 } })).toEqual([
+                'Introspection selects 1 fields, the limit is 0.',
+            ]);
+            expect(limitMessages({ introspection: { maxDepth: 0 } })).toEqual([
+                'Introspection depth 1 exceeds the limit of 0.',
+            ]);
+            expect(limitMessages({ introspection: budget })).toEqual([]);
+        });
+
         test('rejects an introspection selection deeper than its maxDepth', () => {
             expect(introspectionMessages(standard, { introspection: { maxDepth: 14 } })).toEqual([
                 'Introspection depth 15 exceeds the limit of 14.',

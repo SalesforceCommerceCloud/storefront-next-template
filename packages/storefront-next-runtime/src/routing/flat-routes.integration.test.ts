@@ -35,20 +35,29 @@ describe('extensionRoutes (real file system)', () => {
         await fs.writeFile(path.join(projectDirectory, file), content);
     };
 
-    /** A registered extension with routes, a test file, a hidden route and a nested route, and an unregistered one. */
+    /** Separate GraphQL and session extensions, a hidden explorer, a nested login and an unregistered extension. */
     const writeExtensions = async () => {
         const routes = 'src/extensions/graphql-transport-http/routes';
-        for (const file of ['api.graphql.ts', 'api.graphql.test.ts', 'api.graphiql.ts', 'api.v1.sessions.ts']) {
+        for (const file of ['api.graphql.ts', 'api.graphql.test.ts', 'api.graphiql.ts']) {
             await write(`${routes}/${file}`, 'export const loader = () => null;\n');
         }
-        await write(`${routes}/api.v1.sessions.login.ts`, 'export const loader = () => null;\n');
+        await write('src/extensions/auth-sessions/routes/api.v1.sessions.ts', 'export const loader = () => null;\n');
+        await write(
+            'src/extensions/auth-sessions/routes/api.v1.sessions.login.ts',
+            'export const loader = () => null;\n'
+        );
         await write(
             'src/extensions/graphql-transport-http/route-config.ts',
             "export default { ignoredRouteFiles: ['**/api.graphiql.ts'] };\n"
         );
         await write('src/extensions/other/routes/api.other.ts', 'export const loader = () => null;\n');
     };
-    const registry = JSON.stringify({ extensions: { GRAPHQL: { folder: 'graphql-transport-http' } } });
+    const registry = JSON.stringify({
+        extensions: {
+            SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: { folder: 'graphql-transport-http' },
+            SFDC_EXT_AUTH_SESSIONS: { folder: 'auth-sessions' },
+        },
+    });
 
     // `mergeRoutes` strips the extension prefix from the ids of top-level routes only; nested routes keep their full id.
     const flatten = (routes: RouteConfigEntry[], parent = ''): { id?: string; file: string; path: string }[] =>
@@ -82,12 +91,12 @@ describe('extensionRoutes (real file system)', () => {
             },
             {
                 id: 'routes/api.v1.sessions',
-                file: 'extensions/graphql-transport-http/routes/api.v1.sessions.ts',
+                file: 'extensions/auth-sessions/routes/api.v1.sessions.ts',
                 path: 'api/v1/sessions',
             },
             {
-                id: 'extensions/graphql-transport-http/routes/api.v1.sessions.login',
-                file: 'extensions/graphql-transport-http/routes/api.v1.sessions.login.ts',
+                id: 'extensions/auth-sessions/routes/api.v1.sessions.login',
+                file: 'extensions/auth-sessions/routes/api.v1.sessions.login.ts',
                 path: 'api/v1/sessions/login',
             },
         ]);
@@ -109,12 +118,12 @@ describe('extensionRoutes (real file system)', () => {
             },
             {
                 id: 'routes/api.v1.sessions',
-                file: '../../extensions/graphql-transport-http/routes/api.v1.sessions.ts',
+                file: '../../extensions/auth-sessions/routes/api.v1.sessions.ts',
                 path: 'api/v1/sessions',
             },
             {
-                id: '../../extensions/graphql-transport-http/routes/api.v1.sessions.login',
-                file: '../../extensions/graphql-transport-http/routes/api.v1.sessions.login.ts',
+                id: '../../extensions/auth-sessions/routes/api.v1.sessions.login',
+                file: '../../extensions/auth-sessions/routes/api.v1.sessions.login.ts',
                 path: 'api/v1/sessions/login',
             },
         ]);

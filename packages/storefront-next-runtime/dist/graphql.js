@@ -1,5 +1,5 @@
 import { n as assertNoSubscriptions, t as SUBSCRIPTIONS_EXTENSION } from "./assert.js";
-import { BREAK, GraphQLDeferDirective, GraphQLError, GraphQLScalarType, GraphQLSchema, GraphQLStreamDirective, Kind, Source, UniqueDirectiveNamesRule, UniqueTypeNamesRule, defaultFieldResolver, experimentalExecuteIncrementally, getOperationAST, parse, specifiedDirectives, specifiedRules, specifiedScalarTypes, validate, visit } from "graphql";
+import { BREAK, GraphQLDeferDirective, GraphQLError, GraphQLScalarType, GraphQLSchema, GraphQLStreamDirective, Kind, Source, UniqueDirectiveNamesRule, UniqueTypeNamesRule, defaultFieldResolver, experimentalExecuteIncrementally, getOperationAST, parse, print, specifiedDirectives, specifiedRules, specifiedScalarTypes, validate, visit } from "graphql";
 import { MapperKind, mapSchema } from "@graphql-tools/utils";
 import { validateSDL } from "graphql/validation/validate";
 import { makeExecutableSchema } from "@graphql-tools/schema";
@@ -332,6 +332,7 @@ function indexOf(document) {
 	for (const definition of document.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
 	const defers = [];
 	let conditional = false;
+	let hasStreams = false;
 	const register = (node) => {
 		if (!isDeferDirective(node)) return;
 		const label = labelOf(node);
@@ -345,13 +346,16 @@ function indexOf(document) {
 		InlineFragment: register,
 		FragmentSpread: register,
 		Directive(node) {
-			if (node.name.value === "skip" || node.name.value === "include") conditional = true;
+			if (node.name.value === "stream") hasStreams = true;
+			if (node.name.value === "skip" || node.name.value === "include" || (node.name.value === "defer" || node.name.value === "stream") && node.arguments?.some((arg) => arg.name.value === "if")) conditional = true;
 		}
 	});
 	const index = {
 		fragments,
 		defers,
 		conditional,
+		hasStreams,
+		plans: /* @__PURE__ */ new Map(),
 		defaults: /* @__PURE__ */ new Map()
 	};
 	indexes.set(document, index);
@@ -372,7 +376,7 @@ function defaultsOf(document, operationName) {
 * label. Selections a `@skip` / `@include` leaves out do not count: the response has no such key. A document without
 * `@skip` / `@include` yields the same fragments for every call, so they are built once and shared: the types are read-only.
 */
-function collectDeferredFragments(document, included) {
+function collectDeferredFragments(document, included, active) {
 	const index = indexOf(document);
 	if (index.unconditional) return index.unconditional;
 	const { fragments } = index;
@@ -381,7 +385,7 @@ function collectDeferredFragments(document, included) {
 		for (const selection of set.selections) {
 			if (!included(selection)) continue;
 			if (selection.kind === Kind.FIELD) keys.add(selection.alias?.value ?? selection.name.value);
-			else if (isDeferDirective(selection)) {
+			else if (isDeferDirective(selection) && active(selection)) {
 				const child = labelOf(selection);
 				if (child !== void 0) children.push(child);
 			} else {
@@ -441,32 +445,30 @@ const plainAccess = {
 */
 function createStreamWalker(document, operationName, variables) {
 	const operation = getOperationAST(document, operationName);
-	const { fragments } = indexOf(document);
+	const { fragments, hasStreams } = indexOf(document);
 	const defaults = defaultsOf(document, operationName);
-	const walk = (set, node, path, onStream, access = plainAccess) => {
+	const walk = (set, node, onStream, access = plainAccess) => {
 		for (const selection of set.selections) {
 			if (selection.kind !== Kind.FIELD) {
 				const inner = selection.kind === Kind.INLINE_FRAGMENT ? selection : fragments.get(selection.name.value);
-				if (inner) walk(inner.selectionSet, node, path, onStream, access);
+				if (inner) walk(inner.selectionSet, node, onStream, access);
 				continue;
 			}
 			const key = selection.alias?.value ?? selection.name.value;
 			const value = access.read(node, key);
 			const into = selection.selectionSet;
 			if (Array.isArray(value)) {
-				if (into) value.forEach((item, index) => isRecord(item) && walk(into, item, [
-					...path,
-					key,
-					index
-				], onStream, access));
-				if (isStreamField(selection, variables, defaults)) onStream(node, key, [...path, key], selection);
-			} else if (into && isRecord(value)) walk(into, value, [...path, key], onStream, access);
+				if (into) value.forEach((item) => isRecord(item) && walk(into, item, onStream, access));
+				if (isStreamField(selection, variables, defaults)) onStream(node, key, selection);
+			} else if (into && isRecord(value)) walk(into, value, onStream, access);
 		}
 	};
 	return {
+		hasStreams,
+		active: (node) => Boolean(node.directives?.some((d) => d.name.value === "defer" && conditionHolds(d, variables, defaults))),
 		included: (node) => (node.directives ?? []).every((directive) => (directive.name.value !== "include" || conditionHolds(directive, variables, defaults)) && (directive.name.value !== "skip" || !conditionHolds(directive, variables, defaults))),
 		root: (data, onStream) => {
-			if (operation) walk(operation.selectionSet, data, [], onStream);
+			if (operation) walk(operation.selectionSet, data, onStream);
 		},
 		walk
 	};
@@ -522,16 +524,36 @@ function createTree(deferred, walker, policy, toThrown) {
 		pending.forEach((field) => field.reject(reason));
 		return pending.length > 0;
 	};
+	const waiting = /* @__PURE__ */ new Map();
+	const ready = [];
+	const stagedStreams = /* @__PURE__ */ new WeakMap();
+	function register(path, node) {
+		const key = pathKey(path);
+		nodes.set(key, node);
+		const ids = waiting.get(key);
+		if (ids) {
+			waiting.delete(key);
+			if (Array.isArray(node)) stagedStreams.set(node, ids[0]);
+			for (const id of ids) ready.push(id);
+		}
+	}
+	/** Scalars need no path or registry entry. */
+	function shapeChild(value, parent, key) {
+		return typeof value === "object" && value !== null ? shape(value, [...parent, key]) : value;
+	}
 	function shape(value, path) {
 		if (Array.isArray(value)) {
-			const list = value.map((item, index) => shape(item, [...path, index]));
-			nodes.set(pathKey(path), list);
+			const list = value.map((item, index) => shapeChild(item, path, index));
+			register(path, list);
 			return list;
 		}
 		if (!isRecord(value)) return value;
 		const copy = {};
-		for (const [key, item] of Object.entries(value)) setOwn(copy, key, shape(item, [...path, key]));
-		nodes.set(pathKey(path), copy);
+		for (const key of Object.keys(value)) {
+			const item = value[key];
+			setOwn(copy, key, shapeChild(item, path, key));
+		}
+		register(path, copy);
 		return copy;
 	}
 	/** The placeholder behind a field whose delivered value is still being shaped. */
@@ -541,7 +563,10 @@ function createTree(deferred, walker, policy, toThrown) {
 		return placeholder?.staged === void 0 ? void 0 : placeholder;
 	};
 	const stagedAccess = {
-		read: (node, key) => stagedAt(node, key) ? stagedAt(node, key)?.staged : node[key],
+		read: (node, key) => {
+			const placeholder = stagedAt(node, key);
+			return placeholder ? placeholder.staged : node[key];
+		},
 		write: (node, key, value) => {
 			const placeholder = stagedAt(node, key);
 			if (placeholder) placeholder.staged = value;
@@ -554,18 +579,17 @@ function createTree(deferred, walker, policy, toThrown) {
 	*/
 	function merge(target, incoming, path, staged) {
 		for (const [key, value] of Object.entries(incoming)) {
-			const here = [...path, key];
 			const existing = Object.hasOwn(target, key) ? target[key] : void 0;
 			const placeholder = existing instanceof Promise ? placeholders.get(existing) : void 0;
 			if (placeholder) {
 				if (placeholder.value === void 0 && placeholder.staged === void 0) {
-					const shaped = shape(value, here);
+					const shaped = shapeChild(value, path, key);
 					if (isRecord(shaped)) placeholder.value = shaped;
 					placeholder.staged = shaped;
 					staged.push(placeholder);
-				} else if (isRecord(value) && placeholder.value) merge(placeholder.value, value, here, staged);
-			} else if (existing === void 0) setOwn(target, key, shape(value, here));
-			else if (isRecord(existing) && isRecord(value) && Array.isArray(existing) === Array.isArray(value)) merge(existing, value, here, staged);
+				} else if (isRecord(value) && placeholder.value) merge(placeholder.value, value, [...path, key], staged);
+			} else if (existing === void 0) setOwn(target, key, shapeChild(value, path, key));
+			else if (isRecord(existing) && isRecord(value) && Array.isArray(existing) === Array.isArray(value)) merge(existing, value, [...path, key], staged);
 		}
 	}
 	/** Turns the list at `key` of `parent` into the open stream of `state`. */
@@ -612,32 +636,60 @@ function createTree(deferred, walker, policy, toThrown) {
 		reserved.delete(key);
 		return fields;
 	});
-	/** Passes a field of a failed fragment on to another pending fragment at the same object. Returns whether there is one. */
-	function handOver(field, failed) {
-		const here = pathKey(failed.path);
-		const announced = [...pendings.values()].find((other) => pathKey(other.path) === here && fragmentOf(other)?.keys.includes(field.key));
-		if (!announced) return false;
-		announced.fields.push(field);
-		return true;
+	let byPath;
+	function indexPending(index, state) {
+		const key = pathKey(state.path);
+		const siblings = index.get(key);
+		if (siblings) siblings.add(state);
+		else index.set(key, new Set([state]));
 	}
-	function announce(pending) {
-		for (const { id, path, label } of pending ?? []) pendings.set(id, {
-			path,
-			label,
-			armed: false,
-			fields: [],
-			size: 0
-		});
-		for (const state of pendings.values()) if (!state.armed) arm(state);
+	/** Passes a failed field to the first pending fragment still delivering it at the same object. */
+	function handOver(field, failed) {
+		if (!byPath) {
+			byPath = /* @__PURE__ */ new Map();
+			for (const state of pendings.values()) indexPending(byPath, state);
+		}
+		for (const other of byPath.get(pathKey(failed.path)) ?? []) if (fragmentOf(other)?.keys.includes(field.key)) {
+			other.fields.push(field);
+			return true;
+		}
+		return false;
+	}
+	function announce(pending, walkInitial = false) {
+		for (const { id, path, label } of pending ?? []) {
+			const state = {
+				path,
+				label,
+				armed: false,
+				fields: [],
+				size: 0
+			};
+			pendings.set(id, state);
+			if (byPath) indexPending(byPath, state);
+			if (walkInitial) {
+				const node = nodes.get(pathKey(path));
+				if (Array.isArray(node)) {
+					stagedStreams.set(node, id);
+					continue;
+				}
+			}
+			arm(state);
+			if (!state.armed) {
+				const key = pathKey(path);
+				const ids = waiting.get(key);
+				if (ids) ids.push(id);
+				else waiting.set(key, [id]);
+			}
+		}
 	}
 	/**
 	* Gives the lists that `@stream` selects their final shape: the open stream of the pending delivery that targets
 	* them, or a finished one when the list fits into `initialCount`. Records the item selection of open streams.
 	*/
-	const shapeStream = (access) => (parent, key, path, field) => {
+	const shapeStream = (access) => (parent, key, field) => {
 		const list = access.read(parent, key);
-		const target = pathKey(path);
-		const state = [...pendings.values()].find((entry) => pathKey(entry.path) === target);
+		const id = stagedStreams.get(list);
+		const state = id === void 0 ? void 0 : pendings.get(id);
 		if (!state) {
 			access.write(parent, key, {
 				items: list,
@@ -652,6 +704,7 @@ function createTree(deferred, walker, policy, toThrown) {
 	};
 	function apply(part) {
 		announce(part.pending);
+		report(part.errors, (reason) => rejectOpen(settlables, reason));
 		for (const entry of part.incremental ?? []) {
 			const state = pendings.get(entry.id);
 			if (!state) continue;
@@ -668,14 +721,11 @@ function createTree(deferred, walker, policy, toThrown) {
 					state.tail = void 0;
 					continue;
 				}
-				const items = entry.items.map((item, index) => shape(item, [...state.path, state.size + index]));
+				const items = entry.items.map((item, index) => shapeChild(item, state.path, state.size + index));
 				if (state.selection) {
 					const selection = state.selection;
-					items.forEach((item, index) => {
-						if (isRecord(item)) {
-							const at = [...state.path, state.size + index];
-							walker.walk(selection, item, at, shapeStream(plainAccess));
-						}
+					items.forEach((item) => {
+						if (isRecord(item)) walker.walk(selection, item, shapeStream(plainAccess));
 					});
 				}
 				state.size += items.length;
@@ -686,35 +736,43 @@ function createTree(deferred, walker, policy, toThrown) {
 				});
 				state.tail = next;
 			} else {
-				const path = [...state.path, ...entry.subPath ?? []];
+				const path = entry.subPath ? [...state.path, ...entry.subPath] : state.path;
 				const target = nodes.get(pathKey(path));
 				report(entry.errors, (reason) => rejectOpen(state.fields, reason));
 				if (isRecord(target)) {
 					const staged = [];
 					merge(target, entry.data, path, staged);
 					const selectionSet = fragmentOf(state)?.selectionSet;
-					if (selectionSet) walker.walk(selectionSet, target, path, shapeStream(stagedAccess), stagedAccess);
+					if (walker.hasStreams && selectionSet) walker.walk(selectionSet, target, shapeStream(stagedAccess), stagedAccess);
 					for (const placeholder of staged) {
 						placeholder.settlable.resolve(placeholder.staged);
 						placeholder.staged = void 0;
 					}
 				}
 			}
-			announce(void 0);
+			for (const id of ready) {
+				const child = pendings.get(id);
+				if (child && !child.armed) arm(child);
+			}
+			ready.length = 0;
 		}
 		for (const { id, errors: failed } of part.completed ?? []) {
 			const state = pendings.get(id);
 			if (!state) continue;
 			pendings.delete(id);
+			if (byPath) {
+				const key = pathKey(state.path);
+				const siblings = byPath.get(key);
+				if (siblings?.delete(state) && !siblings.size) byPath.delete(key);
+			}
 			const fields = failed?.length ? [...state.fields, ...takeUnadopted(state)] : state.fields;
-			const own = [];
-			for (const field of fields) if (!failed?.length || !handOver(field, state)) own.push(field);
+			const own = failed?.length ? fields.filter((field) => !handOver(field, state)) : fields;
 			report(failed, (reason) => {
 				const rejected = rejectOpen(own, reason);
 				state.tail?.reject(reason);
 				return rejected || !!state.tail;
 			});
-			own.forEach((field) => field.resolve(void 0));
+			for (const field of own) if (!field.settled) field.resolve(void 0);
 			state.tail?.resolve(null);
 		}
 	}
@@ -722,8 +780,8 @@ function createTree(deferred, walker, policy, toThrown) {
 		errors,
 		start(data, pending) {
 			const shaped = data ? shape(data, []) : null;
-			announce(pending);
-			if (shaped) walker.root(shaped, shapeStream(plainAccess));
+			announce(pending, walker.hasStreams);
+			if (walker.hasStreams && shaped) walker.root(shaped, shapeStream(plainAccess));
 			return shaped;
 		},
 		apply,
@@ -759,8 +817,151 @@ function untilAborted(signal, work, discard) {
 const closeStream = (results) => {
 	Promise.resolve(results.return?.()).catch(noop);
 };
+/** Only the assembler sees per-field promises. Group the selected fields by their active directive
+* at each response path. Never attach a late patch to the object returned as initial data. */
+function projectDelivery(document, operationName, variables, walker, source) {
+	const { fragments, conditional, plans } = indexOf(document);
+	const defaults = defaultsOf(document, operationName);
+	const operation = getOperationAST(document, operationName);
+	if (!operation || !isRecord(source)) return {
+		data: source,
+		deferred: null
+	};
+	function observe(promise) {
+		promise.catch(noop);
+		return promise;
+	}
+	function plan(sets) {
+		const groups = /* @__PURE__ */ new Map();
+		const streams = /* @__PURE__ */ new Set();
+		const children = /* @__PURE__ */ new Map();
+		const fields = /* @__PURE__ */ new Map();
+		let incremental = false;
+		function collect(set, owner, enabled = true) {
+			for (const selection$1 of set.selections) {
+				if (selection$1.directives?.some((directive) => {
+					const name = directive.name.value;
+					if (name !== "skip" && name !== "include") return false;
+					const condition = directive.arguments?.find((arg) => arg.name.value === "if")?.value;
+					return condition?.kind === Kind.BOOLEAN && condition.value === (name === "skip");
+				})) continue;
+				const included = enabled && walker.included(selection$1);
+				if (selection$1.directives?.some((d) => {
+					if (d.name.value !== "defer" && d.name.value !== "stream") return false;
+					const condition = d.arguments?.find((arg) => arg.name.value === "if")?.value;
+					return condition?.kind !== Kind.BOOLEAN || condition.value;
+				})) incremental = true;
+				if (selection$1.kind === Kind.FIELD) {
+					const key = selection$1.alias?.value ?? selection$1.name.value;
+					if (included) owner?.add(key);
+					if (included && isStreamField(selection$1, variables, defaults)) streams.add(key);
+					if (selection$1.selectionSet) {
+						const branches = fields.get(key) ?? [];
+						branches.push({
+							set: selection$1.selectionSet,
+							enabled: included
+						});
+						fields.set(key, branches);
+					}
+					continue;
+				}
+				const body = selection$1.kind === Kind.INLINE_FRAGMENT ? selection$1 : fragments.get(selection$1.name.value);
+				if (!body) continue;
+				const label = labelOf(selection$1);
+				if (included && label !== void 0 && walker.active(selection$1)) {
+					const keys = groups.get(label) ?? /* @__PURE__ */ new Set();
+					groups.set(label, keys);
+					collect(body.selectionSet, keys);
+				} else collect(body.selectionSet, owner, included);
+			}
+		}
+		for (const { set, enabled } of sets) collect(set, void 0, enabled);
+		for (const [key, nested] of fields) {
+			const child = plan(nested);
+			if (child.incremental) children.set(key, child);
+		}
+		return {
+			incremental: incremental || children.size > 0,
+			groups: Array.from(groups, ([label, keys]) => [label, Array.from(keys)]),
+			children,
+			streams
+		};
+	}
+	function split(value, selection$1) {
+		if (Array.isArray(value)) {
+			const items = value.map((item) => split(item, selection$1));
+			return {
+				data: items.map((item) => item.data),
+				deferred: items.map((item) => item.deferred)
+			};
+		}
+		if (!isRecord(value)) return {
+			data: value,
+			deferred: null
+		};
+		const data = {};
+		const deferred = {};
+		let projected;
+		for (const key of Object.keys(value)) {
+			const field = value[key];
+			const child = selection$1.children.get(key);
+			if (selection$1.streams.has(key)) {
+				const project = (chunk) => {
+					if (!child || !isRecord(chunk) || !Array.isArray(chunk.items)) return chunk;
+					return {
+						items: chunk.items.map((item) => item === null ? null : split(item, child)),
+						next: observe(Promise.resolve(chunk.next).then(project))
+					};
+				};
+				if (field instanceof Promise) setOwn(deferred, key, observe(field.then(project)));
+				else setOwn(deferred, key, project(field));
+			} else if (field instanceof Promise) {
+				if (child) {
+					const view = field.then((result) => split(result, child));
+					setOwn(deferred, key, observe(view.then((result) => result.deferred)));
+					(projected ??= /* @__PURE__ */ new Map()).set(key, observe(view.then((result) => result.data)));
+				}
+			} else if (child) {
+				const view = split(field, child);
+				setOwn(data, key, view.data);
+				setOwn(deferred, key, view.deferred);
+			} else setOwn(data, key, field);
+		}
+		for (const [label, keys] of selection$1.groups) {
+			if (Object.hasOwn(deferred, label)) throw new Error(`The @defer label "${label}" conflicts with a deferred response path.`);
+			const fields = keys.map((key) => {
+				if (Object.hasOwn(data, key)) return data[key];
+				return projected?.get(key) ?? (Object.hasOwn(value, key) ? value[key] : void 0);
+			});
+			setOwn(deferred, label, observe(Promise.all(fields).then((resolved) => {
+				const result = {};
+				keys.forEach((key, i) => {
+					if (!selection$1.streams.has(key)) setOwn(result, key, resolved[i]);
+				});
+				return result;
+			})));
+		}
+		return {
+			data,
+			deferred
+		};
+	}
+	let selection = plans.get(operationName);
+	if (!selection) {
+		selection = plan([{
+			set: operation.selectionSet,
+			enabled: true
+		}]);
+		if (!conditional) plans.set(operationName, selection);
+	}
+	return split(source, selection);
+}
 /** Creates the executor loaders and actions call: `execute({ request, context }, { query, variables })`. */
-function createInProcessExecutor(engine, { createContext, toThrown = (errors) => errors[0] }) {
+function createInProcessExecutor(engine, options) {
+	return createFieldExecutor(engine, options, projectDelivery);
+}
+/** Internal assembler entry point for exercising patch ownership independently of the public projection. */
+function createFieldExecutor(engine, { createContext, toThrown = (errors) => errors[0] }, project) {
 	const validated = /* @__PURE__ */ new WeakMap();
 	const labelled = /* @__PURE__ */ new WeakMap();
 	const incremental = /* @__PURE__ */ new WeakSet();
@@ -793,6 +994,7 @@ function createInProcessExecutor(engine, { createContext, toThrown = (errors) =>
 			if (policy === "throw") throw toThrown(errors);
 			return {
 				data: null,
+				deferred: null,
 				errors,
 				completed: Promise.resolve(errors)
 			};
@@ -817,15 +1019,29 @@ function createInProcessExecutor(engine, { createContext, toThrown = (errors) =>
 			if (subsequent) closeStream(subsequent);
 			throw toThrown(initial.errors);
 		}
-		if (!subsequent && !incremental.has(document)) return {
-			data: initial.data ? plainCopy(initial.data) : null,
-			...initial.errors && { errors: initial.errors },
-			completed: Promise.resolve(initial.errors ?? [])
-		};
+		if (!subsequent && !incremental.has(document)) {
+			const data$1 = initial.data ? plainCopy(initial.data) : null;
+			return {
+				data: data$1,
+				deferred: data$1 === null ? null : {},
+				...initial.errors && { errors: initial.errors },
+				completed: Promise.resolve(initial.errors ?? [])
+			};
+		}
 		const walker = createStreamWalker(document, operationName, variables);
-		const tree = createTree(collectDeferredFragments(document, walker.included), walker, policy, toThrown);
+		const tree = createTree(collectDeferredFragments(document, walker.included, walker.active), walker, policy, toThrown);
+		const data = tree.start(initial.data, initial.pending ?? []);
+		let view;
+		try {
+			view = project?.(document, operationName, variables, walker, data);
+		} catch (error) {
+			if (subsequent) closeStream(subsequent);
+			tree.fail(toError(error));
+			throw error;
+		}
 		const base = {
-			data: tree.start(initial.data, initial.pending ?? []),
+			data: view ? view.data : data,
+			deferred: view ? view.deferred : {},
 			...initial.errors && { errors: initial.errors }
 		};
 		if (!subsequent) return {
@@ -859,6 +1075,292 @@ function createInProcessExecutor(engine, { createContext, toThrown = (errors) =>
 			...base,
 			completed
 		};
+	};
+}
+
+//#endregion
+//#region src/graphql/remote-handler.ts
+/** The media type of a remote executor response: one `RemoteFrame` per line. */
+const REMOTE_CONTENT_TYPE = "application/x-ndjson";
+const isIterable = (result) => Symbol.asyncIterator in result;
+/**
+* The protocol side of a remote executor: the NDJSON framing of results and of the effects an operation
+* produced. Parsing, validation and the protections of the HTTP layer stay with the server it is mounted in.
+*/
+function createRemoteHandler(options = {}) {
+	const report = (error) => {
+		try {
+			options.onError?.(error);
+		} catch {}
+	};
+	const channels = /* @__PURE__ */ new WeakMap();
+	return {
+		emitterFor(request) {
+			const pending = [];
+			channels.set(request, pending);
+			return (name, ...[payload]) => void pending.push({
+				t: "effect",
+				n: name,
+				p: payload
+			});
+		},
+		respond(request, result) {
+			const pending = channels.get(request) ?? [];
+			const encoder = new TextEncoder();
+			const line = (frame) => encoder.encode(`${JSON.stringify(frame)}\n`);
+			const iterator = isIterable(result) ? result[Symbol.asyncIterator]() : void 0;
+			let first = true;
+			const body = new ReadableStream({
+				async pull(controller) {
+					try {
+						const part = iterator ? await iterator.next() : {
+							done: false,
+							value: result
+						};
+						for (const effect of pending.splice(0)) controller.enqueue(line(effect));
+						if (part.done) return controller.close();
+						const last = !iterator || part.value.hasNext === false;
+						if (last) {
+							await iterator?.return?.();
+							for (const effect of pending.splice(0)) controller.enqueue(line(effect));
+						}
+						controller.enqueue(line({
+							t: first ? "result" : "next",
+							r: part.value
+						}));
+						first = false;
+						if (last) controller.close();
+					} catch (error) {
+						for (const effect of pending.splice(0)) controller.enqueue(line(effect));
+						controller.enqueue(line({
+							t: "fail",
+							m: "Unexpected error."
+						}));
+						controller.close();
+						report(error);
+						try {
+							await iterator?.return?.();
+						} catch (cleanupError) {
+							report(cleanupError);
+						}
+					}
+				},
+				async cancel(reason) {
+					await iterator?.return?.(reason);
+				}
+			});
+			return new Response(body, { headers: {
+				"content-type": REMOTE_CONTENT_TYPE,
+				"cache-control": "no-store"
+			} });
+		}
+	};
+}
+
+//#endregion
+//#region src/graphql/remote-engine.ts
+/** The executor refused an operation or answered something that is not a result, for example with `401 token_expired`. */
+var RemoteExecutorError = class extends Error {
+	constructor(status, code) {
+		super(`The executor answered ${status}${code ? `: ${code}` : ""}`);
+		this.status = status;
+		this.code = code;
+		this.name = "RemoteExecutorError";
+	}
+};
+const revive = (part) => {
+	const toError$1 = (error) => {
+		const revived = new GraphQLError(error.message, {
+			path: error.path,
+			extensions: error.extensions
+		});
+		if (error.locations) Object.defineProperty(revived, "locations", {
+			value: error.locations,
+			enumerable: true
+		});
+		return revived;
+	};
+	const withErrors = (entry) => entry.errors ? {
+		...entry,
+		errors: entry.errors.map(toError$1)
+	} : entry;
+	const wire = part;
+	return {
+		...withErrors(wire),
+		...wire.incremental && { incremental: wire.incremental.map(withErrors) },
+		...wire.completed && { completed: wire.completed.map(withErrors) }
+	};
+};
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isPath = (value) => Array.isArray(value) && value.every((key) => typeof key === "string" || Number.isInteger(key) && key >= 0);
+const validEntries = (value, check) => value === void 0 || Array.isArray(value) && value.every((entry) => isObject(entry) && check(entry));
+const hasValidErrors = ({ errors }) => !(Array.isArray(errors) && errors.length === 0) && validEntries(errors, (error) => typeof error.message === "string" && (error.path === void 0 || isPath(error.path)) && (error.extensions === void 0 || isObject(error.extensions)) && validEntries(error.locations, (loc) => Number.isInteger(loc.line) && Number.isInteger(loc.column)));
+const isResult = (part, initial) => {
+	if (!isObject(part) || !hasValidErrors(part)) return false;
+	if (part.extensions !== void 0 && !isObject(part.extensions)) return false;
+	if (!validEntries(part.pending, (entry) => typeof entry.id === "string" && isPath(entry.path) && (entry.label === void 0 || typeof entry.label === "string"))) return false;
+	if (initial) return (part.data === null || isObject(part.data) || part.data === void 0 && part.errors !== void 0) && (part.hasNext === void 0 || typeof part.hasNext === "boolean") && part.incremental === void 0 && part.completed === void 0;
+	if (typeof part.hasNext !== "boolean" || part.data !== void 0) return false;
+	return validEntries(part.completed, (entry) => typeof entry.id === "string" && hasValidErrors(entry)) && validEntries(part.incremental, (entry) => hasValidErrors(entry) && (entry.id === void 0 ? isPath(entry.path) : typeof entry.id === "string") && (entry.subPath === void 0 || isPath(entry.subPath)) && (entry.items === void 0 ? entry.data === null || isObject(entry.data) : entry.data === void 0 && Array.isArray(entry.items)));
+};
+/** Whether a parsed line has the discriminator and the fields its reader uses. */
+const isFrame = (value) => {
+	if (typeof value !== "object" || value === null) return false;
+	const frame = value;
+	switch (frame.t) {
+		case "effect": return typeof frame.n === "string";
+		case "fail": return typeof frame.m === "string";
+		case "result":
+		case "next": return isResult(frame.r, frame.t === "result");
+		default: return false;
+	}
+};
+/** The frames of an NDJSON body; the reader is released when the consumer stops. */
+async function* readFrames(body) {
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	const parse$1 = (text) => {
+		let frame;
+		try {
+			frame = JSON.parse(text);
+		} catch {}
+		if (!isFrame(frame)) throw new Error("The executor sent a response that is not a frame stream");
+		return frame;
+	};
+	let buffer = "";
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const text = decoder.decode(value, { stream: true });
+			let offset = 0;
+			for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", offset)) {
+				const line = buffer + text.slice(offset, end);
+				buffer = "";
+				offset = end + 1;
+				if (line.trim()) yield parse$1(line);
+			}
+			buffer += text.slice(offset);
+		}
+		buffer += decoder.decode();
+		if (buffer.trim()) yield parse$1(buffer);
+	} finally {
+		await reader.cancel().catch(() => void 0);
+	}
+}
+/**
+* An {@link Engine} that sends the operation to an executor endpoint instead of running resolvers. It keeps the schema,
+* so `createInProcessExecutor` validates locally, it applies the executor's effects before it returns the
+* result they belong to, and it hands incremental parts back in graphql-js shape, so `Deferred`, `Streamed` and the
+* error policies work as for the local engine.
+*/
+function createRemoteEngine({ schema, url, fetch: transport, request, effects, rules = [] }) {
+	const target = new URL(url);
+	const service = target.protocol === "service:";
+	if (!target.hostname || target.username || target.password || !service && !["http:", "https:"].includes(target.protocol)) throw new Error("Expected an HTTP(S) or service:// GraphQL target without credentials.");
+	const allRules = [...specifiedRules, ...rules];
+	const printed = /* @__PURE__ */ new WeakMap();
+	async function executeIncrementally({ document, variableValues, operationName, contextValue }) {
+		const { headers, state, fetch: requestTransport, resolveConnection } = await request(contextValue);
+		let query = printed.get(document);
+		if (query === void 0) {
+			query = print(document);
+			printed.set(document, query);
+		}
+		const init = {
+			method: "POST",
+			redirect: "error",
+			signal: contextValue.signal,
+			headers: {
+				...Object.fromEntries(new Headers(headers)),
+				"content-type": "application/json",
+				accept: REMOTE_CONTENT_TYPE
+			},
+			body: JSON.stringify({
+				query,
+				variables: variableValues,
+				operationName,
+				extensions: { state }
+			})
+		};
+		let response;
+		if (service) {
+			if (!resolveConnection) throw new Error(`No GraphQL connection resolver for service "${target.hostname}".`);
+			const connection = await resolveConnection(new URL(target));
+			contextValue.signal.throwIfAborted();
+			response = await connection.fetch(connection.url.href, init);
+		} else response = await (requestTransport ?? transport ?? globalThis.fetch)(target.href, init);
+		if (!response.body || !(response.headers.get("content-type") ?? "").startsWith(REMOTE_CONTENT_TYPE)) {
+			const json = await response.json().catch(() => void 0);
+			const body = typeof json === "object" && json !== null ? json : {};
+			if (Array.isArray(body.errors) && isResult(body, true)) return revive(body);
+			throw new RemoteExecutorError(response.status, typeof body.error === "string" ? body.error : void 0);
+		}
+		const frames = readFrames(response.body);
+		/** The next result part; the effects before it are applied first. */
+		const nextPart = async (expected) => {
+			for (;;) {
+				const { done, value: frame } = await frames.next();
+				if (done) return void 0;
+				if (frame.t === "effect") {
+					if (!Object.hasOwn(effects, frame.n)) throw new Error(`The executor sent the effect "${frame.n}", which this project does not handle`);
+					await effects[frame.n](contextValue, frame.p);
+				} else if (frame.t === "fail") throw new Error(frame.m);
+				else if (frame.t === expected) return revive(frame.r);
+				else throw new Error("The executor sent a result frame out of order");
+			}
+		};
+		let initial;
+		try {
+			initial = await nextPart("result");
+			if (!initial) throw new Error("The executor closed the response without a result");
+		} catch (error) {
+			await frames.return();
+			throw error;
+		}
+		if (!initial.hasNext) {
+			await frames.return();
+			return initial;
+		}
+		const subsequentResults = (async function* () {
+			try {
+				for (;;) {
+					const part = await nextPart("next");
+					if (!part) return;
+					yield part;
+					if (!part.hasNext) return;
+				}
+			} finally {
+				await frames.return();
+			}
+		})();
+		const closeParts = subsequentResults.return.bind(subsequentResults);
+		subsequentResults.return = async (value) => {
+			await frames.return();
+			return closeParts(value);
+		};
+		return {
+			initialResult: initial,
+			subsequentResults
+		};
+	}
+	return {
+		schema,
+		rules: allRules.slice(specifiedRules.length),
+		validate: (document) => validate(schema, document, allRules),
+		executeIncrementally,
+		async execute(args) {
+			const result = await executeIncrementally(args);
+			if (!("initialResult" in result)) return result;
+			return (async function* () {
+				try {
+					yield result.initialResult;
+					yield* result.subsequentResults;
+				} finally {
+					await result.subsequentResults.return();
+				}
+			})();
+		}
 	};
 }
 
@@ -1015,5 +1517,5 @@ function composeSchema(base, extensions = [], { unresolvedRootFields = "not-impl
 }
 
 //#endregion
-export { composeSchema, createEngine, createInProcessExecutor };
+export { REMOTE_CONTENT_TYPE, RemoteExecutorError, composeSchema, createEngine, createInProcessExecutor, createRemoteEngine, createRemoteHandler };
 //# sourceMappingURL=graphql.js.map

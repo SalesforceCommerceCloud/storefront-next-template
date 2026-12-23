@@ -19,7 +19,7 @@ import { loadGraphqlOperationsApi } from '../../graphql/load-api.js';
 
 export default class Generate extends Command {
     static description =
-        'Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types and the schema file, exactly as the build does. Needs the GraphQL operations plugin, which `storefrontNext({ graphql })` adds to the Vite config of the project.';
+        'Generate the typed GraphQL operations, the persisted-operations manifest, the resolver types, the effect types and the schema file, exactly as the build does. Needs the GraphQL operations plugin, which `storefrontNext({ graphql })` adds to the Vite config of the project.';
 
     static examples = ['<%= config.bin %> <%= command.id %>', '<%= config.bin %> <%= command.id %> --check'];
 
@@ -29,12 +29,21 @@ export default class Generate extends Command {
             description: 'Write nothing; fail and list the files that are out of date (for CI)',
             default: false,
         }),
+        'if-present': Flags.boolean({
+            description:
+                'Succeed with "nothing to generate" when the project has no GraphQL operations plugin (a project without a schema source)',
+            default: false,
+        }),
     };
 
     async run(): Promise<void> {
         const { flags } = await this.parse(Generate);
         const api = await loadGraphqlOperationsApi(flags['project-directory']);
         if (!api) {
+            if (flags['if-present']) {
+                this.log('No GraphQL operations plugin in this project: nothing to generate.');
+                return;
+            }
             this.error(
                 `No generating GraphQL operations plugin found in the Vite config of ${flags['project-directory']}. Pass \`graphql\` to \`storefrontNext()\` and check that its schema module exists and that \`graphql\` and \`@graphql-codegen/visitor-plugin-common\` are installed, or run the command in the project that has the GraphQL feature. A plugin with \`generate: false\` leaves generation to GraphQL Code Generator: run graphql-codegen instead.`
             );

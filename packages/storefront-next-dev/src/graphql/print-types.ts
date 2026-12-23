@@ -58,6 +58,7 @@ export function printShape(shape: Shape): string {
             return `Array<${printShape(shape.item)}>`;
         case 'streamed': {
             const item = printShape(shape.item);
+            if (shape.alternate) return `Array<${printShape(shape.alternate)}> | Streamed<${item}>`;
             return shape.maybe ? `Array<${item}> | Streamed<${item}>` : `Streamed<${item}>`;
         }
         case 'deferred': {

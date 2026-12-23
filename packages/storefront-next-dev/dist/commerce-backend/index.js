@@ -3,7 +3,7 @@ import path, { dirname, join, relative } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import chalk from "chalk";
 import { createRequire } from "module";
-import { trimSource } from "@salesforce/storefront-next-runtime/extensions";
+import { isExtensionEnabled, trimSource } from "@salesforce/storefront-next-runtime/extensions";
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join as join$1 } from "node:path";
@@ -503,6 +503,40 @@ function assertRequiredExtensions(selected, required) {
 //#endregion
 //#region src/extensibility/dependency-utils.ts
 /**
+* Reverse lookup: find immediate extensions that depend on this one.
+* Example: getDependents('Store Locator', config) → ['BOPIS']
+*
+* @param extensionKey - The extension key to find dependents for
+* @param config - The extension configuration
+* @returns Array of extension keys that directly depend on this extension
+*/
+function getDependents(extensionKey, config) {
+	const dependents = [];
+	for (const [key, extension] of Object.entries(config.extensions)) if ((extension.dependencies || []).includes(extensionKey)) dependents.push(key);
+	return dependents;
+}
+/**
+* Resolve full transitive dependent chain in reverse topological order (dependents first).
+* Example: resolveDependents('Store Locator', config) → ['BOPIS', 'Store Locator']
+*
+* @param extensionKey - The extension key to resolve dependents for
+* @param config - The extension configuration
+* @returns Array of extension keys in reverse topological order (dependents first, then the extension itself)
+*/
+function resolveDependents(extensionKey, config) {
+	const visited = /* @__PURE__ */ new Set();
+	const result = [];
+	function visit(key) {
+		if (visited.has(key)) return;
+		visited.add(key);
+		const dependents = getDependents(key, config);
+		for (const dep of dependents) visit(dep);
+		result.push(key);
+	}
+	visit(extensionKey);
+	return result;
+}
+/**
 * Reject registries where one extension key contains another. The trimmer matches markers by
 * substring, so a marker for `SFDC_EXT_STORE_LOCATOR` would also match a key `SFDC_EXT_STORE`.
 *
@@ -515,6 +549,26 @@ function validateNoOverlappingKeys(config) {
 		const other = keys.find((candidate) => candidate !== key && candidate.includes(key));
 		if (other) throw new Error(`Extension key ${key} is contained in ${other}; markers are matched by substring, so keys must not overlap`);
 	}
+}
+/**
+* Resolve dependents for multiple extensions, merging and deduplicating the results.
+* Returns all dependents in reverse topological order (uninstall order).
+*
+* @param extensionKeys - Array of extension keys to resolve dependents for
+* @param config - The extension configuration
+* @returns Array of all extension keys in reverse topological order (dependents first)
+*/
+function resolveDependentsForMultiple(extensionKeys, config) {
+	const allDeps = /* @__PURE__ */ new Set();
+	const result = [];
+	for (const key of extensionKeys) {
+		const deps = resolveDependents(key, config);
+		for (const dep of deps) if (!allDeps.has(dep)) {
+			allDeps.add(dep);
+			result.push(dep);
+		}
+	}
+	return result;
 }
 
 //#endregion
@@ -1010,18 +1064,19 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 		if (meta.folder) resolveExtensionFolder(extensionsDirectory, meta.folder);
 		validateExtensionFiles(meta);
 	}
-	assertRequiredExtensions(Object.keys(extensions).filter((key) => extensions[key]), extensionConfig?.required);
+	const enabledKeys = Object.keys(extensions).filter((key) => extensions[key] && (!options.preserveEnabled || isExtensionEnabled(configuredExtensions[key])));
+	assertRequiredExtensions(enabledKeys, extensionConfig?.required);
 	if (Object.keys(extensions).length === 0) {
 		logger.debug("No targets found, skipping trim");
 		return;
 	}
 	const disabledKeys = Object.keys(extensions).filter((key) => extensions[key] === false);
-	const enabledKeys = Object.keys(extensions).filter((key) => extensions[key]);
 	for (const key of disabledKeys) assertExtensionFilesRemovable(directory, configuredExtensions[key]);
 	for (const key of enabledKeys) assertExtensionFilesHoistable(directory, configuredExtensions[key]);
 	for (const key of enabledKeys) hoistExtensionFiles(directory, configuredExtensions[key]);
 	const scriptEdits = [];
-	for (const key of disabledKeys) {
+	const scriptOrder = resolveDependentsForMultiple(disabledKeys, { extensions: configuredExtensions }).filter((key) => disabledKeys.includes(key));
+	for (const key of scriptOrder) {
 		const script = configuredExtensions[key]?.uninstallationInstructions;
 		if (isUninstallScript(script)) {
 			const edited = await runUninstallScript(directory, script, options.strict === true);
@@ -1030,11 +1085,11 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 	}
 	const modifiedFiles = [...scriptEdits, ...processSourceDirectory(directory, (filePath) => processFile(filePath, extensions))];
 	if (extensionConfig?.extensions) {
-		modifiedFiles.push(updateExtensionConfig(directory, extensions));
+		modifiedFiles.push(updateExtensionConfig(directory, extensions, options.preserveEnabled));
 		for (const key of disabledKeys) removeExtensionFiles(directory, configuredExtensions[key]);
 		deleteExtensionFolders(directory, extensions, extensionConfig);
 	}
-	await regenerateExtensionOutputs(directory, extensions, configuredExtensions);
+	await regenerateExtensionOutputs(directory, extensions, configuredExtensions, enabledKeys);
 	formatFilesWithBundledBiome(directory, modifiedFiles.filter((filePath) => fs.existsSync(filePath)));
 	const endTime = Date.now();
 	logger.debug(`Trim extensions took ${endTime - startTime}ms`);
@@ -1046,7 +1101,7 @@ async function trimExtensions(directory, selectedExtensions, extensionConfig, op
 * A schema whose metadata names a disabled extension (`"extension": "<key>"` in its
 * `.meta.json`) is deleted, with its generated types, before the registry is rebuilt.
 */
-async function regenerateExtensionOutputs(directory, extensions, configuredExtensions) {
+async function regenerateExtensionOutputs(directory, extensions, configuredExtensions, enabledKeys) {
 	const scapiDir = path.join(directory, "src", "scapi");
 	if (fs.existsSync(path.join(scapiDir, "custom-clients.ts"))) {
 		const schemasDir = path.join(scapiDir, "schemas");
@@ -1059,7 +1114,7 @@ async function regenerateExtensionOutputs(directory, extensions, configuredExten
 	}
 	await aggregateExtensionLocales({
 		projectDirectory: directory,
-		selectedExtensions: Object.fromEntries(Object.entries(configuredExtensions).filter(([key, meta]) => extensions[key] && meta.folder).map(([, meta]) => [meta.folder, true])),
+		selectedExtensions: Object.fromEntries(enabledKeys.map((key) => configuredExtensions[key].folder).filter(Boolean).map((folder) => [folder, true])),
 		silent: true
 	});
 }
@@ -1068,12 +1123,12 @@ async function regenerateExtensionOutputs(directory, extensions, configuredExten
 * @param projectDirectory - The project directory
 * @param extensionSelections - The selected extensions
 */
-function updateExtensionConfig(projectDirectory, extensionSelections) {
+function updateExtensionConfig(projectDirectory, extensionSelections, preserveEnabled = false) {
 	const extensionConfigPath = path.join(projectDirectory, "src", "extensions", "config.json");
 	const extensionConfig = JSON.parse(fs.readFileSync(extensionConfigPath, "utf8"));
 	Object.keys(extensionConfig.extensions).forEach((extensionKey) => {
 		if (!extensionSelections[extensionKey]) delete extensionConfig.extensions[extensionKey];
-		else extensionConfig.extensions[extensionKey].enabled = true;
+		else if (!preserveEnabled) extensionConfig.extensions[extensionKey].enabled = true;
 	});
 	const json = JSON.stringify(extensionConfig, null, 4);
 	fs.writeFileSync(extensionConfigPath, json, "utf8");

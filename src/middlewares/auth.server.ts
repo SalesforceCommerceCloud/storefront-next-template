@@ -78,6 +78,7 @@ import {
     COOKIE_AUTH_RECOVERY_GUARD,
     getAuthRecoveryStage,
     authTokenInvalidApiContext,
+    signedUsidContext,
     type AuthRecoveryStage,
 } from '@/middlewares/auth.utils';
 import { isAbsoluteURL, getBasePath, getSafeReturnUrl } from '@/lib/utils';
@@ -1900,6 +1901,9 @@ const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }
         if (clientContextToken) {
             authCache.ref = unpackStorage<AuthData>(authStorage);
             authPromiseCache.ref = createAuthPromise(context, authCache.ref);
+            // The session keeps the verified raw USID; the signed value is what another deployment verifies.
+            const signedUsid = signedUsidCookieAction?.value ?? usidCookieValue;
+            if (signedUsid) context.set(signedUsidContext, signedUsid);
         }
         if (migratedLegacyGuest && cookieHeader && migrationClients) {
             const basket = parseBasketCookie(cookieHeader);

@@ -22,7 +22,7 @@ import { asApiClients, createRouterContext, serveEngine } from '@/graphql/__fixt
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { ApiError } from '@/scapi';
-import { createExecutor } from '@/graphql/execute.server';
+import { createExecutor } from '@/graphql/execute/local.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
 
@@ -230,7 +230,7 @@ describe('Mutation.setCheckoutEmail', () => {
             params: { path: { basketId: 'b1' } },
             body: { email: 'a@example.com' },
         });
-        expect(s.session.setBasket).toHaveBeenCalledWith(expect.objectContaining({ basketId: 'b1' }));
+        expect(s.session.apply).toHaveBeenCalledWith('basket', expect.objectContaining({ basketId: 'b1' }));
     });
 
     test('uses the session basket, not a client basketId', async () => {
@@ -278,7 +278,7 @@ describe('Mutation.setCheckoutEmail', () => {
         expect(body.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
         expect(body.errors?.[0]?.message).toBe(message);
         expect(s.clients.shopperBasketsV2.updateCustomerForBasket).not.toHaveBeenCalled();
-        expect(s.session.setBasket).not.toHaveBeenCalled();
+        expect(s.session.apply).not.toHaveBeenCalled();
     });
 
     test('masks a SCAPI failure', async () => {
@@ -312,7 +312,7 @@ describe('Mutation.setShippingAddress', () => {
             body: { ...ADDRESS, address2: undefined, phone: '555' },
         });
         expect(s.clients.shopperBasketsV2.updateShippingMethodForShipment).not.toHaveBeenCalled();
-        expect(s.session.setBasket).toHaveBeenCalledTimes(1);
+        expect(s.session.apply).toHaveBeenCalledTimes(1);
     });
 
     test('publishes the address result and then the method swap to the session', async () => {
@@ -330,7 +330,7 @@ describe('Mutation.setShippingAddress', () => {
 
         await send(s, set());
 
-        expect(s.session.setBasket.mock.calls.map(([basket]) => basket.basketId)).toEqual([
+        expect(s.session.apply.mock.calls.map(([, basket]) => (basket as { basketId: string }).basketId)).toEqual([
             'after-address',
             'after-method',
         ]);
@@ -506,7 +506,7 @@ describe('Mutation.setPaymentCard', () => {
         });
         expect(callBody(b(s).updateBillingAddressForBasket)).toEqual(ADDRESS);
         // After the add, after the removal, and the final billing result.
-        expect(s.session.setBasket).toHaveBeenCalledTimes(3);
+        expect(s.session.apply).toHaveBeenCalledTimes(3);
         expect(JSON.stringify(Object.values(b(s)).flatMap((mock) => (mock as Mock).mock.calls))).not.toContain(CARD);
         expect(text).not.toContain(CARD);
     });
@@ -837,13 +837,13 @@ describe('Mutation.placeOrder', () => {
     test('clears the session basket once the order exists, and keeps it when ordering fails', async () => {
         const s = setup();
         await send(s, place);
-        expect(s.session.clearBasket).toHaveBeenCalledTimes(1);
+        expect(s.session.apply).toHaveBeenCalledWith('basketCleared');
         expect(s.session.basketId()).toBeNull();
 
         const failing = setup();
         failing.clients.shopperOrders.createOrder = rejection('payment declined detail');
         await send(failing, place);
-        expect(failing.session.clearBasket).not.toHaveBeenCalled();
+        expect(failing.session.apply).not.toHaveBeenCalled();
         expect(failing.session.basketId()).toBe('b1');
     });
 
@@ -882,7 +882,7 @@ describe('SCAPI 4xx errors', () => {
         const { body } = await send(s, 'mutation { placeOrder { orderNo } }');
 
         expect(body.errors?.[0]?.extensions?.code).toBe('UNPROCESSABLE');
-        expect(s.session.clearBasket).not.toHaveBeenCalled();
+        expect(s.session.apply).not.toHaveBeenCalled();
     });
 });
 
@@ -891,7 +891,7 @@ describe('mutations of one operation', () => {
         const s = setup({ basketId: 'b1' });
         const baskets = s.clients.shopperBasketsV2;
         baskets.updateCustomerForBasket = vi.fn(() => {
-            s.session.setBasket({ basketId: 'b2' });
+            void s.session.apply('basket', { basketId: 'b2' });
             return Promise.resolve({ data: { ...READY, basketId: 'b2' } });
         });
 
@@ -919,7 +919,7 @@ describe('basket access', () => {
         expect(body.errors?.[0]?.message).toBe('Not found.');
         expect(body.errors?.[0]?.extensions?.code).toBe('NOT_FOUND');
         expect(text).not.toContain('foreign');
-        expect(s.session.setBasket).not.toHaveBeenCalled();
+        expect(s.session.apply).not.toHaveBeenCalled();
     });
 
     test('shippingMethods is null when SCAPI refuses the basket with 403', async () => {
@@ -938,7 +938,7 @@ describe('basket access', () => {
         const { body } = await send(s, 'mutation { setCheckoutEmail(input: { email: "a@example.com" }) { basketId } }');
 
         expect(body.errors?.[0]?.message).toBe('Unexpected error.');
-        expect(s.session.setBasket).not.toHaveBeenCalled();
+        expect(s.session.apply).not.toHaveBeenCalled();
     });
 });
 

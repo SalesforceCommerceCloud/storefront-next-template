@@ -404,8 +404,12 @@ function resolveOperationPaths(projectDirectory, options) {
 	const schemaModule = source.module ? resolveInside(root, source.module, "schema module") : void 0;
 	const manifest = options.http?.manifest ? resolveInside(root, options.http.manifest, "manifest") : void 0;
 	const resolverTypes = options.resolverTypes ? resolveInside(root, options.resolverTypes.file, "resolverTypes.file") : void 0;
+	const effectTypes = options.effectTypes ? resolveInside(root, options.effectTypes.file, "effectTypes.file") : void 0;
+	const effectHandlers = options.effectTypes ? resolveInside(root, options.effectTypes.handlers.module, "effectTypes.handlers.module") : void 0;
+	if (options.effectTypes?.tsconfig) resolveInside(root, options.effectTypes.tsconfig, "effectTypes.tsconfig");
 	for (const { directory } of trees) if (isInside(directory, schema) || manifest && isInside(directory, manifest) || directory === sourceDirectory) throw new Error("An output directory must not contain the schema, the manifest or the whole source directory");
 	if (resolverTypes && (resolverTypes === schema || resolverTypes === schemaModule || resolverTypes === manifest || trees.some(({ directory }) => isInside(directory, resolverTypes)))) throw new Error("resolverTypes.file must not be the schema, the schema module or the manifest, nor inside an output directory");
+	if (effectTypes && (effectTypes === schema || effectTypes === schemaModule || effectTypes === manifest || effectTypes === resolverTypes || effectTypes === effectHandlers || trees.some(({ directory }) => isInside(directory, effectTypes)))) throw new Error("effectTypes.file must not be the schema, the schema module, the manifest, the resolver types file or the handlers module, nor inside an output directory");
 	return {
 		root,
 		schema,
@@ -414,6 +418,8 @@ function resolveOperationPaths(projectDirectory, options) {
 		trees,
 		manifest,
 		resolverTypes,
+		effectTypes,
+		effectHandlers,
 		isExcluded
 	};
 }
@@ -440,6 +446,7 @@ async function generateGraphqlOperations(projectDirectory, options, index) {
 			paths.schema,
 			contractPaths(paths.schema).draft,
 			...paths.resolverTypes ? [paths.resolverTypes] : [],
+			...paths.effectTypes ? [paths.effectTypes] : [],
 			...paths.trees.map((tree) => tree.directory)
 		],
 		isExcluded: paths.isExcluded,
@@ -486,11 +493,23 @@ async function generateGraphqlOperations(projectDirectory, options, index) {
 		};
 		if (write(paths.resolverTypes, text)) written.push(posixRelative(paths.root, paths.resolverTypes));
 	}
+	let effectSources = [];
+	if (paths.effectTypes && options.effectTypes) {
+		const { readEffectTypes } = await import("./chunks/generate-effect-types.js");
+		const { text, files } = await readEffectTypes({
+			...options.effectTypes,
+			root: paths.root,
+			header: generatedHeader(options.copyrightYear ?? (/* @__PURE__ */ new Date()).getFullYear())
+		});
+		effectSources = files;
+		if (write(paths.effectTypes, text)) written.push(posixRelative(paths.root, paths.effectTypes));
+	}
 	const inlineFiles = [...new Set(sources.filter((source) => source.inline).map((source) => resolve(paths.root, source.file)))];
 	return {
 		operations: generated.operations,
 		skipped: generated.inProcess?.skipped ?? [],
 		inlineFiles,
+		effectSources,
 		written,
 		removed
 	};
@@ -646,6 +665,10 @@ function graphqlOperationsPlugin(pluginOptions) {
 	const appBuild = new AsyncLocalStorage();
 	let alias;
 	let schemaDependencies = /* @__PURE__ */ new Set();
+	/** The modules the effect types were read from at the last generation, handlers module included. */
+	let effectDependencies = /* @__PURE__ */ new Set();
+	/** Adds files to the dev server's watcher; set once the server is configured. */
+	let watchFiles;
 	/** What the schema sync left in the contract and the exceptions file; a watcher event for that content is the sync's own echo. */
 	const syncedContent = /* @__PURE__ */ new Map();
 	/** The resolved paths; generating mode validates all of them, transform-only mode has no schema or manifest to validate. */
@@ -684,6 +707,8 @@ function graphqlOperationsPlugin(pluginOptions) {
 			schemaReady = !blocked;
 		}
 		const result = await generateGraphqlOperations(root, options, index);
+		effectDependencies = new Set(result.effectSources.map(canonical));
+		watchFiles?.(result.effectSources);
 		for (const skipped of result.skipped) logger.warn(skippedOperationWarning(skipped));
 		if (result.written.length || result.removed.length) logger.info(`GraphQL operations: ${result.operations.length} found, ${result.written.length} written, ${result.removed.length} removed`);
 		return {
@@ -728,6 +753,12 @@ function graphqlOperationsPlugin(pluginOptions) {
 			server.watcher.add(paths.schemaModule);
 			server.watcher.add(exceptions);
 		}
+		const handlersModule = paths.effectHandlers && canonical(paths.effectHandlers);
+		if (paths.effectHandlers) server.watcher.add(paths.effectHandlers);
+		watchFiles = (files) => {
+			for (const file of files) server.watcher.add(file);
+		};
+		watchFiles([...effectDependencies]);
 		const modules = graphqlModules();
 		/** Whether the file is a TypeScript file that has placeholders now or had them at the last generation. */
 		const holdsInlineOperations = (absolute) => {
@@ -745,7 +776,7 @@ function graphqlOperationsPlugin(pluginOptions) {
 		const isRelevant = (file) => {
 			const absolute = canonical(file);
 			if (absolute === draft) return false;
-			return absolute === paths.schema || paths.schemaModule !== void 0 && absolute === exceptionsFile || schemaDependencies.has(absolute) || isInside(paths.sourceDirectory, absolute) && !paths.trees.some((tree) => isInside(tree.directory, absolute)) && !paths.isExcluded(absolute) && (isOperationDocument(absolute) || holdsInlineOperations(absolute));
+			return absolute === paths.schema || absolute === handlersModule || effectDependencies.has(absolute) || paths.schemaModule !== void 0 && absolute === exceptionsFile || schemaDependencies.has(absolute) || isInside(paths.sourceDirectory, absolute) && !paths.trees.some((tree) => isInside(tree.directory, absolute)) && !paths.isExcluded(absolute) && (isOperationDocument(absolute) || holdsInlineOperations(absolute));
 		};
 		/** @returns Whether the page was told to reload. */
 		const finish = (result) => {

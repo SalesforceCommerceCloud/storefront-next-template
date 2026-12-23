@@ -18,7 +18,8 @@
  */
 import type { Deferred, InProcessDocument } from "@salesforce/storefront-next-runtime/graphql";
 
-export type HttpInlineQuery = { alphaItem: { id: string; tag: Deferred<string | null>; } | null; };
+export type HttpInlineQuery = { alphaItem: { id: string; } | null; };
+export type HttpInlineQueryDeferred = { alphaItem: { __defer_0: Deferred<{ tag: string | null; }>; } | null; };
 export type HttpInlineQueryVariables = Record<string, never>;
 
-export const HttpInlineDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"HttpInline"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"alphaItem"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"InlineFragment","directives":[{"kind":"Directive","name":{"kind":"Name","value":"defer"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"tag"}}]}}]}}]}}]} as unknown as InProcessDocument<HttpInlineQuery, HttpInlineQueryVariables>;
+export const HttpInlineDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"HttpInline"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"alphaItem"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"InlineFragment","directives":[{"kind":"Directive","name":{"kind":"Name","value":"defer"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"tag"}}]}}]}}]}}]} as unknown as InProcessDocument<HttpInlineQuery, HttpInlineQueryVariables, HttpInlineQueryDeferred>;

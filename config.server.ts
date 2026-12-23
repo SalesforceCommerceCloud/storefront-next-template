@@ -34,10 +34,16 @@ import generatedExtensionConfig from './src/extensions/config/index';
 // the AST validator forbids process.env, so server-only secrets must be read from process.env
 // in a route handler.
 import generatedServerExtensionConfig from './src/extensions/config/server';
+// @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+import sessionRoutes from './src/extensions/auth-sessions/lib/routes';
+// @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
 // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 // The GraphQL endpoint paths, so the prefix exclusion below cannot drift from the routes themselves.
 import graphqlRoutes from './src/extensions/graphql-transport-http/lib/routes';
 // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+import graphqlExecutorRoutes from './src/extensions/graphql-transport-remote/lib/routes';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
 
 export const protectedConfigPaths = [
     'app__engagement__adapters__einstein',
@@ -912,11 +918,19 @@ export default defineConfig<Config>(
                 excludeRoutes: [
                     '/resource/**',
                     '/action/**',
+                    // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+                    `${sessionRoutes.sessions}/**`,
+                    // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
                     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
-                    // The GraphQL and the headless session endpoints are served at one path for all sites; clients
+                    // The GraphQL endpoints are served at one path for all sites; clients
                     // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
                     ...Object.values(graphqlRoutes).map((route) => `${route}/**`),
                     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
+                    // The executor endpoint is served at one path for all sites; the calling storefront names site and
+                    // locale in headers (docs/README-GRAPHQL-EXECUTE.md).
+                    ...Object.values(graphqlExecutorRoutes).map((route) => `${route}/**`),
+                    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
                     // robots.txt is crawled at the origin root, not under /:siteId/:localeId.
                     '/robots.txt',
                 ],

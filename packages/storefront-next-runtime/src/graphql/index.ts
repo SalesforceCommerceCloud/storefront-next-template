@@ -19,6 +19,21 @@
  */
 export { createEngine } from './engine';
 export { createInProcessExecutor } from './in-process';
+export {
+    createRemoteEngine,
+    RemoteExecutorError,
+    type RemoteConnection,
+    type RemoteConnectionResolver,
+    type RemoteEngineOptions,
+    type RemoteRequest,
+} from './remote-engine';
+export {
+    createRemoteHandler,
+    REMOTE_CONTENT_TYPE,
+    type RemoteHandler,
+    type RemoteHandlerOptions,
+    type RemoteResult,
+} from './remote-handler';
 export { composeSchema, type ComposeSchemaOptions, type SchemaExtension } from './schema';
 export type {
     Deferred,
@@ -30,15 +45,21 @@ export type {
     FieldMiddleware,
     IncrementalResults,
     InProcessArgs,
+    InProcessDeferredOf,
     InProcessDocument,
+    InProcessExecutor,
     InProcessExecutorOptions,
     InProcessOperation,
     InProcessResult,
     InProcessResultOf,
     InProcessVariablesOf,
+    EffectArgs,
+    EffectEmitter,
+    EffectHandlers,
     OperationContext,
     OperationEvent,
     OperationHandle,
     OperationMiddleware,
+    RemoteFrame,
     Streamed,
 } from './types';

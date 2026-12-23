@@ -16,6 +16,7 @@
 /** The router-context session: basket and customer come from the request's auth and basket state. */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { RouterContextProvider } from 'react-router';
+import { loggerContext } from '@/lib/logger.server';
 import { loginRegisteredUser, updateAuth } from '@/middlewares/auth.server';
 import {
     authContext,
@@ -25,7 +26,7 @@ import {
     publishRequestAuth,
 } from '@/middlewares/auth.utils';
 import { basketMetadataContext, basketResourceContext } from '@/middlewares/basket.server';
-import { createBearerSession, createRouterSession, toSessionTokens } from './session.server';
+import { createBearerSession, createForwardedSession, createRouterSession, toSessionTokens } from './session.server';
 
 vi.mock('@/middlewares/auth.server', () => ({ loginRegisteredUser: vi.fn(), updateAuth: vi.fn() }));
 
@@ -49,13 +50,13 @@ beforeEach(() => {
 });
 
 describe('basket', () => {
-    test('is empty until a basket is set, then tracks it, then clears', () => {
+    test('is empty until a basket is set, then tracks it, then clears', async () => {
         const { session } = sessionFor(undefined);
 
         expect(session.basketId()).toBeNull();
-        session.setBasket({ basketId: 'b1', productItems: [] });
+        await session.apply('basket', { basketId: 'b1', productItems: [] });
         expect(session.basketId()).toBe('b1');
-        session.clearBasket();
+        await session.apply('basketCleared');
         expect(session.basketId()).toBeNull();
     });
 });
@@ -106,6 +107,18 @@ describe('signIn', () => {
         expect(updateAuth).toHaveBeenCalledWith(routerContext, tokens);
     });
 
+    test('works when called detached from the session', async () => {
+        const tokens = { access_token: 'new-at' };
+        vi.mocked(loginRegisteredUser).mockResolvedValueOnce(tokens as never);
+        const { routerContext, session } = sessionFor({ userType: 'registered' });
+        // oxlint-disable-next-line typescript/unbound-method -- the point of the test: the method must not need `this`
+        const { signIn } = session;
+
+        await signIn('jane@example.com', 'N3w!Passw0rd');
+
+        expect(updateAuth).toHaveBeenCalledWith(routerContext, tokens);
+    });
+
     test('leaves the session untouched when logging in fails', async () => {
         vi.mocked(loginRegisteredUser).mockRejectedValueOnce(new Error('SLAS unavailable'));
         const { session } = sessionFor({ userType: 'registered' });
@@ -119,7 +132,7 @@ describe('cookie session mode', () => {
     test('is a cookie session, ignores a client basket id, and hands back no tokens on sign-in', async () => {
         vi.mocked(loginRegisteredUser).mockResolvedValueOnce({ access_token: 'at' } as never);
         const { session } = sessionFor(undefined);
-        session.setBasket({ basketId: 'own', productItems: [] });
+        await session.apply('basket', { basketId: 'own', productItems: [] });
 
         expect(session.basketId('client-chosen')).toBe('own');
         expect(await session.signIn('a@b.c', 'pw')).toBeNull();
@@ -227,11 +240,11 @@ describe('createBearerSession', () => {
         expect(await session.customer()).toBeNull();
     });
 
-    test('setBasket and clearBasket change nothing', () => {
+    test('apply changes nothing', async () => {
         const { session } = bearer(GUEST_BEARER);
 
-        session.setBasket({ basketId: 'b-1', productItems: [] });
-        session.clearBasket();
+        await session.apply('basket', { basketId: 'b-1', productItems: [] });
+        await session.apply('basketCleared');
 
         expect(session.basketId()).toBeNull();
         expect(updateAuth).not.toHaveBeenCalled();
@@ -254,5 +267,111 @@ describe('createBearerSession', () => {
         expect(loginRegisteredUser).toHaveBeenCalledWith(routerContext, 'jane@example.com', 'pw', { signal });
         expect(tokens).toMatchObject({ accessToken: 'new-at', refreshToken: 'new-rt', customerId: 'customer-1' });
         expect(updateAuth).not.toHaveBeenCalled();
+    });
+});
+
+const forwardedBasket = { basketId: 'b-2', productItems: [] } as never;
+
+function forwardedSetup(state: { basketId: string | null; currency?: string } = { basketId: 'b-1' }) {
+    const routerContext = new RouterContextProvider();
+    const effects: { name: string; payload?: unknown }[] = [];
+    const session = createForwardedSession(
+        routerContext,
+        { currency: 'USD', ...state },
+        (name, ...[payload]) => void effects.push({ name, payload })
+    );
+    return { routerContext, effects, session };
+}
+
+describe('createForwardedSession', () => {
+    test('uses the forwarded basket id and ignores the one a client names', () => {
+        const { session } = forwardedSetup();
+
+        expect(session.basketId()).toBe('b-1');
+        expect(session.basketId('someone-elses')).toBe('b-1');
+    });
+
+    test.each([
+        ['no basket', null],
+        ['a malformed id', 'a/../b'],
+    ])('has no basket for %s', (_name, basketId) => {
+        expect(forwardedSetup({ basketId }).session.basketId()).toBeNull();
+    });
+
+    test('tracks a new basket for the rest of the request and emits it', async () => {
+        const { session, effects } = forwardedSetup({ basketId: null });
+
+        await session.apply('basket', forwardedBasket);
+
+        expect(session.basketId()).toBe('b-2');
+        expect(effects).toEqual([{ name: 'basket', payload: forwardedBasket }]);
+    });
+
+    test('tracks no basket for a basket effect without an id', async () => {
+        const { session, effects } = forwardedSetup();
+        const unnamed = { productItems: [] } as never;
+
+        await session.apply('basket', unnamed);
+
+        expect(session.basketId()).toBeNull();
+        expect(effects).toEqual([{ name: 'basket', payload: unnamed }]);
+    });
+
+    test('forgets a cleared basket and emits the removal', async () => {
+        const { session, effects } = forwardedSetup();
+
+        await session.apply('basketCleared');
+
+        expect(session.basketId()).toBeNull();
+        expect(effects).toEqual([{ name: 'basketCleared', payload: undefined }]);
+    });
+
+    test.each(['success', 'failure'])('audits sign-in %s without credentials or tokens', async (outcome) => {
+        const { session, routerContext } = forwardedSetup();
+        const warn = vi.fn();
+        routerContext.set(loggerContext, { warn } as never);
+        if (outcome === 'success') {
+            vi.mocked(loginRegisteredUser).mockResolvedValueOnce({ access_token: 'secret' } as never);
+            await session.signIn('shopper@example.com', 'password');
+        } else {
+            const error = new Error('sensitive detail');
+            vi.mocked(loginRegisteredUser).mockRejectedValueOnce(error);
+            await expect(session.signIn('shopper@example.com', 'password')).rejects.toBe(error);
+        }
+        expect(warn).toHaveBeenCalledExactlyOnceWith('[GraphQL] Auth audit', {
+            category: 'auth-audit',
+            actor: 'registered-shopper',
+            action: 'forwarded-session-sign-in',
+            target: 'authenticated-session',
+            timestamp: expect.any(String),
+            outcome,
+        });
+    });
+
+    test('emits the tokens of a sign-in and returns none', async () => {
+        const response = { access_token: 'new' } as never;
+        vi.mocked(loginRegisteredUser).mockResolvedValueOnce(response);
+        const { session, effects, routerContext } = forwardedSetup();
+
+        await expect(session.signIn('shopper@example.com', 'pw')).resolves.toBeNull();
+
+        expect(loginRegisteredUser).toHaveBeenCalledWith(routerContext, 'shopper@example.com', 'pw', {
+            signal: undefined,
+        });
+        expect(effects).toEqual([{ name: 'auth', payload: response }]);
+    });
+
+    test('knows the customer from the request token', async () => {
+        const { session, routerContext } = forwardedSetup();
+        routerContext.set(authContext, {
+            ref: Promise.resolve({
+                userType: 'registered',
+                customerId: 'c-1',
+                accessToken: 'header.e30=.sig',
+            } as never),
+        });
+
+        await expect(session.isRegistered()).resolves.toBe(true);
+        await expect(session.customer()).resolves.toEqual({ customerId: 'c-1', login: null });
     });
 });

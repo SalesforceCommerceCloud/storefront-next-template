@@ -29,11 +29,17 @@ describe('trimExtensions regenerates generated code from the selection', () => {
         fs.writeFileSync(destination, source);
         return destination;
     };
+    const extension = (folder: string) => ({
+        name: folder,
+        description: '',
+        folder,
+        dependencies: [],
+        installationInstructions: '',
+        uninstallationInstructions: '',
+    });
     const config = {
-        extensions: {
-            APPOINTMENTS: { name: 'Appointments', description: '', folder: 'appointments' },
-        },
-    } as unknown as typeof ExtensionConfig;
+        extensions: { APPOINTMENTS: extension('appointments') },
+    } satisfies typeof ExtensionConfig;
 
     beforeEach(() => {
         directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-trim-regenerate-'));
@@ -42,6 +48,29 @@ describe('trimExtensions regenerates generated code from the selection', () => {
         write('src/locales/en-US/translations.json', '{}');
     });
     afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+    it('retains disabled sources without including their translations when removing another extension', async () => {
+        const original = {
+            extensions: {
+                APPOINTMENTS: { ...config.extensions.APPOINTMENTS, enabled: false },
+                STORES: { ...extension('stores'), enabled: true },
+                REMOVED: extension('removed'),
+            },
+        };
+        write('src/extensions/config.json', JSON.stringify(original));
+        write('src/extensions/stores/locales/en-US/translations.json', '{}');
+        write('src/extensions/removed/locales/en-US/translations.json', '{}');
+
+        await trimExtensions(directory, { APPOINTMENTS: true, STORES: true }, original, { preserveEnabled: true });
+
+        const locale = fs.readFileSync(path.join(directory, 'src/extensions/locales/en-US/index.ts'), 'utf8');
+        expect(locale).toContain('@/extensions/stores/');
+        expect(locale).not.toContain('@/extensions/appointments/');
+        expect(locale).not.toContain('@/extensions/removed/');
+        expect(fs.existsSync(path.join(directory, 'src/extensions/appointments/locales/en-US/translations.json'))).toBe(
+            true
+        );
+    });
 
     it.each([true, false])('rebuilds clients and locales without markers (appointments=%s)', async (selected) => {
         const metadata = {

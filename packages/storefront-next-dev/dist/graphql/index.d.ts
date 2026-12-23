@@ -1,6 +1,6 @@
 import "./chunks/analyze-calls.js";
 import "./chunks/generate-in-process.js";
-import { a as GraphqlOperationsOptions, c as GraphqlResolverTypesOptions, n as GraphqlTransformOptions, o as GraphqlOperationsResult, r as graphqlOperationsPlugin, s as generateGraphqlOperations, t as GraphqlOperationsPluginOptions } from "./chunks/graphqlOperations.js";
+import { a as GraphqlOperationsOptions, c as GraphqlResolverTypesOptions, l as GraphqlEffectTypesOptions, n as GraphqlTransformOptions, o as GraphqlOperationsResult, r as graphqlOperationsPlugin, s as generateGraphqlOperations, t as GraphqlOperationsPluginOptions } from "./chunks/graphqlOperations.js";
 import { AliasOptions } from "vite";
 import { CriticalityLevel } from "@graphql-inspector/core";
 
@@ -53,5 +53,5 @@ declare function syncSchemaFile(options: {
   check?: boolean;
 }): Promise<GraphqlSyncedSchema>;
 //#endregion
-export { type GraphqlOperationsOptions, type GraphqlOperationsPluginOptions, type GraphqlOperationsResult, type GraphqlResolverTypesOptions, type GraphqlTransformOptions, generateGraphqlOperations, graphqlOperationsPlugin, syncSchemaFile };
+export { type GraphqlEffectTypesOptions, type GraphqlOperationsOptions, type GraphqlOperationsPluginOptions, type GraphqlOperationsResult, type GraphqlResolverTypesOptions, type GraphqlTransformOptions, generateGraphqlOperations, graphqlOperationsPlugin, syncSchemaFile };
 //# sourceMappingURL=index.d.ts.map

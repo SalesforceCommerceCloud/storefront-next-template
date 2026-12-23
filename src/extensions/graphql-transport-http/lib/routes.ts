@@ -15,7 +15,7 @@
  */
 
 /**
- * Paths of the backend-for-frontend API: the GraphQL endpoint, its GraphiQL explorer and the headless session API.
+ * Paths of the backend-for-frontend API: the GraphQL endpoint and its GraphiQL explorer.
  * They are excluded from the site/locale prefix (`config.server.ts` → `url.excludeRoutes`), so they are served at one
  * path for all sites; clients pass site and locale as query parameters or headers (see `README-GRAPHQL.md`).
  */
@@ -26,5 +26,4 @@ export default {
      * `SFNEXT_GRAPHIQL=true` (see `route-config.ts`).
      */
     graphiql: '/api/graphiql',
-    sessions: '/api/v1/sessions',
 } as const;

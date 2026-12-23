@@ -25,13 +25,23 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { createEngine } from './engine';
 import { createInProcessExecutor } from './in-process';
+import { createRemoteEngine, RemoteExecutorError } from './remote-engine';
+import { createRemoteHandler, REMOTE_CONTENT_TYPE } from './remote-handler';
 import { composeSchema } from './schema';
 
 describe('public surface', () => {
-    test('exports exactly the engine, the in-process executor and the schema composer at runtime', async () => {
+    test('exports exactly the engine, the in-process executor, the remote engine and handler and the schema composer at runtime', async () => {
         const entry = await import('./index');
 
-        expect(Object.keys(entry).sort()).toEqual(['composeSchema', 'createEngine', 'createInProcessExecutor']);
+        expect(Object.keys(entry).sort()).toEqual([
+            'REMOTE_CONTENT_TYPE',
+            'RemoteExecutorError',
+            'composeSchema',
+            'createEngine',
+            'createInProcessExecutor',
+            'createRemoteEngine',
+            'createRemoteHandler',
+        ]);
     });
 
     test('re-exports the implementations of the kernel modules', async () => {
@@ -39,6 +49,10 @@ describe('public surface', () => {
 
         expect(entry.createEngine).toBe(createEngine);
         expect(entry.createInProcessExecutor).toBe(createInProcessExecutor);
+        expect(entry.createRemoteEngine).toBe(createRemoteEngine);
+        expect(entry.createRemoteHandler).toBe(createRemoteHandler);
+        expect(entry.RemoteExecutorError).toBe(RemoteExecutorError);
+        expect(entry.REMOTE_CONTENT_TYPE).toBe(REMOTE_CONTENT_TYPE);
         expect(entry.composeSchema).toBe(composeSchema);
     });
 });

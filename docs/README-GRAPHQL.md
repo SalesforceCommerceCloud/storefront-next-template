@@ -1,5 +1,8 @@
 # Backend for Frontend (BFF)
 
+> [!IMPORTANT]
+> Requires `SFDC_EXT_GRAPHQL_SCHEMA`. Calling `/api/graphql` or `/api/graphiql` also requires `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. Token examples use the independent `SFDC_EXT_AUTH_SESSIONS` extension.
+
 The storefront includes an optional backend-for-frontend (BFF) between your clients and SCAPI. The BFF is one typed, application-level API. Browsers, mobile apps, kiosks, and AI agents call it over HTTP, and your loaders and actions run it in process. Clients ask for what they need, and the BFF orchestrates SCAPI, enforces limits and rules, and handles the session and basket on the server. GraphQL is the BFF's query language, and `/api/graphql` is its HTTP entry point. You own the BFF. The schema, resolvers, limits, and middleware live in `src/graphql/`, and you extend them in your repository. The storefront's own routes don't depend on the BFF.
 
 | Use | How |
@@ -12,27 +15,31 @@ The storefront includes an optional backend-for-frontend (BFF) between your clie
 | Add your own types and fields | `src/graphql/schema/extensions/index.server.ts` ([README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-add-a-field)) |
 | Change limits, rules, or middleware | `DEFAULT_GRAPHQL_RULES` and `DEFAULT_OPERATION_MIDDLEWARE` in `src/graphql/config.server.ts`, or the options in `getGraphqlEngine()` in `src/graphql/engine.server.ts` ([README-GRAPHQL-CUSTOMIZATION.md](./README-GRAPHQL-CUSTOMIZATION.md#where-do-i-change-what)) |
 
-The HTTP rows require a deployment that serves the HTTP transport: a BFF-only deployment or a storefront with that transport turned on. A storefront that runs the BFF only for its own loaders and actions serves no `/api/*` endpoints. For the setup that fits you and what's supported, see [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md).
+Enable the HTTP transport for GraphQL requests and the sessions extension for token requests. A storefront that runs the BFF only for its own loaders and actions serves no `/api/*` endpoints. For the setup that fits you and what's supported, see [README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md).
 
 ## How do I get the BFF? (developer preview)
 
-The BFF has two parts:
+Four extensions provide the BFF. Shopper sessions work independently of the three GraphQL extensions.
 
-- The **engine** includes the schema, resolvers, rules, middleware, and in-process `execute`. It lives in `src/graphql/`.
-- The **HTTP endpoints** are `/api/graphql`, `/api/graphiql`, and `/api/v1/sessions/*`. They live in the extension `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`.
+| Extension | Provides |
+|---|---|
+| `SFDC_EXT_GRAPHQL_SCHEMA` | The engine: schema, resolvers, rules, middleware, and in-process `execute`. The code is in `src/graphql/`. Both transports depend on it |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` | `/api/graphql` and the optional `/api/graphiql` explorer |
+| `SFDC_EXT_AUTH_SESSIONS` | Headless shopper sessions at `/api/v1/sessions` and its subroutes |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE` | `/api/graphql-remote`, which lets a storefront in another project run `execute` here ([README-GRAPHQL-EXECUTE.md](./README-GRAPHQL-EXECUTE.md)) |
 
-The extension key controls both parts. You can't keep `execute` and drop the HTTP endpoints ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md#extension-key)).
+A storefront that calls `execute` only from its own loaders and actions needs just the schema extension. Add a transport for the clients that need it. You can remove a transport later and keep the schema and `execute` ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md#extension-keys)).
 
-The extension isn't enabled by default for storefront templates. To get the BFF, complete these steps.
+The extensions aren't enabled by default for storefront templates. To get the BFF, complete these steps.
 
-1. **Add the extension when you create the storefront.** The BFF is a developer preview and isn't part of a release yet, so create the project from the `main` branch:
+1. **Add the extensions when you create the storefront.** The BFF is a developer preview and isn't part of a release yet, so create the project from the `main` branch:
 
    ```bash
    pnpm dlx @salesforce/storefront-next-dev create-storefront -b main
    ```
 
-   In the extensions prompt, select **GraphQL BFF (developer preview)**. In an existing generated project, add the extension with `sfnext extensions install`. The `minimal` template always includes it.
-2. **Enable the extension.** In `/src/extensions/config.json`, set the extension's `"enabled": true`. The dev server restarts automatically.
+   In the extensions prompt, select **GraphQL schema and engine (developer preview)**. To serve GraphQL over HTTP, also select **GraphQL HTTP transport (developer preview)**. To issue and refresh shopper tokens, select **Headless shopper sessions (developer preview)**. To let another project run `execute` here, select **GraphQL remote executor (developer preview)**. `create-storefront` adds the schema extension when you select a transport. For `minimal`, the installer preselects the three GraphQL extensions and requires at least one selection. Shopper sessions are opt-in. Deselect any transport you do not use.
+2. **Check the build configuration.** The installer enables the selected extensions. In `src/extensions/config.json`, set `"enabled": false` for any installed extension to omit from this build. The build fails when an enabled transport depends on a disabled schema extension. The dev server restarts automatically.
 
 ## What is the BFF layer and why use it
 
@@ -89,7 +96,7 @@ The GraphQL feature spans three packages. You edit only the template.
 
 | Package | Owns | You touch it when |
 |---------|------|-------------------|
-| `@salesforce/storefront-next-runtime/graphql` | The engine: validation, operation and field middleware, `@defer` / `@stream`, abort handling; schema composition from SDL and resolvers; the in-process adapter behind `execute` | Never. Upgrade the package to get fixes |
+| `@salesforce/storefront-next-runtime/graphql` | The engine: validation, operation and field middleware, `@defer` / `@stream`, abort handling; schema composition from SDL and resolvers; the in-process adapter behind `execute`; `createRemoteEngine` and `createRemoteHandler`, the two ends of the protocol that runs `execute` on another deployment ([README-GRAPHQL-EXECUTE.md](./README-GRAPHQL-EXECUTE.md)) | Never. Upgrade the package to get fixes |
 | `@salesforce/storefront-next-dev/graphql` | Build time: finds `.graphql` documents, validates them against the generated `schema.graphql`, generates typed operations, the persisted-operation manifest and the resolver types; the Vite plugin that reruns this in `sfnext dev`; the `sfnext graphql generate` command | Never. It runs on `pnpm build`, `sfnext dev` and `pnpm graphql:generate` |
 | Your project (`src/graphql/`) | The schema and resolvers on top of SCAPI, the request context (auth, session, loaders, signal), the engine and its defaults (`createGraphqlEngine`), the Yoga HTTP adapter, the in-process `execute` | Always: this is where you add fields, rules and middleware |
 
@@ -136,7 +143,7 @@ The query string takes precedence over the header. The locale is looked up among
 - **Cookies select the site only for cookie-session requests.** These requests come from GraphiQL or from any environment where `security.graphql.allowCookieSessions` is true. The session API and bearer requests run with the `Cookie` header hidden.
 - **A site whose ID or alias is `api` is mistaken for the endpoint's own path.** The default `path` detection reads the first path segment as a site.
 
-To serve each site under its own prefix instead, remove `'/api/graphql/**'`, `'/api/graphiql/**'`, and `'/api/v1/sessions/**'` from `url.excludeRoutes`, and then rebuild. The build reads the route configuration ([README-MULTI-SITE.md](./README-MULTI-SITE.md)). The GraphQL guard follows `url.excludeRoutes`, so it needs no change. Exclude each endpoint as a whole with the `/**` form shown above. The guard tests the endpoint's root path, so an entry that covers only part of the session API (`'/api/v1/sessions/login'`) puts the router and the guard at different paths for the routes that it splits. Requests to those paths skip the guard. The endpoints then answer only under the prefix (`/us/en/api/graphql`), and callers select the site through the path.
+To serve each site under its own prefix instead, remove `'/api/graphql/**'`, `'/api/graphiql/**'`, and `'/api/v1/sessions/**'` from `url.excludeRoutes`, and then rebuild. The build reads the route configuration ([README-MULTI-SITE.md](./README-MULTI-SITE.md)). The GraphQL and session guards both follow `url.excludeRoutes`. Exclude each endpoint as a whole with the `/**` form shown above. The guard tests the endpoint's root path, so an entry that covers only part of the session API (`'/api/v1/sessions/login'`) puts the router and the guard at different paths for the routes that it splits. Requests to those paths skip the guard. The endpoints then answer only under the prefix (`/us/en/api/graphql`), and callers select the site through the path.
 
 ### Who is the caller
 
@@ -145,9 +152,9 @@ To serve each site under its own prefix instead, remove `'/api/graphql/**'`, `'/
 | Session (browser) | Storefront session cookies | Uses the shopper's cookie session and basket. The BFF doesn't bootstrap a guest session. A request without cookies (or with cookie sessions off) and without a bearer token gets `401 {"error":"authentication_required"}`. |
 | Bearer | `Authorization: Bearer <SLAS access token>` | The token alone authenticates the request. The server doesn't read or write cookies, and it doesn't refresh the token. A malformed token gets `401 {"error":"invalid_token"}`, and an expired token gets `401 {"error":"token_expired"}`. Refresh the token and retry. |
 
-Obtain bearer tokens from the [headless session API](./README-GRAPHQL-AUTH.md).
+Use an existing SLAS access token or obtain one through the [optional headless session API](./README-GRAPHQL-AUTH.md#obtain-a-bearer-token).
 
-The storefront's own pages call the BFF in process. Cookie sessions on `/api/graphql` serve a browser that calls the endpoint directly, such as the address bar or a client-side GraphQL client. The `security.graphql.allowCookieSessions` setting controls these sessions and is `false` in every environment. Whichever way the setting is configured, bearer requests and preflights don't read or write cookies. The server ignores the `Cookie` request header, and no response to these requests carries `Set-Cookie`. To allow client-side clients, set `security.graphql.allowCookieSessions: true` in `config.server.ts`. We don't recommend this setting, because every browser can then reach the endpoint with its shopper session. The path is protected: an environment variable for it doesn't override the value and fails startup. `/api/graphiql` always accepts cookie sessions while it answers, whatever this setting says.
+Storefront pages use [`execute`](./README-GRAPHQL-EXECUTE.md) locally or remotely. Cookie sessions on `/api/graphql` serve a browser that calls the endpoint directly, such as the address bar or a client-side GraphQL client. The `security.graphql.allowCookieSessions` setting controls these sessions and is `false` in every environment. Whichever way the setting is configured, bearer requests and preflights don't read or write cookies. The server ignores the `Cookie` request header, and no response to these requests carries `Set-Cookie`. To allow client-side clients, set `security.graphql.allowCookieSessions: true` in `config.server.ts`. We don't recommend this setting, because every browser can then reach the endpoint with its shopper session. The path is protected: an environment variable for it doesn't override the value and fails startup. `/api/graphiql` always accepts cookie sessions while it answers, whatever this setting says.
 
 Bearer mode details:
 
@@ -161,7 +168,7 @@ Prices and new baskets use the currency of the request's site context (`context.
 
 ## Quickstart: your first query in 5 minutes
 
-The quickstart calls the HTTP endpoints, so run it against a deployment that serves them: a BFF-only deployment or a storefront with the HTTP transport turned on ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md)). A storefront without that transport has no `/api/*` endpoints. Call `execute` from a loader instead ([below](#how-do-i-use-graphql-in-a-loader-or-action)).
+The quickstart needs both GraphQL HTTP and headless sessions ([deployment guide](./README-GRAPHQL-DEPLOYMENT.md)). For local execution, call `execute` from a loader instead ([below](#how-do-i-use-graphql-in-a-loader-or-action)).
 
 1. Start the dev server with `pnpm dev` (`http://localhost:5173`).
 2. Get a guest token and run a first query. `__typename` returns the name of the root type and makes no SCAPI call.
@@ -182,7 +189,7 @@ The expected response is:
 { "data": { "__typename": "Query" } }
 ```
 
-The `/api/v1/sessions` call requires SLAS configured as it is for the storefront itself ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md)).
+The `/api/v1/sessions` call requires SLAS configured on the host that issues tokens. See `src/extensions/auth-sessions/README.md` on that host.
 
 ### GraphiQL
 
@@ -432,11 +439,14 @@ The SDK doesn't ship a helper that takes a `<Name>Fetch` and infers `data` and `
 
 ## How do I use GraphQL in a loader or action?
 
+If you already use `fetchProductById`, [compare the SCAPI and GraphQL versions of a product loader](./README-GRAPHQL-GETTINGSTARTED.md#from-scapi-to-graphql-in-a-loader).
+
 ```ts
 import { execute } from '@/graphql/execute.server';
 import { gql } from '@/graphql/generated/in-process/gql';
+import type { Route } from './+types/product.$id';
 
-export async function loader({ request, context }: Route.LoaderArgs) {
+export async function loader({ request, context, params }: Route.LoaderArgs) {
     const { data } = await execute(
         { request, context },
         {
@@ -445,7 +455,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
                     product(id: $id) { id name }
                 }
             `),
-            variables: { id },
+            variables: { id: params.id },
         }
     );
     return { product: data.product };
@@ -462,66 +472,38 @@ An action works the same way with `{ request, context }` from `Route.ActionArgs`
 
 Operations written in `.graphql` files are used through their generated import: `import { CatalogProductDocument } from '@/graphql/generated/in-process/CatalogProduct';`. `execute` accepts only these in-process documents. An HTTP `<Name>Document` has the same export name, but the type checker rejects it.
 
-- There's no HTTP hop. The same schema, `rules`, `middleware`, and request context apply. The GraphQL guard, origin check, and CORS don't apply.
-- GraphQL errors throw the first error. To get `errors` and `completed` back instead, pass `errorPolicy: 'return'`.
+- Local execution has no HTTP hop. The same schema, `rules`, `middleware`, and request context apply. The GraphQL guard, origin check, and CORS don't apply.
+- Initial GraphQL errors throw by default. Pass `errorPolicy: 'return'` to collect them. Both policies expose `completed`.
 - If the page request is aborted, the pending promises are rejected.
 - React Router's `streamTimeout` (`entry.server.tsx`) ends the data stream with its own abort. It doesn't abort the request's signal, so `execute` keeps running until the operation finishes. The default deadline stops it after `DEFAULT_OPERATION_DEADLINE_MS` ([limits](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-change-the-limits-and-defaults)).
 - The server rejects a mutation when the page request is a `GET`.
 
 ### Streaming `@defer` and `@stream` to the page
 
-`execute` awaits what sits outside `@defer`. What sits inside `@defer` arrives as a `Promise` in `data`. Return the data from the `loader`, and React Router streams the promises to the page ([README-SUSPENSE.md](./README-SUSPENSE.md)). The component reads each promise through `<Await>` inside its own `<Suspense>`.
+Return plain `data` and the separate `deferred` tree from the loader. React Router streams the promises to the page. Put each fragment in its own Suspense boundary. The [complete product page example](./README-GRAPHQL-INCREMENTAL-DELIVERY.md) shows the loader, component, patch sequence and migration steps.
 
 ```tsx
-// routes/product.$id.tsx
-import { Suspense } from 'react';
-import { Await } from 'react-router';
-import { execute } from '@/graphql/execute.server';
-import { gql } from '@/graphql/generated/in-process/gql';
-import type { Route } from './+types/product.$id';
-
-export async function loader({ request, context, params }: Route.LoaderArgs) {
-    const { data } = await execute(
-        { request, context },
-        {
-            query: gql(`
-                query ProductPage($id: ID!) {
-                    product(id: $id) {
-                        id name price                                  # critical
-                        ... @defer { longDescription }
-                        ... @defer { inventory { orderable ats } }
-                    }
+const { data, deferred } = await execute(
+    { request, context },
+    {
+        query: gql(`
+            query ProductSummary($id: ID!) {
+                product(id: $id) {
+                    id
+                    name
+                    ... @defer(label: "pricing") { price currency }
+                    ... @defer(label: "availability") { inventory { orderable } }
                 }
-            `),
-            variables: { id: params.id },
-        }
-    );
-    if (!data.product) throw new Response('Not found', { status: 404 });
-    // `name` is a string; `longDescription` and `inventory` are Promises. Return them as they are.
-    return { product: data.product };
-}
-
-export default function ProductPage({ loaderData }: Route.ComponentProps) {
-    const { product } = loaderData;
-    return (
-        <>
-            <h1>{product.name}</h1>
-            <Suspense fallback={<DescriptionSkeleton />}>
-                <Await resolve={product.longDescription} errorElement={<p>Description unavailable</p>}>
-                    {(text) => <p>{text}</p>}
-                </Await>
-            </Suspense>
-            <Suspense fallback={<StockSkeleton />}>
-                <Await resolve={product.inventory}>
-                    {(stock) => <p>{stock?.orderable ? 'In stock' : 'Out of stock'}</p>}
-                </Await>
-            </Suspense>
-        </>
-    );
-}
+            }
+        `),
+        variables: { id: params.id },
+    }
+);
+if (!data.product || !deferred.product) throw new Response('Not found', { status: 404 });
+return { product: data.product, pricing: deferred.product.pricing, availability: deferred.product.availability };
 ```
 
-`@defer` needs no `label`. The build keeps a label that you set, and the label doesn't change `data`, which is keyed by field name. Keep promise references stable, as described in README-SUSPENSE.md.
+The component reads `loaderData.product.name` immediately. Use one `<Await resolve={loaderData.pricing}>` for both price and currency and another for `loaderData.availability`. Unlabeled fragments get generated labels such as `__defer_0`. Prefer explicit labels so changing selection order cannot rename the properties.
 
 A `@stream` list arrives as `Streamed<T>`: `{ items, next }`. `next` is a `Promise` of the following chunk, and it resolves with `null` at the end. Render `items`, and then render the next chunk inside its own `<Await>`:
 
@@ -531,7 +513,7 @@ import type { Streamed } from '@salesforce/storefront-next-runtime/graphql';
 type Hit = { productId: string; productName: string | null };
 
 // The loader selects `productSearch(q: $q) { hits @stream(initialCount: 4) { productId productName } }`
-// and returns `{ rows: data.productSearch.hits }`, typed `Streamed<Hit>`.
+// and returns `{ rows: deferred.productSearch.hits }`, typed `Streamed<Hit>`.
 function Rows({ list }: { list: Streamed<Hit> }) {
     return (
         <>
@@ -548,31 +530,27 @@ function Rows({ list }: { list: Streamed<Hit> }) {
 
 #### What `execute` returns for `@defer` and `@stream`
 
-| Selection | Value in `data` |
-|-----------|-----------------|
-| Field in a `@defer` fragment | One `Promise` per field. The key exists when `execute` returns |
-| Fields of one fragment | Settle together: when one is awaited, the others are ready |
-| `@defer` nested in a `@defer` at the same object level | The nested fields are also `Promise`s from the start |
-| Field in several `@defer` fragments | One `Promise` (leaf fields only, in fragments that contain one another or have the same parent) |
-| `@defer(if: $v)` | The plain value when `$v` is false, and a `Promise` when `$v` is true. Inside another `@defer` fragment, a `Promise` either way. Typed `T \| Deferred<T>` |
-| `@defer` or field under `@skip` / `@include` that leaves it out | No key. Typed as an optional property |
-| Leaf field selected outside and inside a `@defer`, all under `@skip` / `@include` | Plain when its own selection is kept, a `Promise` when only the `@defer` one is. Typed as an optional `T \| Deferred<T>` |
-| `@stream` list | `{ items, next }`. `next` resolves with the next chunk, and with `null` at the end |
-| `@stream(if: $v)` | A plain array when `$v` is false, `{ items, next }` when true. Typed `T[] \| Streamed<T>` |
-
-Put fields that should appear together in the same `@defer` fragment. Fields that a fragment selects through a type condition that the object doesn't have (`... on Alpha { a }` on a `Beta`) resolve with `undefined`.
+| Selection | `data` | `deferred` |
+|---|---|---|
+| Eager field | Plain value | No entry unless it contains incremental selections |
+| `... @defer(label: "pricing") { price currency }` | Neither field unless selected eagerly too | One `pricing` promise for both fields at the parent path |
+| Nested fragment at the same path | Eager fields only | One sibling promise per label |
+| `@defer(if: $v)` | Fields inline when false | Label present when true |
+| Selection omitted by `@skip` or `@include` | No selection | No corresponding promise |
+| `@stream` | List omitted | `{ items, next }` at the list path |
+| `@stream(if: $v)` | Ordinary list when false | Stream when true |
 
 **Errors.** With the default `errorPolicy: 'throw'`:
 
 - An error in the initial part throws.
-- An error in a deferred fragment rejects the `Promise` of each of its fields, and of the nested fragments that no other fragment delivers. `<Await errorElement>` renders the error, and `useAsyncError()` returns it.
+- An error in a deferred fragment rejects the affected fragment promises, including nested fragments that no other fragment delivers. `<Await errorElement>` renders the error, and `useAsyncError()` returns it.
 - An error that leaves no `Promise` to reject, because another fragment delivers every field of the failed fragment, resolves in `completed` instead.
 - An error in a `@stream` chunk rejects the `next` that would have delivered it. The chunks that you read before the error stay valid.
 - The errors of the chunks after the failed one resolve in `completed`.
 
 With `errorPolicy: 'return'`, no GraphQL error throws or rejects, but transport failures still reject:
 
-- `data` is `null` when an error nulls the whole result, and it's typed `T | null`.
+- Both `data` and `deferred` are nullable when an error nulls the whole result.
 - `errors` holds the errors of the initial part, and `completed` resolves with the errors of all parts.
 - A nullable deferred field that the error hits resolves with `null`, and a non-null field resolves with `undefined`. The generated `Deferred<T>` doesn't include that `undefined`, so check `completed` before you rely on it.
 
@@ -589,29 +567,27 @@ Under either policy, an abort (from the page request or `createOperationDeadline
 
 Write operations as inline `gql('…')` calls ([above](#how-do-i-use-graphql-in-a-loader-or-action)) or as `.graphql` or `.gql` files anywhere under `src/` (for example, `src/graphql/operations/catalog.graphql`). The build validates the operations against `src/graphql/generated/schema.graphql` and generates two trees with the same export names: `<Name>Query` (or `<Name>Mutation`), `<Name>QueryVariables` (or `<Name>MutationVariables`), and `<Name>Document`. Only the import path differs. The in-process tree (`generated/in-process/`) describes what `execute` returns, so the build checks a loader or component against the fields that it selected. `@defer` and `@stream` change the shape of the result, and the in-process types reflect that shape:
 
-| In the operation | In `<Name>Query` | At runtime |
-|------------------|-----------------|------------|
-| Field | `string` | The value |
-| Field in a `@defer` fragment | `Deferred<string>` | A `Promise` |
-| List with `@stream` | `Streamed<string>` | `{ items, next }` |
+For incremental operations the generator also exports `<Name>QueryDeferred`. For example, the following query has a fragment promise and a separate stream.
 
 ```graphql
 query ProductPage($id: ID!) {
-    product(id: $id) { id name ... @defer { productPromotions @stream(initialCount: 2) { calloutMsg } } }
+    product(id: $id) {
+        id
+        name
+        ... @defer(label: "pricing") { price currency }
+        productPromotions @stream(initialCount: 2) { calloutMsg }
+    }
 }
 ```
 
-Each tree types the same operation for what its path delivers:
-
 ```ts
-// generated/in-process/ProductPage.ts: what `execute` returns
-type ProductPageQuery = {
-    product: { id: string; name: string | null; productPromotions: Deferred<Streamed<{ calloutMsg: string | null }>> } | null;
-};
-
-// generated/http/ProductPage.ts: what a client holds once the response is merged
-type ProductPageQuery = {
-    product: ({ id: string; name: string | null } & ({ productPromotions: Array<{ calloutMsg: string | null }> } | { productPromotions?: never })) | null;
+// generated/in-process/ProductPage.ts
+type ProductPageQuery = { product: { id: string; name: string | null } | null };
+type ProductPageQueryDeferred = {
+    product: {
+        pricing: Deferred<{ price: number | null; currency: string | null }>;
+        productPromotions: Streamed<{ calloutMsg: string | null }>;
+    } | null;
 };
 ```
 
@@ -627,6 +603,7 @@ type ProductPageQuery = {
 | `src/graphql/generated/schema.graphql` | The schema printed from `src/graphql/schema/schema-module.server.ts` (built from the extensions list, the default export of `src/graphql/schema/extensions/index.server.ts`). It's the schema contract. A breaking change stops the build until you approve it ([how](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-make-a-breaking-schema-change)) |
 | `src/graphql/generated/schema.draft.graphql`, `schema.exceptions.json` | These files exist only while a breaking change waits for approval. They contain the schema that the build would accept and one entry for each breaking change. Git ignores them, and the next build removes them after you approve the changes or the schema equals the contract again |
 | `src/graphql/generated/resolver-types.ts` | `Resolvers<GraphqlContext>` and the argument types of every field of the composed schema, for typing resolver maps ([how](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-type-my-resolvers)). Type-only: none of it reaches a bundle |
+| `src/graphql/generated/effect-types.ts` | `GraphqlEffects`: the name and payload type of every effect, generated from the handlers in `src/graphql/execute/effects.server.ts` ([how](./README-GRAPHQL-EXECUTE.md#add-an-effect)). Type-only |
 
 Generation runs wherever an operation or the schema can change, so a new `<Name>Document` import resolves as soon as the operation exists.
 
@@ -673,19 +650,19 @@ Import from the tree of the path that runs the operation:
 
 **One operation on both paths.** Write the operation in a `.graphql` file, and both trees get a module with the same export names. An inline `gql('…')` call belongs to the tree of the `gql` module that it imports. You can define an operation name only once, even with identical text.
 
-**Sharing types.** Without `@defer` and `@stream`, the `<Name>Query` types of both trees are mutually assignable, so a component typed with one tree accepts data from the other. With `@defer` and `@stream`, the types differ, and neither is assignable to the other. The in-process type holds `Deferred` and `Streamed`, and the HTTP type holds plain values that might be absent. Type a shared component with the fields selected outside `@defer` and `@stream`, and pass the incremental parts separately.
+**Sharing types.** Without `@defer` and `@stream`, the `<Name>Query` types of both trees are mutually assignable, so a component typed with one tree accepts data from the other. With incremental selections the in-process tree separates the initial data from fragment promises and streams. The HTTP types describe JSON fields and arrays. Type a shared component with the fields selected outside `@defer` and `@stream`, and pass the incremental parts separately.
 
 **When the in-process tree can't run an operation.** The loader can't deliver selections on interfaces and unions (see the generator limits above). Such an operation has an HTTP module only, and the build warns with the reason. An inline call of the in-process `gql` on the operation fails the build. Write the operation in a `.graphql` file and call it over HTTP, or select concrete fields so that `execute` can run it.
 
 **Example: the same `ProductPage` on both paths.** The operation is the `.graphql` file from above, with `@defer` and `@stream`.
 
-In a loader, `productPromotions` is a `Promise` of `{ items, next }`. Render it with `<Await>` and the `Rows` pattern from [Streaming](#streaming-defer-and-stream-to-the-page):
+In a loader, `deferred.product.productPromotions` is a stream. Render it with the `Rows` pattern from [Streaming](#streaming-defer-and-stream-to-the-page):
 
 ```ts
 import { ProductPageDocument } from '@/graphql/generated/in-process/ProductPage';
 
-const { data } = await execute({ request, context }, { query: ProductPageDocument, variables: { id: params.id } });
-return { product: data.product }; // product.productPromotions: Deferred<Streamed<{ calloutMsg: string | null }>>
+const { data, deferred } = await execute({ request, context }, { query: ProductPageDocument, variables: { id: params.id } });
+return { product: data.product, pricing: deferred.product?.pricing, promotions: deferred.product?.productPromotions };
 ```
 
 Over HTTP, the server serves `@defer` and `@stream` incrementally. `Accept: text/event-stream` selects server-sent events. `*/*`, no `Accept` header, and `multipart/mixed` select `multipart/mixed`. `application/json` alone gets a `406` response. This behavior applies where the `Accept` header reaches the app. A proxy or platform in front of the app can change the format, so a client should be able to read both formats. The parts are the same in both formats. The first part holds `data`, `pending`, and `hasNext: true`. Each later part carries `incremental` entries (`data` for a deferred fragment, `items` for a stream) that refer to a `pending` path by `id`. The SDK doesn't ship a helper that reads or merges the parts. This reader and merge are a starting point:
@@ -832,6 +809,7 @@ The origin check guards `/api/graphql` only. In-process `execute` skips it, and 
 - A page `action` is covered by React Router's own origin check.
 - A resource route (a route without a component) has no such check, and a request without an `Origin` header passes React Router's check. Check the origin yourself before the route calls `execute` or changes state through cookies.
 - Bearer requests need no origin check, because a browser doesn't attach that header on its own.
+- Executor operations originate on the storefront server and skip the browser origin check. The [platform must authenticate the storefront](./README-GRAPHQL-DEPLOYMENT.md#service-authentication).
 
 A request that passes its deadline gets a `DEADLINE_EXCEEDED` error (HTTP 504), even when a middleware ignores the signal. A deferred or streamed part that hits the deadline ends the stream with that error as its last part.
 
@@ -888,7 +866,7 @@ try {
 | `401` `invalid_token` | No. Start a new session |
 | `401` `authentication_required` | No. Create a session first |
 | `UNAUTHENTICATED` with `retryable: true` | Yes, once, unchanged |
-| `503` `service_unavailable` | Later, with backoff. The request's first SCAPI response reported maintenance. `/api/v1/sessions/*` answers `503` with `SERVICE_UNAVAILABLE` in its [error shape](./README-GRAPHQL-AUTH.md#what-do-the-errors-mean) |
+| `503` `service_unavailable` | Later, with backoff. The request's first SCAPI response reported maintenance. `/api/v1/sessions/*` answers `503` with `SERVICE_UNAVAILABLE` in `error.code` |
 | `RATE_LIMITED` | Later, with backoff |
 | `BAD_USER_INPUT`, `MUTATION_*`, `TOO_MANY_UPSTREAM_CALLS` | No. Change the request |
 | `NOT_IMPLEMENTED` | No. The server has no resolver for the field yet |
@@ -940,7 +918,7 @@ const response = await yoga.fetch(
 expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shirt' } } });
 ```
 
-`createRouterContext()` returns a `RouterContextProvider` that holds the app configuration, which the request context reads. To run the in-process path against the same instance, wrap it with `createExecutor` from `@/graphql/execute.server` (see `execute.server.test.ts`).
+`createRouterContext()` returns a `RouterContextProvider` that holds the app configuration, which the request context reads. To run the in-process path against the same instance, wrap it with `createExecutor` from `@/graphql/execute/local.server` (see `execute/local.server.test.ts`).
 
 ## Troubleshooting
 
@@ -969,7 +947,7 @@ expect(await response.json()).toEqual({ data: { product: { id: 'p1', name: 'Shir
 | Bearer request: `basket` is `null` or a mutation creates a new basket each time | Bearer sessions track no basket | Pass the `basketId` that `addToCart` returned |
 | `basket` is `null` | No basket in the session, or it no longer exists (the BFF reports a basket that the caller can't read as missing) | This isn't an error. Add an item to create a basket |
 | `customAttributes` is `null` or empty | The property isn't enabled for SCAPI in Business Manager, or no `c_` property exists | Enable the property, and name the keys that you need |
-| `/api/graphql` or `/api/v1/sessions` answers 404 | The deployment doesn't serve the HTTP transport (a storefront that runs the BFF in process only) | Call a BFF-only deployment, or turn the HTTP transport on ([README-GRAPHQL-DEPLOYMENT.md](./README-GRAPHQL-DEPLOYMENT.md)) |
+| `/api/graphql` or `/api/v1/sessions` answers 404 | The corresponding extension may be disabled | Check `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` for GraphQL and `SFDC_EXT_AUTH_SESSIONS` for sessions, then rebuild |
 | `/us/en/api/graphql` answers 404 or a storefront page | The endpoint is served at `/api/graphql`, outside the prefix | Drop the prefix, and pass the site as `?site=` ([Site and locale](#site-and-locale)) |
 | A call returns data of the default site | The request carried no site hint, or one that matches no site | Send `?site=` or `X-Site-Id` with a site ID or alias on every call ([Site and locale](#site-and-locale)) |
 | `gql() was not replaced at build time` | The import is from `@/graphql/generated/in-process/gql`, the call has one string literal without `${}`, the file is under `src/` and not in `exclude`, and the code runs through Vite | Fix the call. Run through `pnpm dev` or `pnpm build`, not plain Node |

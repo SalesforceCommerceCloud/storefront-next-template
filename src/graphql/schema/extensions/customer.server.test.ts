@@ -21,7 +21,7 @@ import { asApiClients, bearerRouterContext, createRouterContext, serveEngine } f
 import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { ApiError } from '@/scapi';
-import { createExecutor } from '@/graphql/execute.server';
+import { createExecutor } from '@/graphql/execute/local.server';
 import type { InProcessDocument } from '@/graphql/types';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
 

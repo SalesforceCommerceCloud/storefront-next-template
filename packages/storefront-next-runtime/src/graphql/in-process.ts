@@ -14,11 +14,8 @@
  * limitations under the License.
  */
 /**
- * In-process adapter: runs one operation for a React Router loader or action through the engine and maps the
- * incremental result onto loader data. A field that exists only in a `@defer` fragment is a `Deferred<T>` (a Promise)
- * at its place in the tree; a `@stream` list is a `Streamed<T>` whose `next` resolves with the following chunk and with
- * `null` at the end. Return the data from the loader and React Router streams every promise as it settles.
- *
+ * The patch assembler tracks fields privately for overlapping selections, errors and nested streams.
+ * The public executor projects this state into plain initial data and a separate tree of fragment promises.
  * Failures are thrown (initial part) or reject the affected promises (later parts) unless `errorPolicy` is `'return'`;
  * an error of a later part that no promise is left to take resolves in `completed`.
  * The page request's abort, or any other abort of the context's signal (for example a deadline), rejects the call while
@@ -47,13 +44,15 @@ import type {
     ErrorPolicy,
     IncrementalResults,
     InProcessArgs,
+    InProcessExecutor,
     InProcessExecutorOptions,
     InProcessOperation,
     InProcessResult,
 } from './types';
 
 type Path = ReadonlyArray<string | number>;
-type Part = SubsequentIncrementalExecutionResult;
+// The BFF can end incremental delivery with an operation-wide error (e.g. a deadline).
+type Part = SubsequentIncrementalExecutionResult & { errors?: readonly GraphQLError[] };
 type Obj = Record<string, unknown>;
 type PendingEntry = { id: string; path: Path; label?: string };
 
@@ -190,7 +189,7 @@ function labelDefers(document: DocumentNode): DocumentNode {
 
 /**
  * What is read from a document alone, never from variables or data: its fragment definitions, its `@defer` fragments,
- * and whether `@skip` / `@include` occur (only then do variables change the response keys of a fragment).
+ * and whether conditions can change the response keys of a fragment.
  */
 interface DocumentIndex {
     fragments: ReadonlyMap<string, FragmentDefinitionNode>;
@@ -200,9 +199,12 @@ interface DocumentIndex {
         selectionSet: SelectionSetNode;
     }>;
     conditional: boolean;
+    hasStreams: boolean;
+    /** A plan contains only selection metadata. Never cache decisions from request variables. */
+    plans: Map<string | undefined, DeliveryPlan>;
     /** Boolean variable defaults of an operation, by operation name. */
     defaults: Map<string | undefined, ReadonlyMap<string, unknown>>;
-    /** The fragments of a document without `@skip` / `@include`: the same for every call; filled on first use. */
+    /** The fragments of a document without conditional selections: the same for every call; filled on first use. */
     unconditional?: ReadonlyMap<string, DeferredFragment>;
 }
 
@@ -224,6 +226,7 @@ function indexOf(document: DocumentNode): DocumentIndex {
     }
     const defers: DocumentIndex['defers'][number][] = [];
     let conditional = false;
+    let hasStreams = false;
     const register = (node: InlineFragmentNode | FragmentSpreadNode) => {
         if (!isDeferDirective(node)) return;
         const label = labelOf(node);
@@ -234,10 +237,17 @@ function indexOf(document: DocumentNode): DocumentIndex {
         InlineFragment: register,
         FragmentSpread: register,
         Directive(node) {
-            if (node.name.value === 'skip' || node.name.value === 'include') conditional = true;
+            if (node.name.value === 'stream') hasStreams = true;
+            if (
+                node.name.value === 'skip' ||
+                node.name.value === 'include' ||
+                ((node.name.value === 'defer' || node.name.value === 'stream') &&
+                    node.arguments?.some((arg) => arg.name.value === 'if'))
+            )
+                conditional = true;
         },
     });
-    const index: DocumentIndex = { fragments, defers, conditional, defaults: new Map() };
+    const index: DocumentIndex = { fragments, defers, conditional, hasStreams, plans: new Map(), defaults: new Map() };
     indexes.set(document, index);
     return index;
 }
@@ -263,7 +273,8 @@ function defaultsOf(document: DocumentNode, operationName: string | undefined): 
  */
 function collectDeferredFragments(
     document: DocumentNode,
-    included: (node: { directives?: ReadonlyArray<DirectiveNode> }) => boolean
+    included: (node: { directives?: ReadonlyArray<DirectiveNode> }) => boolean,
+    active: (node: InlineFragmentNode | FragmentSpreadNode) => boolean
 ): ReadonlyMap<string, DeferredFragment> {
     const index = indexOf(document);
     if (index.unconditional) return index.unconditional;
@@ -273,7 +284,7 @@ function collectDeferredFragments(
         for (const selection of set.selections) {
             if (!included(selection)) continue;
             if (selection.kind === Kind.FIELD) keys.add(selection.alias?.value ?? selection.name.value);
-            else if (isDeferDirective(selection)) {
+            else if (isDeferDirective(selection) && active(selection)) {
                 const child = labelOf(selection);
                 if (child !== undefined) children.push(child);
             } else {
@@ -329,7 +340,7 @@ interface NodeAccess {
 
 const plainAccess: NodeAccess = { read: (node, key) => node[key as string], write: setOwn };
 
-type OnStream = (parent: Obj, key: string | number, path: Path, field: FieldNode) => void;
+type OnStream = (parent: Obj, key: string | number, field: FieldNode) => void;
 
 /**
  * Walks `set` over delivered data and calls `onStream` for every list at a field selected with an enabled `@stream`,
@@ -337,19 +348,13 @@ type OnStream = (parent: Obj, key: string | number, path: Path, field: FieldNode
  */
 function createStreamWalker(document: DocumentNode, operationName: string | undefined, variables: Obj | undefined) {
     const operation = getOperationAST(document, operationName);
-    const { fragments } = indexOf(document);
+    const { fragments, hasStreams } = indexOf(document);
     const defaults = defaultsOf(document, operationName);
-    const walk = (
-        set: SelectionSetNode,
-        node: Obj,
-        path: Path,
-        onStream: OnStream,
-        access: NodeAccess = plainAccess
-    ) => {
+    const walk = (set: SelectionSetNode, node: Obj, onStream: OnStream, access: NodeAccess = plainAccess) => {
         for (const selection of set.selections) {
             if (selection.kind !== Kind.FIELD) {
                 const inner = selection.kind === Kind.INLINE_FRAGMENT ? selection : fragments.get(selection.name.value);
-                if (inner) walk(inner.selectionSet, node, path, onStream, access);
+                if (inner) walk(inner.selectionSet, node, onStream, access);
                 continue;
             }
             const key = selection.alias?.value ?? selection.name.value;
@@ -357,15 +362,16 @@ function createStreamWalker(document: DocumentNode, operationName: string | unde
             const into = selection.selectionSet;
             if (Array.isArray(value)) {
                 if (into) {
-                    value.forEach(
-                        (item, index) => isRecord(item) && walk(into, item, [...path, key, index], onStream, access)
-                    );
+                    value.forEach((item) => isRecord(item) && walk(into, item, onStream, access));
                 }
-                if (isStreamField(selection, variables, defaults)) onStream(node, key, [...path, key], selection);
-            } else if (into && isRecord(value)) walk(into, value, [...path, key], onStream, access);
+                if (isStreamField(selection, variables, defaults)) onStream(node, key, selection);
+            } else if (into && isRecord(value)) walk(into, value, onStream, access);
         }
     };
     return {
+        hasStreams,
+        active: (node: InlineFragmentNode | FragmentSpreadNode) =>
+            Boolean(node.directives?.some((d) => d.name.value === 'defer' && conditionHolds(d, variables, defaults))),
         /** Whether the `@skip` / `@include` of a selection keep it in the response. */
         included: (node: { directives?: ReadonlyArray<DirectiveNode> }) =>
             (node.directives ?? []).every(
@@ -375,7 +381,7 @@ function createStreamWalker(document: DocumentNode, operationName: string | unde
             ),
         /** Walks the whole operation over the initial data. */
         root: (data: Obj, onStream: OnStream) => {
-            if (operation) walk(operation.selectionSet, data, [], onStream);
+            if (operation) walk(operation.selectionSet, data, onStream);
         },
         walk,
     };
@@ -416,7 +422,8 @@ function createTree(
 ) {
     const nodes = new Map<string, object>();
     const pendings = new Map<string, PendingState>();
-    const settlables: Array<Pick<Settlable<unknown>, 'reject'>> = [];
+    type Rejectable = Pick<Settlable<unknown>, 'reject' | 'settled'>;
+    const settlables: Rejectable[] = [];
     const placeholders = new WeakMap<Promise<unknown>, Placeholder>();
     const errors: GraphQLError[] = [];
     /** Response keys are GraphQL names, so they never contain a dot and never start with a digit: the join is unambiguous. */
@@ -452,22 +459,47 @@ function createTree(
     };
 
     /** Rejects the promises of `fields` that are still open; returns whether there was one. */
-    const rejectOpen = (fields: ReadonlyArray<Settlable<unknown>>, reason: Error) => {
+    const rejectOpen = (fields: ReadonlyArray<Rejectable>, reason: Error) => {
         const pending = fields.filter((field) => !field.settled);
         pending.forEach((field) => field.reject(reason));
         return pending.length > 0;
     };
 
+    // A part can announce child deliveries before its patches introduce their parents. Index only
+    // these missing paths, so N patches never require N scans of all pending deliveries.
+    const waiting = new Map<string, string[]>();
+    const ready: string[] = [];
+    // Match initial and staged lists by identity while the walker visits their item selections.
+    const stagedStreams = new WeakMap<object, string>();
+    function register(path: Path, node: object) {
+        const key = pathKey(path);
+        nodes.set(key, node);
+        const ids = waiting.get(key);
+        if (ids) {
+            waiting.delete(key);
+            if (Array.isArray(node)) stagedStreams.set(node, ids[0]);
+            for (const id of ids) ready.push(id);
+        }
+    }
+
+    /** Scalars need no path or registry entry. */
+    function shapeChild(value: unknown, parent: Path, key: string | number): unknown {
+        return typeof value === 'object' && value !== null ? shape(value, [...parent, key]) : value;
+    }
+
     function shape(value: unknown, path: Path): unknown {
         if (Array.isArray(value)) {
-            const list = value.map((item, index) => shape(item, [...path, index]));
-            nodes.set(pathKey(path), list);
+            const list = value.map((item, index) => shapeChild(item, path, index));
+            register(path, list);
             return list;
         }
         if (!isRecord(value)) return value;
         const copy: Obj = {};
-        for (const [key, item] of Object.entries(value)) setOwn(copy, key, shape(item, [...path, key]));
-        nodes.set(pathKey(path), copy);
+        for (const key of Object.keys(value)) {
+            const item = value[key];
+            setOwn(copy, key, shapeChild(item, path, key));
+        }
+        register(path, copy);
         return copy;
     }
 
@@ -478,7 +510,10 @@ function createTree(
         return placeholder?.staged === undefined ? undefined : placeholder;
     };
     const stagedAccess: NodeAccess = {
-        read: (node, key) => (stagedAt(node, key) ? stagedAt(node, key)?.staged : node[key as string]),
+        read: (node, key) => {
+            const placeholder = stagedAt(node, key);
+            return placeholder ? placeholder.staged : node[key as string];
+        },
         write: (node, key, value) => {
             const placeholder = stagedAt(node, key);
             if (placeholder) placeholder.staged = value;
@@ -492,20 +527,20 @@ function createTree(
      */
     function merge(target: Obj, incoming: Obj, path: Path, staged: Placeholder[]) {
         for (const [key, value] of Object.entries(incoming)) {
-            const here = [...path, key];
             // A response key can be `__proto__`: only an own property is a child of `target`.
             const existing = Object.hasOwn(target, key) ? target[key] : undefined;
             const placeholder = existing instanceof Promise ? placeholders.get(existing) : undefined;
             if (placeholder) {
                 if (placeholder.value === undefined && placeholder.staged === undefined) {
-                    const shaped = shape(value, here);
+                    const shaped = shapeChild(value, path, key);
                     if (isRecord(shaped)) placeholder.value = shaped;
                     placeholder.staged = shaped;
                     staged.push(placeholder);
-                } else if (isRecord(value) && placeholder.value) merge(placeholder.value as Obj, value, here, staged);
-            } else if (existing === undefined) setOwn(target, key, shape(value, here));
+                } else if (isRecord(value) && placeholder.value)
+                    merge(placeholder.value as Obj, value, [...path, key], staged);
+            } else if (existing === undefined) setOwn(target, key, shapeChild(value, path, key));
             else if (isRecord(existing) && isRecord(value) && Array.isArray(existing) === Array.isArray(value))
-                merge(existing, value, here, staged);
+                merge(existing, value, [...path, key], staged);
         }
     }
 
@@ -558,22 +593,52 @@ function createTree(
             return fields;
         });
 
-    /** Passes a field of a failed fragment on to another pending fragment at the same object. Returns whether there is one. */
-    function handOver(field: Field, failed: PendingState) {
-        const here = pathKey(failed.path);
-        const announced = [...pendings.values()].find(
-            (other) => pathKey(other.path) === here && fragmentOf(other)?.keys.includes(field.key)
-        );
-        if (!announced) return false;
-        announced.fields.push(field);
-        return true;
+    // Index only on failure. Each row then searches just its own fragments in announcement order.
+    let byPath: Map<string, Set<PendingState>> | undefined;
+    function indexPending(index: Map<string, Set<PendingState>>, state: PendingState) {
+        const key = pathKey(state.path);
+        const siblings = index.get(key);
+        if (siblings) siblings.add(state);
+        else index.set(key, new Set([state]));
     }
 
-    function announce(pending: ReadonlyArray<PendingEntry> | undefined) {
-        for (const { id, path, label } of pending ?? []) {
-            pendings.set(id, { path, label, armed: false, fields: [], size: 0 });
+    /** Passes a failed field to the first pending fragment still delivering it at the same object. */
+    function handOver(field: Field, failed: PendingState) {
+        if (!byPath) {
+            byPath = new Map();
+            for (const state of pendings.values()) indexPending(byPath, state);
         }
-        for (const state of pendings.values()) if (!state.armed) arm(state);
+        for (const other of byPath.get(pathKey(failed.path)) ?? []) {
+            if (fragmentOf(other)?.keys.includes(field.key)) {
+                other.fields.push(field);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function announce(pending: ReadonlyArray<PendingEntry> | undefined, walkInitial = false) {
+        for (const { id, path, label } of pending ?? []) {
+            const state: PendingState = { path, label, armed: false, fields: [], size: 0 };
+            pendings.set(id, state);
+            if (byPath) indexPending(byPath, state);
+            // Keep initial lists intact until the walker has visited nested streams and recorded
+            // the item selection needed to shape subsequent chunks.
+            if (walkInitial) {
+                const node = nodes.get(pathKey(path));
+                if (Array.isArray(node)) {
+                    stagedStreams.set(node, id);
+                    continue;
+                }
+            }
+            arm(state);
+            if (!state.armed) {
+                const key = pathKey(path);
+                const ids = waiting.get(key);
+                if (ids) ids.push(id);
+                else waiting.set(key, [id]);
+            }
+        }
     }
 
     /**
@@ -582,10 +647,10 @@ function createTree(
      */
     const shapeStream =
         (access: NodeAccess): OnStream =>
-        (parent, key, path, field) => {
+        (parent, key, field) => {
             const list = access.read(parent, key) as unknown[];
-            const target = pathKey(path);
-            const state = [...pendings.values()].find((entry) => pathKey(entry.path) === target);
+            const id = stagedStreams.get(list);
+            const state = id === undefined ? undefined : pendings.get(id);
             if (!state) {
                 access.write(parent, key, { items: list, next: Promise.resolve(null) });
                 return;
@@ -599,6 +664,7 @@ function createTree(
 
     function apply(part: Part) {
         announce(part.pending);
+        report(part.errors, (reason) => rejectOpen(settlables, reason));
         for (const entry of part.incremental ?? []) {
             const state = pendings.get(entry.id);
             if (!state) continue;
@@ -619,14 +685,11 @@ function createTree(
                     state.tail = undefined;
                     continue;
                 }
-                const items = entry.items.map((item, index) => shape(item, [...state.path, state.size + index]));
+                const items = entry.items.map((item, index) => shapeChild(item, state.path, state.size + index));
                 if (state.selection) {
                     const selection = state.selection;
-                    items.forEach((item, index) => {
-                        if (isRecord(item)) {
-                            const at = [...state.path, state.size + index];
-                            walker.walk(selection, item, at, shapeStream(plainAccess));
-                        }
+                    items.forEach((item) => {
+                        if (isRecord(item)) walker.walk(selection, item, shapeStream(plainAccess));
                     });
                 }
                 state.size += items.length;
@@ -634,39 +697,48 @@ function createTree(
                 tail.resolve({ items, next: next.promise });
                 state.tail = next;
             } else {
-                const path = [...state.path, ...(entry.subPath ?? [])];
+                const path = entry.subPath ? [...state.path, ...entry.subPath] : state.path;
                 const target = nodes.get(pathKey(path));
                 report(entry.errors, (reason) => rejectOpen(state.fields, reason));
                 if (isRecord(target)) {
                     const staged: Placeholder[] = [];
                     merge(target, entry.data, path, staged);
                     const selectionSet = fragmentOf(state)?.selectionSet;
-                    if (selectionSet) walker.walk(selectionSet, target, path, shapeStream(stagedAccess), stagedAccess);
+                    if (walker.hasStreams && selectionSet)
+                        walker.walk(selectionSet, target, shapeStream(stagedAccess), stagedAccess);
                     for (const placeholder of staged) {
                         placeholder.settlable.resolve(placeholder.staged);
                         placeholder.staged = undefined;
                     }
                 }
             }
-            announce(undefined);
+            // The whole patch must be visible before opening child streams. The walker may
+            // already have opened a stream on a staged list while merging this patch.
+            for (const id of ready) {
+                const child = pendings.get(id);
+                if (child && !child.armed) arm(child);
+            }
+            ready.length = 0;
         }
         for (const { id, errors: failed } of part.completed ?? []) {
             const state = pendings.get(id);
             if (!state) continue;
             pendings.delete(id);
+            if (byPath) {
+                const key = pathKey(state.path);
+                const siblings = byPath.get(key);
+                if (siblings?.delete(state) && !siblings.size) byPath.delete(key);
+            }
             // A failed fragment never announces the fragments nested in it, so their fields settle with it. A field
             // another fragment still delivers goes to that fragment and is not failed.
             const fields = failed?.length ? [...state.fields, ...takeUnadopted(state)] : state.fields;
-            const own: Field[] = [];
-            for (const field of fields) {
-                if (!failed?.length || !handOver(field, state)) own.push(field);
-            }
+            const own = failed?.length ? fields.filter((field) => !handOver(field, state)) : fields;
             report(failed, (reason) => {
                 const rejected = rejectOpen(own, reason);
                 state.tail?.reject(reason);
                 return rejected || !!state.tail;
             });
-            own.forEach((field) => field.resolve(undefined));
+            for (const field of own) if (!field.settled) field.resolve(undefined);
             state.tail?.resolve(null);
         }
     }
@@ -675,8 +747,8 @@ function createTree(
         errors,
         start(data: Obj | null | undefined, pending: ReadonlyArray<PendingEntry>) {
             const shaped = data ? (shape(data, []) as Obj) : null;
-            announce(pending);
-            if (shaped) walker.root(shaped, shapeStream(plainAccess));
+            announce(pending, walker.hasStreams);
+            if (walker.hasStreams && shaped) walker.root(shaped, shapeStream(plainAccess));
             return shaped;
         },
         apply,
@@ -719,11 +791,180 @@ const closeStream = (results: IncrementalResults['subsequentResults']) => {
     void Promise.resolve(results.return?.()).catch(noop);
 };
 
+interface DeliveryPlan {
+    incremental: boolean;
+    groups: Array<[string, string[]]>;
+    children: Map<string, DeliveryPlan>;
+    streams: Set<string>;
+}
+
+/** Only the assembler sees per-field promises. Group the selected fields by their active directive
+ * at each response path. Never attach a late patch to the object returned as initial data. */
+function projectDelivery(
+    document: DocumentNode,
+    operationName: string | undefined,
+    variables: Obj | undefined,
+    walker: StreamWalker,
+    source: unknown
+): { data: unknown; deferred: unknown } {
+    const { fragments, conditional, plans } = indexOf(document);
+    const defaults = defaultsOf(document, operationName);
+    const operation = getOperationAST(document, operationName);
+    if (!operation || !isRecord(source)) return { data: source, deferred: null };
+
+    // Register a handler immediately, even for a branch a loader never reads.
+    function observe<T>(promise: Promise<T>) {
+        promise.catch(noop);
+        return promise;
+    }
+    type Branch = { set: SelectionSetNode; enabled: boolean };
+    function plan(sets: Branch[]): DeliveryPlan {
+        const groups = new Map<string, Set<string>>();
+        const streams = new Set<string>();
+        const children = new Map<string, DeliveryPlan>();
+        const fields = new Map<string, Branch[]>();
+        let incremental = false;
+        function collect(set: SelectionSetNode, owner?: Set<string>, enabled = true) {
+            for (const selection of set.selections) {
+                // Literal exclusions are also absent from generated types. Variable exclusions
+                // still need the same streamed item shape across executions.
+                if (
+                    selection.directives?.some((directive) => {
+                        const name = directive.name.value;
+                        if (name !== 'skip' && name !== 'include') return false;
+                        const condition = directive.arguments?.find((arg) => arg.name.value === 'if')?.value;
+                        return condition?.kind === Kind.BOOLEAN && condition.value === (name === 'skip');
+                    })
+                )
+                    continue;
+                const included = enabled && walker.included(selection);
+                // Keep the response path even when every label below it is switched off.
+                if (
+                    selection.directives?.some((d) => {
+                        if (d.name.value !== 'defer' && d.name.value !== 'stream') return false;
+                        const condition = d.arguments?.find((arg) => arg.name.value === 'if')?.value;
+                        return condition?.kind !== Kind.BOOLEAN || condition.value;
+                    })
+                )
+                    incremental = true;
+                if (selection.kind === Kind.FIELD) {
+                    const key = selection.alias?.value ?? selection.name.value;
+                    if (included) owner?.add(key);
+                    if (included && isStreamField(selection, variables, defaults)) streams.add(key);
+                    if (selection.selectionSet) {
+                        const branches = fields.get(key) ?? [];
+                        branches.push({ set: selection.selectionSet, enabled: included });
+                        fields.set(key, branches);
+                    }
+                    continue;
+                }
+                const body = selection.kind === Kind.INLINE_FRAGMENT ? selection : fragments.get(selection.name.value);
+                if (!body) continue;
+
+                const label = labelOf(selection);
+                if (included && label !== undefined && walker.active(selection)) {
+                    const keys = groups.get(label) ?? new Set<string>();
+                    groups.set(label, keys);
+                    collect(body.selectionSet, keys);
+                } else collect(body.selectionSet, owner, included);
+            }
+        }
+        for (const { set, enabled } of sets) collect(set, undefined, enabled);
+        for (const [key, nested] of fields) {
+            const child = plan(nested);
+            if (child.incremental) children.set(key, child);
+        }
+        return {
+            incremental: incremental || children.size > 0,
+            groups: Array.from(groups, ([label, keys]) => [label, Array.from(keys)]),
+            children,
+            streams,
+        };
+    }
+
+    interface View {
+        data: unknown;
+        deferred: unknown;
+    }
+    function split(value: unknown, selection: DeliveryPlan): View {
+        if (Array.isArray(value)) {
+            const items = value.map((item) => split(item, selection));
+            return { data: items.map((item) => item.data), deferred: items.map((item) => item.deferred) };
+        }
+        if (!isRecord(value)) return { data: value, deferred: null };
+        const data: Obj = {};
+        const deferred: Obj = {};
+        // Leaf fragments can read the original placeholders directly. Only a deferred object
+        // with nested selections needs a separate promise for its projected data.
+        let projected: Map<string, Promise<unknown>> | undefined;
+        for (const key of Object.keys(value)) {
+            const field = value[key];
+            const child = selection.children.get(key);
+            if (selection.streams.has(key)) {
+                // A stream inside a deferred fragment becomes available when its parent field arrives.
+                const project = (chunk: unknown): unknown => {
+                    if (!child || !isRecord(chunk) || !Array.isArray(chunk.items)) return chunk;
+                    return {
+                        items: chunk.items.map((item) => (item === null ? null : split(item, child))),
+                        next: observe(Promise.resolve(chunk.next).then(project)),
+                    };
+                };
+                if (field instanceof Promise) {
+                    setOwn(deferred, key, observe(field.then(project)));
+                } else setOwn(deferred, key, project(field));
+            } else if (field instanceof Promise) {
+                if (child) {
+                    const view = field.then((result) => split(result, child));
+                    setOwn(deferred, key, observe(view.then((result) => result.deferred)));
+                    (projected ??= new Map()).set(key, observe(view.then((result) => result.data)));
+                }
+            } else if (child) {
+                const view = split(field, child);
+                setOwn(data, key, view.data);
+                setOwn(deferred, key, view.deferred);
+            } else setOwn(data, key, field);
+        }
+        for (const [label, keys] of selection.groups) {
+            if (Object.hasOwn(deferred, label))
+                throw new Error(`The @defer label "${label}" conflicts with a deferred response path.`);
+            const fields = keys.map((key) => {
+                if (Object.hasOwn(data, key)) return data[key];
+                return projected?.get(key) ?? (Object.hasOwn(value, key) ? value[key] : undefined);
+            });
+            // No async mapper per field. Wait for the stream handle too, but keep it out of the payload.
+            const payload = Promise.all(fields).then((resolved) => {
+                const result: Obj = {};
+                keys.forEach((key, i) => {
+                    if (!selection.streams.has(key)) setOwn(result, key, resolved[i]);
+                });
+                return result;
+            });
+            setOwn(deferred, label, observe(payload));
+        }
+        return { data, deferred };
+    }
+    let selection = plans.get(operationName);
+    if (!selection) {
+        selection = plan([{ set: operation.selectionSet, enabled: true }]);
+        if (!conditional) plans.set(operationName, selection);
+    }
+    return split(source, selection);
+}
+
 /** Creates the executor loaders and actions call: `execute({ request, context }, { query, variables })`. */
 export function createInProcessExecutor<THost, TServices>(
     engine: Engine<TServices>,
-    { createContext, toThrown = (errors) => errors[0] as GraphQLError }: InProcessExecutorOptions<THost, TServices>
+    options: InProcessExecutorOptions<THost, TServices>
 ) {
+    return createFieldExecutor(engine, options, projectDelivery);
+}
+
+/** Internal assembler entry point for exercising patch ownership independently of the public projection. */
+export function createFieldExecutor<THost, TServices>(
+    engine: Engine<TServices>,
+    { createContext, toThrown = (errors) => errors[0] as GraphQLError }: InProcessExecutorOptions<THost, TServices>,
+    project?: typeof projectDelivery
+): InProcessExecutor<THost> {
     // A document is validated and labelled once per executor: generated documents are module constants, so the entries stay valid.
     const validated = new WeakMap<DocumentNode, ReadonlyArray<GraphQLError>>();
     const labelled = new WeakMap<DocumentNode, DocumentNode>();
@@ -750,10 +991,15 @@ export function createInProcessExecutor<THost, TServices>(
         return errors;
     };
 
-    return async function executeInProcess<TData, TVariables, TPolicy extends ErrorPolicy = 'throw'>(
+    return async function executeInProcess<
+        TData,
+        TVariables,
+        TPolicy extends ErrorPolicy = 'throw',
+        TDeferred = Record<string, never>,
+    >(
         args: InProcessArgs<THost>,
-        operation: InProcessOperation<TData, TVariables, TPolicy>
-    ): Promise<InProcessResult<TData, TPolicy>> {
+        operation: InProcessOperation<TData, TVariables, TPolicy, TDeferred>
+    ): Promise<InProcessResult<TData, TPolicy, TDeferred>> {
         const policy = operation.errorPolicy ?? 'throw';
         const { request } = args;
         const contextValue = createContext(args);
@@ -761,7 +1007,7 @@ export function createInProcessExecutor<THost, TServices>(
         signal.throwIfAborted();
         const failed = (errors: ReadonlyArray<GraphQLError>) => {
             if (policy === 'throw') throw toThrown(errors);
-            return { data: null as TData, errors, completed: Promise.resolve(errors) };
+            return { data: null as TData, deferred: null as TDeferred, errors, completed: Promise.resolve(errors) };
         };
 
         const { query, variables, operationName } = operation;
@@ -798,17 +1044,35 @@ export function createInProcessExecutor<THost, TServices>(
             const data = (initial.data ? plainCopy(initial.data) : null) as TData;
             return {
                 data,
+                deferred: (data === null ? null : {}) as TDeferred,
                 ...(initial.errors && { errors: initial.errors }),
                 completed: Promise.resolve(initial.errors ?? []),
             };
         }
         const walker = createStreamWalker(document, operationName, variables as Obj | undefined);
-        const tree = createTree(collectDeferredFragments(document, walker.included), walker, policy, toThrown);
+        const tree = createTree(
+            collectDeferredFragments(document, walker.included, walker.active),
+            walker,
+            policy,
+            toThrown
+        );
         const data = tree.start(
             initial.data,
             (initial as { pending?: ReadonlyArray<PendingEntry> }).pending ?? []
         ) as TData;
-        const base = { data, ...(initial.errors && { errors: initial.errors }) };
+        let view;
+        try {
+            view = project?.(document, operationName, variables as Obj | undefined, walker, data);
+        } catch (error) {
+            if (subsequent) closeStream(subsequent);
+            tree.fail(toError(error));
+            throw error;
+        }
+        const base = {
+            data: (view ? view.data : data) as TData,
+            deferred: (view ? view.deferred : {}) as TDeferred,
+            ...(initial.errors && { errors: initial.errors }),
+        };
         if (!subsequent) return { ...base, completed: Promise.resolve(initial.errors ?? []) };
 
         const completed = (async () => {

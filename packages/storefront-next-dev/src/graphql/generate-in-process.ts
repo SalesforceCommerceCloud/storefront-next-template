@@ -23,7 +23,13 @@
 import type { GraphQLSchema } from 'graphql';
 import { moduleAddresses, type ModuleAddresses } from './analyze-calls';
 import { failOperationSource as fail, inlineMembership, type AnalyzedOperation } from './analyze-operation-sources';
-import { describeOperation, UnmappedScalarError, UnsupportedOperationError, type ScalarTypes } from './operation-shape';
+import {
+    deliveryShapes,
+    describeOperation,
+    UnmappedScalarError,
+    UnsupportedOperationError,
+    type ScalarTypes,
+} from './operation-shape';
 import { compareText } from './compare-text';
 import { operationExportNames } from './operation-names';
 import { printShape, printVariables } from './print-types';
@@ -88,9 +94,12 @@ export function renderInProcessTree(options: {
         const names = operationExportNames(name, operation.node.operation);
         const { owned, member } = inlineMembership(source, graphqlModules);
         let data: string;
+        let deferred: string | undefined;
         let variables: string;
         try {
-            data = printShape(describeOperation({ schema, document, operationName: name, scalars }));
+            const trees = deliveryShapes(describeOperation({ schema, document, operationName: name, scalars }));
+            data = printShape(trees.data);
+            deferred = trees.deferred && printShape(trees.deferred);
             variables = printVariables({ schema, document, operationName: name, scalars });
         } catch (error) {
             if (!(error instanceof UnsupportedOperationError)) throw error;
@@ -98,14 +107,14 @@ export function renderInProcessTree(options: {
             skipped.push({ name, file: source.file, reason: error.message });
             continue;
         }
-        const helpers = ['Deferred', 'Streamed'].filter((helper) => new RegExp(`\\b${helper}<`).test(data));
+        const helpers = ['Deferred', 'Streamed'].filter((helper) => new RegExp(`\\b${helper}<`).test(deferred ?? ''));
         files[`${name}.ts`] =
             `${header}import type { ${[...helpers, 'InProcessDocument'].join(', ')} } from ${JSON.stringify(typesModule)};
 
 export type ${names.result} = ${data};
-export type ${names.variables} = ${variables};
+${deferred ? `export type ${names.result}Deferred = ${deferred};\n` : ''}export type ${names.variables} = ${variables};
 
-export const ${names.document} = ${JSON.stringify(document)} as unknown as InProcessDocument<${names.result}, ${names.variables}>;
+export const ${names.document} = ${JSON.stringify(document)} as unknown as InProcessDocument<${names.result}, ${names.variables}${deferred ? `, ${names.result}Deferred` : ''}>;
 `;
         if (member) inline.push({ file: name, document: names.document, text: source.text });
     }

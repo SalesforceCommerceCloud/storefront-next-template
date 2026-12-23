@@ -23,6 +23,7 @@ import { buildSchema } from 'graphql';
 import { addressKey, moduleAddresses, type ModuleAddresses } from './analyze-calls';
 import { DEFAULT_SCALAR_TYPES, type ScalarTypes } from './operation-shape';
 import { createExcludeMatcher, discoverSources, isInside, type SourceIndex } from './discover-sources';
+import type { GraphqlEffectTypesOptions } from './generate-effect-types';
 import { generateOperations } from './generate-operations';
 import { renderResolverTypes, type GraphqlResolverTypesOptions } from './generate-resolver-types';
 import { generatedHeader } from './generated-header';
@@ -82,6 +83,11 @@ export interface GraphqlOperationsOptions {
      */
     resolverTypes?: GraphqlResolverTypesOptions;
     /**
+     * Writes `GraphqlEffects`, the interface of effect names and payloads, generated from the object of effect
+     * handlers. Not written, and not checked, when omitted.
+     */
+    effectTypes?: GraphqlEffectTypesOptions;
+    /**
      * Writes and deletes nothing; `written` and `removed` of the result list the files a normal run would write
      * (created or changed) and delete. Empty lists mean the generated files are up to date.
      */
@@ -89,6 +95,7 @@ export interface GraphqlOperationsOptions {
 }
 
 export type { GraphqlResolverTypesOptions } from './generate-resolver-types';
+export type { GraphqlEffectTypesOptions } from './generate-effect-types';
 
 export interface GraphqlOperationsResult {
     /** Names of the operations found. */
@@ -97,6 +104,8 @@ export interface GraphqlOperationsResult {
     skipped: GraphqlSkippedOperation[];
     /** Absolute paths of the TypeScript files that hold inline operations. */
     inlineFiles: string[];
+    /** Absolute paths of the modules the effect types were read from; empty without `effectTypes`. */
+    effectSources: string[];
     /** Project-relative POSIX paths of files created or changed. */
     written: string[];
     /** Project-relative POSIX paths of stale generated files deleted. */
@@ -194,6 +203,13 @@ export function resolveOperationPaths(projectDirectory: string, options: Graphql
     const resolverTypes = options.resolverTypes
         ? resolveInside(root, options.resolverTypes.file, 'resolverTypes.file')
         : undefined;
+    const effectTypes = options.effectTypes
+        ? resolveInside(root, options.effectTypes.file, 'effectTypes.file')
+        : undefined;
+    const effectHandlers = options.effectTypes
+        ? resolveInside(root, options.effectTypes.handlers.module, 'effectTypes.handlers.module')
+        : undefined;
+    if (options.effectTypes?.tsconfig) resolveInside(root, options.effectTypes.tsconfig, 'effectTypes.tsconfig');
     for (const { directory } of trees)
         if (isInside(directory, schema) || (manifest && isInside(directory, manifest)) || directory === sourceDirectory)
             throw new Error(
@@ -209,7 +225,30 @@ export function resolveOperationPaths(projectDirectory: string, options: Graphql
         throw new Error(
             'resolverTypes.file must not be the schema, the schema module or the manifest, nor inside an output directory'
         );
-    return { root, schema, schemaModule, sourceDirectory, trees, manifest, resolverTypes, isExcluded };
+    if (
+        effectTypes &&
+        (effectTypes === schema ||
+            effectTypes === schemaModule ||
+            effectTypes === manifest ||
+            effectTypes === resolverTypes ||
+            effectTypes === effectHandlers ||
+            trees.some(({ directory }) => isInside(directory, effectTypes)))
+    )
+        throw new Error(
+            'effectTypes.file must not be the schema, the schema module, the manifest, the resolver types file or the handlers module, nor inside an output directory'
+        );
+    return {
+        root,
+        schema,
+        schemaModule,
+        sourceDirectory,
+        trees,
+        manifest,
+        resolverTypes,
+        effectTypes,
+        effectHandlers,
+        isExcluded,
+    };
 }
 
 const posixRelative = (root: string, file: string) => relative(root, file).split(sep).join('/');
@@ -241,6 +280,7 @@ export async function generateGraphqlOperations(
             // While a breaking change is blocked, the sync keeps the schema it would accept beside the contract.
             contractPaths(paths.schema).draft,
             ...(paths.resolverTypes ? [paths.resolverTypes] : []),
+            ...(paths.effectTypes ? [paths.effectTypes] : []),
             ...paths.trees.map((tree) => tree.directory),
         ],
         isExcluded: paths.isExcluded,
@@ -293,6 +333,18 @@ export async function generateGraphqlOperations(
         if (index) index.resolver = { sdl, text };
         if (write(paths.resolverTypes, text)) written.push(posixRelative(paths.root, paths.resolverTypes));
     }
+    let effectSources: string[] = [];
+    if (paths.effectTypes && options.effectTypes) {
+        // The module loads TypeScript, which only projects that generate effect types need.
+        const { readEffectTypes } = await import('./generate-effect-types');
+        const { text, files } = await readEffectTypes({
+            ...options.effectTypes,
+            root: paths.root,
+            header: generatedHeader(options.copyrightYear ?? new Date().getFullYear()),
+        });
+        effectSources = files;
+        if (write(paths.effectTypes, text)) written.push(posixRelative(paths.root, paths.effectTypes));
+    }
     const inlineFiles = [
         ...new Set(sources.filter((source) => source.inline).map((source) => resolve(paths.root, source.file))),
     ];
@@ -300,6 +352,7 @@ export async function generateGraphqlOperations(
         operations: generated.operations,
         skipped: generated.inProcess?.skipped ?? [],
         inlineFiles,
+        effectSources,
         written,
         removed,
     };

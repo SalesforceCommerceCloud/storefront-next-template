@@ -36,6 +36,9 @@ import { rejectOperation } from './rejection.server';
  * check: a browser attaches no such header on its own, so the check that guards ambient cookie credentials has nothing
  * to guard. The content-type requirement still applies.
  *
+ * A request that arrived over the `'executor'` transport is exempt as well: the storefront's server sends it, so it has
+ * no browser origin. The platform restricts executor access to trusted storefronts.
+ *
  * `allowedContentTypes` are exact media types (see `createContentTypeGuard`); `DEFAULT_ALLOWED_CONTENT_TYPES` by default.
  *
  * A rejection writes an audit `warn` line (see `rejectOperation`).
@@ -50,11 +53,11 @@ export function createMutationGuard(
         onExecute({ args, setResultAndStopExecution }) {
             if (getOperationAST(args.document, args.operationName)?.operation !== 'mutation') return;
             const context = args.contextValue as unknown as GraphqlContext;
-            const { request, authentication } = context;
+            const { request, authentication, transport } = context;
             const origin = requestOrigin(request);
             const permitted =
                 origin !== null && (origin === new URL(request.url).origin || allowedOrigins.includes(origin));
-            if (authentication.type !== 'bearer' && !permitted) {
+            if (authentication.type !== 'bearer' && transport !== 'executor' && !permitted) {
                 setResultAndStopExecution(
                     rejectOperation(
                         context,

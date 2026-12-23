@@ -20,7 +20,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { parse } from 'graphql';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError } from '@/scapi';
-import { createExecutor } from '@/graphql/execute.server';
+import { createExecutor } from '@/graphql/execute/local.server';
 import type { InProcessDocument } from '@/graphql/types';
 import type { SchemaExtension } from '@/graphql/schema/types';
 import { ARGUMENT_LIMITS } from '@/graphql/scapi/argument-limits.server';
@@ -915,7 +915,7 @@ describe('product expansion planning', () => {
                     request: new Request('http://localhost/products/p1'),
                     context: createRouterContext(),
                 },
-                { query: parse(source) as InProcessDocument<any, any>, variables }
+                { query: parse(source) as InProcessDocument<any, any, any>, variables }
             );
 
         test('keeps fields selected only inside @defer out of the first request and fetches them separately', async () => {
@@ -924,11 +924,14 @@ describe('product expansion planning', () => {
                 .mockResolvedValueOnce({ data: { id: 'p1' } })
                 .mockResolvedValueOnce({ data: { id: 'p1', variants: [{ productId: 'v1', price: 5 }] } });
 
-            const { data } = await execute(yoga, '{ product(id: "p1") { id ... @defer { variants { price } } } }');
+            const { data, deferred } = await execute(
+                yoga,
+                '{ product(id: "p1") { id ... @defer(label: "details") { variants { price } } } }'
+            );
 
             expect(data.product.id).toBe('p1');
             expect(expandOf(clients.shopperProducts.getProduct, 0)).toEqual(['none']);
-            expect(await data.product.variants).toEqual([{ price: 5 }]);
+            expect((await deferred.product.details).variants).toEqual([{ price: 5 }]);
             expect(expandOf(clients.shopperProducts.getProduct, 1)).toEqual(['prices', 'variations']);
             expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(2);
         });
@@ -968,16 +971,24 @@ describe('product expansion planning', () => {
 
             test('computes it from the second response when it is selected only inside @defer', async () => {
                 const { clients, yoga } = withPoints();
-                const { data } = await execute(yoga, '{ product(id: "p1") { id ... @defer { pointsEarned } } }');
+                const { deferred } = await execute(
+                    yoga,
+                    '{ product(id: "p1") { id ... @defer(label: "details") { pointsEarned } } }'
+                );
                 expect(expands(clients)).toEqual([['none']]);
-                expect(await data.product.pointsEarned).toBe(19);
+                expect((await deferred.product.details).pointsEarned).toBe(19);
                 expect(expands(clients)).toEqual([['none'], ['prices']]);
             });
 
             test('computes it from the second response next to a field that is deferred with it', async () => {
                 const { clients, yoga } = withPoints();
-                const { data } = await execute(yoga, '{ product(id: "p1") { id ... @defer { price pointsEarned } } }');
-                expect([await data.product.price, await data.product.pointsEarned]).toEqual([19.5, 19]);
+                const { deferred } = await execute(
+                    yoga,
+                    '{ product(id: "p1") { id ... @defer(label: "details") { price pointsEarned } } }'
+                );
+                expect([(await deferred.product.details).price, (await deferred.product.details).pointsEarned]).toEqual(
+                    [19.5, 19]
+                );
                 expect(expands(clients)).toEqual([['none'], ['prices']]);
             });
         });
@@ -996,9 +1007,34 @@ describe('product expansion planning', () => {
                 })
             );
 
-            const { data } = await execute(yoga, '{ product(id: "p1") { id ... @defer { variants { price } } } }');
+            const { deferred } = await execute(
+                yoga,
+                '{ product(id: "p1") { id ... @defer(label: "details") { variants { price } } } }'
+            );
 
-            expect(await data.product.variants).toEqual([]);
+            expect((await deferred.product.details).variants).toEqual([]);
+        });
+
+        test('returns a plain product with separate pricing and availability fragments', async () => {
+            const { clients, yoga } = stub();
+            clients.shopperProducts.getProduct.mockResolvedValue({
+                data: { id: 'p1', name: 'Shoes', price: 89.95, currency: 'EUR', inventory: { orderable: true } },
+            });
+            const { data, deferred, completed } = await execute(
+                yoga,
+                `{
+                product(id:"p1") {
+                    id name
+                    ... @defer(label:"pricing") { price currency }
+                    ... @defer(label:"availability") { inventory { orderable } }
+                }
+            }`
+            );
+            expect(data.product).toEqual({ id: 'p1', name: 'Shoes' });
+            expect(await deferred.product.availability).toEqual({ inventory: { orderable: true } });
+            expect(await deferred.product.pricing).toEqual({ price: 89.95, currency: 'EUR' });
+            expect(await completed).toEqual([]);
+            expect(data.product).toEqual({ id: 'p1', name: 'Shoes' });
         });
 
         test('serves several deferred fields from one follow-up request', async () => {
@@ -1007,8 +1043,14 @@ describe('product expansion planning', () => {
                 data: { id: 'p1', price: 9, inventory: { ats: 3 } },
             });
 
-            const { data } = await execute(yoga, '{ product(id: "p1") { id ... @defer { price inventory { ats } } } }');
-            expect([await data.product.price, await data.product.inventory]).toEqual([9, { ats: 3 }]);
+            const { deferred } = await execute(
+                yoga,
+                '{ product(id: "p1") { id ... @defer(label: "details") { price inventory { ats } } } }'
+            );
+            expect([(await deferred.product.details).price, (await deferred.product.details).inventory]).toEqual([
+                9,
+                { ats: 3 },
+            ]);
             expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(2);
             expect(expandOf(clients.shopperProducts.getProduct, 1)).toEqual(['availability', 'prices']);
         });
@@ -1022,8 +1064,11 @@ describe('product expansion planning', () => {
 
         test('does not issue a follow-up when the first request already carries the expansions', async () => {
             const { clients, yoga } = stub();
-            const { data } = await execute(yoga, '{ product(id: "p1") { price ... @defer { currency } } }');
-            expect(await data.product.currency).toBe('USD');
+            const { deferred } = await execute(
+                yoga,
+                '{ product(id: "p1") { price ... @defer(label: "details") { currency } } }'
+            );
+            expect((await deferred.product.details).currency).toBe('USD');
             expect(clients.shopperProducts.getProduct).toHaveBeenCalledTimes(1);
             expect(expandOf(clients.shopperProducts.getProduct)).toEqual(['prices']);
         });
@@ -1040,11 +1085,11 @@ describe('product expansion planning', () => {
 
         test('plans a deferred root field on its own selection', async () => {
             const { clients, yoga } = stub();
-            const { data } = await execute(
+            const { deferred } = await execute(
                 yoga,
-                '{ product(id: "p1") { id } ... @defer { items: products(ids: ["p1", "p2"]) { variants { productId } } } }'
+                '{ product(id: "p1") { id } ... @defer(label: "details") { items: products(ids: ["p1", "p2"]) { variants { productId } } } }'
             );
-            await data.items;
+            await deferred.details;
             expect(expandOf(clients.shopperProducts.getProduct)).toEqual(['none']);
             expect(expandOf(clients.shopperProducts.getProducts)).toEqual(['variations']);
         });
@@ -1061,8 +1106,15 @@ describe('product expansion planning', () => {
                         ],
                     },
                 });
-            const { data } = await execute(yoga, '{ products(ids: ["p1", "p2"]) { id ... @defer { price } } }');
-            expect(await Promise.all(data.products.map((p: { price: unknown }) => p.price))).toEqual([1, 2]);
+            const { deferred } = await execute(
+                yoga,
+                '{ products(ids: ["p1", "p2"]) { id ... @defer(label: "details") { price } } }'
+            );
+            expect(
+                await Promise.all(
+                    deferred.products.map(async (p: { details: Promise<{ price: number }> }) => (await p.details).price)
+                )
+            ).toEqual([1, 2]);
             expect(clients.shopperProducts.getProducts).toHaveBeenCalledTimes(2);
         });
     });
@@ -1127,7 +1179,7 @@ describe('search expansion planning', () => {
         const execute = (yoga: ReturnType<typeof stub>['yoga'], source: string) =>
             createExecutor(yoga)(
                 { request: new Request('http://localhost/search'), context: createRouterContext() },
-                { query: parse(source) as InProcessDocument<any, any>, variables: {} }
+                { query: parse(source) as InProcessDocument<any, any, any>, variables: {} }
             );
 
         test('keeps availability selected only inside @defer out of the initial request', async () => {
@@ -1136,13 +1188,13 @@ describe('search expansion planning', () => {
                 .mockResolvedValueOnce({ data: { total: 1, hits: [{ productId: 'p1', price: 5 }] } })
                 .mockResolvedValueOnce({ data: { total: 1, hits: [{ productId: 'p1', orderable: true }] } });
 
-            const { data } = await execute(
+            const { deferred } = await execute(
                 yoga,
-                '{ productSearch(q: "a") { hits { productId price ... @defer { orderable } } } }'
+                '{ productSearch(q: "a") { hits { productId price ... @defer(label: "details") { orderable } } } }'
             );
 
             expect(expandOf(clients.shopperSearch.productSearch, 0)).toEqual(['prices']);
-            expect(await data.productSearch.hits[0].orderable).toBe(true);
+            expect((await deferred.productSearch.hits[0].details).orderable).toBe(true);
             expect(expandOf(clients.shopperSearch.productSearch, 1)).toEqual(['availability', 'prices']);
         });
 
@@ -1152,12 +1204,12 @@ describe('search expansion planning', () => {
                 .mockResolvedValueOnce({ data: { total: 1, hits: [{ productId: 'p1' }] } })
                 .mockResolvedValueOnce({ data: { total: 0 } });
 
-            const { data } = await execute(
+            const { deferred } = await execute(
                 yoga,
-                '{ productSearch(q: "a") { hits { productId ... @defer { orderable } } } }'
+                '{ productSearch(q: "a") { hits { productId ... @defer(label: "details") { orderable } } } }'
             );
 
-            expect(await data.productSearch.hits[0].orderable).toBeNull();
+            expect((await deferred.productSearch.hits[0].details).orderable).toBeNull();
             expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(2);
         });
 
@@ -1181,11 +1233,11 @@ describe('search expansion planning', () => {
                 data: { total: 1, hits: [{ productId: 'p1', ...hit }] },
             });
 
-            const { data } = await execute(
+            const { deferred } = await execute(
                 yoga,
-                `{ productSearch(q: "a") { hits { productId ... @defer { ${selection} } } } }`
+                `{ productSearch(q: "a") { hits { productId ... @defer(label: "details") { ${selection} } } } }`
             );
-            await Promise.all(Object.keys(hit).map((field) => data.productSearch.hits[0][field]));
+            await deferred.productSearch.hits[0].details;
 
             expect(expandOf(clients.shopperSearch.productSearch)).toEqual(['availability', 'variations']);
             expect(clients.shopperSearch.productSearch).toHaveBeenCalledTimes(1);

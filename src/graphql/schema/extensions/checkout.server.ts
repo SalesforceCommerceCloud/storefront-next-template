@@ -61,9 +61,9 @@ function checkoutBasketId({ session }: GraphqlContext, explicit: string | null |
 }
 
 /** Makes the step's resulting basket the session's basket; a response without a basket id is an upstream bug. */
-function publish({ session }: GraphqlContext, basket: Basket | undefined, operation: string): Basket {
+async function publish({ session }: GraphqlContext, basket: Basket | undefined, operation: string): Promise<Basket> {
     const published = requireBasket(basket, operation);
-    session.setBasket(published);
+    await session.apply('basket', published);
     return published;
 }
 
@@ -221,7 +221,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                 const baskets = context.scapi.shopperBasketsV2;
                 const current = await baskets.getBasket({ params: { path: { basketId } } });
                 context.signal.throwIfAborted();
-                const basket = publish(
+                const basket = await publish(
                     context,
                     (
                         await baskets.updateShippingAddressForShipment({
@@ -319,13 +319,13 @@ const resolvers: Resolvers<GraphqlContext> = {
                         },
                     },
                 });
-                publish(context, withPayment, 'addPaymentInstrumentToBasket');
+                await publish(context, withPayment, 'addPaymentInstrumentToBasket');
                 for (const paymentInstrumentId of existingInstrumentIds) {
                     context.signal.throwIfAborted();
                     ({ data: withPayment } = await baskets.removePaymentInstrumentFromBasket({
                         params: { path: { basketId, paymentInstrumentId } },
                     }));
-                    publish(context, withPayment, 'removePaymentInstrumentFromBasket');
+                    await publish(context, withPayment, 'removePaymentInstrumentFromBasket');
                 }
                 context.signal.throwIfAborted();
                 const { data: withBilling } = await baskets.updateBillingAddressForBasket({
@@ -378,7 +378,7 @@ const resolvers: Resolvers<GraphqlContext> = {
                     params: {},
                     body: { basketId },
                 });
-                context.session.clearBasket();
+                await context.session.apply('basketCleared');
                 return order;
             }),
     },

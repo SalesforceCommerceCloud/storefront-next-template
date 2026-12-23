@@ -730,7 +730,7 @@ describe('full CartContent fulfillment integration', () => {
         const checkout = within(summary).getByRole('link', { name: enGB.cart.checkout.continueToCheckout });
         expect(total.compareDocumentPosition(progress) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(progress.compareDocumentPosition(checkout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        const mobile = collapsedMobileSummary(app.container);
+        const mobile = await waitFor(() => collapsedMobileSummary(app.container));
         expect(await within(mobile).findByRole('progressbar')).toHaveAttribute('value', String(amount));
         const remaining = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(100 - amount);
         const expectedProgress = cartFulfillmentENGB.deliveryProgress.compactRemaining.replace('{{amount}}', remaining);
@@ -987,7 +987,7 @@ describe('full CartContent fulfillment integration', () => {
         const slotButton = await within(desktop).findByRole('button', { name: /Delivery.*Wednesday.*Change/ });
         expect(within(desktop).getByTestId('sf-order-summary')).toContainElement(slotButton);
         await user.click(slotButton);
-        const mobile = collapsedMobileSummary(app.container);
+        const mobile = await waitFor(() => collapsedMobileSummary(app.container));
         await user.click(await within(mobile).findByRole('button', { name: /Delivery.*Wednesday.*Change/ }));
         expect(openContext).toHaveBeenCalledTimes(2);
     });

@@ -1,5 +1,8 @@
 # Customizing the GraphQL endpoint
 
+> [!IMPORTANT]
+> Requires `SFDC_EXT_GRAPHQL_SCHEMA`. Changes to the HTTP endpoints (`/api/graphql`, `/api/graphiql`) also require `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`.
+
 This guide is for developers who own a storefront generated from the template and want to change what its GraphQL endpoint exposes, allows, or costs.
 
 Everything lives in `src/graphql` and is yours to edit. There's no package to fork. The engine that it runs on (schema composition, execution, loaders) comes from `@salesforce/storefront-next-runtime/graphql`. The typed-operation generator comes from `@salesforce/storefront-next-dev/graphql`.
@@ -51,11 +54,23 @@ File map of `src/graphql`:
 | `rules/` | Validation rules, which judge the query text before anything runs: `limits.server.ts`, `mutations.server.ts`. `DEFAULT_GRAPHQL_RULES` is built from them |
 | `middleware/` | Operation and field middleware, which wrap what runs: `limits.server.ts` (`createUpstreamCallLimit`, `createOperationDeadline`), `logging.server.ts` (`createOperationLogging`), `tracing.server.ts` (`createOperationTracing`). `types.ts` has the middleware types |
 | `plugins/` | The Yoga plugins of the HTTP endpoint (they do not apply to `execute()`): `engine.server.ts` (rules, introspection rejection, parser token cap, abort, deadlines), `mutation-guard.server.ts`, `content-type-guard.server.ts`, `cors.server.ts`, `yoga-logging.server.ts` (Yoga's own log lines), `phase-timing.server.ts` (parse, validate and context durations) and `persisted-rejection.server.ts`. The guards and CORS share `origins.server.ts`, `content-type.server.ts` and `rejection.server.ts` |
-| `generated/` | Output of the generator: `schema.graphql`, `in-process/`, `http/`, `persisted-operations.json`, `resolver-types.ts`. Do not edit |
+| `generated/` | Output of the generator: `schema.graphql`, `in-process/`, `http/`, `persisted-operations.json`, `resolver-types.ts`, `effect-types.ts`. Do not edit |
 | `__fixtures__/` | Test helpers; excluded from operation discovery |
 | `*.test.ts` | One per module, next to it; copy their patterns |
 
 Every exported type lives in the `types.ts` of its folder; the other modules export values only.
+
+The HTTP and remote-executor extensions import these exports from `src/graphql`. Keep them when you edit the files:
+
+| Export | File | Used by |
+|--------|------|---------|
+| `getGraphqlEngine` | `engine.server.ts` | HTTP |
+| `createGraphqlServer`, `createSharedYogaOptions` | `graphql.server.ts` | HTTP, remote executor |
+| `GraphqlEngine`, `GraphqlServerContext` | `types.ts` | HTTP, remote executor |
+| `forwardedSessionContext` | `context/session.server.ts` | remote executor |
+| `EXECUTOR_GUEST_SESSION_HEADER` | `execute/headers.server.ts` | remote executor |
+| `GraphqlExecutorState` | `execute/types.ts` | remote executor |
+| `GraphqlEffects` | `generated/effect-types.ts` | remote executor |
 
 The route itself is `src/extensions/graphql-transport-http/routes/api.graphql.ts`. It sets `Cache-Control: no-store` on every response.
 
@@ -172,10 +187,10 @@ The list is a module of its own because the engine (`getGraphqlEngine()`) and th
 
 | Field | What it is |
 |-------|------------|
-| `transport` | `'http'` for a request to `/api/graphql`, `'in-process'` for `execute()` from a loader or action |
+| `transport` | `'http'` for a request to `/api/graphql`, `'in-process'` for `execute()` from a loader or action that runs here, `'executor'` for an operation that a storefront runs on this deployment through `/api/graphql-remote` |
 | `scapi` | Typed SCAPI clients for this request, including your custom clients |
 | `authentication` | Where the request's SCAPI credentials come from: the cookie session (`{ type: 'session' }`) or the bearer token the GraphQL guard accepted (`{ type: 'bearer', token, contextHeaders? }`) |
-| `session` | `basketId(explicit?)`, `setBasket`, `clearBasket`, `isRegistered()`, `customer()`, `signIn()` |
+| `session` | `basketId(explicit?)`, `apply(effect, payload)`, `isRegistered()`, `customer()`, `signIn()` |
 | `loaders` | `product.load`, `product.loadMany` (see [Loaders](#how-do-loaders-work)) |
 | `upstream` | `calls(scope?)`: the upstream calls made since this operation began. `limit(max, scope?)`: caps them for the rest of the operation; the strictest limit wins. `scope` is `'request'` (default: every call of the request's clients) or `'operation'` (only the operation's own) (see [Cap upstream calls](#how-do-i-cap-upstream-calls-per-request)) |
 | `siteContext` | `{ site, locale, currency }` of the request: the site-context objects and an upper-case ISO 4217 code. `scapi` is already bound to this site and locale; use `siteContext` for site-aware logic outside SCAPI, such as a per-site backend URL or a locale-specific CMS lookup |
@@ -848,7 +863,8 @@ The generator writes every operation of your app to `generated/persisted-operati
 
 | Export | `generated/in-process/<Name>` | `generated/http/<Name>` |
 |--------|---------|---------|
-| `<Name>Query` / `<Name>Mutation`, `<Name>QueryVariables` / `<Name>MutationVariables` | Result and variable types as `execute()` returns them (`Deferred`, `Streamed`) | Result and variable types as a client receives them |
+| `<Name>Query` / `<Name>Mutation`, `<Name>QueryVariables` / `<Name>MutationVariables` | Initial data and variable types | Result and variable types as a client receives them |
+| `<Name>QueryDeferred` | Separate fragment promises and streams for incremental queries | – |
 | `<Name>Document` | An `InProcessDocument` for `execute()` | A `TypedDocumentNode` |
 | `<Name>Fetch` | – | The `{ query }` fragment of a request body; variables and operation name are added by the caller |
 | `<Name>Id` | – | SHA-256 hex of the printed document |
@@ -986,7 +1002,7 @@ To cap each operation alone, pass `{ scope: 'operation' }`: only the calls of th
 createGraphqlEngine({ middleware: { operation: [createUpstreamCallLimit(40), createOperationLogging()] } });
 ```
 
-Pass a function to choose the cap per operation from its event: `createUpstreamCallLimit(({ context }) => (context.transport === 'in-process' ? 100 : 25))`. `createOperationDeadline` takes a function the same way. A fixed value is checked when you create the middleware. A function's result is checked when the operation runs, and an invalid value fails that operation. Over HTTP, the client sees a masked error. In-process `execute()` rejects with the `RangeError`.
+Pass a function to choose the cap per operation from its event: `createUpstreamCallLimit(({ context }) => (context.transport === 'http' ? 25 : 100))`. `createOperationDeadline` takes a function the same way. A fixed value is checked when you create the middleware. A function's result is checked when the operation runs, and an invalid value fails that operation. Over HTTP, the client sees a masked error. In-process `execute()` rejects with the `RangeError`.
 
 The limit holds for the whole operation, including `@defer` and `@stream` parts, over HTTP and in-process alike. Resolvers read the count so far as `context.upstream.calls(scope)`, and `createOperationLogging()` logs it. Your own middleware can call `context.upstream.limit(max, scope)`. The strictest limit wins, per scope.
 
@@ -1255,17 +1271,19 @@ export const action = handle;
 
 ## How do I remove the GraphQL feature?
 
-At generation, leave the `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` extension key off. In an existing project, run `sfnext extensions remove -e SFDC_EXT_GRAPHQL_TRANSPORT_HTTP`. The command removes the whole BFF:
+Three extension keys own GraphQL. Remove the independent session API separately with `sfnext extensions remove -e SFDC_EXT_AUTH_SESSIONS`.
 
-- The HTTP endpoints and the headless session API (`src/extensions/graphql-transport-http/`)
-- The engine (`src/graphql/`) and its tooling
-- The six guides `docs/README-GRAPHQL*.md`
-- The `package.json` entries, and the ignore and workspace entries
-- The `@sfdc-extension-*` blocks in `root.tsx`, `config.server.ts`, `vite.config.ts`, `vitest.config.ts`, and `security-headers.server.ts`
+| Key | Owns |
+|---|---|
+| `SFDC_EXT_GRAPHQL_SCHEMA` | All of `src/graphql/` (engine, Yoga server, `execute` and its remote client, schema, resolvers, guards), the code generator and its scripts and dependencies, and all the guides: `README-GRAPHQL.md`, `-AUTH`, `-CUSTOMIZATION`, `-DEPLOYMENT`, `-EXECUTE`, `-SECURITY`, and `-GETTINGSTARTED` |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_HTTP` | `/api/graphql`, `/api/graphiql`, the HTTP operation modules, and the persisted-operations manifest |
+| `SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE` | The executor endpoint `/api/graphql-remote` that lets another project run `execute` on this one |
 
-The guides are the extension's `files` in `src/extensions/config.json`. The rules for the rest are in `instructions/uninstall-graphql-transport-http.mjs`, and `--strict` fails on a rule that matches nothing.
+The two transports depend on the schema extension. At generation, leave the keys off. In an existing project, `sfnext extensions remove -e <key>` removes one transport and keeps the BFF engine, and `-e SFDC_EXT_GRAPHQL_SCHEMA` removes the schema together with both transports. The command also removes the matching `package.json` entries, the ignore and workspace entries, and the `@sfdc-extension-*` blocks in `root.tsx`, `config.server.ts`, `vite.config.ts`, `vitest.config.ts`, and `security-headers.server.ts`. The guides are the schema extension's `files` in `src/extensions/config.json`, so removing a transport keeps them. The rules for the rest are in `instructions/uninstall-graphql-*.mjs`, and `--strict` fails on a rule that matches nothing.
 
-There's no `sfnext extensions install` path back. The extension has no installation instructions, and `install` copies only `src/extensions/graphql-transport-http/` and the guides, not the engine, the dependencies, or the wiring outside it. To get the BFF back, generate a project with the key on, or restore the removed files from version control.
+Removing the schema extension also removes `execute`, the remote client, and the code generator. The whole GraphQL feature goes.
+
+There's no `sfnext extensions install` path back. The extensions have no installation instructions, and `install` copies only their folders and guides, not the engine, the dependencies, or the wiring outside them. To get the BFF back, generate a project with the keys on, or restore the removed files from version control.
 
 Afterward, run `pnpm typecheck`, `pnpm lint`, and `pnpm test`. You must also check every `gql('...')` call and every test in your own code that uses the engine or the endpoints.
 

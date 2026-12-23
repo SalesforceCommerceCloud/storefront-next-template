@@ -21,7 +21,6 @@ describe('routes', () => {
         expect(routes).toEqual({
             graphql: '/api/graphql',
             graphiql: '/api/graphiql',
-            sessions: '/api/v1/sessions',
         });
     });
 
