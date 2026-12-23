@@ -122,11 +122,11 @@ importers:
         specifier: 1.2.0
         version: 1.2.0
       '@salesforce/storefront-next-dev':
-        specifier: 1.6.0-alpha.1
-        version: 1.6.0-alpha.1(c6eadfd00be0e65efcc8a52112a23280)
+        specifier: 1.6.0-alpha.2
+        version: 1.6.0-alpha.2(482190673c252843481491001817898c)
       '@salesforce/storefront-next-runtime':
-        specifier: 1.6.0-alpha.1
-        version: 1.6.0-alpha.1(f743823fb44c20a8d56d3ad03025dc71)
+        specifier: 1.6.0-alpha.2
+        version: 1.6.0-alpha.2(f743823fb44c20a8d56d3ad03025dc71)
       '@vercel/react-router':
         specifier: 1.3.7
         version: 1.3.7(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.3)(@react-router/dev@7.18.5(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(terser@5.51.4)(tsx@4.23.16)(typescript@5.9.2)(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.0))(wrangler@4.176.2(@types/node@24.3.0)(vitest@4.1.11))(yaml@2.9.0))(@react-router/node@7.18.5(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2))(isbot@5.1.31)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -4208,8 +4208,8 @@ packages:
     engines: {node: '>=24.0.0', pnpm: '>=11.0.0'}
     hasBin: true
 
-  '@salesforce/storefront-next-dev@1.6.0-alpha.1':
-    resolution: {integrity: sha512-JcJKdFPdvixbhdiK457u5DSxekvHB1MhYCgw2TA4ASKpX9f4PCg/6t9+sKyplms6w+joxo/hWXM3WvyhB6UiPA==}
+  '@salesforce/storefront-next-dev@1.6.0-alpha.2':
+    resolution: {integrity: sha512-3MBLzP4LgEOzs0nnVmz60njVXEnLv4Ys/EGZutaaqpGVyLliVLrrT5fql85msi8AmIxEr6qzWdVobdr0VQvbYw==}
     engines: {node: '>=24.0.0'}
     hasBin: true
     peerDependencies:
@@ -4254,8 +4254,8 @@ packages:
       isbot:
         optional: true
 
-  '@salesforce/storefront-next-runtime@1.6.0-alpha.1':
-    resolution: {integrity: sha512-jEfJFFT8hjkQtoJMONvwhsuFg02XvmTqJyEy4EBGAuvEtdOVdO3Xs3DkxpDzqwLhDA68J2jcQnISmYDnWkMhdQ==}
+  '@salesforce/storefront-next-runtime@1.6.0-alpha.2':
+    resolution: {integrity: sha512-773CJeGOw1PDkk4jUCc3Pn41dqo7/jhDh+tafyip03fzS3Adptq5hhW6INjpbzO1ve7P5GfA++axSiHCYLIZ9w==}
     engines: {node: '>=24.0.0'}
     peerDependencies:
       '@graphql-tools/schema': '>=11.0.0'
@@ -6545,8 +6545,8 @@ packages:
     engines: {node: '>=0.12.18'}
     hasBin: true
 
-  electron-to-chromium@1.5.513:
-    resolution: {integrity: sha512-JVZ/CPo464h3W7kSoNzxEa4ddkBcHN+7g7Fb0TggXL/pWBDrAVqs01AH3eYrvUIsRxARl05Y2C42QYVVqFgYvA==}
+  electron-to-chromium@1.5.514:
+    resolution: {integrity: sha512-RXFaN3odEsS5dAlmZ2k3HJ506RnVpTNBDobgViNgEQ5oz2OFAgOvB1DNgbdz/uff65MD5ngGKF8s3m3anj9uSw==}
 
   embla-carousel-react@8.6.0:
     resolution: {integrity: sha512-0/PjqU7geVmo6F734pmPqpyHqiM99olvyecY7zdweCw+6tKEXnrE90pBiBbMMU8s5tICemzpQ3hi5EpxzGW+JA==}
@@ -14675,7 +14675,7 @@ snapshots:
       - utf-8-validate
       - yauzl
 
-  '@salesforce/storefront-next-dev@1.6.0-alpha.1(c6eadfd00be0e65efcc8a52112a23280)':
+  '@salesforce/storefront-next-dev@1.6.0-alpha.2(482190673c252843481491001817898c)':
     dependencies:
       '@babel/generator': 7.28.5
       '@babel/parser': 7.29.21
@@ -14703,7 +14703,7 @@ snapshots:
       '@react-router/express': 7.18.5(express@5.3.0)(react-router@7.18.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.9.2)
       '@salesforce/b2c-tooling-sdk': 2.19.0(@oclif/core@5.1.18)(bare-buffer@3.7.4)(typescript@5.9.2)
       '@salesforce/playhouse': 0.1.2(@opentelemetry/core@1.30.1(@opentelemetry/api@1.10.0))(yauzl@2.10.0)
-      '@salesforce/storefront-next-runtime': 1.6.0-alpha.1(f743823fb44c20a8d56d3ad03025dc71)
+      '@salesforce/storefront-next-runtime': 1.6.0-alpha.2(f743823fb44c20a8d56d3ad03025dc71)
       ajv: 8.20.0
       archiver: 7.0.1(bare-buffer@3.7.4)
       babel-dead-code-elimination: 1.0.12
@@ -14796,7 +14796,7 @@ snapshots:
       - wrangler
       - yauzl
 
-  '@salesforce/storefront-next-runtime@1.6.0-alpha.1(f743823fb44c20a8d56d3ad03025dc71)':
+  '@salesforce/storefront-next-runtime@1.6.0-alpha.2(f743823fb44c20a8d56d3ad03025dc71)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       '@salesforce/mrt-utilities': 0.3.4(@types/body-parser@2.2.0)(@types/cors@2.8.19)(@types/express@5.0.6)(body-parser@2.4.0)(express@5.3.0)(http-errors@2.0.1)(reflect-metadata@0.2.2)
@@ -16296,7 +16296,7 @@ snapshots:
     dependencies:
       baseline-browser-mapping: 2.11.46
       caniuse-lite: 1.0.30001835
-      electron-to-chromium: 1.5.513
+      electron-to-chromium: 1.5.514
       node-releases: 2.0.70
       update-browserslist-db: 1.4.0(browserslist@4.30.0)
 
@@ -17294,7 +17294,7 @@ snapshots:
 
   ejs@6.0.1: {}
 
-  electron-to-chromium@1.5.513: {}
+  electron-to-chromium@1.5.514: {}
 
   embla-carousel-react@8.6.0(react@19.2.3):
     dependencies:
