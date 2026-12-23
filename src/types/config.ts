@@ -81,6 +81,17 @@ export type BadgeDetail = {
     label: string;
     color: 'green' | 'yellow' | 'orange' | 'purple' | 'red' | 'blue' | 'pink';
     priority?: number;
+    /**
+     * Enum match: show only when the attribute equals this value (case-insensitive), so one attribute
+     * such as `c_storageType` can drive several badges. Omit for boolean-style attributes.
+     */
+    value?: string;
+    /**
+     * Where the badge signal comes from. `attribute` (default) reads `propertyName` from the hit's
+     * custom attributes; `promotion` shows when the hit has an applicable promotion with callout text;
+     * `inventory` shows when the server flagged the hit as low stock (`c_localInventoryLow`).
+     */
+    source?: 'attribute' | 'promotion' | 'inventory';
 };
 
 export type SeoFallbackSitePolicy = {
@@ -394,6 +405,11 @@ export type AppConfig = {
             inventoryListsBySite?: Record<string, string[]>;
             /** Enable only after proving strict store-only native filtering, including missing records. */
             nativeSearchVerified?: boolean;
+            /**
+             * Low Stock badge signal. Off by default. The server compares the active store's quantity to
+             * `threshold` and sends only a boolean to the client, never the raw quantity.
+             */
+            lowStock?: { enabled: boolean; threshold: number };
         };
         shopperContext: {
             enabled: boolean;
@@ -615,6 +631,14 @@ export type AppConfig = {
     localeAliasMap?: Record<string, string>;
     localeDetectionConfig?: DetectionConfig;
     pages: {
+        /** Product-listing (category/search) settings. */
+        category?: {
+            /**
+             * Product grid density and tile style. Absent = the default 2/3/4-column grid with the standard
+             * `ProductTile`. A vertical's `config.server.ts` sets it (e.g. Grocery's compact, dense grid).
+             */
+            grid?: GridLayoutConfig;
+        };
         navigation: {
             rootCategoryId: string;
             maxDepth: number;
@@ -807,4 +831,11 @@ declare module '@salesforce/storefront-next-runtime/config' {
     interface AppConfigShape extends AppConfig {}
     // oxlint-disable-next-line @typescript-eslint/no-empty-object-type
     interface ClientFacingAppConfigShape extends ClientAppConfig {}
+}
+
+/** Product-listing grid layout. `columns` counts are 1–8; unspecified breakpoints inherit the previous one. */
+export interface GridLayoutConfig {
+    tileVariant?: 'default' | 'compact';
+    columns?: Partial<Record<'base' | 'sm' | 'md' | 'lg' | 'xl' | '2xl', number>>;
+    criticalCount?: number;
 }

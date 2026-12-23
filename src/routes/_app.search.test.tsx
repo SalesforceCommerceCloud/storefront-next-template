@@ -264,6 +264,7 @@ vi.mock('@/hooks/use-analytics', () => ({
 vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => {
     const actual = await importOriginal<object>();
     const mockConfigValue = {
+        pages: { category: {} },
         commerce: {
             sites: [
                 {
@@ -291,6 +292,7 @@ vi.mock('@salesforce/storefront-next-runtime/config', async (importOriginal) => 
 describe('SearchPage', () => {
     const mockContext = createTestContext();
     const mockConfig: AppConfig = {
+        pages: { category: {} },
         commerce: {
             sites: [
                 {

@@ -54,7 +54,7 @@ vi.mock('@/lib/api-clients.server', () => ({
     }),
 }));
 
-function setup(nativeSearchVerified = false) {
+function setup(nativeSearchVerified = false, lowStock?: { enabled: boolean; threshold: number }) {
     const context = createTestContext() as RouterContextProvider;
     const config = context.get(appConfigContext);
     const siteId = context.get(siteContext)?.site.id ?? 'missing-site';
@@ -66,6 +66,7 @@ function setup(nativeSearchVerified = false) {
                 enabled: true,
                 inventoryListsBySite: { [siteId]: ['list-A', 'list-B'] },
                 nativeSearchVerified,
+                ...(lowStock && { lowStock }),
             },
         },
     });
@@ -567,6 +568,45 @@ it('does not project an explicit native basket read onto the selected browsing s
         expect.objectContaining({ params: { query: expect.objectContaining({ inventoryIds: ['list-B'] }) } })
     );
     expect(api.availability).not.toHaveBeenCalled();
+});
+
+describe('Low Stock flag on search hits', () => {
+    const result = {
+        query: '',
+        refinements: [],
+        searchPhraseSuggestions: { suggestedTerms: [] },
+        sortingOptions: [],
+        total: 2,
+        offset: 0,
+        limit: 2,
+        hits: [{ productId: 'missing' }, { productId: 'sku' }],
+    };
+    it('is omitted when the feature is off (default), so nothing new reaches the client', async () => {
+        const out = await applyLocalSearchInventory(setup(), result);
+        expect(out.hits?.some((hit) => 'c_localInventoryLow' in hit)).toBe(false);
+    });
+    it('is a boolean only, set from ats against the threshold, and omitted when the record is missing', async () => {
+        const out = await applyLocalSearchInventory(setup(false, { enabled: true, threshold: 5 }), result);
+        expect(out.hits?.map((hit) => [hit.productId, hit.c_localInventoryLow])).toEqual([
+            ['missing', undefined],
+            ['sku', true],
+        ]);
+        expect(JSON.stringify(out)).not.toMatch(/"(ats|stockLevel)"/);
+        const above = await applyLocalSearchInventory(setup(false, { enabled: true, threshold: 2 }), result);
+        expect(above.hits?.[1].c_localInventoryLow).toBe(false);
+    });
+    it.each([
+        ['a non-orderable record', { orderable: false, stockLevel: 2, ats: 2 }],
+        ['an orderable record with no physical stock', { orderable: true, stockLevel: 0, ats: 2 }],
+    ])('is never set next to an unavailable state (%s)', async (_name, inventory) => {
+        api.availability.mockResolvedValue({
+            data: { data: [{ id: 'sku', inventories: [{ id: 'list-A', ...inventory }] }] },
+        });
+        const out = await applyLocalSearchInventory(setup(false, { enabled: true, threshold: 5 }), result);
+        const hit = out.hits?.find((h) => h.productId === 'sku');
+        expect(hit?.c_localInventoryAvailable).toBe(false);
+        expect(hit?.c_localInventoryLow).toBeUndefined();
+    });
 });
 
 describe('inventory search redirect paths', () => {

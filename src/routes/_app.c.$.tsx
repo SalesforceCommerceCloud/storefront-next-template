@@ -82,6 +82,7 @@ import {
 } from '@/hooks/use-filters-panel-state';
 import { getLogger } from '@/lib/logger.server';
 import { uiConfig } from '@/lib/config.ui';
+import { getCriticalCount } from '@/lib/product/grid-layout';
 import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 
 @PageType({
@@ -212,7 +213,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
           ];
 
     // Ensure criticalCount doesn't exceed limit to prevent negative non-critical limit
-    const criticalCount = config.search.products.hits.critical ?? 4;
+    const criticalCount = getCriticalCount(config.pages.category?.grid, config.search.products.hits.critical ?? 4);
     const safeCriticalCount = Math.min(criticalCount, limit);
 
     // Start independent I/O together. Awaiting these promises below preserves the category error

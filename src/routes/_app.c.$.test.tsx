@@ -286,6 +286,7 @@ describe('CategoryPage', () => {
     const activeSiteId = activeSiteContext.site.id;
     const otherSiteId = `${activeSiteId}-other`;
     const mockConfig: AppConfig = {
+        pages: { category: {} },
         commerce: {
             sites: [
                 {

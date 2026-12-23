@@ -26,6 +26,7 @@ const { t } = getTranslation();
 
 // Render ProductTile as a minimal element that exposes all props under test as data attributes.
 // This isolates the grid's own behaviour from ProductTile internals.
+
 vi.mock('@/components/product-tile', () => ({
     ProductTile: ({
         product,

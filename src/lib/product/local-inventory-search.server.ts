@@ -17,7 +17,7 @@ import { getSafeReturnUrl } from '@/lib/utils';
 import { redirect, type RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { createApiClients } from '@/lib/api-clients.server';
-import { fetchInventoryRecords, hasUsableInventoryStock, type ShopperSearch } from '@/scapi';
+import { fetchInventoryRecords, hasUsableInventoryStock, type InventoryRecord, type ShopperSearch } from '@/scapi';
 import { getLocalInventoryContext, LocalInventoryError } from '@/lib/product/local-inventory.server';
 import { normalizeLocalInventorySearch } from '@/lib/product/local-inventory-search';
 
@@ -62,6 +62,21 @@ export function scopeLocalInventorySearch(context: Context, query: Query): Query
     };
 }
 
+/**
+ * Low Stock signal for one record. `undefined` (omit the badge) when the feature is off, the record or its
+ * quantity is missing, or the threshold is not a positive number. `ats` is preferred over `stockLevel`
+ * because it already nets out reservations; both are counts of the same inventory unit.
+ */
+function isLowStock(
+    record: InventoryRecord | undefined,
+    config: { enabled: boolean; threshold: number } | undefined
+): boolean | undefined {
+    if (!config?.enabled || !(config.threshold > 0) || !record) return undefined;
+    const quantity = Number.isFinite(record.ats) ? record.ats : record.stockLevel;
+    if (typeof quantity !== 'number' || !Number.isFinite(quantity)) return undefined;
+    return quantity > 0 && quantity <= config.threshold;
+}
+
 /** Enrich a result window without filtering it: native totals/order/pagination remain intact. */
 export async function applyLocalSearchInventory(
     context: Context,
@@ -75,13 +90,22 @@ export async function applyLocalSearchInventory(
     if (hideUnavailable && result.hits.some((hit) => !hasUsableInventoryStock(records.get(hit.productId ?? '')))) {
         throw new LocalInventoryError('LOCAL_INVENTORY_INDEX_STALE');
     }
+    const lowStock = getConfig(context).features?.localInventory?.lowStock;
     return {
         ...result,
-        hits: result.hits.map((hit) => ({
-            ...hit,
-            c_localInventoryAvailable: hasUsableInventoryStock(records.get(hit.productId ?? '')),
-            c_localInventoryId: local.inventoryId,
-            c_localInventoryRevision: local.contextRevision,
-        })),
+        hits: result.hits.map((hit) => {
+            const record = records.get(hit.productId ?? '');
+            const available = hasUsableInventoryStock(record);
+            // Low Stock only qualifies an orderable item: never show it next to an unavailable state.
+            const low = available ? isLowStock(record, lowStock) : undefined;
+            return {
+                ...hit,
+                c_localInventoryAvailable: available,
+                c_localInventoryId: local.inventoryId,
+                c_localInventoryRevision: local.contextRevision,
+                // Boolean only: the raw ats/stockLevel never reaches the client.
+                ...(low !== undefined && { c_localInventoryLow: low }),
+            };
+        }),
     };
 }

@@ -15,7 +15,7 @@
  */
 import { describe, test, expect } from 'vitest';
 import { render } from '@testing-library/react';
-import { ProductTileSwatchesSkeleton } from './index';
+import { ProductTileSkeleton, ProductTileSwatchesSkeleton } from './index';
 
 describe('ProductTileSwatchesSkeleton', () => {
     test('renders the default count of 2 skeleton items', () => {
@@ -76,5 +76,18 @@ describe('ProductTileSwatchesSkeleton', () => {
             expect(child.className).toContain('h-4');
             expect(child.className).toContain('w-4');
         });
+    });
+});
+
+describe('ProductTileSkeleton', () => {
+    test('default variant renders the card skeleton with a swatches row', () => {
+        const { container } = render(<ProductTileSkeleton />);
+        expect(container.querySelector('[data-slot="card"]')).toBeInTheDocument();
+    });
+
+    test('compact variant renders a borderless skeleton without a card', () => {
+        const { container } = render(<ProductTileSkeleton variant="compact" />);
+        expect(container.querySelector('[data-slot="card"]')).not.toBeInTheDocument();
+        expect(container.querySelector('.product-tile-skeleton')).toBeInTheDocument();
     });
 });

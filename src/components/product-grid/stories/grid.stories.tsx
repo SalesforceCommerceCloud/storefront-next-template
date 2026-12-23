@@ -304,7 +304,7 @@ export const PortraitTilesWithSkeletons: StoryObj<typeof ProductGrid> = {
         await expect(skeletons).toHaveLength(6);
 
         const tileImage = canvasElement.querySelector<HTMLElement>('.product-image > div > div');
-        const skeletonImage = skeletons[0].querySelector<HTMLElement>('[data-slot="card-header"] > *');
+        const skeletonImage = skeletons[0].querySelector<HTMLElement>('[data-slot="skeleton"]');
         await expect(tileImage).not.toBeNull();
         await expect(skeletonImage).not.toBeNull();
         const tileRect = tileImage?.getBoundingClientRect();

@@ -26,7 +26,27 @@ export function ProductTileSwatchesSkeleton({ count = 2 }: { count?: number }) {
     );
 }
 
-export function ProductTileSkeleton({ imgAspectRatio = 1 }: { imgAspectRatio?: number }) {
+export function ProductTileSkeleton({
+    imgAspectRatio = 1,
+    variant = 'default',
+}: {
+    imgAspectRatio?: number;
+    /** `'compact'` mirrors the compact shelf tile (no swatches row). Default markup is unchanged. */
+    variant?: 'default' | 'compact';
+}) {
+    if (variant === 'compact') {
+        return (
+            <div className="product-tile-skeleton w-full min-w-0 max-w-full flex flex-col gap-1">
+                <Skeleton
+                    className="aspect-square w-full"
+                    style={imgAspectRatio === 1 ? undefined : { aspectRatio: String(imgAspectRatio) }}
+                />
+                <Skeleton className="mt-1 h-4 w-16" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-3/4" />
+            </div>
+        );
+    }
     return (
         <Card className="product-tile-skeleton overflow-hidden w-full min-w-0 max-w-full flex flex-col h-full gap-0 py-0">
             {/* Product image */}

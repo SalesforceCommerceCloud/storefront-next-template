@@ -28,6 +28,7 @@ import { fetchSearchProducts } from '@/lib/api/search.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { siteContext, useSite } from '@salesforce/storefront-next-runtime/site-context';
 import { getLogger } from '@/lib/logger.server';
+import { getCriticalCount } from '@/lib/product/grid-layout';
 import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
 import CategoryPagination from '@/components/category-pagination';
 import ActiveFilters from '@/components/category-refinements/active-filters';
@@ -124,7 +125,7 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     const limit = config.search.products.hits.limit;
 
     // Ensure criticalCount doesn't exceed limit to prevent negative non-critical limit
-    const criticalCount = config.search.products.hits.critical ?? 2;
+    const criticalCount = getCriticalCount(config.pages.category?.grid, config.search.products.hits.critical ?? 2);
     const safeCriticalCount = Math.min(criticalCount, limit);
 
     logger.debug('Search: loader starting', { q, offset, sort, refineCount: refine.length });

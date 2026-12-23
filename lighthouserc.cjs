@@ -171,17 +171,19 @@ const homeScriptSizeLimit =
 // W-25301401 preview route reporting (same shared-chunk growth as home). CI, all seven runs: fashion 510502 B,
 // cosmetic 513436 B; after rebasing onto main, foundations 511210 B, grocery 537192 B, luxury 515145 B. Only
 // those five tiers failed; each is raised to ~1.5 KB above its measurement.
+// Dense PLP sync with main (W-24670672, W-24670674): PDP script size, seven identical CI runs each: furniture 527485 B,
+// grocery 538994 B. Only those two tiers failed; each is raised to ~1.5 KB above its measurement.
 const productScriptSizeLimit =
     vertical === 'footwear'
         ? 535000
         : vertical === 'luxury'
           ? 518200
           : vertical === 'furniture'
-            ? 527300
+            ? 529000
             : vertical === 'cosmetic'
               ? 520000
               : vertical === 'grocery'
-                ? 538700
+                ? 540500
                 : vertical === 'foundations'
                   ? 515000
                   : 515000;

@@ -32,6 +32,10 @@ Store change/clear replaces/removes obsolete inventory refinements, preserves un
 
 [Native Shop the Store documentation](https://help.salesforce.com/s/articleView?id=cc.b2c_shop_the_store.htm&type=5) describes site/store orderability and an inventory fallback switch. These documented semantics do not certify the strict store-only query above. Native inventory-based sorting is restricted, and suggestions/recommendations are not filtered by selected-store availability. Recommendations remain outside this feature. Resolve a demonstrated native limitation with the platform before selecting another integration; no custom API or object is assumed.
 
+## Low Stock badge
+
+Off by default. Set `features.localInventory.lowStock = { enabled: true, threshold }` and add a badge with `source: 'inventory'` (see [global.badges](./README-CONFIG-OPTIONS.md#globalbadges)). Search hits then get `c_localInventoryLow`: `true` when the active store's `ats` (else `stockLevel`) is above 0 and at most `threshold`, `false` above it. Only this boolean reaches the client, never the raw quantity. A missing record or quantity omits the flag and the badge. Confirm the quantity's unit on the tenant before enabling; never compare unlike units.
+
 ## Basket and checkout
 
 Stock budgets aggregate identical SKUs across options, shipments and bundle components. Native basket component quantities are totals. Cart mutations check new consumption; reductions/removals can repair an already-unavailable basket one line at a time. Checkout checks the complete basket before calculation/payment preparation; native order-time validation remains necessary because preflight is not a reservation or atomic stock guarantee.

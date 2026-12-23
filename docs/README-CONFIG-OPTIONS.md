@@ -1165,7 +1165,9 @@ Configuration for product badges. Each badge includes a property name (custom at
 - `propertyName` (string) - The product attribute name (e.g., 'c_isNew')
 - `label` (string) - Display text for the badge
 - `color` ('green' | 'yellow' | 'orange' | 'purple' | 'red' | 'blue' | 'pink') - Badge color variant
-- `priority` (number) - Display priority when multiple badges apply (lower = higher priority)
+- `priority` (number) - Display priority when multiple badges apply (higher number wins; ties keep list order). Tiles show at most 2
+- `value` (string, optional) - Enum match: show only when the attribute equals this value (case-insensitive), so one attribute such as `c_storageType` can drive several badges. Omit for boolean attributes
+- `source` (`'attribute'` | `'promotion'` | `'inventory'`, optional) - Where the signal comes from. Default `attribute` reads `propertyName` from the search hit's `representedProduct` (needs `expand=custom_properties`, already requested). `promotion` shows when the hit has a promotion with callout text. `inventory` shows when the server flagged low stock, see [Low Stock](./README-LOCAL-INVENTORY.md#low-stock-badge)
 
 Example:
 
@@ -1173,7 +1175,7 @@ Example:
 PUBLIC__app__global__badges='[{"propertyName":"c_isNew","label":"New Arrival","color":"green","priority":1}]'
 ```
 
-When a product has multiple badge properties set to `true`, only the badge with the lowest priority number is displayed.
+When several badges apply, the highest-priority ones are shown, up to the tile's limit. Missing data omits a badge; claims are never inferred. Degraded catalog reads strip custom attributes and promotions, so no catalog-backed badges show there.
 
 ---
 
@@ -1487,6 +1489,24 @@ pagination: {
     batchSize: 24,
     mobileBatchSize: 12,
     maxProducts: 200,
+},
+```
+
+---
+
+### pages.category.grid
+
+Optional product-listing density and tile style for category and search pages. Set `app.pages.category.grid` in `config.server.ts` (a vertical's `config.server.ts` can set it for that storefront). Omit it for the default 2/3/4-column grid with the standard tile. Not overridable via `PUBLIC__` env vars.
+
+- **`tileVariant`** — `'default'` | `'compact'` (default: `'default'`). `'compact'` renders the dense shelf tile (name and price, corner quick-add).
+- **`columns`** — columns (1–8) per breakpoint `base | sm | md | lg | xl | 2xl` (default: `2 / 3 / 4`). Unset breakpoints inherit the previous one; image `sizes` follow the columns.
+- **`criticalCount`** — server-rendered tile count (default: `search.products.hits.critical`). A fixed budget, not viewport-aware; keep it below `search.products.hits.limit`.
+
+```typescript
+grid: {
+    tileVariant: 'compact',
+    columns: { base: 2, sm: 3, md: 5, lg: 6, xl: 7, '2xl': 8 },
+    criticalCount: 8,
 },
 ```
 
