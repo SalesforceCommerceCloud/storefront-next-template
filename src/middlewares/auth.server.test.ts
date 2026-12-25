@@ -5152,8 +5152,7 @@ describe('auth middleware (server)', () => {
             };
 
             it('starts a new guest session without the usid instead of failing', async () => {
-                mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'dead-guest-refresh', usid: 'stale-usid' });
-                mockAuth.refreshToken.mockRejectedValue(apiError(400));
+                mockParseAllCookies.mockReturnValue({ usid: 'stale-usid' });
                 mockAuth.loginAsGuest
                     .mockRejectedValueOnce(apiError(409))
                     .mockResolvedValueOnce(getMockAuthResponse(getMockTokenResponse()));
@@ -5164,6 +5163,93 @@ describe('auth middleware (server)', () => {
                 expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(2);
                 expect(mockAuth.loginAsGuest).toHaveBeenNthCalledWith(1, { usid: 'stale-usid' });
                 expect(mockAuth.loginAsGuest).toHaveBeenNthCalledWith(2, { usid: undefined });
+            });
+
+            describe('after a failed guest refresh (concurrent requests racing one refresh token)', () => {
+                beforeEach(() => {
+                    vi.useFakeTimers();
+                    mockParseAllCookies.mockReturnValue({ 'cc-nx-g': 'rotated-guest-refresh', usid: 'shopper-usid' });
+                    mockAuth.refreshToken.mockRejectedValue(apiError(400));
+                });
+                afterEach(() => {
+                    vi.useRealTimers();
+                });
+
+                it('keeps the same shopper when the conflict clears on retry', async () => {
+                    mockAuth.loginAsGuest
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockResolvedValueOnce(getMockAuthResponse(getMockTokenResponse()));
+
+                    const pending = runColdStart();
+                    await vi.runAllTimersAsync();
+                    const response = await pending;
+
+                    expect(response.status).toBe(200);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(3);
+                    for (const call of mockAuth.loginAsGuest.mock.calls) {
+                        expect(call[0]).toEqual({ usid: 'shopper-usid' });
+                    }
+                });
+
+                it('starts a new guest session when the conflict outlasts the retries', async () => {
+                    mockAuth.loginAsGuest
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockResolvedValueOnce(getMockAuthResponse(getMockTokenResponse()));
+
+                    const pending = runColdStart();
+                    await vi.runAllTimersAsync();
+                    const response = await pending;
+
+                    expect(response.status).toBe(200);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(4);
+                    expect(mockAuth.loginAsGuest).toHaveBeenLastCalledWith({ usid: undefined });
+                });
+
+                it('waits 500 ms, then 1000 ms, between the same-usid attempts', async () => {
+                    mockAuth.loginAsGuest
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockResolvedValueOnce(getMockAuthResponse(getMockTokenResponse()));
+
+                    const pending = runColdStart();
+                    await vi.advanceTimersByTimeAsync(499);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(1);
+                    await vi.advanceTimersByTimeAsync(1);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(2);
+                    await vi.advanceTimersByTimeAsync(999);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(2);
+                    await vi.advanceTimersByTimeAsync(1);
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(3);
+                    expect((await pending).status).toBe(200);
+                });
+
+                it('starts a new guest session at once when a registered refresh failed', async () => {
+                    mockParseAllCookies.mockReturnValue({ 'cc-nx': 'registered-refresh', usid: 'shopper-usid' });
+                    mockAuth.loginAsGuest
+                        .mockRejectedValueOnce(apiError(409))
+                        .mockResolvedValueOnce(getMockAuthResponse(getMockTokenResponse()));
+
+                    const pending = runColdStart();
+                    await vi.advanceTimersByTimeAsync(0);
+
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(2);
+                    expect(mockAuth.loginAsGuest).toHaveBeenNthCalledWith(1, { usid: 'shopper-usid' });
+                    expect(mockAuth.loginAsGuest).toHaveBeenNthCalledWith(2, { usid: undefined });
+                    await pending;
+                });
+
+                it('does not retry a non-409 failure on the same-usid retry', async () => {
+                    mockAuth.loginAsGuest.mockRejectedValueOnce(apiError(409)).mockRejectedValueOnce(apiError(503));
+
+                    const pending = runColdStart();
+                    await vi.runAllTimersAsync();
+                    await pending;
+
+                    expect(mockAuth.loginAsGuest).toHaveBeenCalledTimes(2);
+                });
             });
 
             it.each([

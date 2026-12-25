@@ -202,6 +202,16 @@ export function getSlasLocale(context: Readonly<RouterContextProvider>): string 
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 90_000;
 
 /**
+ * Waits before retrying a guest login that SLAS rejected with 409 for the shopper's own usid after their
+ * guest refresh failed. Concurrent requests that share one refresh token race to refresh it: one wins and
+ * rotates it, and SLAS briefly rejects guest login for that usid from the others. Retrying with the same
+ * usid keeps the shopper and their basket. Measured: still 409 at 300 ms, accepted at 1000 ms.
+ */
+const GUEST_LOGIN_CONFLICT_RETRY_DELAYS_MS = [500, 1000] as const;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
  * Refresh access token using refresh token.
  * Returns AuthResponse which includes dwsid (automatically extracted from Set-Cookie header by SDK).
  */
@@ -916,6 +926,9 @@ const retrieveAuthStorageData = async (
     }
     // Token missing or expired - proceed to refresh flow below
 
+    // A guest refresh token was presented and rejected, possibly because a concurrent request rotated it.
+    let guestRefreshFailed = false;
+
     // If access token missing but refresh token exists, use it to get new access token.
     // The eventual userType is derived from the JWT inside updateAuthStorageDataByTokenResponse;
     // we don't need to know it ahead of time.
@@ -941,8 +954,10 @@ const retrieveAuthStorageData = async (
             if (storedUserType === 'registered') {
                 storage.set('error', SESSION_EXPIRED_REDIRECT);
                 // Fall through so guest login runs and next() has a usable token.
+            } else {
+                // Guest refresh failure: fall through to guest login (no sentinel needed).
+                guestRefreshFailed = true;
             }
-            // Guest refresh failure: fall through to guest login (no sentinel needed).
         }
     }
 
@@ -971,12 +986,32 @@ const retrieveAuthStorageData = async (
         try {
             tokenResponse = await loginGuestUser(context, { usid: usid?.length ? usid : undefined });
         } catch (error) {
-            // SLAS answers 409 when it will not issue a guest token for the stored usid (for example, one that
-            // belongs to a registered shopper). That session is unusable anyway, so start a new guest session
-            // instead of failing the request.
+            // SLAS answers 409 when it will not issue a guest token for the stored usid: briefly while a
+            // concurrent request refreshes the same guest, or for good (for example, a usid that belongs to a
+            // registered shopper). If the conflict outlasts the retries, start a new guest session instead of
+            // failing the request.
             if (!(usid && error instanceof ApiError && error.status === 409)) throw error;
-            logger.warn('Auth: guest login rejected the stored usid, starting a new guest session');
-            tokenResponse = await loginGuestUser(context);
+            let sameShopper: AuthResponse | undefined;
+            // After a failed guest refresh the 409 is usually a concurrent request's refresh still settling:
+            // a new guest here would replace the shopper (and their basket) the other request just kept.
+            if (guestRefreshFailed) {
+                for (const delayMs of GUEST_LOGIN_CONFLICT_RETRY_DELAYS_MS) {
+                    await wait(delayMs);
+                    try {
+                        sameShopper = await loginGuestUser(context, { usid });
+                        logger.info('Auth: guest login for the stored usid succeeded on retry', { delayMs });
+                        break;
+                    } catch (retryError) {
+                        if (!(retryError instanceof ApiError && retryError.status === 409)) throw retryError;
+                    }
+                }
+            }
+            if (sameShopper) {
+                tokenResponse = sameShopper;
+            } else {
+                logger.warn('Auth: guest login rejected the stored usid, starting a new guest session');
+                tokenResponse = await loginGuestUser(context);
+            }
         }
         performanceTimer?.mark(PERFORMANCE_MARKS.authGuestLogin, 'end');
         await updateStorageAndCache(context, storage, cache, tokenResponse);
