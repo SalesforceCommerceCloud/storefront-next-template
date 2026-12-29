@@ -99,6 +99,25 @@ export const DeliveryHold: Story = {
     },
 };
 
+export const ShortDeliveryHold: Story = {
+    render: (args) => (
+        <CartFulfillmentSummary
+            {...args}
+            fulfillmentContext={{
+                ...meta.args.fulfillmentContext,
+                bookedSlot: {
+                    ...meta.args.fulfillmentContext.bookedSlot,
+                    holdExpiresAt: new Date(Date.now() + 26 * 60_000).toISOString(),
+                },
+            }}
+        />
+    ),
+    play: async ({ canvasElement }) => {
+        await waitForStorybookReady(canvasElement);
+        await expect(await within(canvasElement).findByText(/Held for (25|26) mins/)).toBeVisible();
+    },
+};
+
 export const FreeDeliveryApplied: Story = {
     args: {
         basket: {

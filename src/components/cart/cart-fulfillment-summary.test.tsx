@@ -443,7 +443,9 @@ describe('CartFulfillmentSummary', () => {
             },
         });
         const labels = fulfillmentLabels[locale];
-        expect(screen.getByText(locale === 'fr-FR' ? 'Créneau conservé encore 2 min' : 'Held for 2 min')).toBeVisible();
+        expect(
+            screen.getByText(locale === 'fr-FR' ? 'Créneau conservé encore 2 min' : 'Held for 2 mins')
+        ).toBeVisible();
         const amount = formatCurrency(60, locale, 'GBP');
         const remaining = labels.deliveryProgress.remaining.replace('{{amount}}', amount);
         expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', remaining);
@@ -453,11 +455,15 @@ describe('CartFulfillmentSummary', () => {
         }
     });
     it.each([
-        ['en-GB', 5_040_000, 'Held for 1 hr 24 min'],
-        ['en-GB', 7_200_000, 'Held for 2 hr 0 min'],
-        ['en-US', 3_600_000, 'Held for 1 hr 0 min'],
+        ['en-GB', 5_040_000, 'Held for 1 hr 24 mins'],
+        ['en-GB', 3_660_000, 'Held for 1 hr 1 min'],
+        ['en-GB', 7_200_000, 'Held for 2 hr 0 mins'],
+        ['en-US', 3_600_000, 'Held for 1 hr 0 mins'],
         ['fr-FR', 5_040_000, 'Créneau conservé encore 1 h 24 min'],
         ['en-GB', 1_000, 'Held for 1 min'],
+        ['en-US', 1_560_000, 'Held for 26 mins'],
+        ['en-US', 60_000, 'Held for 1 min'],
+        ['fr-FR', 1_560_000, 'Créneau conservé encore 26 min'],
     ] as const)('formats %s hold of %i ms as %s', async (locale, duration, expected) => {
         mocks.locale = locale;
         const now = Date.parse('2030-06-05T09:00:00Z');

@@ -85,8 +85,8 @@ export default class Dev extends Command {
         await server.listen();
 
         printServerInfo('development', port, startTime, projectDir);
-        // Cloudflare runtime: SCAPI flows through `env.EDGE.fetchScapi` (prod) or
-        // `LocalCloudflarePlatformContext.fetchScapi` (dev — direct HTTPS).
+        // Cloudflare runtime: SCAPI flows through `env.PLATFORM.scapi.fetch` (prod) or
+        // `LocalCloudflarePlatformContext.scapi.fetch` (dev — direct HTTPS).
         printServerConfig({
             mode: 'development',
             port,

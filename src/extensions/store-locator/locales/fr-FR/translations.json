@@ -11,7 +11,8 @@
             "saving": "Enregistrement du magasin…",
             "error": "Impossible d’enregistrer le magasin. Votre magasin précédent reste inchangé. Réessayez.",
             "retry": "Réessayer",
-            "checking": "Vérification de votre magasin préféré…"
+            "checking": "Vérification de votre magasin préféré…",
+            "completed": "Votre magasin est désormais {{store}}."
         },
         "title": "Find a Store",
         "description": "Search for stores by country and postal code or use your current location.",
@@ -69,6 +70,41 @@
             "pendingConfirmation": "Un changement de magasin attend votre confirmation. Vous pouvez continuer à parcourir les produits, mais les prix, la disponibilité et le paiement sont indisponibles. Réessayer ne confirmera pas ce changement.",
             "retry": "Réessayer",
             "retryWait": "Réessayez dans {{wait}}"
+        },
+        "cartReview": {
+            "title": "Vérifier vos articles pour {{store}}",
+            "loading": "Vérification de vos articles chez {{store}}…",
+            "ready": "Vos articles sont associés à {{store}} et leur disponibilité a été vérifiée.",
+            "attention_one": "{{count}} article nécessite votre attention chez {{store}}. Le paiement est indisponible tant que ce problème n’est pas résolu.",
+            "attention_other": "{{count}} articles nécessitent votre attention chez {{store}}. Le paiement est indisponible tant que ces problèmes ne sont pas résolus.",
+            "provisional": "Le total peut inclure des articles indisponibles dans ce magasin. Les prix, réductions et totaux seront recalculés après modification.",
+            "unverified": "Impossible de vérifier vos articles pour ce magasin. Le paiement est indisponible. Réessayez.",
+            "stale": "Votre magasin ou votre panier a changé. Vérifiez vos articles avant de continuer.",
+            "retry": "Vérifier à nouveau",
+            "quantity": "Quantité : {{quantity}}",
+            "options": "Options choisies : {{options}}",
+            "unavailable": "Indisponible chez {{store}}.",
+            "insufficient": "Quantité disponible : {{available}} sur les {{requested}} unités de ce produit dans votre panier. Modifiez la quantité ou choisissez un remplacement.",
+            "needsUpdate": "L’association de cet article au magasin {{store}} doit être vérifiée avant le paiement.",
+            "find": "Trouver un remplacement",
+            "findFor": "Trouver un remplacement pour {{name}}",
+            "change": "Modifier la quantité",
+            "changeFor": "Modifier la quantité de {{name}}",
+            "remove": "Retirer",
+            "removeFor": "Retirer {{name}}",
+            "finding": "Recherche de remplacements disponibles…",
+            "suggestionError": "Impossible de vérifier les remplacements. Réessayez ou retirez l’article.",
+            "noSuggestions": "Aucun remplacement adapté n’est disponible. Vous pouvez retirer cet article ou continuer vos achats.",
+            "suggestionPrices": "Prix avant les réductions du panier. Le panier sera recalculé après le remplacement.",
+            "replace": "Choisir un remplacement",
+            "replaceFor": "Choisir {{replacement}} pour remplacer {{name}}",
+            "checkoutBlocked": "Vérifiez les articles de votre panier avant de payer. Le total reste provisoire tant que leur disponibilité n’est pas confirmée.",
+            "selectedStore": "votre magasin sélectionné",
+            "actionsUnavailable": "Certaines actions sont indisponibles pour cet article. Le paiement reste bloqué tant que tous les articles ne sont pas vérifiés.",
+            "replacementUnavailable": "Le remplacement est momentanément indisponible. Vous pouvez modifier ou retirer l’article.",
+            "keepItem": "Garder cet article",
+            "bundleAttention": "Un ou plusieurs ingrédients de la recette nécessitent votre attention chez {{store}}.",
+            "bundleRetained": "Votre recette reste groupée. Retirez-la ou choisissez un magasin disposant de tous les ingrédients."
         }
     }
 }

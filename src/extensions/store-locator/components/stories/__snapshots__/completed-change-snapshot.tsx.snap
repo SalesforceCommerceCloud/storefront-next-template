@@ -28,7 +28,7 @@ exports[`completed change publication fixtures > France 1`] = `
       <p
         role="status"
       >
-        Store changed to Store B.
+        Votre magasin est désormais Store B.
       </p>
     </div>
   </section>
@@ -52,7 +52,7 @@ exports[`completed change publication fixtures > ReviewRequiredFrance 1`] = `
     <p
       role="note"
     >
-      Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+      Le total peut inclure des articles indisponibles dans ce magasin. Les prix, réductions et totaux seront recalculés après modification.
     </p>
     <button
       class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
@@ -68,9 +68,9 @@ exports[`completed change publication fixtures > ReviewRequiredFrance 1`] = `
       <p
         role="status"
       >
-        Store changed to Store B.
+        Votre magasin est désormais Store B.
         <span>
-           1 item needs attention at Store B. Checkout is unavailable until it is resolved.
+           1 article nécessite votre attention chez Store B. Le paiement est indisponible tant que ce problème n’est pas résolu.
         </span>
       </p>
     </div>

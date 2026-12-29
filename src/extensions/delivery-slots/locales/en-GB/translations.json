@@ -41,5 +41,27 @@
         "noAddressTitle": "Shipping address required",
         "noAddressMessage": "To book home delivery from {{boutique}}, you need a registered shipping address covered by this boutique.",
         "addAddress": "Add a shipping address →"
-    }
+    },
+    "chooseDeliverySlot": "Choose a delivery slot",
+    "bookingLeadTime": "Book at least {{duration}} before your slot",
+    "holdNotice": "We hold the slot for {{duration}} while you complete your order. The fee is final at checkout.",
+    "today": "Today",
+    "chooseTime": "Choose a time",
+    "confirming": "Confirming…",
+    "priceFrom": "from {{price}}",
+    "slotFull": "{{time}} is full",
+    "checkoutSectionTitle": "Delivery or Collection",
+    "modeDeliverFrom": "Deliver",
+    "modeCollectAt": "Collect",
+    "choosePill": "Choose delivery slot",
+    "postcodeInputPlaceholder": "Enter your postcode",
+    "findStores": "Find stores",
+    "storePartialStock": "Some items may not be available",
+    "deliveryNotAvailable": "Delivery not available to your postcode from this store",
+    "notCoveredTitle": "Delivery not available to your postcode",
+    "notCoveredMessage": "We can't deliver to this address from your selected store. Switch to store collection instead.",
+    "slotPanelTitle": "How should we get it to you?",
+    "feesWithBasket": "Delivery fees are shown once you add items to your basket.",
+    "deliveryAvailable": "Delivery available",
+    "collectOnly": "Collect only"
 }

@@ -1070,24 +1070,27 @@ describe('createApiClients', () => {
 
                 registerRuntime(Runtime.CLOUDFLARE);
 
-                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
-                    const openApiClient = actual.createOpenApiFetchClient<Record<string, never>>({
-                        baseUrl: 'https://kv7kzm78.api.commercecloud.salesforce.com',
-                        fetch: stubFetch as unknown as typeof fetch,
-                    });
-                    openApiClient.use(authMiddleware as never);
-                    const client = actual.createClient(
-                        openApiClient as never,
-                        { getTest: { m: 'GET', b: '/api', s: '/test' } },
-                        undefined,
-                        { onAuthTokenInvalid: vi.fn() }
-                    ) as unknown as { getTest: () => Promise<unknown> };
+                await runWithCloudflareContext(
+                    { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
+                    async () => {
+                        const openApiClient = actual.createOpenApiFetchClient<Record<string, never>>({
+                            baseUrl: 'https://kv7kzm78.api.commercecloud.salesforce.com',
+                            fetch: stubFetch as unknown as typeof fetch,
+                        });
+                        openApiClient.use(authMiddleware as never);
+                        const client = actual.createClient(
+                            openApiClient as never,
+                            { getTest: { m: 'GET', b: '/api', s: '/test' } },
+                            undefined,
+                            { onAuthTokenInvalid: vi.fn() }
+                        ) as unknown as { getTest: () => Promise<unknown> };
 
-                    const error = await client.getTest().catch((e: unknown) => e);
+                        const error = await client.getTest().catch((e: unknown) => e);
 
-                    expect(error).toBeInstanceOf(Error);
-                    expect((error as Error).name).toBe('AuthTokenInvalidError');
-                });
+                        expect(error).toBeInstanceOf(Error);
+                        expect((error as Error).name).toBe('AuthTokenInvalidError');
+                    }
+                );
 
                 expect(stubFetch).not.toHaveBeenCalled();
                 expect(fetchScapi).not.toHaveBeenCalled();
@@ -1270,21 +1273,24 @@ describe('createApiClients', () => {
         it('wires authoritative read bypass through the same configured platform transport', async () => {
             const fetchScapi = vi.fn(() => Response.json({}));
             registerRuntime(Runtime.CLOUDFLARE);
-            await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, async () => {
-                createApiClients(mockContextProvider, { readCache: 'bypass' });
-                const fresh = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
-                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
-                    headers: { Authorization: 'Bearer fixture-token' },
-                });
-                await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
-                    headers: { Authorization: 'Bearer fixture-token' },
-                });
-                expect(fetchScapi).toHaveBeenCalledTimes(2);
-                expect(fetchScapi).toHaveBeenLastCalledWith(
-                    expect.anything(),
-                    expect.objectContaining({ method: 'GET' })
-                );
-            });
+            await runWithCloudflareContext(
+                { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
+                async () => {
+                    createApiClients(mockContextProvider, { readCache: 'bypass' });
+                    const fresh = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
+                    await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                        headers: { Authorization: 'Bearer fixture-token' },
+                    });
+                    await fresh('https://kv7kzm78.api.commercecloud.salesforce.com/basket', {
+                        headers: { Authorization: 'Bearer fixture-token' },
+                    });
+                    expect(fetchScapi).toHaveBeenCalledTimes(2);
+                    expect(fetchScapi).toHaveBeenLastCalledWith(
+                        expect.anything(),
+                        expect.objectContaining({ method: 'GET' })
+                    );
+                }
+            );
         });
         it('passes the same dedupedFetch to createCommerceApiClients and to every custom client built via createOpenApiFetchClient', () => {
             createApiClients(mockContextProvider);
@@ -1298,11 +1304,11 @@ describe('createApiClients', () => {
             expect(builtInFetch).toBe(customFetch);
         });
 
-        it('routes the shared dedupedFetch through fetchScapi when a Cloudflare context is registered, and dedupe still collapses duplicate in-request calls', async () => {
+        it('routes the shared dedupedFetch through scapi.fetch when a Cloudflare context is registered, and dedupe still collapses duplicate in-request calls', async () => {
             const fetchScapi = vi.fn(
                 () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
             );
-            const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+            const fakeCloudflare = { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext;
             // Wire a logger so the dedupe cache-hit log has somewhere to go instead of falling
             // back to a real console logger.
             mockContextProvider.set(loggerContext, { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never);
@@ -1320,7 +1326,7 @@ describe('createApiClients', () => {
             const dedupedFetch = sdkFetch();
 
             // Two concurrent identical GET calls collapse to one real call — proving dedupe still
-            // applies — and that one real call reached the platform's `fetchScapi` RPC rather than
+            // applies — and that one real call reached the platform's `scapi.fetch` RPC rather than
             // `globalThis.fetch`, proving the custom-API (and built-in) Cloudflare bypass is fixed.
             const [a, b] = await Promise.all([
                 dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
@@ -1336,7 +1342,7 @@ describe('createApiClients', () => {
             expect(b.status).toBe(200);
         });
 
-        it('applies the MRT_REQUEST_TIMEOUT hard timeout to a fetchScapi call that never settles', async () => {
+        it('applies the MRT_REQUEST_TIMEOUT hard timeout to a scapi.fetch call that never settles', async () => {
             vi.useFakeTimers();
             vi.stubEnv('MRT_REQUEST_TIMEOUT', '1000');
             try {
@@ -1345,10 +1351,13 @@ describe('createApiClients', () => {
                 mockContextProvider.set(loggerContext, { info: vi.fn(), warn, error: vi.fn() } as never);
 
                 registerRuntime(Runtime.CLOUDFLARE);
-                await runWithCloudflareContext({ fetchScapi } as unknown as CloudflarePlatformContext, () => {
-                    createApiClients(mockContextProvider);
-                    return Promise.resolve();
-                });
+                await runWithCloudflareContext(
+                    { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
+                    () => {
+                        createApiClients(mockContextProvider);
+                        return Promise.resolve();
+                    }
+                );
                 const dedupedFetch = mockCreateCommerceApiClients.mock.calls[0][0].fetch as typeof fetch;
 
                 const pending = dedupedFetch('https://kv7kzm78.api.commercecloud.salesforce.com/y', {
@@ -1369,7 +1378,7 @@ describe('createApiClients', () => {
             }
         });
 
-        it('does not route through fetchScapi when no Cloudflare context is registered', async () => {
+        it('does not route through scapi.fetch when no Cloudflare context is registered', async () => {
             const stubFetch = vi.fn(
                 () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
             );
@@ -2387,12 +2396,12 @@ describe('createTimeoutFetch', () => {
         expect(ctx.logger.warn).not.toHaveBeenCalled();
     });
 
-    it('rejects with a TimeoutError and logs once on Cloudflare when fetchScapi never settles', async () => {
+    it('rejects with a TimeoutError and logs once on Cloudflare when scapi.fetch never settles', async () => {
         const ctx = makeContext();
         const fetchScapi = vi.fn(() => new Promise<Response>(() => {}));
         registerRuntime(Runtime.CLOUDFLARE);
         const platformFetch = await runWithCloudflareContext(
-            { fetchScapi } as unknown as CloudflarePlatformContext,
+            { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
             () => Promise.resolve(resolvePlatformFetch(globalThis.fetch))
         );
         const wrapped = createTimeoutFetch(ctx, platformFetch, 1000);

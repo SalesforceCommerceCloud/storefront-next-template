@@ -47,12 +47,12 @@ async function draw(props: Partial<StoreCartReviewProps> = {}, locale = 'en-GB')
     return { ...view, callbacks, all };
 }
 it.each([
-    ['en-GB', 30, 'GBP'],
-    ['fr-FR', 80, 'EUR'],
-])('renders %s cart resolution for %s lines', async (locale, count) => {
+    ['en-GB', 30, 'Checkout is unavailable'],
+    ['fr-FR', 80, 'Le paiement est indisponible'],
+])('renders %s cart resolution for %s lines', async (locale, count, checkoutMessage) => {
     const assessment = reviewFixture(Number(count));
     await draw({ assessment }, String(locale));
-    expect(screen.getByRole('alert')).toHaveTextContent('Checkout is unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent(String(checkoutMessage));
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(Number(count));
 });
 it('keeps actions disabled during confirmed mutation', async () => {

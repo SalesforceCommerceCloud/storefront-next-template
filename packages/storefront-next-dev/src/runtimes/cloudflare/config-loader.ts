@@ -142,7 +142,7 @@ export interface LoadWorkerConfigOptions {
      * project's `.env` plus `process.env`, hard-requires the vars listed
      * under `@env` on {@link loadWorkerConfig}, and derives the config
      * `name` from the realm's organization id. Used for local development
-     * via the local Cloudflare emulator, where `env.EDGE` (RpcTarget) needs real realm
+     * via the local Cloudflare emulator, where `env.PLATFORM` (RpcTarget) needs real realm
      * identity to reach the right platform backend.
      *
      * `'build'` produces a realm-agnostic config: no env file is read, no
@@ -298,7 +298,7 @@ export async function loadWorkerConfig(opts: LoadWorkerConfigOptions): Promise<L
     //    any asset binding.
     //
     //    Every platform capability (config, observability, SCAPI fanout,
-    //    etc.) is delivered to the user Cloudflare bundle through `env.EDGE`
+    //    etc.) is delivered to the user Cloudflare bundle through `env.PLATFORM`
     //    (RpcTarget) on the platform side.
     void cwd;
     const workerConfig: Record<string, unknown> = {

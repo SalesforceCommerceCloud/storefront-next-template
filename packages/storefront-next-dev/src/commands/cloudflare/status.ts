@@ -118,7 +118,7 @@ export default class Status extends Command {
             if (status.defaultSiteId) this.log(`    Default:     ${String(status.defaultSiteId)}`);
             if (status.scapiBaseUrl) this.log(`    SCAPI:       ${String(status.scapiBaseUrl)}`);
             // `shortCode` is `undefined` on a proxied realm with no short code
-            // configured (see `CloudflarePlatformContext.getScapiShortCode()`) — omitted
+            // configured — omitted
             // entirely rather than printed as a placeholder, same as every
             // other optional field in this section.
             if (status.shortCode) this.log(`    Short code:  ${String(status.shortCode)}`);

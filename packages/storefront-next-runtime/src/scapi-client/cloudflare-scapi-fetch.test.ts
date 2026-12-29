@@ -26,18 +26,18 @@ import type { CloudflarePlatformContext } from '../cloudflare/types';
 
 function makeCloudflareStub() {
     const fetchScapi = vi.fn(async (_path: string, _opts: unknown) => new Response('ok'));
-    return { fetchScapi };
+    return { scapi: { fetch: fetchScapi } };
 }
 
 /** Every non-SLAS request must carry the caller's token. */
 const AUTH = { authorization: 'Bearer shopper-token' } as const;
 
 describe('createCloudflareScapiFetch', () => {
-    it('strips host + scheme and calls fetchScapi with path + query only', async () => {
+    it('strips host + scheme and calls scapi.fetch with path + query only', async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
         await f('https://shortcode.commercecloud.salesforce.com/some/path?x=1&y=2', { headers: AUTH });
-        const [path, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [path, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect(path).toBe('/some/path?x=1&y=2');
         expect(opts).toMatchObject({ method: 'GET' });
     });
@@ -51,7 +51,7 @@ describe('createCloudflareScapiFetch', () => {
             body: JSON.stringify({ a: 1 }),
         });
         await f(req);
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect(opts).toMatchObject({
             method: 'POST',
             body: JSON.stringify({ a: 1 }),
@@ -67,30 +67,48 @@ describe('createCloudflareScapiFetch', () => {
         const f = createCloudflareScapiFetch(Cloudflare);
         const req = new Request('https://x/y', { method: 'DELETE', headers: AUTH });
         await f(req);
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect((opts as { body: unknown }).body).toBeUndefined();
     });
 
-    it('forwards only method, headers and body to fetchScapi', async () => {
+    it('forwards only method, headers and body to scapi.fetch when there is no signal', async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
-        await f(new Request('https://x/y', { headers: AUTH }));
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        // A string input: a Request always carries a signal, which is forwarded.
+        await f('https://x/y', { headers: AUTH });
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect(Object.keys(opts as object).sort()).toEqual(['body', 'headers', 'method']);
+    });
+
+    it('upper-cases a lower-case method, which Request leaves alone for patch', async () => {
+        const Cloudflare = makeCloudflareStub();
+        const f = createCloudflareScapiFetch(Cloudflare);
+        await f('https://x/y', { method: 'patch', headers: AUTH });
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
+        expect(opts).toMatchObject({ method: 'PATCH' });
+    });
+
+    it('rejects a method SCAPI does not use without calling scapi.fetch', async () => {
+        const Cloudflare = makeCloudflareStub();
+        const f = createCloudflareScapiFetch(Cloudflare);
+        await expect(f('https://x/y', { method: 'PROPFIND', headers: AUTH })).rejects.toThrow(
+            new TypeError('Unsupported SCAPI method: PROPFIND')
+        );
+        expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
     });
 
     it('accepts a string + init pair via the legacy fetch shape', async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
         await f('https://x/y?z=1', { method: 'PATCH', headers: AUTH });
-        const [path, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [path, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect(path).toBe('/y?z=1');
         expect(opts).toMatchObject({ method: 'PATCH' });
     });
 
-    it('returns the fetchScapi response', async () => {
+    it('returns the scapi.fetch response', async () => {
         const Cloudflare = makeCloudflareStub();
-        Cloudflare.fetchScapi.mockResolvedValueOnce(new Response('upstream', { status: 201 }));
+        Cloudflare.scapi.fetch.mockResolvedValueOnce(new Response('upstream', { status: 201 }));
         const f = createCloudflareScapiFetch(Cloudflare);
         const resp = await f('https://x/y', { headers: AUTH });
         expect(resp.status).toBe(201);
@@ -102,34 +120,56 @@ describe('createCloudflareScapiFetch', () => {
         const f = createCloudflareScapiFetch(Cloudflare);
         const req = new Request('https://x/y', { headers: AUTH });
         await f(req);
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect(opts).toMatchObject({ method: 'GET' });
     });
 
     describe('abort signal', () => {
         const neverSettles = () => new Promise<Response>(() => {});
 
-        it('rejects with the signal reason without calling fetchScapi when the signal is already aborted', async () => {
+        it('rejects with the signal reason without calling scapi.fetch when the signal is already aborted', async () => {
             const Cloudflare = makeCloudflareStub();
             const f = createCloudflareScapiFetch(Cloudflare);
             const reason = new DOMException('fetch timed out after 5ms', 'TimeoutError');
             await expect(f('https://x/y', { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
-            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+            expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
+        });
+
+        it('passes the signal to scapi.fetch, so the platform can stop its own request', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            await f('https://x/y', { signal: controller.signal, headers: AUTH });
+            const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
+            expect((opts as { signal: unknown }).signal).toBe(controller.signal);
+        });
+
+        it('passes the signal carried on a Request input to scapi.fetch', async () => {
+            const Cloudflare = makeCloudflareStub();
+            const f = createCloudflareScapiFetch(Cloudflare);
+            const controller = new AbortController();
+            await f(new Request('https://x/y', { signal: controller.signal, headers: AUTH }));
+            const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
+            // A Request keeps its own signal that follows the one it was given, so check the link, not identity.
+            const forwarded = (opts as { signal: AbortSignal }).signal;
+            expect(forwarded.aborted).toBe(false);
+            controller.abort(new Error('stop'));
+            expect(forwarded.aborted).toBe(true);
         });
 
         it('rejects with the signal reason when init.signal aborts during the call', async () => {
             const Cloudflare = makeCloudflareStub();
-            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            Cloudflare.scapi.fetch.mockImplementationOnce(neverSettles);
             const f = createCloudflareScapiFetch(Cloudflare);
             const controller = new AbortController();
             const reason = new DOMException('fetch timed out after 5ms', 'TimeoutError');
             const result = f('https://x/y', { signal: controller.signal, headers: AUTH });
-            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            await vi.waitFor(() => expect(Cloudflare.scapi.fetch).toHaveBeenCalledOnce());
             controller.abort(reason);
             await expect(result).rejects.toBe(reason);
         });
 
-        it('rejects with the signal reason while the request body is still being buffered, without calling fetchScapi', async () => {
+        it('rejects with the signal reason while the request body is still being buffered, without calling scapi.fetch', async () => {
             const Cloudflare = makeCloudflareStub();
             const f = createCloudflareScapiFetch(Cloudflare);
             const controller = new AbortController();
@@ -145,24 +185,24 @@ describe('createCloudflareScapiFetch', () => {
             await new Promise((r) => setTimeout(r, 0));
             controller.abort(reason);
             await expect(result).rejects.toBe(reason);
-            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+            expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
         });
 
         it('honours a signal carried on a Request input', async () => {
             const Cloudflare = makeCloudflareStub();
-            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            Cloudflare.scapi.fetch.mockImplementationOnce(neverSettles);
             const f = createCloudflareScapiFetch(Cloudflare);
             const controller = new AbortController();
             const reason = new Error('request-borne abort');
             const result = f(new Request('https://x/y', { signal: controller.signal, headers: AUTH }));
-            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            await vi.waitFor(() => expect(Cloudflare.scapi.fetch).toHaveBeenCalledOnce());
             controller.abort(reason);
             await expect(result).rejects.toBe(reason);
         });
 
         it('prefers init.signal over a Request-borne signal', async () => {
             const Cloudflare = makeCloudflareStub();
-            Cloudflare.fetchScapi.mockImplementationOnce(neverSettles);
+            Cloudflare.scapi.fetch.mockImplementationOnce(neverSettles);
             const f = createCloudflareScapiFetch(Cloudflare);
             const requestController = new AbortController();
             const initController = new AbortController();
@@ -170,7 +210,7 @@ describe('createCloudflareScapiFetch', () => {
             const result = f(new Request('https://x/y', { signal: requestController.signal, headers: AUTH }), {
                 signal: initController.signal,
             });
-            await vi.waitFor(() => expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce());
+            await vi.waitFor(() => expect(Cloudflare.scapi.fetch).toHaveBeenCalledOnce());
             initController.abort(reason);
             await expect(result).rejects.toBe(reason);
         });
@@ -204,7 +244,7 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
         'https://abcd1234.api.commercecloud.salesforce.com/product/shopper-products/v1/organizations/f_ecom_zzzz_s01/products/p1';
     const BASIC = `Basic ${btoa('client-id:private-secret')}`;
 
-    it('sends SLAS requests directly via globalThis.fetch, never through fetchScapi, unchanged', async () => {
+    it('sends SLAS requests directly via globalThis.fetch, never through scapi.fetch, unchanged', async () => {
         const Cloudflare = makeCloudflareStub();
         const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"access_token":"t"}'));
         try {
@@ -219,19 +259,19 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
 
             expect(await resp.text()).toBe('{"access_token":"t"}');
             expect(globalFetch).toHaveBeenCalledExactlyOnceWith(req, undefined);
-            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+            expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
         } finally {
             globalFetch.mockRestore();
         }
     });
 
-    it('rejects a non-SLAS request with no Authorization header without calling fetchScapi', async () => {
+    it('rejects a non-SLAS request with no Authorization header without calling scapi.fetch', async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
         await expect(f(`${PRODUCTS_URL}?siteId=RefArch`)).rejects.toThrow(
             '/product/shopper-products/v1/organizations/f_ecom_zzzz_s01/products/p1 has no Authorization header'
         );
-        expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+        expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
     });
 
     describe('fails closed on client credentials outside the SLAS path', () => {
@@ -250,14 +290,14 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
                 { authorization: 'Bearer shopper-token', 'X-SLAS-Client-Auth': SECRET_B64 },
                 'must not carry SLAS client credentials',
             ],
-        ])('rejects %s without calling fetchScapi or echoing the value', async (_label, headers, message) => {
+        ])('rejects %s without calling scapi.fetch or echoing the value', async (_label, headers, message) => {
             const Cloudflare = makeCloudflareStub();
             const f = createCloudflareScapiFetch(Cloudflare);
             const error = await f(PRODUCTS_URL, { headers }).catch((e: Error) => e);
             expect(error).toBeInstanceOf(Error);
             expect((error as Error).message).toContain(message);
             expect((error as Error).message).not.toContain(SECRET_B64);
-            expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+            expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
         });
 
         it('rejects a SLAS-shaped request whose path the SLAS check misses', async () => {
@@ -274,7 +314,7 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
                         }
                     )
                 ).rejects.toThrow('must use a Bearer token');
-                expect(Cloudflare.fetchScapi).not.toHaveBeenCalled();
+                expect(Cloudflare.scapi.fetch).not.toHaveBeenCalled();
                 expect(globalFetch).not.toHaveBeenCalled();
             } finally {
                 globalFetch.mockRestore();
@@ -285,15 +325,15 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
             const Cloudflare = makeCloudflareStub();
             const f = createCloudflareScapiFetch(Cloudflare);
             await f(PRODUCTS_URL, { headers: { authorization: 'bearer shopper-token' } });
-            expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce();
+            expect(Cloudflare.scapi.fetch).toHaveBeenCalledOnce();
         });
     });
 
-    it("forwards the caller's own bearer token to fetchScapi unchanged", async () => {
+    it("forwards the caller's own bearer token to scapi.fetch unchanged", async () => {
         const Cloudflare = makeCloudflareStub();
         const f = createCloudflareScapiFetch(Cloudflare);
         await f(PRODUCTS_URL, { headers: { authorization: 'Bearer registered-shopper-token' } });
-        const [, opts] = Cloudflare.fetchScapi.mock.calls[0];
+        const [, opts] = Cloudflare.scapi.fetch.mock.calls[0];
         expect((opts as { headers: Record<string, string> }).headers.authorization).toBe(
             'Bearer registered-shopper-token'
         );
@@ -303,7 +343,7 @@ describe('createCloudflareScapiFetch — auth boundary', () => {
         const scope = { clientIp: '203.0.113.7' };
         const cctHeaders = { authorization: 'Bearer cct', sfdc_usid: 'usid-1' };
         const sentHeaders = (Cloudflare: ReturnType<typeof makeCloudflareStub>) =>
-            (Cloudflare.fetchScapi.mock.calls[0][1] as { headers: Record<string, string> }).headers;
+            (Cloudflare.scapi.fetch.mock.calls[0][1] as { headers: Record<string, string> }).headers;
 
         it('adds clientIp from cf-connecting-ip (request scope)', async () => {
             const Cloudflare = makeCloudflareStub();
@@ -386,7 +426,7 @@ describe('resolvePlatformFetch', () => {
             await f('https://x/y', { headers: AUTH });
         });
 
-        expect(Cloudflare.fetchScapi).toHaveBeenCalledOnce();
+        expect(Cloudflare.scapi.fetch).toHaveBeenCalledOnce();
         expect(fallback).not.toHaveBeenCalled();
     });
 });
@@ -416,7 +456,7 @@ describe('wrapPlatformFetch', () => {
         }
     });
 
-    it('hands the layer fetchScapi as its transport when a context is registered', async () => {
+    it('hands the layer scapi.fetch as its transport when a context is registered', async () => {
         const Cloudflare = makeCloudflareStub();
 
         await runWithCloudflareContext(Cloudflare as unknown as CloudflarePlatformContext, async () => {
@@ -424,7 +464,7 @@ describe('wrapPlatformFetch', () => {
             await wrapped('https://x/y?z=1', { headers: AUTH });
         });
 
-        expect(Cloudflare.fetchScapi).toHaveBeenCalledWith('/y?z=1', expect.objectContaining({ method: 'GET' }));
+        expect(Cloudflare.scapi.fetch).toHaveBeenCalledWith('/y?z=1', expect.objectContaining({ method: 'GET' }));
     });
 
     it('returns what the layer returns, marked as built on the platform transport where a context is registered', async () => {

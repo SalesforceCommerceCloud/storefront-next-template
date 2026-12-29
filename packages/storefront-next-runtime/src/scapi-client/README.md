@@ -669,7 +669,7 @@ try {
 
 ### Layering the Transport
 
-Timeouts, request-scoped dedupe, counting and the like wrap the runtime's own transport (the platform's `fetchScapi` where one is registered, else `globalThis.fetch`). `wrapPlatformFetch` hands that transport to a layer and marks the result as built on it. Pass the result as `fetch`:
+Timeouts, request-scoped dedupe, counting and the like wrap the runtime's own transport (the platform's `scapi.fetch` where one is registered, else `globalThis.fetch`). `wrapPlatformFetch` hands that transport to a layer and marks the result as built on it. Pass the result as `fetch`:
 
 ```typescript
 const clients = createCommerceApiClients({
@@ -681,7 +681,7 @@ const clients = createCommerceApiClients({
 });
 ```
 
-Where a platform is registered (Cloudflare), a `fetch` option not built by `wrapPlatformFetch` is replaced by the platform's `fetchScapi`. Call `wrapPlatformFetch` inside the request, where the platform is registered. A layer that never calls its transport answers the call itself.
+Where a platform is registered (Cloudflare), a `fetch` option not built by `wrapPlatformFetch` is replaced by the platform's `scapi.fetch`. Call `wrapPlatformFetch` inside the request, where the platform is registered. A layer that never calls its transport answers the call itself.
 
 ### With Middleware
 

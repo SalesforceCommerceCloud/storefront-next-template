@@ -60,6 +60,27 @@ export const KnownShortage: Story = {
         await expect(within(region).getByRole('button', { name: 'Remove' })).toBeEnabled();
     },
 };
+export const MultipleShortages: Story = {
+    args: {
+        basket: {
+            basketId: 'story-cart',
+            lastModified: 'v1',
+            currency: 'USD',
+            productItems: [line, { ...line, itemId: 'line-2', productId: 'shirt-red-m', productName: 'Red shirt' }],
+        },
+        products: [
+            product,
+            { ...product, itemId: 'line-2', productId: 'shirt-red-m', id: 'shirt-red-m', productName: 'Red shirt' },
+        ],
+        unavailableIds: new Set(['line', 'line-2']),
+    },
+    play: async ({ canvasElement }) => {
+        const region = within(canvasElement).getByRole('region');
+        await expect(within(region).getByText('Original shirt')).toBeVisible();
+        await expect(within(region).getByText('Red shirt')).toBeVisible();
+        await expect(within(region).getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    },
+};
 export const NoShortage: Story = {
     args: { unavailableIds: new Set() },
     play: async ({ canvasElement }) => {

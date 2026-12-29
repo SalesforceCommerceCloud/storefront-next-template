@@ -132,6 +132,28 @@ describe('createCloudflareWorker — input validation', () => {
     });
 });
 
+describe('createCloudflareWorker — production path', () => {
+    beforeEach(() => {
+        vi.stubEnv('DEV', false);
+    });
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
+    it('uses the platform context the shim injects as `env.PLATFORM`', async () => {
+        const platform = { scapi: { fetch: vi.fn() } };
+        const handler = createCloudflareWorker({ serverBuild: vi.fn(async () => ({})) });
+
+        const { request, env, ctx } = makeFetchArgs({ PLATFORM: platform });
+        const response = await handler.fetch!(request, env, ctx);
+
+        expect(mockFromFetch).not.toHaveBeenCalled();
+        expect(mockRunWithCloudflareContext).toHaveBeenCalledOnce();
+        expect(mockRunWithCloudflareContext.mock.calls[0]?.[0]).toBe(platform);
+        expect(response.status).toBe(200);
+    });
+});
+
 describe('createCloudflareWorker — DEV path (default under Vitest: import.meta.env.DEV is true)', () => {
     it('builds a LocalCloudflarePlatformContext, runs the handler, and returns the response unchanged', async () => {
         const serverBuild = vi.fn(async () => ({}));

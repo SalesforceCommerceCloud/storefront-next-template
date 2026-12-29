@@ -1498,7 +1498,7 @@ describe('createCommerceApiClients', () => {
 
         /**
          * A platform-context stub shaped like a remote-call stub: every property read returns a function.
-         * Reads other than `fetchScapi` are recorded so tests can assert no SLAS RPC is ever used.
+         * Reads other than `scapi.fetch` are recorded so tests can assert no SLAS RPC is ever used.
          */
         function setup() {
             const fetchScapi = vi.fn((_path: string, _options?: unknown) =>
@@ -1507,7 +1507,7 @@ describe('createCommerceApiClients', () => {
             const otherReads: string[] = [];
             const platformContext = new Proxy({} as CloudflarePlatformContext, {
                 get(_target, prop) {
-                    if (prop === 'fetchScapi') return fetchScapi;
+                    if (prop === 'scapi') return { fetch: fetchScapi };
                     otherReads.push(String(prop));
                     return vi.fn();
                 },
@@ -1540,7 +1540,7 @@ describe('createCommerceApiClients', () => {
         });
 
         describe('private client: registered-shopper flows match Lambda', () => {
-            it('runs every SLAS flow directly against SLAS, with channel_id, and never through env.EDGE', async () => {
+            it('runs every SLAS flow directly against SLAS, with channel_id, and never through env.PLATFORM', async () => {
                 const { fetchScapi, otherReads, platformContext, slasRequests, configuredFetch } = setup();
 
                 await inCloudflare(platformContext, async () => {
@@ -1563,7 +1563,7 @@ describe('createCommerceApiClients', () => {
                     await clients.auth.logout({ accessToken: 'shopper-token', refreshToken: 'refresh-1' });
                 });
 
-                // Criterion 1: no SLAS method on env.EDGE, and no SLAS traffic through fetchScapi.
+                // Criterion 1: no SLAS method on env.PLATFORM, and no SLAS traffic through scapi.fetch.
                 expect(otherReads).toEqual([]);
                 expect(fetchScapi).not.toHaveBeenCalled();
                 expect(configuredFetch).not.toHaveBeenCalled();
@@ -1607,7 +1607,7 @@ describe('createCommerceApiClients', () => {
                 expect(logout.headers.get('authorization')).toBe('Bearer shopper-token');
             });
 
-            it("sends SCAPI calls through fetchScapi with the shopper's own token and never the secret", async () => {
+            it("sends SCAPI calls through scapi.fetch with the shopper's own token and never the secret", async () => {
                 const { fetchScapi, platformContext } = setup();
 
                 await inCloudflare(platformContext, async () => {
@@ -1853,7 +1853,7 @@ describe('createCommerceApiClients', () => {
         });
 
         describe('Cloudflare SCAPI fetch wiring', () => {
-            const makeFakeCloudflareContext = () => ({ fetchScapi: vi.fn() });
+            const makeFakeCloudflareContext = () => ({ scapi: { fetch: vi.fn() } });
             // Every non-SLAS call on Cloudflare must carry the shopper's token.
             const authedConfig = {
                 ...defaultConfig,
@@ -1872,22 +1872,22 @@ describe('createCommerceApiClients', () => {
                     },
                 });
 
-            it('routes a built-in GET call through fetchScapi when no fetch is configured', async () => {
+            it('routes a built-in GET call through scapi.fetch when no fetch is configured', async () => {
                 const fakeCloudflare = makeFakeCloudflareContext();
-                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                fakeCloudflare.scapi.fetch.mockResolvedValue(productResponse());
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
                     await getProduct(createCommerceApiClients(authedConfig));
                 });
 
-                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
-                const [path] = fakeCloudflare.fetchScapi.mock.calls[0] as [string];
+                expect(fakeCloudflare.scapi.fetch).toHaveBeenCalledOnce();
+                const [path] = fakeCloudflare.scapi.fetch.mock.calls[0] as [string];
                 expect(path).toContain('/organizations/org123/products/product123');
             });
 
-            it('honors a fetch built by wrapPlatformFetch: its layer runs and its base is fetchScapi', async () => {
+            it('honors a fetch built by wrapPlatformFetch: its layer runs and its base is scapi.fetch', async () => {
                 const fakeCloudflare = makeFakeCloudflareContext();
-                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                fakeCloudflare.scapi.fetch.mockResolvedValue(productResponse());
                 const layerRan = vi.fn();
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
@@ -1899,12 +1899,12 @@ describe('createCommerceApiClients', () => {
                 });
 
                 expect(layerRan).toHaveBeenCalledOnce();
-                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+                expect(fakeCloudflare.scapi.fetch).toHaveBeenCalledOnce();
             });
 
             it('replaces a fetch that wrapPlatformFetch built outside the context, whose base is globalThis.fetch', async () => {
                 const fakeCloudflare = makeFakeCloudflareContext();
-                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                fakeCloudflare.scapi.fetch.mockResolvedValue(productResponse());
                 const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(productResponse());
                 try {
                     const wrapped = wrapPlatformFetch((transport) => (input, init) => transport(input, init));
@@ -1914,7 +1914,7 @@ describe('createCommerceApiClients', () => {
                     });
 
                     expect(globalFetch).not.toHaveBeenCalled();
-                    expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+                    expect(fakeCloudflare.scapi.fetch).toHaveBeenCalledOnce();
                 } finally {
                     globalFetch.mockRestore();
                 }
@@ -1930,12 +1930,12 @@ describe('createCommerceApiClients', () => {
                 });
 
                 expect(answer).toHaveBeenCalledOnce();
-                expect(fakeCloudflare.fetchScapi).not.toHaveBeenCalled();
+                expect(fakeCloudflare.scapi.fetch).not.toHaveBeenCalled();
             });
 
-            it('replaces a fetch not built by wrapPlatformFetch with fetchScapi', async () => {
+            it('replaces a fetch not built by wrapPlatformFetch with scapi.fetch', async () => {
                 const fakeCloudflare = makeFakeCloudflareContext();
-                fakeCloudflare.fetchScapi.mockResolvedValue(productResponse());
+                fakeCloudflare.scapi.fetch.mockResolvedValue(productResponse());
                 const plain = vi.fn().mockResolvedValue(productResponse());
 
                 await runWithCloudflareContext(fakeCloudflare as unknown as CloudflarePlatformContext, async () => {
@@ -1943,7 +1943,7 @@ describe('createCommerceApiClients', () => {
                 });
 
                 expect(plain).not.toHaveBeenCalled();
-                expect(fakeCloudflare.fetchScapi).toHaveBeenCalledOnce();
+                expect(fakeCloudflare.scapi.fetch).toHaveBeenCalledOnce();
             });
 
             it('uses a fetch built by wrapPlatformFetch as given where no platform is registered', async () => {

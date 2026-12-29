@@ -18,7 +18,7 @@ import { describe, it, expect } from 'vitest';
 import { runWithCloudflareContext, getCloudflareContext, getCloudflareRequestScope } from './registry';
 import type { CloudflarePlatformContext } from './types';
 
-const fakeCloudflare = { fetchScapi: () => new Response() } as unknown as CloudflarePlatformContext;
+const fakeCloudflare = { scapi: { fetch: () => new Response() } } as unknown as CloudflarePlatformContext;
 
 describe('Cloudflare registry', () => {
     it('getCloudflareContext returns undefined outside a runWithCloudflareContext block', () => {

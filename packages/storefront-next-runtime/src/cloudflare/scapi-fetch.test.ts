@@ -116,6 +116,13 @@ describe('fetchScapiRaw', () => {
         expect(init.body).toBe(body);
     });
 
+    it('passes the signal through to fetch', async () => {
+        const controller = new AbortController();
+        await fetchScapiRaw(scapi, '/foo', { signal: controller.signal });
+        const [, init] = fetchMock.mock.calls[0];
+        expect(init.signal).toBe(controller.signal);
+    });
+
     it('returns the Response from the underlying fetch', async () => {
         const expected = new Response('payload', { status: 201 });
         fetchMock.mockResolvedValue(expected);

@@ -236,23 +236,23 @@ exports[`Store cart review presentation doubles > en-GB review and unverified st
 exports[`Store cart review presentation doubles > fr-FR review and unverified states > retained native recipe 1`] = `
 <section
   aria-busy="false"
-  aria-label="Review your items for Store B"
+  aria-label="Vérifier vos articles pour Store B"
   class="space-y-4"
 >
   <h2
     class="text-lg font-semibold"
   >
-    Review your items for Store B
+    Vérifier vos articles pour Store B
   </h2>
   <p
     role="alert"
   >
-    1 item needs attention at Store B. Checkout is unavailable until it is resolved.
+    1 article nécessite votre attention chez Store B. Le paiement est indisponible tant que ce problème n’est pas résolu.
   </p>
   <p
     class="text-sm text-muted-foreground"
   >
-    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+    Le total peut inclure des articles indisponibles dans ce magasin. Les prix, réductions et totaux seront recalculés après modification.
   </p>
   <ul
     class="space-y-6"
@@ -266,27 +266,27 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
         Avocado toast
       </h3>
       <p>
-        Quantity: 2
+        Quantité : 2
       </p>
       <p>
-        One or more recipe ingredients need attention at Store B.
+        Un ou plusieurs ingrédients de la recette nécessitent votre attention chez Store B.
       </p>
       <p
         class="text-sm"
       >
-        Your recipe stays together. Remove it or choose a store that can supply every ingredient.
+        Votre recette reste groupée. Retirez-la ou choisissez un magasin disposant de tous les ingrédients.
       </p>
       <div
         class="flex flex-wrap gap-2"
       >
         <button
-          aria-label="Remove Avocado toast"
+          aria-label="Retirer Avocado toast"
           class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
           data-size="default"
           data-slot="button"
           data-variant="secondary"
         >
-          Remove
+          Retirer
         </button>
       </div>
     </li>
@@ -296,12 +296,12 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
 
 exports[`Store cart review presentation doubles > fr-FR review and unverified states > stale 1`] = `
 <section
-  aria-label="Review your items for Store B"
+  aria-label="Vérifier vos articles pour Store B"
 >
   <p
     role="alert"
   >
-    Your store or cart changed. Check the latest items before continuing.
+    Votre magasin ou votre panier a changé. Vérifiez vos articles avant de continuer.
   </p>
   <button
     class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
@@ -309,19 +309,19 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
     data-slot="button"
     data-variant="default"
   >
-    Check again
+    Vérifier à nouveau
   </button>
 </section>
 `;
 
 exports[`Store cart review presentation doubles > fr-FR review and unverified states > unverified 1`] = `
 <section
-  aria-label="Review your items for Store B"
+  aria-label="Vérifier vos articles pour Store B"
 >
   <p
     role="alert"
   >
-    We could not verify your items for this store. Checkout is unavailable. Try again.
+    Impossible de vérifier vos articles pour ce magasin. Le paiement est indisponible. Réessayez.
   </p>
   <button
     class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3"
@@ -329,7 +329,7 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
     data-slot="button"
     data-variant="default"
   >
-    Check again
+    Vérifier à nouveau
   </button>
 </section>
 `;
@@ -337,23 +337,23 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
 exports[`Store cart review presentation doubles > fr-FR review and unverified states 1`] = `
 <section
   aria-busy="false"
-  aria-label="Review your items for Store B"
+  aria-label="Vérifier vos articles pour Store B"
   class="space-y-4"
 >
   <h2
     class="text-lg font-semibold"
   >
-    Review your items for Store B
+    Vérifier vos articles pour Store B
   </h2>
   <p
     role="alert"
   >
-    3 items need attention at Store B. Checkout is unavailable until they are resolved.
+    3 articles nécessitent votre attention chez Store B. Le paiement est indisponible tant que ces problèmes ne sont pas résolus.
   </p>
   <p
     class="text-sm text-muted-foreground"
   >
-    Totals may include items that cannot be fulfilled at this store. Prices, discounts and totals update after you resolve them.
+    Le total peut inclure des articles indisponibles dans ce magasin. Les prix, réductions et totaux seront recalculés après modification.
   </p>
   <ul
     class="space-y-6"
@@ -367,25 +367,25 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
         Product 1
       </h3>
       <p>
-        Quantity: 1
+        Quantité : 1
       </p>
       <p>
-        Selected options: size: large
+        Options choisies : size: large
       </p>
       <p>
-        Unavailable at Store B.
+        Indisponible chez Store B.
       </p>
       <div
         class="flex flex-wrap gap-2"
       >
         <button
-          aria-label="Remove Product 1"
+          aria-label="Retirer Product 1"
           class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
           data-size="default"
           data-slot="button"
           data-variant="secondary"
         >
-          Remove
+          Retirer
         </button>
       </div>
     </li>
@@ -398,31 +398,31 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
         Product 2
       </h3>
       <p>
-        Quantity: 2
+        Quantité : 2
       </p>
       <p>
-        Only 1 available for the 2 units of this product across your cart. Adjust the quantity or choose a replacement.
+        Quantité disponible : 1 sur les 2 unités de ce produit dans votre panier. Modifiez la quantité ou choisissez un remplacement.
       </p>
       <div
         class="flex flex-wrap gap-2"
       >
         <button
-          aria-label="Change quantity for Product 2"
+          aria-label="Modifier la quantité de Product 2"
           class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
           data-size="default"
           data-slot="button"
           data-variant="secondary"
         >
-          Change quantity
+          Modifier la quantité
         </button>
         <button
-          aria-label="Remove Product 2"
+          aria-label="Retirer Product 2"
           class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
           data-size="default"
           data-slot="button"
           data-variant="secondary"
         >
-          Remove
+          Retirer
         </button>
       </div>
     </li>
@@ -435,10 +435,10 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
         Product 3
       </h3>
       <p>
-        Quantity: 1
+        Quantité : 1
       </p>
       <p>
-        This item’s store assignment needs attention for Store B before checkout.
+        L’association de cet article au magasin Store B doit être vérifiée avant le paiement.
       </p>
       <div
         class="flex flex-wrap gap-2"
@@ -449,16 +449,16 @@ exports[`Store cart review presentation doubles > fr-FR review and unverified st
           data-slot="button"
           data-variant="default"
         >
-          Check again
+          Vérifier à nouveau
         </button>
         <button
-          aria-label="Remove Product 3"
+          aria-label="Retirer Product 3"
           class="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-ui text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive bg-secondary text-secondary-foreground hover:bg-secondary/80 h-9 px-4 py-2 has-[>svg]:px-3"
           data-size="default"
           data-slot="button"
           data-variant="secondary"
         >
-          Remove
+          Retirer
         </button>
       </div>
     </li>

@@ -15,7 +15,14 @@
  */
 
 /** Public Cloudflare surface — runtime-neutral exports only. */
-export type { CloudflarePlatformContext, CloudflareRequestScope } from './types';
+export type {
+    CloudflarePlatformContext,
+    CloudflarePlatformScapi,
+    CloudflareRequestScope,
+    CloudflareScapiBody,
+    CloudflareScapiInit,
+    CloudflareScapiMethod,
+} from './types';
 export { cloudflareContextKey } from './types';
 export { isRealmConfigError } from './realm-config-error';
 export type { RealmConfigError } from './realm-config-error';

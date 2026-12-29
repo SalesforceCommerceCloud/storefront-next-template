@@ -1,17 +1,37 @@
-import * as react_router18 from "react-router";
+import * as react_router7 from "react-router";
 
-//#region src/cloudflare/types.d.ts
+//#region src/scapi-client/scapi-methods.d.ts
 
 /**
+ * Copyright 2026 Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/** The HTTP methods `scapi.fetch` accepts, upper case. */
+declare const SCAPI_METHODS: readonly ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+type CloudflareScapiMethod = (typeof SCAPI_METHODS)[number];
+//#endregion
+//#region src/cloudflare/types.d.ts
+/**
  * Mirrors the binding contract with the Cloudflare Workers-for-Platforms platform worker, which
- * injects it into the user worker as `env.EDGE`. Wire names (`env.EDGE`, RPC method names) are fixed
- * externally and must not be renamed; the TypeScript names are free to change.
+ * injects it into the user worker as `env.PLATFORM`. Wire names (`env.PLATFORM`, `scapi.fetch`) are fixed
+ * externally by the platform shim and must not be renamed; the TypeScript names are free to change.
  *
  * CloudflarePlatformContext — shared contract between the two ways the template can
  * reach platform services:
  *
- * 1. In production, the platform worker passes its RPC target to the user worker
- *    as `env.EDGE`.
+ * 1. In production, the platform shim wraps the platform worker's RPC target and exposes
+ *    it to the user worker as `env.PLATFORM`.
  *
  * 2. In local dev (`sfnext cloudflare dev`), the SDK-hosted Cloudflare entry
  *    (`createCloudflareWorker`) constructs a `LocalCloudflarePlatformContext` in the
@@ -20,68 +40,60 @@ import * as react_router18 from "react-router";
  *
  * Shopper authentication is not part of this contract. SLAS runs in the user worker with the
  * SDK's standard auth helpers, the same as on MRT Lambda: SLAS calls go directly to SLAS, and every
- * `fetchScapi` call carries the shopper's own `Authorization` header. The SLAS client secret never
+ * `scapi.fetch` call carries the shopper's own `Authorization` header. The SLAS client secret never
  * crosses this boundary.
  *
  * Template loaders and middleware read a single `cloudflareContextKey` off
  * the `RouterContextProvider` — they don't know or care which
  * implementation they have. Production and development are the same
  * codepath.
- *
- * All URLs constructed from `getScapiDomain()` / `getScapiShortCode()`
- * — never hardcode the public `api.commercecloud.salesforce.com` host,
- * as real deployments use ECDN-proxied non-standard domains.
  */
 interface CloudflarePlatformContext {
-  /** Pre-assembled SCAPI clients (already authorized). */
-  getClients(): unknown;
+  /** SCAPI access routed through the platform. */
+  scapi: CloudflarePlatformScapi;
+}
+/**
+ * The body types the platform shim can pass over RPC. `Blob`, `FormData` and `URLSearchParams` are valid `fetch`
+ * bodies but not here: the shim rejects them with a `TypeError`. A typed array must be backed by an `ArrayBuffer`,
+ * not a `SharedArrayBuffer`, as with `fetch`.
+ */
+type CloudflareScapiBody = string | ArrayBuffer | ArrayBufferView<ArrayBuffer> | ReadableStream;
+/**
+ * The `RequestInit` fields `scapi.fetch` uses. The platform shim reads only these and ignores the rest of
+ * `RequestInit`, so they are the whole surface here.
+ */
+interface CloudflareScapiInit {
+  /** Defaults to `GET`. */
+  method?: CloudflareScapiMethod;
+  headers?: HeadersInit;
+  /** Not sent for `GET` or `HEAD`. */
+  body?: CloudflareScapiBody;
   /**
-   * SCAPI fetch routed through the platform's proxy transport.
+   * Aborts the call, which then rejects with the signal's reason. The signal crosses the RPC boundary (the shim
+   * sets `enable_abortsignal_rpc`), so the platform stops its own request to SCAPI too, including a response body
+   * that is still streaming.
+   */
+  signal?: AbortSignal | null;
+}
+interface CloudflarePlatformScapi {
+  /**
+   * SCAPI fetch routed through the platform's proxy transport, shaped like `fetch(resource, init)`.
    * Returns a `Response` so SDK clients see a normal HTTP shape.
-   * The caller supplies `Authorization` in `options.headers`; the platform
+   * The caller supplies `Authorization` in `init.headers`; the platform
    * forwards it and does not add a token of its own. SLAS (`/shopper/auth/`)
    * requests must not be sent here — they carry the client secret.
    * The caching layer is intentionally absent from this surface —
    * the platform chooses when (and how) to add caching in front of
    * this call. Template code shouldn't assume or care.
    *
-   * On a production `CloudflarePlatformContext`, can throw an `RealmConfigError`
-   * (`./realm-config-error.ts`) — same realm-config throw behavior as
-   * `getOrgId()`.
+   * On a production `CloudflarePlatformContext`, can throw a `RealmConfigError`
+   * (`./realm-config-error.ts`) when realm config can't be resolved for this request.
+   *
+   * @param resource - A SCAPI path with its query string, e.g. `/product/shopper-products/v1/...?siteId=...`, or a
+   *   full URL on the realm's SCAPI host. The platform rejects any other host.
+   * @param init - The request's method, headers, body and abort signal.
    */
-  fetchScapi(path: string, options?: {
-    method?: string;
-    body?: string;
-    headers?: Record<string, string>;
-  }): Promise<Response>;
-  getSiteId(): string;
-  getLocale(): string;
-  getCurrency(): string;
-  getCorrelationId(): string;
-  getAppConfig(): Record<string, unknown> | null;
-  /**
-   * On a production `CloudflarePlatformContext`, throws an `RealmConfigError`
-   * (`./realm-config-error.ts`) when realm config can't be resolved
-   * for this request. Detect it with `isRealmConfigError` and let
-   * it propagate — don't swallow it or convert it to a different
-   * error.
-   */
-  getOrgId(): string;
-  /**
-   * The resolved SCAPI base origin's host (e.g. `scapi.example.com` for
-   * a base URL of `https://scapi.example.com`) — read from
-   * manifest/env, never hardcode. Same realm-config throw behavior as
-   * `getOrgId()`.
-   */
-  getScapiDomain(): string;
-  /**
-   * Short code (e.g. `abcd1234`), when the realm has one configured.
-   * `undefined` on a proxied realm with no short code — e.g. when
-   * `SCAPI_PROXY_HOST` already is the full SCAPI/SLAS origin and no
-   * short code backs it. Matches MRT, which has the same gap. Same
-   * realm-config throw behavior as `getOrgId()`.
-   */
-  getScapiShortCode(): string | undefined;
+  fetch(resource: string, init?: CloudflareScapiInit): Promise<Response>;
 }
 /**
  * Router context key — populated by the Cloudflare entry
@@ -89,7 +101,7 @@ interface CloudflarePlatformContext {
  * SDK-hosted Cloudflare entry under `import.meta.env.DEV`). Template loaders and
  * middleware read it via `context.get(cloudflareContextKey)`.
  */
-declare const cloudflareContextKey: react_router18.RouterContext<CloudflarePlatformContext | null>;
+declare const cloudflareContextKey: react_router7.RouterContext<CloudflarePlatformContext | null>;
 /**
  * Server-only per-request values the Cloudflare entry reads from the incoming request.
  * Held in the request's async context (see `runWithCloudflareContext`) and never serialized to the browser.
@@ -99,5 +111,5 @@ interface CloudflareRequestScope {
   clientIp?: string;
 }
 //#endregion
-export { CloudflareRequestScope as n, cloudflareContextKey as r, CloudflarePlatformContext as t };
+export { CloudflareScapiInit as a, CloudflareScapiBody as i, CloudflarePlatformScapi as n, cloudflareContextKey as o, CloudflareRequestScope as r, CloudflareScapiMethod as s, CloudflarePlatformContext as t };
 //# sourceMappingURL=types.d.ts.map

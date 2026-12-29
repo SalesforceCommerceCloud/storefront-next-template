@@ -15,8 +15,21 @@
  */
 
 import type { CloudflarePlatformContext } from '../cloudflare/types';
+import { SCAPI_METHODS, type CloudflareScapiMethod } from './scapi-methods';
 import { getCloudflareContext, getCloudflareRequestScope } from './cloudflare-wire';
 import { abortable } from './abortable';
+
+/**
+ * The request's method as `scapi.fetch` takes it: upper case, and one SCAPI uses. `Request` upper-cases most
+ * standard methods but not `patch`, so this does it for all of them.
+ */
+function toScapiMethod(method: string): CloudflareScapiMethod {
+    const upper = (method || 'GET').toUpperCase();
+    if (!(SCAPI_METHODS as readonly string[]).includes(upper)) {
+        throw new TypeError(`Unsupported SCAPI method: ${upper}`);
+    }
+    return upper as CloudflareScapiMethod;
+}
 
 /** Every SLAS endpoint lives under this base path (see `BUILT_IN_CLIENT_DEFAULTS.shopperLogin`). */
 const SLAS_BASE_PATH = '/shopper/auth/';
@@ -63,13 +76,13 @@ function withShopperContext(headers: Record<string, string>): void {
  *
  * - **SLAS** (`/shopper/auth/…`) goes directly to SLAS via `globalThis.fetch`. Those requests
  *   carry the client secret or shopper credentials, which must never reach the platform worker.
- * - **Everything else** goes through `platformContext.fetchScapi`. The caller owns the
+ * - **Everything else** goes through `platformContext.scapi.fetch`. The caller owns the
  *   token: the request must already carry `Authorization` (the shopper's token, or the CCT
  *   for client-context guests), and the platform forwards it unchanged. A request with no
  *   `Authorization` is an auth bug, so it is rejected rather than sent unauthenticated.
  *   CCT guest requests also get `sfdc_shopper_context` with the shopper's `cf-connecting-ip`.
  *
- * Three concerns the `fetchScapi` path handles that a naive `(req) => fetchScapi(req.url)` would miss:
+ * Three concerns the `scapi.fetch` path handles that a naive `(req) => scapi.fetch(req.url)` would miss:
  *
  *   1. **URL stripping.** SDK clients build absolute URLs like
  *      `https://{shortCode}.{domain}/path?query`. The platform RpcTarget
@@ -84,19 +97,17 @@ function withShopperContext(headers: Record<string, string>): void {
  *      `Content-Type: text/plain;charset=UTF-8` on the wire and SCAPI
  *      rejects with 415. Presence of `Content-Type` is the
  *      authoritative signal that a body actually exists.
- *   3. **Abort semantics.** `fetchScapi` is an RPC with primitive-only
- *      arguments, so an `AbortSignal` cannot cross it. The caller's signal
- *      (`init.signal`, else the one carried on a `Request` input) is raced
- *      against body buffering and the call instead: on abort the returned
- *      promise rejects with the signal's reason, the platform call is not
- *      started if the abort came first, and a call already started is left
- *      to finish on its own. Timeouts and caller aborts therefore behave as they do
- *      on a runtime whose `fetch` honours the signal, except that the
- *      upstream request is not cancelled.
+ *   3. **Abort semantics.** The caller's signal (`init.signal`, else the one
+ *      carried on a `Request` input) is passed to `scapi.fetch`, and crosses
+ *      the RPC boundary to the platform, which stops its own request to SCAPI
+ *      when the signal aborts. It is also raced against body buffering and the
+ *      call, so the returned promise rejects with the signal's reason as soon
+ *      as the signal aborts, and the platform call is not started if the abort
+ *      came first.
+ *
+ * The method must be one of `SCAPI_METHODS`; any other method rejects with a `TypeError` before anything is sent.
  */
-export function createCloudflareScapiFetch(
-    platformContext: Pick<CloudflarePlatformContext, 'fetchScapi'>
-): typeof fetch {
+export function createCloudflareScapiFetch(platformContext: Pick<CloudflarePlatformContext, 'scapi'>): typeof fetch {
     return async (input, init) => {
         const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         signal?.throwIfAborted();
@@ -109,6 +120,7 @@ export function createCloudflareScapiFetch(
         }
 
         const pathAndQuery = url.pathname + url.search;
+        const method = toScapiMethod(req.method);
 
         const headers: Record<string, string> = {};
         // Lowercase keys so the checks below hold even where `Headers` does not normalize names.
@@ -133,10 +145,11 @@ export function createCloudflareScapiFetch(
         const body = hasBody ? await abortable(req.clone().text(), signal) : undefined;
 
         return abortable(
-            platformContext.fetchScapi(pathAndQuery, {
-                method: req.method || 'GET',
+            platformContext.scapi.fetch(pathAndQuery, {
+                method,
                 headers,
                 body,
+                ...(signal ? { signal } : {}),
             }),
             signal
         );
@@ -165,11 +178,11 @@ export function createCloudflareScapiFetch(
  * `createOpenApiFetchClient`'s point of view, so it would silently defeat
  * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
  * calls would reach the real SCAPI host directly instead of the
- * platform's `fetchScapi`.
+ * platform's `scapi.fetch`.
  *
  * Building the wrapper with `wrapPlatformFetch` (rather than closing over
  * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
- * on Cloudflare the wrapper's real network call becomes `fetchScapi` (or a
+ * on Cloudflare the wrapper's real network call becomes `scapi.fetch` (or a
  * direct fetch for SLAS). `createCommerceApiClients` replaces a wrapper that
  * was not built this way by the platform transport on Cloudflare, dropping its
  * layers.
@@ -192,7 +205,7 @@ const platformBasedFetches = new WeakSet<typeof fetch>();
  *
  * `layer` receives the transport and returns the fetch that wraps it. Elsewhere the transport is `globalThis.fetch`.
  * On Cloudflare it is `createCloudflareScapiFetch`, which sends SLAS calls directly to SLAS and everything else
- * through the platform's `fetchScapi`. Where a Cloudflare context is registered, the result is marked as built on
+ * through the platform's `scapi.fetch`. Where a Cloudflare context is registered, the result is marked as built on
  * the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option, and a fetch
  * built where no context was registered, is replaced there by the platform transport, because it would reach the
  * SCAPI host directly.

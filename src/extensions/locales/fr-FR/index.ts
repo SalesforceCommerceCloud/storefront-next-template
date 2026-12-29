@@ -20,6 +20,7 @@
 import bnplTranslations from '@/extensions/bnpl/locales/fr-FR/translations.json';
 import bopisTranslations from '@/extensions/bopis/locales/fr-FR/translations.json';
 import customerPreferencesTranslations from '@/extensions/customer-preferences/locales/fr-FR/translations.json';
+import deliverySlotsTranslations from '@/extensions/delivery-slots/locales/fr-FR/translations.json';
 import multishipTranslations from '@/extensions/multiship/locales/fr-FR/translations.json';
 import productContentTranslations from '@/extensions/product-content/locales/fr-FR/translations.json';
 import ratingsReviewsTranslations from '@/extensions/ratings-reviews/locales/fr-FR/translations.json';
@@ -31,6 +32,7 @@ export default {
     extBnpl: bnplTranslations,
     extBopis: bopisTranslations,
     extCustomerPreferences: customerPreferencesTranslations,
+    extDeliverySlots: deliverySlotsTranslations,
     extMultiship: multishipTranslations,
     extProductContent: productContentTranslations,
     extRatingsReviews: ratingsReviewsTranslations,

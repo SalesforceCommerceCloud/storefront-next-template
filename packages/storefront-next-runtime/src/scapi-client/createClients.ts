@@ -187,7 +187,7 @@ export function createCommerceApiClients(config: CommerceApiClientConfig): Clien
         ...rest
     } = config;
 
-    // On Cloudflare, `resolvePlatformFetch` routes SCAPI through the platform's `fetchScapi` and SLAS directly to
+    // On Cloudflare, `resolvePlatformFetch` routes SCAPI through the platform's `scapi.fetch` and SLAS directly to
     // SLAS, so the client secret below never reaches the platform. Auth itself is the same on every runtime.
     // openapi-fetch's `ClientOptions.fetch` is typed narrower (`(input: Request) => ...`) than the `typeof fetch` that
     // `resolvePlatformFetch` and `isPlatformBasedFetch` expect, but every real caller supplies a full fetch-compatible

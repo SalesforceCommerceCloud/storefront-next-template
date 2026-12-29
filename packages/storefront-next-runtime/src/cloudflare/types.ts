@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 import { createContext } from 'react-router';
+import type { CloudflareScapiMethod } from '../scapi-client/scapi-methods';
 
 /**
  * Mirrors the binding contract with the Cloudflare Workers-for-Platforms platform worker, which
- * injects it into the user worker as `env.EDGE`. Wire names (`env.EDGE`, RPC method names) are fixed
- * externally and must not be renamed; the TypeScript names are free to change.
+ * injects it into the user worker as `env.PLATFORM`. Wire names (`env.PLATFORM`, `scapi.fetch`) are fixed
+ * externally by the platform shim and must not be renamed; the TypeScript names are free to change.
  *
  * CloudflarePlatformContext — shared contract between the two ways the template can
  * reach platform services:
  *
- * 1. In production, the platform worker passes its RPC target to the user worker
- *    as `env.EDGE`.
+ * 1. In production, the platform shim wraps the platform worker's RPC target and exposes
+ *    it to the user worker as `env.PLATFORM`.
  *
  * 2. In local dev (`sfnext cloudflare dev`), the SDK-hosted Cloudflare entry
  *    (`createCloudflareWorker`) constructs a `LocalCloudflarePlatformContext` in the
@@ -33,72 +34,65 @@ import { createContext } from 'react-router';
  *
  * Shopper authentication is not part of this contract. SLAS runs in the user worker with the
  * SDK's standard auth helpers, the same as on MRT Lambda: SLAS calls go directly to SLAS, and every
- * `fetchScapi` call carries the shopper's own `Authorization` header. The SLAS client secret never
+ * `scapi.fetch` call carries the shopper's own `Authorization` header. The SLAS client secret never
  * crosses this boundary.
  *
  * Template loaders and middleware read a single `cloudflareContextKey` off
  * the `RouterContextProvider` — they don't know or care which
  * implementation they have. Production and development are the same
  * codepath.
- *
- * All URLs constructed from `getScapiDomain()` / `getScapiShortCode()`
- * — never hardcode the public `api.commercecloud.salesforce.com` host,
- * as real deployments use ECDN-proxied non-standard domains.
  */
 export interface CloudflarePlatformContext {
-    /** Pre-assembled SCAPI clients (already authorized). */
-    getClients(): unknown;
+    /** SCAPI access routed through the platform. */
+    scapi: CloudflarePlatformScapi;
+}
+
+export { SCAPI_METHODS, type CloudflareScapiMethod } from '../scapi-client/scapi-methods';
+
+/**
+ * The body types the platform shim can pass over RPC. `Blob`, `FormData` and `URLSearchParams` are valid `fetch`
+ * bodies but not here: the shim rejects them with a `TypeError`. A typed array must be backed by an `ArrayBuffer`,
+ * not a `SharedArrayBuffer`, as with `fetch`.
+ */
+export type CloudflareScapiBody = string | ArrayBuffer | ArrayBufferView<ArrayBuffer> | ReadableStream;
+
+/**
+ * The `RequestInit` fields `scapi.fetch` uses. The platform shim reads only these and ignores the rest of
+ * `RequestInit`, so they are the whole surface here.
+ */
+export interface CloudflareScapiInit {
+    /** Defaults to `GET`. */
+    method?: CloudflareScapiMethod;
+    headers?: HeadersInit;
+    /** Not sent for `GET` or `HEAD`. */
+    body?: CloudflareScapiBody;
     /**
-     * SCAPI fetch routed through the platform's proxy transport.
+     * Aborts the call, which then rejects with the signal's reason. The signal crosses the RPC boundary (the shim
+     * sets `enable_abortsignal_rpc`), so the platform stops its own request to SCAPI too, including a response body
+     * that is still streaming.
+     */
+    signal?: AbortSignal | null;
+}
+
+export interface CloudflarePlatformScapi {
+    /**
+     * SCAPI fetch routed through the platform's proxy transport, shaped like `fetch(resource, init)`.
      * Returns a `Response` so SDK clients see a normal HTTP shape.
-     * The caller supplies `Authorization` in `options.headers`; the platform
+     * The caller supplies `Authorization` in `init.headers`; the platform
      * forwards it and does not add a token of its own. SLAS (`/shopper/auth/`)
      * requests must not be sent here — they carry the client secret.
      * The caching layer is intentionally absent from this surface —
      * the platform chooses when (and how) to add caching in front of
      * this call. Template code shouldn't assume or care.
      *
-     * On a production `CloudflarePlatformContext`, can throw an `RealmConfigError`
-     * (`./realm-config-error.ts`) — same realm-config throw behavior as
-     * `getOrgId()`.
+     * On a production `CloudflarePlatformContext`, can throw a `RealmConfigError`
+     * (`./realm-config-error.ts`) when realm config can't be resolved for this request.
+     *
+     * @param resource - A SCAPI path with its query string, e.g. `/product/shopper-products/v1/...?siteId=...`, or a
+     *   full URL on the realm's SCAPI host. The platform rejects any other host.
+     * @param init - The request's method, headers, body and abort signal.
      */
-    fetchScapi(
-        path: string,
-        options?: {
-            method?: string;
-            body?: string;
-            headers?: Record<string, string>;
-        }
-    ): Promise<Response>;
-
-    getSiteId(): string;
-    getLocale(): string;
-    getCurrency(): string;
-    getCorrelationId(): string;
-    getAppConfig(): Record<string, unknown> | null;
-    /**
-     * On a production `CloudflarePlatformContext`, throws an `RealmConfigError`
-     * (`./realm-config-error.ts`) when realm config can't be resolved
-     * for this request. Detect it with `isRealmConfigError` and let
-     * it propagate — don't swallow it or convert it to a different
-     * error.
-     */
-    getOrgId(): string;
-    /**
-     * The resolved SCAPI base origin's host (e.g. `scapi.example.com` for
-     * a base URL of `https://scapi.example.com`) — read from
-     * manifest/env, never hardcode. Same realm-config throw behavior as
-     * `getOrgId()`.
-     */
-    getScapiDomain(): string;
-    /**
-     * Short code (e.g. `abcd1234`), when the realm has one configured.
-     * `undefined` on a proxied realm with no short code — e.g. when
-     * `SCAPI_PROXY_HOST` already is the full SCAPI/SLAS origin and no
-     * short code backs it. Matches MRT, which has the same gap. Same
-     * realm-config throw behavior as `getOrgId()`.
-     */
-    getScapiShortCode(): string | undefined;
+    fetch(resource: string, init?: CloudflareScapiInit): Promise<Response>;
 }
 
 /**

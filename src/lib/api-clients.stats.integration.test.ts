@@ -228,7 +228,7 @@ describe('statistics of the SCAPI clients', () => {
         registerRuntime(Runtime.CLOUDFLARE);
 
         const { refusal, calls } = await runWithCloudflareContext(
-            { fetchScapi } as unknown as CloudflarePlatformContext,
+            { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
             async () => {
                 const clients = createApiClients(createContext());
                 refuseAfter(clients, 1);
@@ -249,7 +249,7 @@ describe('statistics of the SCAPI clients', () => {
         registerRuntime(Runtime.CLOUDFLARE);
 
         const calls = await runWithCloudflareContext(
-            { fetchScapi } as unknown as CloudflarePlatformContext,
+            { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext,
             async () => {
                 const clients = createApiClients(createContext());
                 await Promise.all([category(clients, 'a'), category(clients, 'a')]);

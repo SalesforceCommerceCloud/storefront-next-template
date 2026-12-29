@@ -40,7 +40,7 @@ function createCloudflareWorker(options = {}) {
 			env,
 			ctx
 		});
-		else platformContext = env.EDGE;
+		else platformContext = env.PLATFORM;
 		if (platformContext) context.set(cloudflareContextKey, platformContext);
 		const runHandler = async () => {
 			try {

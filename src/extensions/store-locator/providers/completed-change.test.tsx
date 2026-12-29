@@ -313,7 +313,7 @@ describe('verified completed-change consumer (native response double)', () => {
 
     it.each([
         ['en-GB', enGB, 'Store changed to Store B.'],
-        ['fr-FR', frFR, 'Store changed to Store B.'],
+        ['fr-FR', frFR, 'Votre magasin est désormais Store B.'],
     ] as const)('announces verified completion accessibly in %s', async (locale, dictionary, message) => {
         const store = createStore();
         const coordinator = createSelectionCoordinator(store);

@@ -17,8 +17,7 @@
 /**
  * Shape of the error a production `CloudflarePlatformContext` throws when the
  * platform can't resolve realm configuration for the current request —
- * `getOrgId()`, `getScapiDomain()`, `getScapiShortCode()`, and
- * `fetchScapi()` (see `./types.ts`) can all throw this.
+ * `scapi.fetch()` (see `./types.ts`) can throw this.
  *
  * This crosses the platform's RPC boundary, so it never arrives here as
  * a real class instance — detect it with {@link isRealmConfigError},

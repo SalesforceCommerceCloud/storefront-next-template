@@ -49,11 +49,11 @@ declare function createOpenApiFetchClient<Paths extends object>(options?: Client
  * `createOpenApiFetchClient`'s point of view, so it would silently defeat
  * Cloudflare auto-wiring for every call that goes through it — on Cloudflare, those
  * calls would reach the real SCAPI host directly instead of the
- * platform's `fetchScapi`.
+ * platform's `scapi.fetch`.
  *
  * Building the wrapper with `wrapPlatformFetch` (rather than closing over
  * `globalThis.fetch` directly) fixes this: off-Cloudflare nothing changes, and
- * on Cloudflare the wrapper's real network call becomes `fetchScapi` (or a
+ * on Cloudflare the wrapper's real network call becomes `scapi.fetch` (or a
  * direct fetch for SLAS). `createCommerceApiClients` replaces a wrapper that
  * was not built this way by the platform transport on Cloudflare, dropping its
  * layers.
@@ -69,7 +69,7 @@ declare function resolvePlatformFetch(fallback?: typeof fetch): typeof fetch | u
  *
  * `layer` receives the transport and returns the fetch that wraps it. Elsewhere the transport is `globalThis.fetch`.
  * On Cloudflare it is `createCloudflareScapiFetch`, which sends SLAS calls directly to SLAS and everything else
- * through the platform's `fetchScapi`. Where a Cloudflare context is registered, the result is marked as built on
+ * through the platform's `scapi.fetch`. Where a Cloudflare context is registered, the result is marked as built on
  * the platform transport, so `createCommerceApiClients` uses it as given there. Any other `fetch` option, and a fetch
  * built where no context was registered, is replaced there by the platform transport, because it would reach the
  * SCAPI host directly.
@@ -104,7 +104,7 @@ declare function wrapPlatformFetch(layer: (transport: typeof fetch) => typeof fe
  * settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
  *
  * This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
- * no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
+ * no cancellation surface, or where several callers share one in-flight call and each must be able
  * to abandon its own `await` without tearing down the shared work.
  */
 declare function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T>;

@@ -27,7 +27,7 @@
  *
  *   1. Construct a `RouterContextProvider`.
  *   2. Materialize the per-request `CloudflarePlatformContext` from either the
- *      production `env.EDGE` RpcTarget or a local-dev `LocalCloudflarePlatformContext`,
+ *      production `env.PLATFORM` RpcTarget or a local-dev `LocalCloudflarePlatformContext`,
  *      and set it on the router context under `cloudflareContextKey`.
  *   3. Hand the request to React Router's request handler.
  *
@@ -37,7 +37,7 @@
  *   exists. The handler reads config `vars` to construct a {@link LocalCloudflarePlatformContext} via `fromFetch(...)`.
  * - **Production** (Cloudflare dispatch): the platform dispatches every
  *   page request as `handler.fetch(request, rpcTarget)`. The platform
- *   wrapper sets `env.EDGE` to the platform worker's RPC target.
+ *   shim sets `env.PLATFORM` to a wrapper around the platform worker's RPC target.
  *
  * Either way, template loaders read `context.get(cloudflareContextKey)` —
  * same key, same contract, two dispatchers.
@@ -61,12 +61,12 @@ import { Runtime, registerRuntime } from '@salesforce/storefront-next-runtime/ru
 /**
  * Production env shape injected by the platform's Cloudflare wrapper.
  *
- * `env.EDGE` is the platform worker's RPC target. It implements
- * {@link CloudflarePlatformContext} (SCAPI fetch + sync getters). It does no
+ * `env.PLATFORM` wraps the platform worker's RPC target. It implements
+ * {@link CloudflarePlatformContext} (`scapi.fetch`). It does no
  * shopper authentication: SLAS runs in this worker.
  */
 interface ProdEnv {
-    EDGE?: CloudflarePlatformContext;
+    PLATFORM?: CloudflarePlatformContext;
     [key: string]: unknown;
 }
 
@@ -201,9 +201,9 @@ export function createCloudflareWorker(
                     ctx,
                 });
             } else {
-                // Production — the platform-side Cloudflare wrapper
-                // injected `env.EDGE` (the platform worker's RPC target).
-                platformContext = (env as ProdEnv).EDGE;
+                // Production — the platform shim injected `env.PLATFORM`
+                // (a wrapper around the platform worker's RPC target).
+                platformContext = (env as ProdEnv).PLATFORM;
             }
             if (platformContext) {
                 context.set(cloudflareContextKey, platformContext);

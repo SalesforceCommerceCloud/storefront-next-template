@@ -156,8 +156,9 @@ export default function CartFulfillmentSummary({
                                         ? t('fulfillment.heldHours', {
                                               hours: Math.floor(totalMinutes / 60),
                                               minutes: totalMinutes % 60,
+                                              count: totalMinutes % 60,
                                           })
-                                        : t('fulfillment.heldMinutes', { minutes: totalMinutes });
+                                        : t('fulfillment.heldMinutes', { minutes: totalMinutes, count: totalMinutes });
                                 },
                             }}
                         />

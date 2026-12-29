@@ -56,7 +56,7 @@ describe('createOpenApiFetchClient', () => {
         const fetchScapi = vi.fn(
             async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
         );
-        const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+        const fakeCloudflare = { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext;
 
         await runWithCloudflareContext(fakeCloudflare, async () => {
             const client = createOpenApiFetchClient<AnyPaths>({ baseUrl: 'https://api.test' });
@@ -70,7 +70,7 @@ describe('createOpenApiFetchClient', () => {
 
     it('explicit fetch wins over the registered Cloudflare context', async () => {
         const fetchScapi = vi.fn(async () => new Response('{}', { status: 200 }));
-        const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+        const fakeCloudflare = { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext;
         const customFetch = vi.fn(
             async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
         );
@@ -97,9 +97,9 @@ describe('createOpenApiFetchClient', () => {
             return async (input, init) => base(input, init);
         }
 
-        it('reaches fetchScapi when a Cloudflare context is registered', async () => {
+        it('reaches scapi.fetch when a Cloudflare context is registered', async () => {
             const fetchScapi = vi.fn(async () => new Response('{}', { status: 200 }));
-            const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+            const fakeCloudflare = { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext;
 
             await runWithCloudflareContext(fakeCloudflare, async () => {
                 const wrapped = wrapBase(resolvePlatformFetch(globalThis.fetch));
@@ -125,9 +125,9 @@ describe('createOpenApiFetchClient', () => {
             expect(stubFetch).toHaveBeenCalledOnce();
         });
 
-        it('contrast: a wrapper that closes over globalThis.fetch directly (the pre-fix pattern) never reaches fetchScapi', async () => {
+        it('contrast: a wrapper that closes over globalThis.fetch directly (the pre-fix pattern) never reaches scapi.fetch', async () => {
             const fetchScapi = vi.fn(async () => new Response('{}', { status: 200 }));
-            const fakeCloudflare = { fetchScapi } as unknown as CloudflarePlatformContext;
+            const fakeCloudflare = { scapi: { fetch: fetchScapi } } as unknown as CloudflarePlatformContext;
             const stubFetch = vi.fn(
                 async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
             );

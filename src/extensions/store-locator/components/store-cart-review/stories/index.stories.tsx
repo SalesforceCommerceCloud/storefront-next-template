@@ -75,7 +75,7 @@ export const FrenchEightyLines: Story = {
     play: async ({ canvasElement }) => {
         const page = within(canvasElement);
         await expect(page.getAllByRole('heading', { level: 3 })).toHaveLength(80);
-        await expect(page.getByRole('alert')).toHaveTextContent('Checkout is unavailable');
+        await expect(page.getByRole('alert')).toHaveTextContent('Le paiement est indisponible');
     },
 };
 export const Loading: Story = { args: { loading: true } };
@@ -102,7 +102,14 @@ export const RecipeRetained: Story = {
         await expect(args.onRemove).toHaveBeenCalledWith('line-0');
     },
 };
-export const FrenchRecipeFallback: Story = {
-    ...RecipeRetained,
+export const FrenchRecipe: Story = {
+    args: { assessment: recipeReviewFixture() },
     parameters: { reviewLocale: 'fr-FR' },
+    play: async ({ canvasElement, args }) => {
+        const page = within(canvasElement);
+        await expect(page.getByText(/Votre recette reste groupée/)).toBeVisible();
+        await expect(page.queryByRole('button', { name: /Trouver un remplacement/ })).not.toBeInTheDocument();
+        await userEvent.click(page.getByRole('button', { name: 'Retirer Avocado toast' }));
+        await expect(args.onRemove).toHaveBeenCalledWith('line-0');
+    },
 };

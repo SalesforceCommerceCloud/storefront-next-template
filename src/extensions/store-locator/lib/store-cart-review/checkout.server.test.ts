@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInstance } from 'i18next';
 import { mockI18nContext } from '@salesforce/storefront-next-runtime/i18n';
 import frenchMessages from '@/extensions/store-locator/locales/fr-FR/translations.json';
+import germanMessages from '@/extensions/store-locator/locales/de-DE/translations.json';
 import ukMessages from '@/extensions/store-locator/locales/en-GB/translations.json';
 import { RouterContextProvider } from 'react-router';
 import { getCheckoutDisplayError } from '@/components/checkout/utils/checkout-display-error';
@@ -155,9 +156,12 @@ describe('current-store server checkout preflight', () => {
             'translated:extStoreLocator:storeLocator.cartReview.checkoutBlocked'
         );
     });
-    it('uses configured fallback labels for concurrent French and UK checkout errors', async () => {
+    it('uses localized and fallback labels for concurrent checkout errors', async () => {
         unresolved();
-        const makeLocalizedContext = async (locale: string, messages: typeof frenchMessages) => {
+        const makeLocalizedContext = async (
+            locale: string,
+            messages: typeof frenchMessages | typeof germanMessages
+        ) => {
             const instance = createInstance();
             await instance.init({
                 lng: locale,
@@ -169,21 +173,23 @@ describe('current-store server checkout preflight', () => {
             mockI18nContext(ctx, { locale, instance });
             return ctx;
         };
-        const [fr, uk] = await Promise.all([
+        const [fr, uk, de] = await Promise.all([
             makeLocalizedContext('fr-FR', frenchMessages),
             makeLocalizedContext('en-GB', ukMessages),
+            makeLocalizedContext('de-DE', germanMessages),
         ]);
         // getTranslation(context) uses request-owned i18n during SSR, not the browser singleton.
         vi.stubGlobal('window', undefined);
         try {
             const responses = await Promise.all(
-                [fr, uk].map((ctx) =>
+                [fr, uk, de].map((ctx) =>
                     assertStoreCartCheckout(ctx, 'completed-cart').catch((error: unknown) => error as Response)
                 )
             );
             const bodies = await Promise.all(responses.map((response) => (response as Response).json()));
-            expect(bodies[0].error.message).toBe(ukMessages.storeLocator.cartReview.checkoutBlocked);
+            expect(bodies[0].error.message).toBe(frenchMessages.storeLocator.cartReview.checkoutBlocked);
             expect(bodies[1].error.message).toBe(ukMessages.storeLocator.cartReview.checkoutBlocked);
+            expect(bodies[2].error.message).toBe(ukMessages.storeLocator.cartReview.checkoutBlocked);
         } finally {
             vi.unstubAllGlobals();
         }

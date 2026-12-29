@@ -55,16 +55,15 @@ const baseScapi: ScapiConfig = {
 
 function buildInit(overrides: Partial<LocalCloudflarePlatformContextInit> = {}): LocalCloudflarePlatformContextInit {
     return {
-        env: buildEnv(),
-        ctx: dummyExecutionCtx,
         scapi: baseScapi,
-        siteId: 'RefArch',
-        locale: 'en-US',
-        currency: 'USD',
-        correlationId: 'cid-fixed',
-        appConfig: null,
         ...overrides,
     };
+}
+
+/** The `ScapiConfig` a context hands to `fetchScapiRaw` — how `fromFetch`'s env resolution is observed. */
+async function scapiConfigOf(ctx: LocalCloudflarePlatformContext): Promise<ScapiConfig> {
+    await ctx.scapi.fetch('/probe');
+    return mockedFetchScapiRaw.mock.calls.at(-1)![0];
 }
 
 beforeEach(() => {
@@ -73,103 +72,15 @@ beforeEach(() => {
 });
 
 describe('LocalCloudflarePlatformContext.fromFetch', () => {
-    it('populates init from request URL and env', async () => {
-        const request = new Request('https://example.com/en-US/products', {
-            headers: { 'correlation-id': 'cid-from-header' },
-        });
+    it('resolves the SCAPI config from env', async () => {
+        const request = new Request('https://example.com/en-US/products');
         const ctx = await LocalCloudflarePlatformContext.fromFetch({
             request,
             env: buildEnv(),
             ctx: dummyExecutionCtx,
         });
 
-        expect(ctx.getSiteId()).toBe('RefArch');
-        expect(ctx.getLocale()).toBe('en-US');
-        expect(ctx.getCurrency()).toBe('USD');
-        expect(ctx.getCorrelationId()).toBe('cid-from-header');
-        expect(ctx.getOrgId()).toBe('f_ecom_zzzz_s01');
-        expect(ctx.getScapiShortCode()).toBe('abcd1234');
-        expect(ctx.getScapiDomain()).toBe('abcd1234.api.commercecloud.salesforce.com');
-        expect(ctx.getAppConfig()).toBeNull();
-    });
-
-    it('uses caller-provided siteId/locale/currency overrides', async () => {
-        const request = new Request('https://example.com/');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-            siteId: 'CustomSite',
-            locale: 'fr-FR',
-            currency: 'EUR',
-            appConfig: { commerce: {} },
-        });
-
-        expect(ctx.getSiteId()).toBe('CustomSite');
-        expect(ctx.getLocale()).toBe('fr-FR');
-        expect(ctx.getCurrency()).toBe('EUR');
-        expect(ctx.getAppConfig()).toEqual({ commerce: {} });
-    });
-
-    it('falls back to PUBLIC_SITE_ID env when siteId is not provided', async () => {
-        const request = new Request('https://example.com/');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv({ PUBLIC_SITE_ID: 'EnvSite' }),
-            ctx: dummyExecutionCtx,
-        });
-        expect(ctx.getSiteId()).toBe('EnvSite');
-    });
-
-    it('defaults siteId to "RefArch" when neither siteId arg nor PUBLIC_SITE_ID is set', async () => {
-        const request = new Request('https://example.com/');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-        });
-        expect(ctx.getSiteId()).toBe('RefArch');
-    });
-
-    it('detects locale from URL path (xx-XX form)', async () => {
-        const request = new Request('https://example.com/de-DE/cart');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-        });
-        expect(ctx.getLocale()).toBe('de-DE');
-    });
-
-    it('detects locale from URL path (xx_XX form normalized to xx-XX)', async () => {
-        const request = new Request('https://example.com/fr_CA/home');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-        });
-        expect(ctx.getLocale()).toBe('fr-CA');
-    });
-
-    it('falls back to en-US when no locale segment is detected', async () => {
-        const request = new Request('https://example.com/products');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-        });
-        expect(ctx.getLocale()).toBe('en-US');
-    });
-
-    it('generates a correlationId via crypto.randomUUID when no header is present', async () => {
-        const request = new Request('https://example.com/');
-        const ctx = await LocalCloudflarePlatformContext.fromFetch({
-            request,
-            env: buildEnv(),
-            ctx: dummyExecutionCtx,
-        });
-        expect(typeof ctx.getCorrelationId()).toBe('string');
-        expect(ctx.getCorrelationId().length).toBeGreaterThan(0);
+        expect(await scapiConfigOf(ctx)).toEqual(baseScapi);
     });
 
     it('throws when COMMERCE_API_ORG_ID is missing (helpful message)', async () => {
@@ -195,18 +106,20 @@ describe('LocalCloudflarePlatformContext.fromFetch', () => {
         delete env.SCAPI_PROXY_HOST;
         const request = new Request('https://example.com/');
         const ctx = await LocalCloudflarePlatformContext.fromFetch({ request, env, ctx: dummyExecutionCtx });
-        expect(ctx.getScapiDomain()).toBe('abcd1234.api.commercecloud.salesforce.com');
-        expect(ctx.getScapiShortCode()).toBe('abcd1234');
+        const scapi = await scapiConfigOf(ctx);
+        expect(scapi.baseUrl).toBe('https://abcd1234.api.commercecloud.salesforce.com');
+        expect(scapi.shortCode).toBe('abcd1234');
     });
 
     it('accepts a valid SCAPI_PROXY_HOST and uses it verbatim as the base URL', async () => {
         const env = buildEnv({ SCAPI_PROXY_HOST: 'https://scapi.example.com' });
         const request = new Request('https://example.com/');
         const ctx = await LocalCloudflarePlatformContext.fromFetch({ request, env, ctx: dummyExecutionCtx });
-        expect(ctx.getScapiDomain()).toBe('scapi.example.com');
+        const scapi = await scapiConfigOf(ctx);
+        expect(scapi.baseUrl).toBe('https://scapi.example.com');
         // COMMERCE_API_SHORT_CODE is still set in `buildEnv()`'s defaults here — carried
         // through for display even though it plays no part in building `baseUrl`.
-        expect(ctx.getScapiShortCode()).toBe('abcd1234');
+        expect(scapi.shortCode).toBe('abcd1234');
     });
 
     it('does not require COMMERCE_API_SHORT_CODE when SCAPI_PROXY_HOST is set', async () => {
@@ -214,8 +127,9 @@ describe('LocalCloudflarePlatformContext.fromFetch', () => {
         delete env.COMMERCE_API_SHORT_CODE;
         const request = new Request('https://example.com/');
         const ctx = await LocalCloudflarePlatformContext.fromFetch({ request, env, ctx: dummyExecutionCtx });
-        expect(ctx.getScapiShortCode()).toBeUndefined();
-        expect(ctx.getScapiDomain()).toBe('scapi.example.com');
+        const scapi = await scapiConfigOf(ctx);
+        expect(scapi.shortCode).toBeUndefined();
+        expect(scapi.baseUrl).toBe('https://scapi.example.com');
     });
 
     it('rejects a malformed SCAPI_PROXY_HOST (not a URL)', async () => {
@@ -262,7 +176,7 @@ describe('LocalCloudflarePlatformContext.fromFetch', () => {
         const env = buildEnv({ SCAPI_PROXY_HOST: 'https://api.example.com:8443' });
         const request = new Request('https://example.com/');
         const ctx = await LocalCloudflarePlatformContext.fromFetch({ request, env, ctx: dummyExecutionCtx });
-        expect(ctx.getScapiDomain()).toBe('api.example.com:8443');
+        expect((await scapiConfigOf(ctx)).baseUrl).toBe('https://api.example.com:8443');
     });
 
     it('throws a rename-guard error when the old SCAPI_DOMAIN var is still set', async () => {
@@ -274,37 +188,10 @@ describe('LocalCloudflarePlatformContext.fromFetch', () => {
     });
 });
 
-describe('LocalCloudflarePlatformContext sync getters', () => {
-    it('returns the values supplied at construction', () => {
-        const ctx = new LocalCloudflarePlatformContext(
-            buildInit({
-                siteId: 'SiteX',
-                locale: 'es-ES',
-                currency: 'EUR',
-                correlationId: 'cid-1',
-                appConfig: { foo: 'bar' },
-            })
-        );
-        expect(ctx.getSiteId()).toBe('SiteX');
-        expect(ctx.getLocale()).toBe('es-ES');
-        expect(ctx.getCurrency()).toBe('EUR');
-        expect(ctx.getCorrelationId()).toBe('cid-1');
-        expect(ctx.getAppConfig()).toEqual({ foo: 'bar' });
-        expect(ctx.getOrgId()).toBe('f_ecom_zzzz_s01');
-        expect(ctx.getScapiDomain()).toBe('abcd1234.api.commercecloud.salesforce.com');
-        expect(ctx.getScapiShortCode()).toBe('abcd1234');
-    });
-
-    it('getClients throws (intentionally unsupported in local dev)', () => {
-        const ctx = new LocalCloudflarePlatformContext(buildInit());
-        expect(() => ctx.getClients()).toThrow(/getClients/);
-    });
-});
-
-describe('LocalCloudflarePlatformContext.fetchScapi', () => {
+describe('LocalCloudflarePlatformContext.scapi.fetch', () => {
     it('delegates to fetchScapiRaw with the configured ScapiConfig, forwarding the caller Authorization header', async () => {
         const ctx = new LocalCloudflarePlatformContext(buildInit());
-        const response = await ctx.fetchScapi('/foo', {
+        const response = await ctx.scapi.fetch('/foo', {
             method: 'POST',
             body: '{"a":1}',
             headers: { 'x-test': '1', authorization: 'Bearer shopper-token' },
@@ -324,9 +211,40 @@ describe('LocalCloudflarePlatformContext.fetchScapi', () => {
 
     it('defaults method to GET when not provided', async () => {
         const ctx = new LocalCloudflarePlatformContext(buildInit());
-        await ctx.fetchScapi('/foo');
+        await ctx.scapi.fetch('/foo');
         const [, , optsArg] = mockedFetchScapiRaw.mock.calls[0];
         expect(optsArg?.method).toBe('GET');
+    });
+
+    it('forwards the signal so the request can be aborted', async () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit());
+        const controller = new AbortController();
+        await ctx.scapi.fetch('/foo', { signal: controller.signal });
+        const [, , optsArg] = mockedFetchScapiRaw.mock.calls[0];
+        expect(optsArg?.signal).toBe(controller.signal);
+    });
+
+    it('accepts headers as a Headers object or entries, not only a record', async () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit());
+        await ctx.scapi.fetch('/foo', { headers: new Headers({ Authorization: 'Bearer t' }) });
+        await ctx.scapi.fetch('/foo', { headers: [['x-test', '1']] });
+        expect(mockedFetchScapiRaw.mock.calls[0][2]?.headers).toEqual({ authorization: 'Bearer t' });
+        expect(mockedFetchScapiRaw.mock.calls[1][2]?.headers).toEqual({ 'x-test': '1' });
+    });
+
+    it('passes a binary body through for a POST and drops a body on a GET, as the platform does', async () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit());
+        const bytes = new Uint8Array([1, 2, 3]);
+        await ctx.scapi.fetch('/foo', { method: 'POST', body: bytes });
+        await ctx.scapi.fetch('/foo', { method: 'GET', body: 'ignored' });
+        expect(mockedFetchScapiRaw.mock.calls[0][2]?.body).toBe(bytes);
+        expect(mockedFetchScapiRaw.mock.calls[1][2]?.body).toBeUndefined();
+    });
+
+    it('accepts a full URL on the configured SCAPI origin and sends only its path and query', async () => {
+        const ctx = new LocalCloudflarePlatformContext(buildInit());
+        await ctx.scapi.fetch(`${baseScapi.baseUrl}/product/shopper-products/v1/x?siteId=RefArch`);
+        expect(mockedFetchScapiRaw.mock.calls[0][1]).toBe('/product/shopper-products/v1/x?siteId=RefArch');
     });
 });
 

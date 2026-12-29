@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { CloudflareScapiBody } from './types';
+
 export interface ScapiConfig {
     /** Commerce Cloud organization id (`f_ecom_*`). */
     orgId: string;
@@ -40,8 +42,9 @@ export interface ScapiConfig {
 export interface DirectScapiOptions {
     method?: string;
     headers?: Record<string, string>;
-    body?: string;
+    body?: CloudflareScapiBody;
     accessToken?: string | null;
+    signal?: AbortSignal | null;
 }
 
 /**
@@ -71,5 +74,6 @@ export async function fetchScapiRaw(
         method: options?.method ?? 'GET',
         headers,
         body: options?.body,
+        signal: options?.signal,
     });
 }

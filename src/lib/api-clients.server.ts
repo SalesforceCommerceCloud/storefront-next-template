@@ -200,7 +200,7 @@ export function getMrtRequestTimeoutMs(): number | null {
  * mutation. Build the `fetch` option of `createCommerceApiClients` and `createOpenApiFetchClient` with the SDK's
  * `wrapPlatformFetch` around this wrapper, as `createApiClients` does, so every SCAPI call routes through it, including
  * those issued via the SDK's `clients.auth.*` and `clients.basket.*` helpers. On Cloudflare a `fetch` not built by
- * `wrapPlatformFetch` is replaced by the platform's `fetchScapi`, and this wrapper with it.
+ * `wrapPlatformFetch` is replaced by the platform's `scapi.fetch`, and this wrapper with it.
  *
  * # Behavior
  *
@@ -393,9 +393,8 @@ export function createDedupedFetch(
  * would arm a fresh timer for every caller of a deduped fetch, which is wasteful and produces N log lines per
  * underlying timeout event.
  *
- * Applies on every runtime. Where the underlying call can be cancelled (MRT's `fetch`), the timeout aborts it. Where it
- * cannot (Cloudflare's `fetchScapi` RPC), the SCAPI adapter releases the caller on abort and the call finishes in the
- * background, so the rejection and the log line are the same on both.
+ * Applies on every runtime. The timeout aborts the underlying call: MRT's `fetch`, or on Cloudflare the platform's
+ * `scapi.fetch`, whose signal crosses the RPC boundary. The rejection and the log line are the same on both.
  *
  * # Logging
  *
@@ -689,7 +688,7 @@ export interface ScapiRequestOptions extends ApiClientOptions {
  *
  * # Cloudflare routing
  *
- * The transport is the SDK's (`wrapPlatformFetch`): the platform's `fetchScapi` where one is registered,
+ * The transport is the SDK's (`wrapPlatformFetch`): the platform's `scapi.fetch` where one is registered,
  * `globalThis.fetch` otherwise. The hard timeout applies on both. Both apply to built-in and
  * custom-API clients alike.
  *
@@ -792,7 +791,7 @@ export function createApiClients(
     const { stats, count } = getApiClientStats(requestOptions.signal ?? context, context);
 
     // The fetch layers around the transport the SDK hands in (see `wrapPlatformFetch`): the
-    // platform's `fetchScapi` where one is registered, else `globalThis.fetch` (read at call time, so late
+    // platform's `scapi.fetch` where one is registered, else `globalThis.fetch` (read at call time, so late
     // stubs/polyfills are honored). Layer order is `dedupe(timeout(healthObserver(originBound(count(transport)))))`:
     //   - count innermost: `stats` counts each call that is sent and lets its guards refuse one first, so a refused call
     //     is never sent, a call the origin check rejects is not counted, and a read the dedupe collapses counts once.

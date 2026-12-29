@@ -20,7 +20,7 @@
  * settles first, the abort listener is removed. A signal that is already aborted rejects without waiting.
  *
  * This releases the caller, it does not cancel the work behind `promise`: use it where the underlying call exposes
- * no cancellation surface (a platform RPC), or where several callers share one in-flight call and each must be able
+ * no cancellation surface, or where several callers share one in-flight call and each must be able
  * to abandon its own `await` without tearing down the shared work.
  */
 export async function abortable<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {

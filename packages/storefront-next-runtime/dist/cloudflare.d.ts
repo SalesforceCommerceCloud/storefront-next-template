@@ -1,4 +1,4 @@
-import { n as CloudflareRequestScope, r as cloudflareContextKey, t as CloudflarePlatformContext } from "./types.js";
+import { a as CloudflareScapiInit, i as CloudflareScapiBody, n as CloudflarePlatformScapi, o as cloudflareContextKey, r as CloudflareRequestScope, s as CloudflareScapiMethod, t as CloudflarePlatformContext } from "./types.js";
 
 //#region src/cloudflare/realm-config-error.d.ts
 
@@ -20,8 +20,7 @@ import { n as CloudflareRequestScope, r as cloudflareContextKey, t as Cloudflare
 /**
  * Shape of the error a production `CloudflarePlatformContext` throws when the
  * platform can't resolve realm configuration for the current request —
- * `getOrgId()`, `getScapiDomain()`, `getScapiShortCode()`, and
- * `fetchScapi()` (see `./types.ts`) can all throw this.
+ * `scapi.fetch()` (see `./types.ts`) can throw this.
  *
  * This crosses the platform's RPC boundary, so it never arrives here as
  * a real class instance — detect it with {@link isRealmConfigError},
@@ -49,21 +48,7 @@ interface RealmConfigError {
 declare function isRealmConfigError(error: unknown): error is RealmConfigError;
 //#endregion
 //#region src/cloudflare/scapi-fetch.d.ts
-/**
- * Copyright 2026 Salesforce, Inc.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
+
 interface ScapiConfig {
   /** Commerce Cloud organization id (`f_ecom_*`). */
   orgId: string;
@@ -89,8 +74,9 @@ interface ScapiConfig {
 interface DirectScapiOptions {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: CloudflareScapiBody;
   accessToken?: string | null;
+  signal?: AbortSignal | null;
 }
 /**
  * Direct SCAPI fetch used by local dev. In production the platform edge layer
@@ -118,38 +104,19 @@ interface LocalCloudflarePlatformEnv {
   [key: string]: unknown;
 }
 interface LocalCloudflarePlatformContextInit {
-  env: LocalCloudflarePlatformEnv;
-  ctx: ExecutionContext;
   scapi: ScapiConfig;
-  siteId: string;
-  locale: string;
-  currency: string;
-  correlationId: string;
-  appConfig: Record<string, unknown> | null;
 }
 interface LocalCloudflarePlatformContextFromFetchArgs {
   request: Request;
   env: LocalCloudflarePlatformEnv;
   ctx: ExecutionContext;
-  /**
-   * Resolved site id. Templates should compute this from the URL via
-   * their existing site-context middleware and pass it in. If omitted
-   * we fall back to `env.PUBLIC_SITE_ID` — suitable only for quick
-   * bring-up; production-style routing expects a caller-provided value.
-   */
-  siteId?: string;
-  locale?: string;
-  currency?: string;
-  appConfig?: Record<string, unknown> | null;
 }
 /**
  * Local-dev implementation of `CloudflarePlatformContext`. Lives in the runtime SDK so
  * the SDK-hosted Cloudflare entry can use it for its dev branch.
  *
- * Intentionally small:
- * 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
- *    dev), forwarding the caller's `Authorization` header.
- * 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
+ * Intentionally small: `scapi.fetch` is direct HTTPS to SCAPI (no proxy transport
+ * in local dev), forwarding the caller's `Authorization` header.
  *
  * Auth is NOT owned here, locally or in production: the SDK's standard SLAS
  * helpers run in the user worker. Locally, the SLAS client secret comes from
@@ -162,24 +129,10 @@ declare class LocalCloudflarePlatformContext implements CloudflarePlatformContex
   constructor(init: LocalCloudflarePlatformContextInit);
   static fromFetch(args: LocalCloudflarePlatformContextFromFetchArgs): Promise<LocalCloudflarePlatformContext>;
   /**
-   * Templates build SCAPI clients via `createApiClients(context)` at the
-   * loader layer, not through this getter, so local dev does not implement it.
+   * Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, a `GET` or `HEAD` body is
+   * dropped and the signal aborts the request, as the platform does.
    */
-  getClients(): unknown;
-  getSiteId(): string;
-  getLocale(): string;
-  getCurrency(): string;
-  getCorrelationId(): string;
-  getAppConfig(): Record<string, unknown> | null;
-  getOrgId(): string;
-  getScapiDomain(): string;
-  getScapiShortCode(): string | undefined;
-  /** Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, as the platform does. */
-  fetchScapi(path: string, options?: {
-    method?: string;
-    body?: string;
-    headers?: Record<string, string>;
-  }): Promise<Response>;
+  readonly scapi: CloudflarePlatformScapi;
 }
 //#endregion
 //#region src/cloudflare/registry.d.ts
@@ -212,5 +165,5 @@ declare function getCloudflareContext(): CloudflarePlatformContext | undefined;
 /** Read the request scope registered with {@link runWithCloudflareContext}, or `undefined` outside one. */
 declare function getCloudflareRequestScope(): CloudflareRequestScope | undefined;
 //#endregion
-export { type CloudflarePlatformContext, type CloudflareRequestScope, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type RealmConfigError, type ScapiConfig, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, getCloudflareRequestScope, isRealmConfigError, runWithCloudflareContext };
+export { type CloudflarePlatformContext, type CloudflarePlatformScapi, type CloudflareRequestScope, type CloudflareScapiBody, type CloudflareScapiInit, type CloudflareScapiMethod, type DirectScapiOptions, LocalCloudflarePlatformContext, type LocalCloudflarePlatformContextFromFetchArgs, type LocalCloudflarePlatformContextInit, type LocalCloudflarePlatformEnv, type RealmConfigError, type ScapiConfig, cloudflareContextKey, fetchScapiRaw, getCloudflareContext, getCloudflareRequestScope, isRealmConfigError, runWithCloudflareContext };
 //# sourceMappingURL=cloudflare.d.ts.map

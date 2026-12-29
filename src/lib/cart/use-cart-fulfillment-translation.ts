@@ -33,7 +33,9 @@ export function useCartFulfillmentTranslation() {
             const value = defaults[group];
             const defaultValue =
                 (typeof value === 'string' ? value : name && value?.[name as keyof typeof value]) || key;
-            return t(key, { defaultValue, ...options });
+            const defaultValue_other =
+                typeof value === 'object' && name ? value?.[`${name}_other` as keyof typeof value] : undefined;
+            return t(key, { defaultValue, ...(defaultValue_other ? { defaultValue_other } : {}), ...options });
         },
         [defaults, t]
     );

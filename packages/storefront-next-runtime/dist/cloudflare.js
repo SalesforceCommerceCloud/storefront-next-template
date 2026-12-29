@@ -51,7 +51,8 @@ async function fetchScapiRaw(scapi, scapiPath, options) {
 	return fetch(url, {
 		method: options?.method ?? "GET",
 		headers,
-		body: options?.body
+		body: options?.body,
+		signal: options?.signal
 	});
 }
 
@@ -61,10 +62,8 @@ async function fetchScapiRaw(scapi, scapiPath, options) {
 * Local-dev implementation of `CloudflarePlatformContext`. Lives in the runtime SDK so
 * the SDK-hosted Cloudflare entry can use it for its dev branch.
 *
-* Intentionally small:
-* 1. `fetchScapi` — direct HTTPS to SCAPI (no proxy transport in local
-*    dev), forwarding the caller's `Authorization` header.
-* 2. Getters — site/locale/currency/org/domain/shortCode from env+request.
+* Intentionally small: `scapi.fetch` is direct HTTPS to SCAPI (no proxy transport
+* in local dev), forwarding the caller's `Authorization` header.
 *
 * Auth is NOT owned here, locally or in production: the SDK's standard SLAS
 * helpers run in the user worker. Locally, the SLAS client secret comes from
@@ -79,63 +78,32 @@ var LocalCloudflarePlatformContext = class LocalCloudflarePlatformContext {
 		markLocalCloudflareContext(this);
 	}
 	static async fromFetch(args) {
-		const { request, env, ctx } = args;
-		const url = new URL(request.url);
-		return new LocalCloudflarePlatformContext({
-			env,
-			ctx,
-			scapi: resolveScapiConfig(env, requireEnv(env, "COMMERCE_API_ORG_ID")),
-			siteId: args.siteId ?? (typeof env.PUBLIC_SITE_ID === "string" ? env.PUBLIC_SITE_ID : "RefArch"),
-			locale: args.locale ?? detectLocaleFromPath(url.pathname) ?? "en-US",
-			currency: args.currency ?? "USD",
-			correlationId: request.headers.get("correlation-id") ?? crypto.randomUUID(),
-			appConfig: args.appConfig ?? null
-		});
+		const orgId = requireEnv(args.env, "COMMERCE_API_ORG_ID");
+		return new LocalCloudflarePlatformContext({ scapi: resolveScapiConfig(args.env, orgId) });
 	}
 	/**
-	* Templates build SCAPI clients via `createApiClients(context)` at the
-	* loader layer, not through this getter, so local dev does not implement it.
+	* Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, a `GET` or `HEAD` body is
+	* dropped and the signal aborts the request, as the platform does.
 	*/
-	getClients() {
-		throw new Error("LocalCloudflarePlatformContext.getClients() is not used in local dev — template loaders call createApiClients(context) directly.");
-	}
-	getSiteId() {
-		return this.init.siteId;
-	}
-	getLocale() {
-		return this.init.locale;
-	}
-	getCurrency() {
-		return this.init.currency;
-	}
-	getCorrelationId() {
-		return this.init.correlationId;
-	}
-	getAppConfig() {
-		return this.init.appConfig;
-	}
-	getOrgId() {
-		return this.init.scapi.orgId;
-	}
-	getScapiDomain() {
-		return new URL(this.init.scapi.baseUrl).host;
-	}
-	getScapiShortCode() {
-		return this.init.scapi.shortCode;
-	}
-	/** Direct HTTPS to SCAPI. The caller's `Authorization` header is forwarded unchanged, as the platform does. */
-	fetchScapi(path, options) {
+	scapi = { fetch: (resource, init) => {
+		const method = (init?.method ?? "GET").toUpperCase();
+		const origin = this.init.scapi.baseUrl;
+		const path = resource.startsWith(`${origin}/`) ? resource.slice(origin.length) : resource;
 		return fetchScapiRaw(this.init.scapi, path, {
-			method: (options?.method ?? "GET").toUpperCase(),
-			headers: options?.headers,
-			body: options?.body
+			method,
+			headers: init?.headers === void 0 ? void 0 : toHeaderRecord(init.headers),
+			body: method === "GET" || method === "HEAD" ? void 0 : init?.body,
+			signal: init?.signal
 		});
-	}
+	} };
 };
-function detectLocaleFromPath(pathname) {
-	const segment = pathname.split("/").filter(Boolean)[0];
-	if (!segment) return null;
-	return /^[a-z]{2}[-_][A-Z]{2}$/.test(segment) ? segment.replace("_", "-") : null;
+/** Any `HeadersInit` as a plain record with lower-case names, even where `Headers` keeps the names' case. */
+function toHeaderRecord(init) {
+	const record = {};
+	new Headers(init).forEach((value, name) => {
+		record[name.toLowerCase()] = value;
+	});
+	return record;
 }
 function requireEnv(env, key) {
 	const value = env[key];
@@ -150,8 +118,7 @@ function requireEnv(env, key) {
 * (mirrors MRT's `getScapiBaseUrl()` in `packages/template/src/lib/utils.ts`
 * and `storefront-next-dev`'s `getCommerceCloudApiUrl()`) — in that case
 * `COMMERCE_API_SHORT_CODE` is not required. If present it's carried
-* through only for display (`getScapiShortCode()`); if absent,
-* `getScapiShortCode()` returns `undefined` — this proxied realm simply
+* through only for display; if absent, it is `undefined` — this proxied realm simply
 * has no short code, matching MRT's behavior in the same situation.
 * Either way it plays no part in building `baseUrl`. Without a proxy
 * host, `COMMERCE_API_SHORT_CODE` is required and `baseUrl` falls back

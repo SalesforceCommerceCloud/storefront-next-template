@@ -2312,10 +2312,10 @@
     },
     "sharePreview": {
         "banner": {
-            "title": "You are viewing a custom preview",
-            "titleWithExpiry": "You are viewing a custom preview which expires in {{timeRemaining}}.",
+            "title": "You're viewing a custom preview",
+            "titleWithExpiry": "You're viewing a custom preview that expires in {{timeRemaining}}.",
             "description": "Exiting resets your preview settings.",
-            "exitButton": "Reset context",
+            "exitButton": "Reset Context",
             "exiting": "Resetting..."
         }
     }

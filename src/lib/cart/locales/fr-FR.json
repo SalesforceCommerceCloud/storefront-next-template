@@ -22,7 +22,9 @@
         "rebook": "Réserver à nouveau",
         "expired": "Votre réservation provisoire a expiré",
         "heldHours": "Créneau conservé encore {{hours}} h {{minutes}} min",
-        "heldMinutes": "Créneau conservé encore {{minutes}} min"
+        "heldMinutes": "Créneau conservé encore {{minutes}} min",
+        "heldMinutes_other": "Créneau conservé encore {{minutes}} min",
+        "heldHours_other": "Créneau conservé encore {{hours}} h {{minutes}} min"
     },
     "deliveryProgress": {
         "compactRemaining": "Plus que {{amount}} pour la livraison gratuite",

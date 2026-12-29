@@ -30,7 +30,45 @@ function Label({ label = 'fulfillment.choosePickup' }: { label?: string }) {
     return <p>{t(label)}</p>;
 }
 
+function HoldLabel({ count }: { count: number }) {
+    const t = useCartFulfillmentTranslation();
+    return <p>{t('fulfillment.heldMinutes', { count, minutes: count })}</p>;
+}
+
+function HoldHoursLabel({ count }: { count: number }) {
+    const t = useCartFulfillmentTranslation();
+    return <p>{t('fulfillment.heldHours', { count, hours: 1, minutes: count })}</p>;
+}
+
 describe('cart fulfillment translations', () => {
+    it('preserves a merchant hours label when plural minutes are supplied', async () => {
+        const i18n = createInstance();
+        await i18n.init({
+            lng: 'en-US',
+            resources: { 'en-US': { cart: { fulfillment: { heldHours: 'Merchant {{hours}}:{{minutes}}' } } } },
+            interpolation: { escapeValue: false },
+        });
+        render(
+            <I18nextProvider i18n={i18n}>
+                <HoldHoursLabel count={30} />
+            </I18nextProvider>
+        );
+        expect(screen.getByText('Merchant 1:30')).toBeVisible();
+    });
+    it('preserves a merchant hold label when plural counts are supplied', async () => {
+        const i18n = createInstance();
+        await i18n.init({
+            lng: 'en-US',
+            resources: { 'en-US': { cart: { fulfillment: { heldMinutes: 'Merchant {{minutes}}' } } } },
+            interpolation: { escapeValue: false },
+        });
+        render(
+            <I18nextProvider i18n={i18n}>
+                <HoldLabel count={26} />
+            </I18nextProvider>
+        );
+        expect(screen.getByText('Merchant 26')).toBeVisible();
+    });
     it('uses the merchant override before the cart-only default', async () => {
         const i18n = createInstance();
         await i18n.init({

@@ -49,8 +49,9 @@ it('preserves preference keys and resolves operation labels through fallback in 
         for (const text of Object.values(recovery)) expect(String(text).trim()).not.toBe('');
         if (!isEnglish) {
             expect(extension.storeLocator.recovery).toBeUndefined();
-            expect(extension.storeLocator.cartReview).toBeUndefined();
-            expect(feedback.completed).toBeUndefined();
+            if (locale.name === 'fr-FR') expect(extension.storeLocator.cartReview).toBeDefined();
+            else expect(extension.storeLocator.cartReview).toBeUndefined();
+            if (locale.name !== 'fr-FR') expect(feedback.completed).toBeUndefined();
             const instance = createInstance();
             await instance.init({
                 lng: locale.name,
@@ -58,11 +59,18 @@ it('preserves preference keys and resolves operation labels through fallback in 
                 resources: { 'en-GB': { extStoreLocator: fallback }, [locale.name]: { extStoreLocator: extension } },
             });
             expect(instance.t('extStoreLocator:storeLocator.cartReview.title', { store: 'B' })).toBe(
-                'Review your items for B'
+                locale.name === 'fr-FR' ? 'Vérifier vos articles pour B' : 'Review your items for B'
             );
             expect(instance.t('extStoreLocator:storeLocator.selection.completed', { store: 'B' })).toBe(
-                'Store changed to B.'
+                locale.name === 'fr-FR' ? 'Votre magasin est désormais B.' : 'Store changed to B.'
             );
+            if (locale.name === 'fr-FR') {
+                for (const available of [1, 2]) {
+                    expect(
+                        instance.t('extStoreLocator:storeLocator.cartReview.insufficient', { available, requested: 5 })
+                    ).toContain(`Quantité disponible : ${available} sur les 5 unités`);
+                }
+            }
             expect(instance.t('extStoreLocator:storeLocator.recovery.retryMessage')).toBe(
                 'We couldn’t confirm your store change. Select a store to try again.'
             );
@@ -83,7 +91,11 @@ it('preserves preference keys and resolves operation labels through fallback in 
             'paymentResetTitle',
         ];
         expect(Object.keys(feedback).sort()).toEqual(
-            isEnglish ? [...feedbackKeys, ...newEnglishKeys].sort() : feedbackKeys.filter((key) => key !== 'completed')
+            isEnglish
+                ? [...feedbackKeys, ...newEnglishKeys].sort()
+                : locale.name === 'fr-FR'
+                  ? feedbackKeys
+                  : feedbackKeys.filter((key) => key !== 'completed')
         );
         const instance = createInstance();
         await instance.init({

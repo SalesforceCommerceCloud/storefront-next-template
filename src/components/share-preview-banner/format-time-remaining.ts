@@ -29,12 +29,12 @@ export function formatTimeRemaining(expiry: number): string {
     if (days >= 1) {
         const parts = [pluralize(days, 'day')];
         if (remainingHours > 0) parts.push(pluralize(remainingHours, 'hour'));
-        return parts.join(', ');
+        return parts.join(' and ');
     }
     if (totalHours >= 1) {
         const parts = [pluralize(totalHours, 'hour')];
         if (remainingMinutes > 0) parts.push(pluralize(remainingMinutes, 'minute'));
-        return parts.join(', ');
+        return parts.join(' and ');
     }
     if (totalMinutes >= 1) return pluralize(totalMinutes, 'minute');
     return 'less than a minute';

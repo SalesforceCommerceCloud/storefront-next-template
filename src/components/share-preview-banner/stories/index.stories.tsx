@@ -52,6 +52,6 @@ export const WithoutExpiry: Story = {
         await waitForStorybookReady(canvasElement);
         const canvas = within(canvasElement);
         await expect(canvas.getByTestId('share-preview-banner')).toBeInTheDocument();
-        await expect(canvas.getByText(/you are viewing a custom preview/i)).toBeInTheDocument();
+        await expect(canvas.getByText(/you're viewing a custom preview/i)).toBeInTheDocument();
     },
 };

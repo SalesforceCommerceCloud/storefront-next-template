@@ -22,7 +22,9 @@
         "rebook": "Rebook",
         "expired": "Your slot hold expired",
         "heldHours": "Held for {{hours}} hr {{minutes}} min",
-        "heldMinutes": "Held for {{minutes}} min"
+        "heldMinutes": "Held for {{minutes}} min",
+        "heldMinutes_other": "Held for {{minutes}} mins",
+        "heldHours_other": "Held for {{hours}} hr {{minutes}} mins"
     },
     "deliveryProgress": {
         "compactRemaining": "{{amount}} to free delivery",
