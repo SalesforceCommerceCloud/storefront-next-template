@@ -19,6 +19,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError, AuthTokenInvalidError, defaultQuerySerializer } from '@/scapi';
 import { createApiClients } from '@/lib/api-clients.server';
 import { performanceTimerContext } from '@/middlewares/performance-metrics';
+import { resolveUrlMapping } from '@/lib/seo/url-mapping.server';
 import { getUrlMapping, getPageMetaTags } from './shopper-seo.server';
 
 const { mockConfig, mockGetUrlMapping, mockGetPageMetaTags } = vi.hoisted(() => ({
@@ -120,6 +121,70 @@ describe('getUrlMapping', () => {
             },
         });
         expect(result).toEqual({ resourceType: 'PRODUCT', resourceId: 'product-1' });
+    });
+
+    test.each([
+        [
+            { resourceType: 'product', resourceId: '25448064M' },
+            { resourceType: 'PRODUCT', resourceId: '25448064M' },
+        ],
+        [
+            { resourceType: 'content_asset', resourceSubType: 'standard_content_asset', resourceId: 'about-us' },
+            { resourceType: 'CONTENT_ASSET', resourceSubType: 'STANDARD_CONTENT_ASSET', resourceId: 'about-us' },
+        ],
+        [
+            { resourceType: 'category', resourceId: 'womens', destinationUrl: '/womens' },
+            { resourceType: 'CATEGORY', resourceId: 'womens', destinationUrl: '/womens' },
+        ],
+    ])('normalizes lowercase resource types returned by the live API (%o)', async (data, expected) => {
+        mockGetUrlMapping.mockResolvedValue({ data });
+        const { context } = createContext();
+
+        await expect(getUrlMapping(context, 'legacy/path')).resolves.toEqual(expected);
+    });
+
+    test.each([
+        [{ resourceId: 'x' }, { resourceId: 'x' }],
+        [
+            { resourceType: null, resourceSubType: null, resourceId: 'x' },
+            { resourceType: null, resourceSubType: null, resourceId: 'x' },
+        ],
+        [
+            { resourceType: 'Product', resourceId: 'x' },
+            { resourceType: 'PRODUCT', resourceId: 'x' },
+        ],
+        [
+            { resourceType: 'folder', resourceSubType: 'unknown_sub', resourceId: 'x' },
+            { resourceType: 'folder', resourceSubType: 'unknown_sub', resourceId: 'x' },
+        ],
+        [
+            { resourceType: 'content_asset', resourceSubType: 'page_designer_content_asset', resourceId: 'x' },
+            { resourceType: 'CONTENT_ASSET', resourceSubType: 'PAGE_DESIGNER_CONTENT_ASSET', resourceId: 'x' },
+        ],
+    ])('leaves absent and unknown values alone and uppercases known ones (%o)', async (data, expected) => {
+        mockGetUrlMapping.mockResolvedValue({ data });
+        const { context } = createContext();
+
+        await expect(getUrlMapping(context, 'legacy/path')).resolves.toEqual(expected);
+    });
+
+    test('a raw lowercase API mapping resolves to a same-origin redirect instead of a rejection', async () => {
+        mockGetUrlMapping.mockResolvedValue({ data: { resourceType: 'product', resourceId: '25448064M' } });
+        const { context } = createContext();
+
+        const mapping = await getUrlMapping(context, 'light-hematite-necklace/25448064M.html');
+        const outcome = resolveUrlMapping(mapping, {
+            requestUrl: new URL('https://shop.example/light-hematite-necklace/25448064M.html'),
+            publicOrigin: 'https://shop.example',
+            incomingPathname: '/light-hematite-necklace/25448064M.html',
+            seoUrlContext: {
+                siteId: 'RefArch',
+                seoRoutes: { RefArch: { product: { prefix: 'p' }, category: { prefix: 'c', mode: 'id-suffix' } } },
+            },
+            legacyRoutes: [],
+        });
+
+        expect(outcome).toEqual({ type: 'redirect', status: 302, location: '/p/25448064M' });
     });
 
     test('records only a fixed low-cardinality performance mark', async () => {

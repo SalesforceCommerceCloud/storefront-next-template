@@ -809,3 +809,40 @@ describe('query and ownership policy', () => {
         });
     });
 });
+
+describe('resolveUrlMapping typed mappings with cross-origin destinations', () => {
+    test.each([
+        'PRODUCT',
+        'CATEGORY',
+        'CONTENT_ASSET',
+    ] as const)('follows a %s mapping to an origin allowed by redirectOrigins when a status code is set', (resourceType) => {
+        expect(
+            resolveUrlMapping(
+                {
+                    resourceType,
+                    resourceId: 'p1',
+                    statusCode: 301,
+                    destinationUrl: 'https://approved.example/new/p1',
+                },
+                options()
+            )
+        ).toEqual({ type: 'redirect', status: 301, location: 'https://approved.example/new/p1' });
+    });
+
+    test.each([
+        'PRODUCT',
+        'CATEGORY',
+    ] as const)('still rejects a %s mapping to an origin that is not allowed', (resourceType) => {
+        expect(
+            resolveUrlMapping(
+                {
+                    resourceType,
+                    resourceId: 'p1',
+                    statusCode: 301,
+                    destinationUrl: 'https://evil.example/p1',
+                },
+                options()
+            )
+        ).toEqual({ type: 'rejected' });
+    });
+});

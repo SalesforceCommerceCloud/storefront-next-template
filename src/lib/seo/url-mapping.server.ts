@@ -287,13 +287,24 @@ export function resolveUrlMapping(
         return rejected();
     }
 
-    const isResourceMapping = mapping.resourceType === 'PRODUCT' || mapping.resourceType === 'CATEGORY';
     const rawDestination = mapping.destinationUrl;
-    const isContentMapping = mapping.resourceType === 'CONTENT_ASSET';
-    if (!rawDestination && !isResourceMapping && !isContentMapping) return rejected();
+    const typedResource = ['PRODUCT', 'CATEGORY', 'CONTENT_ASSET'].includes(mapping.resourceType ?? '');
+    if (!rawDestination && !typedResource) return rejected();
     const destination = rawDestination ? parseDestination(rawDestination, publicOrigin) : new URL('/', publicOrigin);
     if (!destination) return rejected();
     const sameOrigin = destination.origin === publicOrigin.origin;
+    const allowedOrigins = new Set(
+        (options.sitePolicy?.redirectOrigins ?? [])
+            .map(normalizeOrigin)
+            .filter((origin): origin is URL => origin !== null)
+            .map((origin) => origin.origin)
+    );
+    // Resource branches rebuild same-origin storefront URLs. An explicit-status redirect to an origin the
+    // site allows keeps following the destination, as it did before resource types were normalized.
+    const followsAllowedOrigin = !sameOrigin && mapping.statusCode != null && allowedOrigins.has(destination.origin);
+    const isResourceMapping =
+        !followsAllowedOrigin && (mapping.resourceType === 'PRODUCT' || mapping.resourceType === 'CATEGORY');
+    const isContentMapping = !followsAllowedOrigin && mapping.resourceType === 'CONTENT_ASSET';
 
     if (isContentMapping) {
         if (!options.sitePolicy?.contentOwned || !mapping.resourceId || !sameOrigin) return rejected();
@@ -389,15 +400,7 @@ export function resolveUrlMapping(
 
     if (!REDIRECT_STATUSES.has(mapping.statusCode ?? 0)) return rejected();
     const status = mapping.statusCode as 301 | 302 | 307;
-    if (!sameOrigin) {
-        const allowedOrigins = new Set(
-            (options.sitePolicy?.redirectOrigins ?? [])
-                .map(normalizeOrigin)
-                .filter((origin): origin is URL => origin !== null)
-                .map((origin) => origin.origin)
-        );
-        if (!allowedOrigins.has(destination.origin)) return rejected();
-    }
+    if (!sameOrigin && !allowedOrigins.has(destination.origin)) return rejected();
 
     const searchParams = mergeParameters(mapping, destination, requestUrl, options.sitePolicy, 'redirect');
     if (!searchParams) return rejected();

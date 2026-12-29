@@ -33,6 +33,43 @@ import { performanceTimerContext, PERFORMANCE_MARKS } from '@/middlewares/perfor
 const MAX_ENDPOINT_URL_LENGTH = 2047;
 const OPERATION_PATH = '/organizations/{organizationId}/url-mapping';
 
+type UrlMapping = ShopperSeo.schemas['UrlMapping'];
+
+const RESOURCE_TYPES: ReadonlySet<string> = new Set<NonNullable<UrlMapping['resourceType']>>([
+    'CATEGORY',
+    'PRODUCT',
+    'CONTENT_ASSET',
+]);
+const RESOURCE_SUB_TYPES: ReadonlySet<string> = new Set<NonNullable<UrlMapping['resourceSubType']>>([
+    'STANDARD_CONTENT_ASSET',
+    'PAGE_DESIGNER_CONTENT_ASSET',
+]);
+
+function isResourceType(value: string): value is NonNullable<UrlMapping['resourceType']> {
+    return RESOURCE_TYPES.has(value);
+}
+
+function isResourceSubType(value: string): value is NonNullable<UrlMapping['resourceSubType']> {
+    return RESOURCE_SUB_TYPES.has(value);
+}
+
+/**
+ * Shopper SEO returns `resourceType` and `resourceSubType` in lowercase (for example `product` or
+ * `standard_content_asset`), while the API spec declares uppercase values. Normalize to the spec casing
+ * so callers can compare against the declared enum values. Values outside the spec enums are returned
+ * unchanged, so the resolver keeps treating them as generic destination redirects.
+ */
+function normalizeUrlMapping(mapping: UrlMapping): UrlMapping {
+    const { resourceType, resourceSubType } = mapping;
+    const type = typeof resourceType === 'string' ? resourceType.toUpperCase() : undefined;
+    const subType = typeof resourceSubType === 'string' ? resourceSubType.toUpperCase() : undefined;
+    return {
+        ...mapping,
+        ...(type !== undefined && isResourceType(type) && { resourceType: type }),
+        ...(subType !== undefined && isResourceSubType(subType) && { resourceSubType: subType }),
+    };
+}
+
 /**
  * Fetch a Shopper SEO URL mapping for the active site and locale.
  *
@@ -41,7 +78,7 @@ const OPERATION_PATH = '/organizations/{organizationId}/url-mapping';
 export async function getUrlMapping(
     context: RouterContextProvider | Readonly<RouterContextProvider>,
     urlSegment: string
-): Promise<ShopperSeo.schemas['UrlMapping'] | null> {
+): Promise<UrlMapping | null> {
     const activeSite = context.get(siteContext);
     const siteId = activeSite?.site?.id;
     const locale = activeSite?.locale?.id;
@@ -73,7 +110,7 @@ export async function getUrlMapping(
 
     try {
         const { data } = await clients.shopperSeo.getUrlMapping({ params: { query } });
-        return data;
+        return data ? normalizeUrlMapping(data) : data;
     } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
             return null;
