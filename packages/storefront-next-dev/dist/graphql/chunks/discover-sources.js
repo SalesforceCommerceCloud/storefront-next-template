@@ -1,7 +1,7 @@
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { parse } from "@babel/parser";
-import _traverse from "@babel/traverse";
+import traverseModule from "@babel/traverse";
 
 //#region src/graphql/analyze-calls.ts
 /** Exported names of the generated module that act as the inline placeholder. */
@@ -10,7 +10,7 @@ const PLACEHOLDERS = new Set(["gql", "graphql"]);
 const moduleAddresses = (declared) => declared === void 0 ? [] : [declared].flat();
 /** `from` followed by a quoted module specifier; comments may separate them and strings never span lines. */
 const FROM_SPECIFIER = /\bfrom(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(?:'([^'\n]*)'|"([^"\n]*)")/g;
-const traverse = _traverse.default || _traverse;
+const traverse = traverseModule.default || traverseModule;
 const portable = (path$1) => path$1.replace(/\\/g, "/");
 const withoutExtension = (path$1) => path$1.replace(/\.[cm]?[jt]s$/, "");
 /**

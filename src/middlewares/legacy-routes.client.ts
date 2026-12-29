@@ -17,6 +17,7 @@ import type { DataStrategyResult, MiddlewareFunction } from 'react-router';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { stripPathPrefix } from '@salesforce/storefront-next-runtime/site-context';
 import type { AppConfig } from '@/types/config';
+import { getBasePath } from '@/lib/utils';
 // Pure matching/suffix helpers live in a plain (non-`.client`) module so they're usable during
 // SSR too (the site-aware <Link> calls them). React Router strips `*.client` exports on the
 // server, so they cannot live in this file. See `legacy-routes.ts`.
@@ -104,6 +105,14 @@ const legacyRoutesMiddleware: MiddlewareFunction<Record<string, DataStrategyResu
 
     const url = new URL(request.url);
     const pathname = url.pathname;
+    const basePath = getBasePath();
+    // Match application paths without the deployment basename, while retaining the original
+    // browser pathname for document navigation. A site alias may equal the basename, so remove
+    // exactly one known prefix and require a complete path-segment boundary.
+    const appPathname =
+        basePath && (pathname === basePath || pathname.startsWith(`${basePath}/`))
+            ? pathname.slice(basePath.length) || '/'
+            : pathname;
 
     // Never hand Storefront Next infrastructure paths (data endpoints, static assets) to the legacy
     // backend. React Router runs client middleware for fetcher/data loads too — not just page
@@ -119,9 +128,9 @@ const legacyRoutesMiddleware: MiddlewareFunction<Record<string, DataStrategyResu
     // and the infra patterns the eCDN routing rules keep on Storefront Next — the client middleware
     // can't query the CDN, so it hard-codes the superset as a failsafe regardless of URL prefix.
     if (
-        /^\/(resource|action|mobify|assets)(\/|$)/.test(pathname) ||
-        pathname.endsWith('.data') ||
-        /\.(js|jsx|ts|tsx|css|json|map|woff2?|ttf|svg|png|jpe?g|gif|webp|ico|mp4)$/i.test(pathname)
+        /^\/(resource|action|mobify|assets)(\/|$)/.test(appPathname) ||
+        appPathname.endsWith('.data') ||
+        /\.(js|jsx|ts|tsx|css|json|map|woff2?|ttf|svg|png|jpe?g|gif|webp|ico|mp4)$/i.test(appPathname)
     ) {
         return next();
     }
@@ -142,7 +151,7 @@ const legacyRoutesMiddleware: MiddlewareFunction<Record<string, DataStrategyResu
     //   your URL strategy (e.g. '/:siteId/:localeId' → '/:localeId') requires only one
     //   update — the legacyRoutes list stays untouched.
     const urlPrefix = config?.url?.prefix ?? '';
-    const strippedPathname = stripPathPrefix({ pathname, prefix: urlPrefix }) || '/';
+    const strippedPathname = stripPathPrefix({ pathname: appPathname, prefix: urlPrefix }) || '/';
     const matchedRoute = findLegacyRoute(strippedPathname, legacyRoutes);
 
     if (matchedRoute) {

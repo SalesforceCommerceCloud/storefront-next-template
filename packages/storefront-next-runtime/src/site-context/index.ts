@@ -16,6 +16,7 @@
 export { SiteProvider, useSite, type SiteContextValue } from './site-context';
 export { applyUrlConfig, isExcludedRoute } from './apply-url-config';
 export { resolveSiteDetectionConfig, resolveLocaleDetectionConfig } from './configs';
+export { resolveTargetIdentity, type ResolveTargetIdentityInput } from './resolve-target-identity';
 export { buildUrl, resolvePrefix, stripPathPrefix, extractPrefixParamValues } from './build-url';
 
 export {

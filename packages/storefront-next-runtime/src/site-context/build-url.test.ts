@@ -499,7 +499,45 @@ describe('buildUrl', () => {
                     urlConfig: { search: '?lng=:localeId' },
                     params: { localeId: 'en-GB' },
                 })
-            ).toBe('/api/search?refine=color%3Ablue&refine=size%3AM&lng=en-GB');
+            ).toBe('/api/search?refine=color:blue&refine=size:M&lng=en-GB');
+        });
+    });
+
+    describe('raw query preservation', () => {
+        it.each([
+            { name: 'configured identity', urlConfig: { search: '?lng=:localeId' }, suffix: '&lng=en-GB' },
+            { name: 'prefix only', urlConfig: { prefix: '/' }, suffix: '' },
+            { name: 'missing configured value', urlConfig: { search: '?missing=:absent' }, suffix: '' },
+        ])('retains unrelated field bytes with $name', ({ urlConfig, suffix }) => {
+            expect(
+                buildUrl({
+                    to: '/checkout?label=a%20b&label=a+b&escape=%2f%25&raw=hello:world&flag&empty=&odd=%zz#pay?x#tail',
+                    urlConfig,
+                    params: { localeId: 'en-GB' },
+                })
+            ).toBe(
+                `/checkout?label=a%20b&label=a+b&escape=%2f%25&raw=hello:world&flag&empty=&odd=%zz${suffix}#pay?x#tail`
+            );
+        });
+
+        it('rewrites configured keys in place, drops their duplicates and encodes only their replacements', () => {
+            expect(
+                buildUrl({
+                    to: '/checkout?before=a%20b&l%6eg=old&flag&lng=duplicate&after=%2f&mode=old#payment',
+                    urlConfig: { search: '?lng=:localeId&mode=web+shop&site=:siteId' },
+                    params: { localeId: 'en GB', siteId: 'a/b' },
+                })
+            ).toBe('/checkout?before=a%20b&lng=en+GB&flag&after=%2f&mode=web+shop&site=a%2Fb#payment');
+        });
+
+        it('retains configured-key duplicates when their placeholder has no value', () => {
+            expect(
+                buildUrl({
+                    to: '/checkout?lng=old&flag&lng=second&label=a%20b',
+                    urlConfig: { search: '?lng=:localeId' },
+                    params: {},
+                })
+            ).toBe('/checkout?lng=old&flag&lng=second&label=a%20b');
         });
     });
 

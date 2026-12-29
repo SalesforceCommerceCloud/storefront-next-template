@@ -14,15 +14,19 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createCookie, RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { getUrlMapping } from '@/lib/api/shopper-seo.server';
 import { ApiError } from '@/scapi';
+import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import { attemptRouteSeoFallback } from './route-fallback.server';
 
 const { mockWarn } = vi.hoisted(() => ({ mockWarn: vi.fn() }));
 
 const config = {
     hybrid: { enabled: true, legacyRoutes: [] as Array<string | { pattern: string; suffix?: string }> },
+    commerce: { sites: [mockAltSiteObject] },
+    siteAliasMap: { [mockAltSiteObject.id]: 'global' },
     seoFallback: {
         sites: {
             RefArch: {
@@ -45,13 +49,15 @@ vi.mock('@/lib/logger.server', () => ({ getLogger: vi.fn(() => ({ warn: mockWarn
 vi.mock('@/lib/origin', () => ({ getAppOrigin: vi.fn(() => 'https://shop.example') }));
 
 describe('attemptRouteSeoFallback', () => {
-    const activeSite = {
-        site: { id: 'RefArch', alias: 'global' },
-        locale: { id: 'en-US', alias: 'en' },
-    };
-    const context = {
-        get: vi.fn((key) => (key === siteContext ? activeSite : undefined)),
-    } as any;
+    const context = new RouterContextProvider();
+    context.set(siteContext, {
+        site: { ...mockAltSiteObject, alias: 'global' },
+        locale: { ...mockAltLocale, alias: 'en' },
+        currency: mockAltSiteObject.defaultCurrency,
+        siteCookie: createCookie('site_id'),
+        localeCookie: createCookie('locale_id'),
+        currencyCookie: createCookie('currency'),
+    });
 
     beforeEach(() => {
         vi.clearAllMocks();

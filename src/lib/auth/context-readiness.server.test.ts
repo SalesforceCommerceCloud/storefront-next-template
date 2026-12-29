@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { RouterContextProvider } from 'react-router';
+import { createCookie, RouterContextProvider } from 'react-router';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { describe, expect, it, vi } from 'vitest';
+import { mockLocale, mockSiteObject } from '@/test-utils/config';
 import {
     CONTEXT_DEGRADED_CODE,
     classifyContextFailure,
@@ -29,14 +30,25 @@ import {
 
 const config = vi.hoisted(() => ({ prefix: '/:siteId/:localeId' as string | undefined }));
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
-    getConfig: () => ({ url: { prefix: config.prefix }, localeAliasMap: {} }),
+    getConfig: () => ({
+        url: { prefix: config.prefix },
+        localeAliasMap: {},
+        commerce: { sites: [{ ...mockSiteObject, id: 'global' }] },
+    }),
 }));
 vi.mock('@/lib/utils', async (importOriginal) => ({ ...(await importOriginal<object>()), getBasePath: () => '' }));
 
 const request = (path: string, method = 'GET') => new Request(`https://shop.test${path}`, { method });
 const contextFor = () => {
     const context = new RouterContextProvider();
-    context.set(siteContext, { site: { id: 'global' }, locale: { id: 'en-GB' } } as never);
+    context.set(siteContext, {
+        site: { ...mockSiteObject, id: 'global' },
+        locale: mockLocale,
+        currency: mockSiteObject.defaultCurrency,
+        siteCookie: createCookie('site_id'),
+        localeCookie: createCookie('locale_id'),
+        currencyCookie: createCookie('currency'),
+    });
     return context;
 };
 

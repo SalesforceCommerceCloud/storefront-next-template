@@ -232,21 +232,27 @@ export function buildUrl({
         urlConfig.prefix && urlConfig.prefix !== '/' ? resolvePrefix({ prefix: urlConfig.prefix, params }) : '';
     const path = pathPrefix ? `${pathPrefix}${stripPathPrefix({ pathname, prefix: pathPrefix })}` : pathname;
 
-    const searchParams = new URLSearchParams(existingSearch);
+    let searchFields = existingSearch ? existingSearch.split('&') : [];
     if (urlConfig.search) {
         const searchConfig = parseSearchConfig(urlConfig.search);
         for (const [queryKey, value] of Object.entries(searchConfig)) {
-            if (value.startsWith(':')) {
-                const paramValue = params[value.slice(1)];
-                if (paramValue) {
-                    searchParams.set(queryKey, paramValue);
-                }
-            } else {
-                searchParams.set(queryKey, value);
-            }
+            const replacement = value.startsWith(':') ? params[value.slice(1)] : value;
+            if (value.startsWith(':') && !replacement) continue;
+
+            const encoded = new URLSearchParams([[queryKey, replacement]]).toString();
+            let replaced = false;
+            // Decode keys only for matching; unrelated fields retain their original bytes.
+            searchFields = searchFields.flatMap((field) => {
+                const key = new URLSearchParams(`key=${field.split('=', 1)[0]}`).get('key');
+                if (key !== queryKey) return [field];
+                if (replaced) return [];
+                replaced = true;
+                return [encoded];
+            });
+            if (!replaced) searchFields.push(encoded);
         }
     }
 
-    const search = searchParams.toString();
+    const search = searchFields.join('&');
     return `${path}${search ? `?${search}` : ''}${hash}`;
 }

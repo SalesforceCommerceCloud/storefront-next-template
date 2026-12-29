@@ -23,6 +23,7 @@ import { fetchProductsByIds } from '@/lib/api/products.server';
 import { getScapiMiddlewareRegistry } from '@/lib/scapi-middleware';
 import { loggerContext } from '@/lib/logger.server';
 import { getAuth } from '@/middlewares/auth.server';
+import { mockAltSiteObject } from '@/test-utils/config';
 import { basketMetadataContext, basketResourceContext, getBasketSnapshot } from '@/middlewares/basket.server';
 import { action } from './resource.cimulate-cart';
 
@@ -75,7 +76,15 @@ function send(context: RouterContextProvider, payload: object, requestOrigin = o
 
 function setup() {
     const context = new RouterContextProvider();
-    context.set(siteContext, { site: { id: 'RefArch' }, locale: { id: 'en-US' }, currency: 'USD' } as never);
+    context.set(siteContext, {
+        site: {
+            ...mockAltSiteObject,
+            supportedLocales: [...mockAltSiteObject.supportedLocales, { id: 'fr-FR', preferredCurrency: 'EUR' }],
+            supportedCurrencies: [...mockAltSiteObject.supportedCurrencies, 'EUR'],
+        },
+        locale: { id: 'en-US', preferredCurrency: 'USD' },
+        currency: 'USD',
+    } as never);
     context.set(basketMetadataContext, { currency: 'USD', basketMarkedForDeletion: false });
     context.set(basketResourceContext, { snapshot: null, current: null, hydrated: false, error: null });
     return context;
@@ -418,7 +427,11 @@ describe('Shopper Agent cart resource', () => {
         const first = (await (await send(setup(), { action: 'get' })).json()).state;
         expect(first.recoveryKey).toEqual(expect.any(String));
         const context = setup();
-        context.set(siteContext, { site: { id: 'RefArch' }, locale: { id: 'fr-FR' }, currency: 'EUR' } as never);
+        context.set(siteContext, {
+            ...context.get(siteContext),
+            locale: { id: 'fr-FR', preferredCurrency: 'EUR' },
+            currency: 'EUR',
+        } as never);
         const newScope = JSON.stringify(['RefArch', 'fr-FR', 'EUR']);
         const read = async () => (await (await send(context, { action: 'get', scope: newScope })).json()).state;
         const next = await read();

@@ -350,6 +350,97 @@ describe('legacyRoutesMiddleware', () => {
         });
     });
 
+    describe('MRT basename matching', () => {
+        beforeEach(() => {
+            vi.stubGlobal('window', { _BASE_PATH: '/shop', location: { href: '' } } as Window & typeof globalThis);
+            vi.spyOn(mockContext, 'get').mockImplementation((contextKey: unknown) => {
+                if (contextKey === appConfigContext) {
+                    return {
+                        hybrid: {
+                            enabled: true,
+                            legacyRoutes: ['/', '/checkout', { pattern: '/product/:id', suffix: '.html' }],
+                        },
+                        url: { prefix: '/:siteId/:localeId' },
+                    } as unknown as AppConfig;
+                }
+                return undefined;
+            });
+        });
+
+        // Catches skipping basename normalization, removing it twice when it is also a site
+        // alias, or dropping the deployment prefix/query/fragment from document navigation.
+        test.each([
+            ['/shop/global/pl-PL/', '/shop/global/pl-PL/'],
+            ['/shop/global/pl-PL/checkout?source=signup#payment', '/shop/global/pl-PL/checkout?source=signup#payment'],
+            [
+                '/shop/global/pl-PL/product/123?color=blue#reviews',
+                '/shop/global/pl-PL/product/123.html?color=blue#reviews',
+            ],
+            ['/shop/shop/pl-PL/', '/shop/shop/pl-PL/'],
+            ['/shop/shop/pl-PL/checkout', '/shop/shop/pl-PL/checkout'],
+            ['/shop', '/shop'],
+            ['/shop/', '/shop/'],
+        ])('matches %s while retaining its full document destination', (path, expected) => {
+            const request = new Request(`https://example.com${path}`);
+            void legacyRoutesMiddleware(
+                { request, context: mockContext, params: {}, pattern: '', url: new URL(request.url) },
+                mockNext
+            );
+            expect(window.location.href).toBe(`https://example.com${expected}`);
+            expect(mockNext).not.toHaveBeenCalled();
+        });
+
+        // Catches applying the infrastructure exclusions before removing the deployment prefix.
+        test.each([
+            '/shop/resource/basket-products',
+            '/shop/action/cart-item-update',
+            '/shop/assets/manifest',
+            '/shop/mobify/proxy/api/foo',
+            '/shop/global/pl-PL/cart.data',
+            '/shop/assets/index-abc123.js',
+            '/shop/favicon.ico',
+        ])('keeps infrastructure %s on Storefront Next even with catch-all legacy ownership', (path) => {
+            vi.spyOn(mockContext, 'get').mockReturnValue({
+                hybrid: { enabled: true, legacyRoutes: ['*'] },
+                url: { prefix: '/:siteId/:localeId' },
+            } as unknown as AppConfig);
+            const request = new Request(`https://example.com${path}`);
+            void legacyRoutesMiddleware(
+                { request, context: mockContext, params: {}, pattern: '', url: new URL(request.url) },
+                mockNext
+            );
+            expect(window.location.href).toBe('');
+            expect(mockNext).toHaveBeenCalledOnce();
+        });
+
+        // Catches a textual startsWith('/shop') check that strips the unrelated /shopping path.
+        test('does not strip a lookalike basename from a configured legacy path', () => {
+            vi.spyOn(mockContext, 'get').mockReturnValue({
+                hybrid: { enabled: true, legacyRoutes: ['/shopping/checkout'] },
+                url: { prefix: '' },
+            } as unknown as AppConfig);
+            const request = new Request('https://example.com/shopping/checkout');
+            void legacyRoutesMiddleware(
+                { request, context: mockContext, params: {}, pattern: '', url: new URL(request.url) },
+                mockNext
+            );
+            expect(window.location.href).toBe('https://example.com/shopping/checkout');
+            expect(mockNext).not.toHaveBeenCalled();
+        });
+
+        // Catches treating a site alias as a deployment prefix when no basename is configured.
+        test('preserves a shop site alias when there is no deployment basename', () => {
+            window._BASE_PATH = '';
+            const request = new Request('https://example.com/shop/pl-PL/');
+            void legacyRoutesMiddleware(
+                { request, context: mockContext, params: {}, pattern: '', url: new URL(request.url) },
+                mockNext
+            );
+            expect(window.location.href).toBe('https://example.com/shop/pl-PL/');
+            expect(mockNext).not.toHaveBeenCalled();
+        });
+    });
+
     describe('edge cases', () => {
         beforeEach(() => {
             // Mock window for client-side

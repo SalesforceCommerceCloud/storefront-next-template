@@ -566,10 +566,13 @@ export function appendWishlistMergeFlag(
         return { url: redirectTarget, setCookie: '' };
     }
 
-    // Add flag to URL for toast component detection
+    // Keep the toast flag in the query string, before any fragment.
     const flag = result.failed > 0 ? 'partial' : 'success';
-    const separator = redirectTarget.includes('?') ? '&' : '?';
-    const url = `${redirectTarget}${separator}wishlistMerge=${flag}`;
+    const hashIndex = redirectTarget.indexOf('#');
+    const destination = hashIndex === -1 ? redirectTarget : redirectTarget.slice(0, hashIndex);
+    const fragment = hashIndex === -1 ? '' : redirectTarget.slice(hashIndex);
+    const separator = destination.includes('?') ? '&' : '?';
+    const url = `${destination}${separator}wishlistMerge=${flag}${fragment}`;
 
     // Store full result (with productIds) in cookie for analytics, but only if tracking consent granted
     // The cookie contains productIds which should respect consent boundaries even though

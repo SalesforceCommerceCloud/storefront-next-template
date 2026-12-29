@@ -22,6 +22,8 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { mergeBasket } from '@/lib/api/basket.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { TrackingConsent } from '@/types/tracking-consent';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { mockConfig } from '@/test-utils/config';
 import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 
@@ -410,6 +412,72 @@ describe('handleSocialLoginCallback', () => {
     });
 
     describe('Successful Login Flow', () => {
+        it.each([
+            ['/cart?coupon=20%25#summary', '/cart?coupon=20%25&wishlistMerge=success#summary'],
+            ['/cart#summary?tab=items', '/cart?wishlistMerge=success#summary?tab=items'],
+        ])('retains the social wishlist merge flag and cookie before the fragment for %s', async (target, expected) => {
+            mockGetConfig.mockReturnValue({
+                ...mockConfig,
+                features: {
+                    ...mockConfig.features,
+                    socialLogin: {
+                        ...mockConfig.features.socialLogin,
+                        enabled: true,
+                        callbackUri: '/social-callback',
+                    },
+                },
+            });
+            mockGetAuth.mockReturnValue({
+                usid: 'session-usid',
+                codeVerifier: 'stored-code-verifier',
+                trackingConsent: TrackingConsent.Accepted,
+            } as any);
+            mockMergeBasket.mockResolvedValue(undefined);
+            vi.mocked(captureGuestWishlistSnapshot).mockResolvedValueOnce({
+                guestCustomerId: 'guest-customer',
+                guestListId: 'guest-list',
+                items: [{ productId: 'p1', quantity: 1, priority: 1, public: false }],
+            });
+            vi.mocked(mergeWishlist).mockResolvedValueOnce({
+                merged: 1,
+                skipped: 0,
+                failed: 0,
+                mergedProductIds: ['p1'],
+                skippedProductIds: [],
+                failedProductIds: [],
+            });
+            const context = {
+                get: vi.fn((key) =>
+                    key === siteContext
+                        ? {
+                              site: mockConfig.commerce.sites[1],
+                              locale: mockConfig.commerce.sites[1].supportedLocales[0],
+                              currency: 'USD',
+                          }
+                        : undefined
+                ),
+                set: vi.fn(),
+            };
+            const response = await handleSocialLoginLanding({
+                request: new Request(
+                    `https://storefront.example/social-callback?${new URLSearchParams({
+                        code: 'test-code',
+                        redirectUrl: target,
+                    })}`
+                ),
+                params: {},
+                context,
+            } as unknown as LoaderFunctionArgs);
+
+            expect(response.status).toBe(302);
+            expect(response.headers.get('Location')).toBe(expected);
+            const cookie = response.headers.get('Set-Cookie') ?? '';
+            expect(decodeURIComponent(cookie)).toContain(
+                'wishlist_merge_RefArch={"merged":1,"skipped":0,"failed":0,"mergedProductIds":["p1"]}'
+            );
+            expect(cookie.split('; ')).toEqual(expect.arrayContaining(['Path=/', 'Max-Age=60', 'SameSite=lax']));
+        });
+
         it.each([
             'https://shop.example:443/social-callback',
             'https://SHOP.example:443/social-callback?channel=web%20shop',

@@ -23,7 +23,7 @@ import { buildCanonicalUrl } from '@/utils/canonical-url';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
 import { getAuth as getAuthServer } from '@/middlewares/auth.server';
-import { buildUrlFromContext } from '@/lib/url.server';
+import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { routes } from '@/route-paths';
 import { UITarget } from '@/targets/ui-target';
 import { getAppointmentProvider } from '@/lib/appointment-scheduler/get-provider.server';
@@ -67,7 +67,7 @@ export async function loader({ request, context }: LoaderFunctionArgs): Promise<
     const session = getAuthServer(context);
     if (session.userType !== 'registered' || !session.customerId) {
         logger.warn('Appointments: unauthenticated access, redirecting to login');
-        const returnPath = new URL(request.url).pathname + new URL(request.url).search;
+        const returnPath = stripMrtBasePathFromUrl(new URL(request.url).pathname + new URL(request.url).search);
         const loginUrl = new URL(buildUrlFromContext(routes.login, context), request.url);
         loginUrl.searchParams.set('returnUrl', returnPath);
         throw redirect(loginUrl.toString());

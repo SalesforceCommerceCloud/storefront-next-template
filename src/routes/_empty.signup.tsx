@@ -40,6 +40,7 @@ import { SeoMeta } from '@/components/seo-meta';
 
 // utils
 import { isPasswordValid, getSafeReturnUrl } from '@/lib/utils';
+import { buildUrlFromContext, toRouterReturnUrl } from '@/lib/url.server';
 import { getAuth, authorizePasswordless, requestOtp } from '@/middlewares/auth.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { useTranslation } from 'react-i18next';
@@ -75,7 +76,7 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Si
 
     // If the user is already registered and the OTP is not pending, redirect to the home page
     if (session.userType === 'registered' && !isOtpPending) {
-        return redirect(routes.home);
+        return redirect(getSafeReturnUrl(buildUrlFromContext(routes.home, context)));
     }
 
     const config = getConfig(context);
@@ -88,7 +89,8 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Si
         email: url.searchParams.get('email') || '',
         firstName: url.searchParams.get('firstName') || '',
         lastName: url.searchParams.get('lastName') || '',
-        returnUrl: getSafeReturnUrl(url.searchParams.get('returnUrl')),
+        // The loader resolves site/locale once; React Router adds its deployment basename on navigation.
+        returnUrl: toRouterReturnUrl(url.searchParams.get('returnUrl'), context),
         isPasswordlessEnabled,
         otpLength: config.auth.otpLength,
         registrationMode: url.searchParams.get('registrationMode') || '',
@@ -108,7 +110,8 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
     const email = formData.get('email')?.toString()?.trim();
     const registrationMode = formData.get('registrationMode')?.toString() as RegistrationMode;
     const url = new URL(request.url);
-    const returnUrl = getSafeReturnUrl(url.searchParams.get('returnUrl'));
+    const rawReturnUrl = getSafeReturnUrl(url.searchParams.get('returnUrl'));
+    const returnUrl = rawReturnUrl;
 
     logger.debug('Signup: starting');
 
@@ -136,11 +139,12 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
                 email,
                 firstName,
                 lastName,
-                returnUrl,
+                // Preserve the incoming representation for the loader's MRT input boundary.
+                returnUrl: rawReturnUrl,
                 registrationMode: 'passwordless',
             });
             // Remember the email for the magic-link landing page; the link doesn't carry it
-            return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`), {
+            return redirect(getSafeReturnUrl(buildUrlFromContext(`${routes.signup}?${params.toString()}`, context)), {
                 headers: { 'Set-Cookie': await serializePasswordlessEmailCookie(context, email) },
             });
         } catch (error) {
@@ -210,9 +214,11 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
 
         if (wishlistMergeResult) {
             const { url: redirectUrl, setCookie } = appendWishlistMergeFlag(context, returnUrl, wishlistMergeResult);
-            return redirect(getSafeReturnUrl(redirectUrl), { headers: { 'Set-Cookie': setCookie } });
+            return redirect(getSafeReturnUrl(buildUrlFromContext(redirectUrl, context)), {
+                headers: { 'Set-Cookie': setCookie },
+            });
         }
-        return redirect(returnUrl);
+        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl, context)));
     }
 
     // Request OTP for email verification if feature is enabled
@@ -225,15 +231,15 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
         const params = new URLSearchParams({
             otp: 'true',
             email,
-            returnUrl,
+            returnUrl: rawReturnUrl,
             registrationMode: 'password',
         });
-        return redirect(getSafeReturnUrl(`${url.pathname}?${params.toString()}`));
+        return redirect(getSafeReturnUrl(buildUrlFromContext(`${routes.signup}?${params.toString()}`, context)));
     } catch (error) {
         logger.error('Signup: OTP request failed after password registration, redirecting to returnUrl', {
             error,
         });
-        return redirect(returnUrl);
+        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl, context)));
     }
 }
 
@@ -319,11 +325,11 @@ export default function Signup({ loaderData }: { loaderData: SignupLoaderData })
                             } else {
                                 // Password registration should redirect to the return URL as the account is created and email verification is not required.
                                 // The user can complete email verification in the Account Details page.
-                                void navigate(returnUrl);
+                                void navigate(returnUrl, { skipSiteContext: true });
                             }
                         }}
                         onSuccess={() => {
-                            void navigate(returnUrl);
+                            void navigate(returnUrl, { skipSiteContext: true });
                         }}
                         onResendCode={handleResendCode}
                     />

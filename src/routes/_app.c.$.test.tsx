@@ -290,8 +290,14 @@ describe('CategoryPage', () => {
         commerce: {
             sites: [
                 {
+                    ...activeSiteContext.site,
                     id: activeSiteId,
                     defaultLocale: 'en-US',
+                    supportedLocales: [
+                        ...activeSiteContext.site.supportedLocales,
+                        { id: 'en-US', preferredCurrency: 'USD' },
+                    ],
+                    supportedCurrencies: [...activeSiteContext.site.supportedCurrencies, 'USD'],
                 },
             ],
         },

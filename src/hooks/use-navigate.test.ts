@@ -19,24 +19,16 @@ import { getSiteRef, mockSiteObject } from '@/test-utils/config';
 import { useNavigate } from './use-navigate';
 
 const mockRouterNavigate = vi.fn();
+const mockUrlConfig = { prefix: '/:siteId/:localeId', search: '' };
 
-vi.mock('react-router', () => ({
-    href: (path: string) => path,
+vi.mock('react-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router')>()),
     useNavigate: () => mockRouterNavigate,
-}));
-
-vi.mock('@salesforce/storefront-next-runtime/site-context', () => ({
-    buildUrl: vi.fn(
-        ({ to, urlConfig, params }: { to: string; urlConfig?: unknown; params: Record<string, string> }) => {
-            if (!urlConfig) return to;
-            return `/${params.siteId}/${params.localeId}${to}`;
-        }
-    ),
 }));
 
 vi.mock('@salesforce/storefront-next-runtime/config', () => ({
     useConfig: () => ({
-        url: { prefix: '/:siteId/:localeId' },
+        url: mockUrlConfig,
     }),
 }));
 
@@ -49,7 +41,78 @@ vi.mock('@/hooks/use-current-site-and-locale-ref', () => ({
 
 describe('useNavigate', () => {
     beforeEach(() => {
-        mockRouterNavigate.mockClear();
+        mockRouterNavigate.mockReset();
+        mockUrlConfig.search = '';
+    });
+
+    describe('already-resolved destinations', () => {
+        it('preserves an alternate identity, query and hash without applying the current URL config', () => {
+            mockUrlConfig.search = '?site=:siteId&locale=:localeId';
+            const { result } = renderHook(() => useNavigate());
+
+            void result.current('/other/fr-FR/checkout?site=other&locale=fr-FR&coupon=a%2Fb#payment', {
+                skipSiteContext: true,
+            });
+
+            expect(mockRouterNavigate).toHaveBeenCalledWith(
+                '/other/fr-FR/checkout?site=other&locale=fr-FR&coupon=a%2Fb#payment',
+                {}
+            );
+        });
+
+        it('preserves a resolved object destination and forwards only native options', () => {
+            const { result } = renderHook(() => useNavigate());
+            const destination = { pathname: '/other/fr-FR/checkout', search: '?coupon=a%2Fb', hash: '#payment' };
+            const nativeOptions = {
+                replace: true,
+                state: { from: 'signup' },
+                preventScrollReset: true,
+                relative: 'path' as const,
+                flushSync: true,
+                viewTransition: true,
+            };
+
+            void result.current(destination, { ...nativeOptions, skipSiteContext: true });
+
+            expect(mockRouterNavigate).toHaveBeenCalledWith(destination, nativeOptions);
+        });
+
+        it('applies site context when the option is explicitly false without forwarding the custom option', () => {
+            const { result } = renderHook(() => useNavigate());
+
+            void result.current('/checkout?coupon=a%2Fb#payment', { skipSiteContext: false, replace: true });
+
+            expect(mockRouterNavigate).toHaveBeenCalledWith('/global/en-GB/checkout?coupon=a%2Fb#payment', {
+                replace: true,
+            });
+        });
+
+        it('consumes the custom option for search-only destinations', () => {
+            const { result } = renderHook(() => useNavigate());
+
+            void result.current({ search: '?locale=fr-FR' }, { skipSiteContext: true, replace: true });
+
+            expect(mockRouterNavigate).toHaveBeenCalledWith({ search: '?locale=fr-FR' }, { replace: true });
+        });
+
+        it('preserves numeric history navigation when the option is supplied', () => {
+            const { result } = renderHook(() => useNavigate());
+
+            void result.current(-1, { skipSiteContext: true, replace: true });
+
+            expect(mockRouterNavigate).toHaveBeenCalledExactlyOnceWith(-1);
+        });
+
+        it('returns the router navigation promise for a resolved destination', async () => {
+            const navigation = Promise.resolve();
+            mockRouterNavigate.mockReturnValueOnce(navigation);
+            const { result } = renderHook(() => useNavigate());
+
+            const returned = result.current('/other/fr-FR/', { skipSiteContext: true });
+
+            expect(returned).toBe(navigation);
+            await returned;
+        });
     });
 
     describe('numeric to (history navigation)', () => {

@@ -28,6 +28,7 @@ import { getLoginPreferencesLazy } from '@salesforce/storefront-next-runtime/dat
 import { loginRegisteredUser } from '@/lib/api/auth/standard-login.server';
 import { authorizeIDP } from '@/lib/api/auth/social-login.server';
 import { mergeBasket } from '@/lib/api/basket.server';
+import { TrackingConsent } from '@/types/tracking-consent';
 import { getCustomer } from '@/lib/api/customer.server';
 import { createApiClients } from '@/lib/api-clients.server';
 import { updateBasketResource } from '@/middlewares/basket.server';
@@ -36,6 +37,8 @@ import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+import { createTestContext } from '@/lib/test-utils/context-provider';
+import { createCookie } from '@/lib/cookie-utils.server';
 
 // Loader results that are plain data (not a redirect Response or a data() wrapper that sets headers)
 const isPlainLoaderData = <T,>(result: T): result is Exclude<T, Response | UNSAFE_DataWithResponseInit<unknown>> =>
@@ -102,10 +105,10 @@ vi.mock('@/lib/api-clients.server', () => ({
     })),
 }));
 
-vi.mock('@/lib/api/wishlist.server', () => ({
+vi.mock('@/lib/api/wishlist.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/api/wishlist.server')>()),
     captureGuestWishlistSnapshot: vi.fn(),
     mergeWishlist: vi.fn(),
-    appendWishlistMergeFlag: vi.fn((target: string) => target),
 }));
 
 vi.mock('@/middlewares/basket.server', () => ({
@@ -195,7 +198,8 @@ vi.mock('@salesforce/storefront-next-runtime/data-store', () => ({
     getLoginPreferencesLazy: vi.fn(() => Promise.resolve({})),
 }));
 
-vi.mock('@salesforce/storefront-next-runtime/i18n', () => ({
+vi.mock('@salesforce/storefront-next-runtime/i18n', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@salesforce/storefront-next-runtime/i18n')>()),
     getTranslation: vi.fn(() => ({
         t: vi.fn((key: string) => {
             if (key === 'errors:genericTryAgain') {
@@ -315,30 +319,6 @@ describe('Login Route', () => {
             }
         });
 
-        it('applies site/locale prefix to home redirect when already authenticated with no returnUrl', async () => {
-            // Mock buildUrlFromContext to apply a representative '/global/en-GB' prefix.
-            // buildUrlFromContext returns '/' as-is for the home path (cookie-driven), so we
-            // assert the wrap is *called* with '/' rather than expecting a prefixed location.
-            mockBuildUrlFromContext.mockImplementation((to: string) => (to === '/' ? '/' : `/global/en-GB${to}`));
-            mockGetAuth.mockReturnValue({
-                accessToken: 'valid-token',
-                accessTokenExpiry: Date.now() + 10000,
-                userType: 'registered',
-                customerId: 'customer-123',
-            });
-
-            const mockRequest = new Request('http://localhost:5173/login');
-            const mockContext = { get: vi.fn(), set: vi.fn() };
-            const result = await loader(
-                createLoaderArgs<Route.LoaderArgs>(mockRequest, mockContext, { pattern: '/login' })
-            );
-
-            expect(mockBuildUrlFromContext).toHaveBeenCalledWith('/', mockContext);
-            if (result instanceof Response) {
-                expect(result.headers.get('Location')).toBe('/');
-            }
-        });
-
         it('applies site/locale prefix to returnUrl on already-authenticated redirect', async () => {
             mockBuildUrlFromContext.mockImplementation((to: string) => (to === '/' ? '/' : `/global/en-GB${to}`));
             mockGetAuth.mockReturnValue({
@@ -360,7 +340,7 @@ describe('Login Route', () => {
             }
         });
 
-        it('removes the MRT base path from an externally supplied returnUrl before rebuilding it', async () => {
+        it('preserves an application path that matches the MRT base', async () => {
             mockBuildUrlFromContext.mockImplementation((to: string) => `/shop${to}`);
             mockGetAuth.mockReturnValue({
                 accessToken: 'valid-token',
@@ -375,10 +355,9 @@ describe('Login Route', () => {
                 createLoaderArgs<Route.LoaderArgs>(mockRequest, mockContext, { pattern: '/login' })
             );
 
-            expect(mockStripMrtBasePathFromUrl).toHaveBeenCalledWith('/shop/cart');
-            expect(mockBuildUrlFromContext).toHaveBeenCalledWith('/cart', mockContext);
+            expect(mockBuildUrlFromContext).toHaveBeenCalledWith('/shop/cart', mockContext);
             if (result instanceof Response) {
-                expect(result.headers.get('Location')).toBe('/shop/cart');
+                expect(result.headers.get('Location')).toBe('/shop/shop/cart');
             }
         });
 
@@ -939,6 +918,51 @@ describe('Login Route', () => {
     });
 
     describe('action - Standard Login', () => {
+        it.each([
+            ['/cart?coupon=20%25#summary', '/cart?coupon=20%25&wishlistMerge=success#summary'],
+            ['/cart#summary?tab=items', '/cart?wishlistMerge=success#summary?tab=items'],
+        ])('retains the wishlist merge query flag and cookie before the fragment for %s', async (returnUrl, expected) => {
+            const { captureGuestWishlistSnapshot, mergeWishlist } = await import('@/lib/api/wishlist.server');
+            mockGetAuth.mockReturnValue({
+                userType: 'registered',
+                customerId: 'registered-customer',
+                accessToken: 'registered-token',
+                trackingConsent: TrackingConsent.Accepted,
+            });
+            mockLoginRegisteredUser.mockResolvedValue({ success: true });
+            mockMergeBasket.mockResolvedValue(undefined);
+            vi.mocked(captureGuestWishlistSnapshot).mockResolvedValueOnce({
+                guestCustomerId: 'guest-customer',
+                guestListId: 'guest-list',
+                items: [{ productId: 'p1', quantity: 1, priority: 1, public: false }],
+            });
+            vi.mocked(mergeWishlist).mockResolvedValueOnce({
+                merged: 1,
+                skipped: 0,
+                failed: 0,
+                mergedProductIds: ['p1'],
+                skippedProductIds: [],
+                failedProductIds: [],
+            });
+            const request = new Request('http://localhost:5173/login', {
+                method: 'POST',
+                body: new URLSearchParams({ email: 'test@example.com', password: 'password123', returnUrl }),
+            });
+
+            const result = await action(
+                createActionArgs<Route.ActionArgs>(request, { get: vi.fn(), set: vi.fn() }, { pattern: '/login' })
+            );
+
+            expect(result).toBeInstanceOf(Response);
+            const response = result as Response;
+            expect(response.headers.get('Location')).toBe(expected);
+            const cookie = response.headers.get('Set-Cookie') ?? '';
+            expect(decodeURIComponent(cookie)).toContain(
+                'wishlist_merge_TestSite={"merged":1,"skipped":0,"failed":0,"mergedProductIds":["p1"]}'
+            );
+            expect(cookie.split('; ')).toEqual(expect.arrayContaining(['Path=/', 'Max-Age=60', 'SameSite=lax']));
+        });
+
         it('should handle successful standard login', async () => {
             // Mock getAuth to return registered user auth after successful login
             mockGetAuth.mockReturnValue({
@@ -1176,36 +1200,6 @@ describe('Login Route', () => {
             expect(mockBuildUrlFromContext).toHaveBeenCalledWith('/wishlist', mockContext);
             expect(result).toBeInstanceOf(Response);
             expect((result as Response).headers.get('Location')).toBe('/global/en-GB/wishlist');
-        });
-
-        it('applies site/locale prefix to home redirect on successful standard login with no returnUrl', async () => {
-            mockBuildUrlFromContext.mockImplementation((to: string) => (to === '/' ? '/' : `/global/en-GB${to}`));
-            mockGetAuth.mockReturnValue({
-                userType: 'registered',
-                customerId: 'test-customer-123',
-                accessToken: 'test-token',
-            });
-            mockLoginRegisteredUser.mockResolvedValue({ success: true });
-            mockMergeBasket.mockResolvedValue({ basketId: 'basket-1' } as any);
-
-            const formData = new URLSearchParams();
-            formData.append('email', 'test@example.com');
-            formData.append('password', 'password123');
-            formData.append('loginMode', 'password');
-
-            const mockRequest = new Request('http://localhost:5173/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: formData.toString(),
-            });
-            const mockContext = { get: vi.fn(), set: vi.fn() };
-            const result = await action(
-                createActionArgs<Route.ActionArgs>(mockRequest, mockContext, { pattern: '/login' })
-            );
-
-            // Home redirect path stays cookie-driven - buildUrlFromContext is not called for the
-            // bare `redirect('/')` branch (line 336 of _empty.login.tsx).
-            expect((result as Response).headers.get('Location')).toBe('/');
         });
 
         it('applies site/locale prefix to returnUrl + action params on successful standard login', async () => {
@@ -2202,5 +2196,94 @@ describe('Login Route', () => {
 
             expect(screen.queryByText('An error occurred. Please try again.')).not.toBeInTheDocument();
         });
+    });
+});
+
+describe('login home redirects with real site URL construction', () => {
+    const context = createTestContext({
+        locale: 'pl-PL',
+        appConfig: { url: { prefix: '/:siteId/:localeId' } },
+    });
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        const config = await vi.importActual<typeof import('@salesforce/storefront-next-runtime/config')>(
+            '@salesforce/storefront-next-runtime/config'
+        );
+        const urls = await vi.importActual<typeof import('@/lib/url.server')>('@/lib/url.server');
+        mockGetConfig.mockImplementation((provider) => {
+            const app = config.getConfig(provider);
+            return {
+                ...app,
+                features: { ...app.features, passkey: { ...app.features.passkey, enabled: true } },
+            };
+        });
+        mockBuildUrlFromContext.mockImplementation(urls.buildUrlFromContext);
+        mockGetAuth.mockReturnValue({ userType: 'guest' });
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        mockMergeBasket.mockResolvedValue(undefined);
+    });
+
+    it('preserves the non-default locale for an already authenticated shopper', async () => {
+        mockGetAuth.mockReturnValue({
+            accessToken: 'registered-token',
+            accessTokenExpiry: Date.now() + 10000,
+            userType: 'registered',
+            customerId: 'customer-123',
+        });
+        const response = await loader(
+            createLoaderArgs<Route.LoaderArgs>(new Request('http://localhost/global/pl-PL/login'), context, {
+                pattern: '/:siteId/:localeId/login',
+            })
+        );
+
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).status).toBe(302);
+        expect((response as Response).headers.get('Location')).toBe('/global/pl-PL/');
+    });
+
+    it('preserves the non-default locale and document navigation after standard login', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'registered', customerId: 'customer-123', accessToken: 'token' });
+        mockLoginRegisteredUser.mockResolvedValue({ success: true });
+        const request = new Request('http://localhost/global/pl-PL/login', {
+            method: 'POST',
+            body: new URLSearchParams({ email: 'shopper@example.com', password: 'Test123!', loginMode: 'password' }),
+        });
+        const response = await action(
+            createActionArgs<Route.ActionArgs>(request, context, { pattern: '/:siteId/:localeId/login' })
+        );
+
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).status).toBe(302);
+        expect((response as Response).headers.get('Location')).toBe('/global/pl-PL/');
+        expect((response as Response).headers.get('X-Remix-Reload-Document')).toBe('true');
+    });
+
+    it('preserves the non-default locale and clears the remembered email after passwordless login', async () => {
+        const cookies = await vi.importActual<typeof import('@/lib/cookie-utils.server')>('@/lib/cookie-utils.server');
+        // Keep the production serializer so the clear helper must override the remembered email's max age.
+        vi.mocked(createCookie).mockImplementationOnce(cookies.createCookie);
+        mockGetPasswordLessAccessToken.mockResolvedValue({ access_token: 'registered-token' } as any);
+        const request = new Request('http://localhost/global/pl-PL/login', {
+            method: 'POST',
+            body: new URLSearchParams({
+                loginMode: 'magicLinkConfirm',
+                token: 'otp-token',
+                email: 'shopper@example.com',
+            }),
+        });
+        const response = await action(
+            createActionArgs<Route.ActionArgs>(request, context, { pattern: '/:siteId/:localeId/login' })
+        );
+
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).status).toBe(302);
+        expect((response as Response).headers.get('Location')).toBe('/global/pl-PL/');
+        const clearedCookie = (response as Response).headers
+            .getSetCookie()
+            .find((cookie) => cookie.startsWith('cc-pwdless-email_RefArchGlobal='));
+        expect(clearedCookie?.split('; ')).toEqual(
+            expect.arrayContaining(['cc-pwdless-email_RefArchGlobal=', 'Max-Age=0', 'Path=/'])
+        );
     });
 });

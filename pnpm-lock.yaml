@@ -6581,8 +6581,8 @@ packages:
     resolution: {integrity: sha512-NBAIlZ53ALeaCzlBsO6wCaT3zyrX4f5tR6ztTrkxgQuhiYqNV0uwyUQmqKyuoKMum3e1Wh7aXA07yFblec49Mg==}
     engines: {node: '>=18.0.0'}
 
-  '@whatwg-node/node-fetch@0.9.6':
-    resolution: {integrity: sha512-iKhzfaG8rzl3ptFMe/VNXlZ3pejdV6NtdmLHf9E8920uYNZ9wW3DqWucnLHf6TuUFDV7x/H9RMjxACeJFlwcig==}
+  '@whatwg-node/node-fetch@0.9.7':
+    resolution: {integrity: sha512-+l1z5ct4z28m3YItFExH14ybzZRNDKW2rr1MieczHzXlWRoQ3JqojffhW//AuFchMv9ZgytPK2TESAwULovYlA==}
     engines: {node: '>=22.15.0'}
 
   '@whatwg-node/promise-helpers@1.3.2':
@@ -19377,7 +19377,7 @@ snapshots:
 
   '@whatwg-node/fetch@0.12.1':
     dependencies:
-      '@whatwg-node/node-fetch': 0.9.6
+      '@whatwg-node/node-fetch': 0.9.7
       urlpattern-polyfill: 10.1.0
 
   '@whatwg-node/node-fetch@0.8.7':
@@ -19387,7 +19387,7 @@ snapshots:
       '@whatwg-node/promise-helpers': 1.3.2
       tslib: 2.9.1
 
-  '@whatwg-node/node-fetch@0.9.6':
+  '@whatwg-node/node-fetch@0.9.7':
     dependencies:
       '@fastify/busboy': 3.2.7
       '@whatwg-node/disposablestack': 0.1.0

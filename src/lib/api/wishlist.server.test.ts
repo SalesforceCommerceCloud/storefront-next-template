@@ -743,6 +743,85 @@ describe('appendWishlistMergeFlag', () => {
         expect(result2.setCookie).toBe('');
     });
 
+    test.each([
+        ['/account/wishlist', '/account/wishlist?wishlistMerge=success', '/account/wishlist?wishlistMerge=partial'],
+        ['/cart?source=login', '/cart?source=login&wishlistMerge=success', '/cart?source=login&wishlistMerge=partial'],
+        [
+            '/c/a%23b?coupon=20%25&label=web%20shop',
+            '/c/a%23b?coupon=20%25&label=web%20shop&wishlistMerge=success',
+            '/c/a%23b?coupon=20%25&label=web%20shop&wishlistMerge=partial',
+        ],
+        ['/cart#summary', '/cart?wishlistMerge=success#summary', '/cart?wishlistMerge=partial#summary'],
+        [
+            '/cart?coupon=20%25#summary',
+            '/cart?coupon=20%25&wishlistMerge=success#summary',
+            '/cart?coupon=20%25&wishlistMerge=partial#summary',
+        ],
+        [
+            '/cart#summary?tab=items#details',
+            '/cart?wishlistMerge=success#summary?tab=items#details',
+            '/cart?wishlistMerge=partial#summary?tab=items#details',
+        ],
+    ])('inserts merge flags before fragments without rewriting %s or its cookie', (target, successUrl, partialUrl) => {
+        const success = appendWishlistMergeFlag(mockContext, target, {
+            merged: 1,
+            skipped: 1,
+            failed: 0,
+            mergedProductIds: ['p1'],
+            skippedProductIds: ['p2'],
+            failedProductIds: [],
+        });
+        expect(success.url).toBe(successUrl);
+        expect(decodeURIComponent(success.setCookie)).toContain(
+            'wishlist_merge_RefArch={"merged":1,"skipped":1,"failed":0,"mergedProductIds":["p1"]}'
+        );
+        expect(success.setCookie.split('; ')).toEqual(expect.arrayContaining(['Path=/', 'Max-Age=60', 'SameSite=lax']));
+
+        const partial = appendWishlistMergeFlag(mockContext, target, {
+            merged: 1,
+            skipped: 1,
+            failed: 1,
+            mergedProductIds: ['p1'],
+            skippedProductIds: ['p2'],
+            failedProductIds: ['p3'],
+        });
+        expect(partial.url).toBe(partialUrl);
+        expect(decodeURIComponent(partial.setCookie)).toContain(
+            'wishlist_merge_RefArch={"merged":1,"skipped":1,"failed":1,"mergedProductIds":["p1"]}'
+        );
+        expect(partial.setCookie.split('; ')).toEqual(expect.arrayContaining(['Path=/', 'Max-Age=60', 'SameSite=lax']));
+    });
+
+    test('keeps a no-op destination including its query and fragment unchanged without a cookie', () => {
+        expect(
+            appendWishlistMergeFlag(mockContext, '/cart?coupon=20%25#summary?tab=items', {
+                merged: 0,
+                skipped: 1,
+                failed: 0,
+                mergedProductIds: [],
+                skippedProductIds: ['p1'],
+                failedProductIds: [],
+            })
+        ).toEqual({ url: '/cart?coupon=20%25#summary?tab=items', setCookie: '' });
+    });
+
+    test.each([
+        TrackingConsent.Declined,
+        undefined,
+    ])('keeps the flag before the fragment without a cookie when consent is %s', (trackingConsent) => {
+        mockGetAuth.mockReturnValue({ userType: 'registered', trackingConsent });
+        expect(
+            appendWishlistMergeFlag(mockContext, '/cart#summary?tab=items', {
+                merged: 1,
+                skipped: 0,
+                failed: 0,
+                mergedProductIds: ['p1'],
+                skippedProductIds: [],
+                failedProductIds: [],
+            })
+        ).toEqual({ url: '/cart?wishlistMerge=success#summary?tab=items', setCookie: '' });
+    });
+
     test('appends ?wishlistMerge=success and sets cookie on a clean merge', () => {
         const result = appendWishlistMergeFlag(mockContext, '/account/wishlist', {
             merged: 3,

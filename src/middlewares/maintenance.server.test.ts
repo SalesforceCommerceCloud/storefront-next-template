@@ -18,6 +18,8 @@
 /* oxlint-disable prefer-template */
 import { describe, test, expect, vi, beforeEach, type Mock } from 'vitest';
 import { RouterContextProvider } from 'react-router';
+import { buildUrlFromContext } from '@/lib/url.server';
+import { createTestContext } from '@/lib/test-utils/context-provider';
 
 // Mock maintenance creation with ability to inject custom promise
 let mockMaintenancePromise: Promise<boolean> = Promise.resolve(false);
@@ -499,6 +501,29 @@ describe('maintenanceMiddleware', () => {
     });
 
     describe('Maintenance Recovery (Redirect from Maintenance Page)', () => {
+        test('recovers to the contextual home when returnTo is unsafe', async () => {
+            const urls = await vi.importActual<typeof import('@/lib/url.server')>('@/lib/url.server');
+            vi.mocked(buildUrlFromContext).mockImplementationOnce(urls.buildUrlFromContext);
+            const context = createTestContext({
+                locale: 'pl-PL',
+                appConfig: { url: { prefix: '/:siteId/:localeId' } },
+            });
+            mockMaintenancePromise = Promise.resolve(true);
+            mockNext.mockResolvedValue(createMockResponse(200));
+            const request = createMockRequest(
+                'http://localhost:3000/global/pl-PL/maintenance?returnTo=https://evil.example'
+            );
+            const response = await thrownResponse(() =>
+                maintenanceMiddleware(
+                    { context, params: {}, request, url: new URL(request.url), pattern: 'maintenance' },
+                    mockNext
+                )
+            );
+
+            expect(response.status).toBe(302);
+            expect(response.headers.get('Location')).toBe('/global/pl-PL/');
+        });
+
         test.each([
             ['http://shop.example', 'http:evil.example'],
             ['https://shop.example', 'https:evil.example'],

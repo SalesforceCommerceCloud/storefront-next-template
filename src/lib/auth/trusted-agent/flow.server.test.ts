@@ -199,6 +199,61 @@ async function authorize(jar: Map<string, string>) {
 }
 
 describe('trusted-agent entry and callback contracts', () => {
+    it('uses the contextual home for an unsafe assisted-session return destination', async () => {
+        const jar = new Map<string, string>();
+        const context = makeContext();
+        context.get(appConfigContext).url = { prefix: '/:siteId/:localeId' };
+        const currentSiteContext = context.get(siteContext);
+        if (!currentSiteContext) throw new Error('Expected site context');
+        context.set(siteContext, { ...currentSiteContext, locale: mockSiteObject.supportedLocales[1] });
+        const req = request('/RefArchGlobal/it-IT/login/agent?returnUrl=https://evil.example', jar);
+        const response = await run(req, context, async () => toResponse(await loadTrustedAgentEntry(req, context)));
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ returnUrl: '/RefArchGlobal/it-IT/' });
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    });
+
+    it('ends agent mode at the contextual home with a private document redirect', async () => {
+        const jar = new Map<string, string>();
+        const context = makeContext();
+        context.get(appConfigContext).url = { prefix: '/:siteId/:localeId' };
+        const currentSiteContext = context.get(siteContext);
+        if (!currentSiteContext) throw new Error('Expected site context');
+        context.set(siteContext, { ...currentSiteContext, locale: mockSiteObject.supportedLocales[1] });
+        const entryRequest = request('/RefArchGlobal/it-IT/login/agent', jar);
+        await restoreTrustedAgentState(entryRequest, context);
+        await establishTrustedAgentState(context, result());
+        const persisted = new Response();
+        await persistTrustedAgentState(context, persisted);
+        applyCookies(jar, persisted);
+        const entry = request('/RefArchGlobal/it-IT/login/agent', jar);
+        const loaded = await run(entry, context, async () => toResponse(await loadTrustedAgentEntry(entry, context)));
+        applyCookies(jar, loaded);
+        const { nonce } = (await loaded.json()) as { nonce: string };
+
+        const endContext = makeContext();
+        endContext.set(appConfigContext, context.get(appConfigContext));
+        endContext.set(siteContext, context.get(siteContext));
+        const endRequest = request('/RefArchGlobal/it-IT/login/agent', jar, 'POST', {
+            headers: { Origin: 'https://store.example', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ nonce, intent: 'end' }).toString(),
+        });
+        const response = await run(endRequest, endContext, async () =>
+            toResponse(await submitTrustedAgentEntry(endRequest, endContext))
+        );
+        applyCookies(jar, response);
+
+        expect(response.status).toBe(303);
+        expect(response.headers.get('Location')).toBe('/RefArchGlobal/it-IT/');
+        expect(response.headers.get('X-Remix-Reload-Document')).toBe('true');
+        expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+        expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow');
+        expect((await restoreTrustedAgentState(request('/cart', jar), makeContext())).lifecycle.mode).toBe('none');
+    });
+
     it('offers to end agent mode only while an authorized or recoverable session exists', async () => {
         const jar = new Map<string, string>();
         expect((await form(jar)).value?.canEnd).toBe(false);

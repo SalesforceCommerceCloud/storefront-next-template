@@ -27,7 +27,8 @@ vi.mock('@/middlewares/auth.server', () => ({
 vi.mock('@/lib/logger.server', () => ({
     getLogger: vi.fn(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
 }));
-vi.mock('@/lib/url.server', () => ({
+vi.mock('@/lib/url.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/url.server')>()),
     buildUrlFromContext: vi.fn(() => '/login'),
 }));
 vi.mock('@/utils/canonical-url', () => ({
@@ -63,6 +64,28 @@ describe('_app.appointments loader', () => {
         vi.mocked(getAuth).mockReturnValue({ userType: 'guest', customerId: null } as never);
         const request = new Request(BASE_URL);
         await expect(loader(createLoaderArgs(request, {} as never, { pattern: ROUTE_PATTERN }))).rejects.toThrow();
+    });
+
+    test('transports the request path without the known deployment base', async () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/global');
+        vi.mocked(getAuth).mockReturnValue({ userType: 'guest', customerId: null } as never);
+        try {
+            await loader(
+                createLoaderArgs(new Request('http://localhost/global/global/en-US/appointments?x=1'), {} as never, {
+                    pattern: ROUTE_PATTERN,
+                })
+            );
+            throw new Error('expected redirect');
+        } catch (response) {
+            expect(response).toBeInstanceOf(Response);
+            expect(new URL((response as Response).headers.get('Location') ?? '').searchParams.get('returnUrl')).toBe(
+                '/global/en-US/appointments?x=1'
+            );
+        } finally {
+            vi.unstubAllGlobals();
+            vi.unstubAllEnvs();
+        }
     });
 
     test('passes siteId from config to getServiceTerritories', async () => {

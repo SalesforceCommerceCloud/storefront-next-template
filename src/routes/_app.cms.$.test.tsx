@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RouterContextProvider } from 'react-router';
+import { createCookie, RouterContextProvider } from 'react-router';
 import { render } from '@testing-library/react';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError } from '@/scapi';
 import { Region } from '@/components/region';
 import { createLoaderArgs } from '@/lib/test-utils/loader-action-args';
+import { mockAltLocale, mockAltSiteObject } from '@/test-utils/config';
 import { fetchContent } from '@/lib/api/content.server';
 import { fetchPageFromLoader, attachComponentData } from '@/lib/page-designer/page-loader.server';
 import { getPageMetaTags, getUrlMapping } from '@/lib/api/shopper-seo.server';
@@ -40,6 +41,8 @@ vi.mock('@/lib/origin', () => ({ getAppOrigin: vi.fn(() => 'https://shop.example
 
 const appConfig = {
     hybrid: { enabled: true, legacyRoutes: [] as string[] },
+    commerce: { sites: [mockAltSiteObject] },
+    siteAliasMap: { [mockAltSiteObject.id]: 'global' },
     localeAliasMap: { 'en-US': 'en' },
     url: {
         prefix: '/:siteId/:localeId',
@@ -66,10 +69,13 @@ function context() {
     const value = new RouterContextProvider();
     value.set(appConfigContext, appConfig as never);
     value.set(siteContext, {
-        site: { id: 'RefArch', alias: 'global' },
-        locale: { id: 'en-US', alias: 'en' },
-        currency: 'USD',
-    } as never);
+        site: { ...mockAltSiteObject, alias: 'global' },
+        locale: { ...mockAltLocale, alias: 'en' },
+        currency: mockAltSiteObject.defaultCurrency,
+        siteCookie: createCookie('site_id'),
+        localeCookie: createCookie('locale_id'),
+        currencyCookie: createCookie('currency'),
+    });
     return value;
 }
 

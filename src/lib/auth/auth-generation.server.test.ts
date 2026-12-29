@@ -93,6 +93,44 @@ afterEach(() => {
 });
 
 describe('browser-persisted auth generation fencing', () => {
+    it.each([
+        ['shopper', '/RefArchGlobal/it-IT/'],
+        ['trusted-agent', '/RefArchGlobal/it-IT/login/agent'],
+    ] as const)('keeps contextual recovery and response semantics for %s sessions', async (mode, destination) => {
+        const jar = await ordinaryJar();
+        const provider = context();
+        provider.get(appConfigContext).url = { prefix: '/:siteId/:localeId' };
+        const currentSiteContext = provider.get(siteContext);
+        if (!currentSiteContext) throw new Error('Expected site context');
+        provider.set(siteContext, {
+            ...currentSiteContext,
+            locale: mockSiteObject.supportedLocales[1],
+        });
+        await restoreAuthGeneration(request(jar), provider);
+        advanceAuthGeneration(provider, mode);
+
+        const failure = authMutationFailure(
+            new Request('https://store.example/RefArchGlobal/it-IT/action/place-order', { method: 'POST' }),
+            provider
+        );
+        expect(failure?.status).toBe(409);
+        expect(failure?.headers.get('x-sfnext-auth-recovery-url')).toBe(destination);
+        expect(failure?.headers.get('x-sfnext-auth-error')).toBe('AUTH_CONTEXT_CHANGED');
+        expect(failure?.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(failure?.headers.get('Referrer-Policy')).toBe('no-referrer');
+        expect(await failure?.json()).toMatchObject({ success: false, error: 'AUTH_CONTEXT_CHANGED' });
+
+        const repeatedLogout = authMutationFailure(
+            new Request('https://store.example/RefArchGlobal/it-IT/logout', { method: 'POST' }),
+            provider,
+            true
+        );
+        expect(repeatedLogout?.status).toBe(303);
+        expect(repeatedLogout?.headers.get('Location')).toBe(destination);
+        expect(repeatedLogout?.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(repeatedLogout?.headers.get('Referrer-Policy')).toBe('no-referrer');
+    });
+
     it('binds all mutation methods and bound reads to the current generation, including prefixed data logout', async () => {
         const jar = await ordinaryJar();
         const provider = context();

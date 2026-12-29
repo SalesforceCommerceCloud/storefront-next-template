@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRoutesStub } from 'react-router';
+import { createMemoryRouter, createRoutesStub, RouterProvider } from 'react-router';
 import Signup, { loader, action } from './_empty.signup';
 import { registerCustomer } from '@/lib/api/auth/register.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
@@ -24,10 +24,20 @@ import { isPasswordValid } from '@/lib/utils';
 import { getAuth, authorizePasswordless, requestOtp } from '@/middlewares/auth.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import {
+    SiteProvider,
+    siteContext,
+    createSiteSettings,
+    resolveSiteContext,
+} from '@salesforce/storefront-next-runtime/site-context';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import { createTestContext } from '@/lib/test-utils';
 import { getLoginPreferences } from '@/lib/login-preferences.server';
+import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
 import type { Route } from '../+types/root';
+import type { Route as SignupRoute } from './+types/_empty.signup';
+import { createActionArgs, createLoaderArgs } from '@/lib/test-utils/loader-action-args';
+import type { AppConfig } from '@/types/config';
 
 const { t } = getTranslation();
 
@@ -35,6 +45,15 @@ const { t } = getTranslation();
 vi.mock('@/lib/api/auth/register.server', () => ({
     registerCustomer: vi.fn(),
 }));
+
+vi.mock('@/lib/api/wishlist.server', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/lib/api/wishlist.server')>();
+    return {
+        ...actual,
+        captureGuestWishlistSnapshot: vi.fn().mockResolvedValue(null),
+        mergeWishlist: vi.fn(),
+    };
+});
 
 // Mock utils
 vi.mock('@/lib/utils', async () => {
@@ -87,17 +106,20 @@ vi.mock('@/components/login/otp-modal', () => ({
     default: ({
         isOpen,
         onClose,
+        onSuccess,
         onResendCode,
         verifyActionUrl,
     }: {
         isOpen: boolean;
         onClose: () => void;
+        onSuccess: () => void;
         onResendCode?: () => Promise<void>;
         verifyActionUrl?: string;
     }) =>
         isOpen ? (
             <div data-testid="otp-modal" data-verify-action-url={verifyActionUrl}>
                 <button onClick={onClose}>Close</button>
+                <button onClick={onSuccess}>Complete verification</button>
                 {onResendCode && <button onClick={() => void onResendCode()}>Resend</button>}
             </div>
         ) : null,
@@ -109,9 +131,11 @@ vi.mock('@/components/password-requirements', () => ({
 }));
 
 const mockNavigate = vi.fn();
-vi.mock('@/hooks/use-navigate', () => ({
-    useNavigate: () => mockNavigate,
-}));
+let useRealNavigate = false;
+vi.mock('@/hooks/use-navigate', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/hooks/use-navigate')>();
+    return { useNavigate: () => (useRealNavigate ? actual.useNavigate() : mockNavigate) };
+});
 
 const defaultLoaderData = {
     showOTPModal: false,
@@ -1301,20 +1325,6 @@ describe('signup route', () => {
                 });
             });
 
-            it('should navigate to returnUrl when OTP modal is closed', async () => {
-                const user = userEvent.setup();
-
-                renderWithRoutesStub({ ...defaultLoaderData, showOTPModal: true, returnUrl: '/checkout' });
-
-                await waitFor(() => {
-                    expect(screen.getByTestId('otp-modal')).toBeInTheDocument();
-                });
-
-                await user.click(screen.getByRole('button', { name: 'Close' }));
-
-                expect(mockNavigate).toHaveBeenCalledWith('/checkout');
-            });
-
             it('should navigate to /signup instead of returnUrl when OTP modal is closed in passwordless mode', async () => {
                 const user = userEvent.setup();
 
@@ -1452,5 +1462,547 @@ describe('signup route', () => {
                 expect(formData.get('registrationMode')).toBe('passwordless');
             });
         });
+    });
+});
+
+describe('signup server redirects with site context', () => {
+    const context = createTestContext({
+        locale: 'pl-PL',
+        appConfig: { url: { prefix: '/:siteId/:localeId' } },
+    });
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        const config = await vi.importActual<typeof import('@salesforce/storefront-next-runtime/config')>(
+            '@salesforce/storefront-next-runtime/config'
+        );
+        const utils = await vi.importActual<typeof import('@/lib/utils')>('@/lib/utils');
+        mockGetConfig.mockImplementation(config.getConfig);
+        mockIsPasswordValid.mockImplementation(utils.isPasswordValid);
+        mockGetAuth.mockReturnValue({ userType: 'guest', trackingConsent: '0' } as any);
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: false });
+        mockRegisterCustomer.mockResolvedValue({ success: true } as any);
+        vi.mocked(captureGuestWishlistSnapshot).mockResolvedValue(null);
+        vi.mocked(requestOtp).mockReset();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+    });
+
+    const submitPasswordSignup = async (returnUrl?: string): Promise<Response> => {
+        const search = returnUrl === undefined ? '' : `?${new URLSearchParams({ returnUrl })}`;
+        const request = new Request(`http://localhost/global/pl-PL/signup${search}`, {
+            method: 'POST',
+            body: new URLSearchParams({
+                firstName: 'Jane',
+                lastName: 'Doe',
+                email: 'jane@example.com',
+                password: 'Test123!',
+                confirmPassword: 'Test123!',
+                registrationMode: 'password',
+            }),
+        });
+        const result = await action(
+            createActionArgs<SignupRoute.ActionArgs>(request, context, {
+                params: { siteId: 'global', localeId: 'pl-PL' },
+                pattern: '/:siteId/:localeId/signup',
+            })
+        );
+        expect(result).toBeInstanceOf(Response);
+        return result as Response;
+    };
+
+    it('preserves the non-default locale when an already registered shopper visits signup', async () => {
+        mockGetAuth.mockReturnValue({ userType: 'registered' } as any);
+        const response = await loader(
+            createLoaderArgs<SignupRoute.LoaderArgs>(new Request('http://localhost/global/pl-PL/signup'), context, {
+                params: { siteId: 'global', localeId: 'pl-PL' },
+                pattern: '/:siteId/:localeId/signup',
+            })
+        );
+
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).headers.get('Location')).toBe('/global/pl-PL/');
+    });
+
+    it.each([
+        ['/', '/global/pl-PL/'],
+        ['/?source=signup#welcome', '/global/pl-PL/?source=signup#welcome'],
+        ['/#welcome', '/global/pl-PL/#welcome'],
+        ['/checkout?source=signup#payment', '/global/pl-PL/checkout?source=signup#payment'],
+        ['https://evil.example', '/global/pl-PL/'],
+        ['//evil.example', '/global/pl-PL/'],
+        ['/global/pl-PL/checkout', '/global/pl-PL/checkout'],
+        ['/global/en-GB/checkout?source=signup#payment', '/global/en-GB/checkout?source=signup#payment'],
+        ['/us/en-US/checkout', '/us/en-US/checkout'],
+        ['/checkout?label=a%20b&coupon=20%25#payment', '/global/pl-PL/checkout?label=a%20b&coupon=20%25#payment'],
+        ['/\\evil.example', '/global/pl-PL/'],
+        ['/safe\npath', '/global/pl-PL/'],
+        ['/safe\tpath', '/global/pl-PL/'],
+    ])('preserves contextual routing and redirect safety for return destination %s', async (target, expected) => {
+        const response = await submitPasswordSignup(target);
+
+        expect(response.headers.get('Location')).toBe(expected);
+    });
+
+    it.each([
+        ['/global/en-GB/checkout?source=signup#payment', '/shop/global/en-GB/checkout?source=signup#payment'],
+        ['/checkout', '/shop/global/pl-PL/checkout'],
+        ['/shop/checkout?x=1#payment', '/shop/global/pl-PL/shop/checkout?x=1#payment'],
+        ['//evil.example', '/shop/global/pl-PL/'],
+        ['/.//evil.example', '/shop/global/pl-PL/'],
+        ['/\\evil.example', '/shop/global/pl-PL/'],
+    ])('validates the application-relative destination with an MRT base %s', async (target, expected) => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        const response = await submitPasswordSignup(target);
+        expect(response.headers.get('Location')).toBe(expected);
+    });
+
+    it.each([
+        ['password', 'Close'],
+        ['password', 'Complete verification'],
+        ['passwordless', 'Complete verification'],
+    ])('honors an explicit alternate locale through the %s OTP flow on %s', async (registrationMode, button) => {
+        const target = '/global/en-GB/checkout?source=signup#payment';
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        vi.mocked(requestOtp).mockResolvedValue(undefined);
+        vi.mocked(authorizePasswordless).mockResolvedValue({ data: '', response: new Response() });
+        const signupResponse = await action(
+            createActionArgs<SignupRoute.ActionArgs>(
+                new Request(`http://localhost/shop/global/pl-PL/signup?${new URLSearchParams({ returnUrl: target })}`, {
+                    method: 'POST',
+                    body: new URLSearchParams({
+                        firstName: 'Jane',
+                        lastName: 'Doe',
+                        email: 'jane@example.com',
+                        password: 'Test123!',
+                        confirmPassword: 'Test123!',
+                        registrationMode,
+                    }),
+                }),
+                context,
+                {
+                    params: {},
+                    pattern: '/:siteId/:localeId/signup',
+                }
+            )
+        );
+        expect(signupResponse).toBeInstanceOf(Response);
+        const otpUrl = new URL((signupResponse as Response).headers.get('Location') ?? '', 'http://localhost');
+        expect(otpUrl.pathname).toBe('/shop/global/pl-PL/signup');
+        expect(otpUrl.searchParams.get('otp')).toBe('true');
+        const data = await loader(
+            createLoaderArgs<SignupRoute.LoaderArgs>(new Request(otpUrl), context, {
+                params: {},
+                pattern: '/:siteId/:localeId/signup',
+            })
+        );
+        expect(data).not.toBeInstanceOf(Response);
+        vi.unstubAllGlobals();
+        useRealNavigate = true;
+        const config = mockGetConfig<AppConfig>(context);
+        const current = context.get(siteContext);
+        if (!current) throw new Error('Expected the signup site context');
+        const router = createMemoryRouter(
+            [
+                { path: '/global/pl-PL/signup', element: <Signup loaderData={data as typeof defaultLoaderData} /> },
+                { path: '*', element: <p>Destination reached</p> },
+            ],
+            { basename: '/shop', initialEntries: ['/shop/global/pl-PL/signup'] }
+        );
+        try {
+            render(
+                <AllProvidersWrapper config={config}>
+                    <SiteProvider site={current.site} locale={current.locale} language="pl-PL" currency="PLN">
+                        <RouterProvider router={router} />
+                    </SiteProvider>
+                </AllProvidersWrapper>
+            );
+            await userEvent.setup().click(await screen.findByRole('button', { name: button }));
+            await screen.findByText('Destination reached');
+            expect(router.state.location.pathname).toBe('/shop/global/en-GB/checkout');
+            expect(router.state.location.search).toBe('?source=signup');
+            expect(router.state.location.hash).toBe('#payment');
+        } finally {
+            router.dispose();
+            useRealNavigate = false;
+        }
+    });
+
+    it.each([
+        {
+            prefix: '/:siteId',
+            search: '?locale=:localeId',
+            signupPath: '/global/signup?locale=pl-PL',
+            target: '/global/checkout?locale=en-GB#payment',
+        },
+        {
+            prefix: '/:localeId',
+            search: '?site=:siteId',
+            signupPath: '/pl-PL/signup?site=global',
+            target: '/en-US/checkout?site=us#payment',
+        },
+        {
+            prefix: '/',
+            search: '?site=:siteId&locale=:localeId',
+            signupPath: '/signup?site=global&locale=pl-PL',
+            target: '/checkout?site=us&locale=en-US#payment',
+        },
+    ])('preserves configured query identity through signup and its OTP loader for $target', async ({
+        prefix,
+        search,
+        signupPath,
+        target,
+    }) => {
+        const queryContext = createTestContext({
+            locale: 'pl-PL',
+            appConfig: {
+                url: { prefix, search },
+                localeAliasMap: { 'en-US': 'english' },
+                siteDetectionConfig: { order: ['path', 'querystring', 'cookie', 'header'], lookupQuerystring: 'site' },
+                localeDetectionConfig: {
+                    order: ['path', 'querystring', 'cookie', 'header'],
+                    lookupQuerystring: 'locale',
+                    lookupFromPathIndex: prefix === '/:localeId' ? 0 : 1,
+                },
+            },
+        });
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        vi.mocked(requestOtp).mockResolvedValue(undefined);
+        const requestUrl = new URL(signupPath, 'http://localhost');
+        requestUrl.searchParams.set('returnUrl', target);
+        const response = await action(
+            createActionArgs<SignupRoute.ActionArgs>(
+                new Request(requestUrl, {
+                    method: 'POST',
+                    body: new URLSearchParams({
+                        firstName: 'Jane',
+                        lastName: 'Doe',
+                        email: 'jane@example.com',
+                        password: 'Test123!',
+                        confirmPassword: 'Test123!',
+                        registrationMode: 'password',
+                    }),
+                }),
+                queryContext,
+                {
+                    params: {},
+                    pattern: '/signup',
+                }
+            )
+        );
+        expect(response).toBeInstanceOf(Response);
+        const otpUrl = new URL((response as Response).headers.get('Location') ?? '', 'http://localhost');
+        expect(otpUrl.searchParams.get('otp')).toBe('true');
+        const data = await loader(
+            createLoaderArgs<SignupRoute.LoaderArgs>(new Request(otpUrl), queryContext, {
+                params: {},
+                pattern: '/signup',
+            })
+        );
+        expect(data).toMatchObject({ returnUrl: target });
+    });
+
+    describe.each([
+        {
+            name: 'query-only identity',
+            prefix: '/',
+            search: '?site=:siteId&locale=:localeId',
+            basePath: '',
+            signupPath: '/signup?site=RefArchGlobal&locale=pl-PL',
+            expectedPath: '/signup',
+            expectedHome: '/?site=global&locale=polish',
+        },
+        {
+            name: 'query-only aliases with MRT',
+            prefix: '/',
+            search: '?site=:siteId&locale=:localeId',
+            basePath: '/shop',
+            signupPath: '/shop/signup?site=global&locale=polish',
+            expectedPath: '/shop/signup',
+            expectedHome: '/?site=global&locale=polish',
+        },
+        {
+            name: 'site path and locale query',
+            prefix: '/:siteId',
+            search: '?locale=:localeId',
+            basePath: '',
+            signupPath: '/global/signup?locale=polish',
+            expectedPath: '/global/signup',
+            expectedHome: '/global/?locale=polish',
+        },
+        {
+            name: 'site path and locale query with MRT alias collision',
+            prefix: '/:siteId',
+            search: '?locale=:localeId',
+            basePath: '/global',
+            signupPath: '/global/global/signup?locale=polish',
+            expectedPath: '/global/global/signup',
+            expectedHome: '/global/?locale=polish',
+        },
+        {
+            name: 'locale path and site query',
+            prefix: '/:localeId',
+            search: '?site=:siteId',
+            basePath: '',
+            signupPath: '/polish/signup?site=global',
+            expectedPath: '/polish/signup',
+            expectedHome: '/polish/?site=global',
+        },
+        {
+            name: 'locale path and site query with MRT',
+            prefix: '/:localeId',
+            search: '?site=:siteId',
+            basePath: '/shop',
+            signupPath: '/shop/polish/signup?site=global',
+            expectedPath: '/shop/polish/signup',
+            expectedHome: '/polish/?site=global',
+        },
+        {
+            name: 'query-first global path and US query',
+            prefix: '/:siteId/:localeId',
+            search: '?site=:siteId&locale=:localeId',
+            basePath: '',
+            signupPath: '/global/pl-PL/signup?site=us&locale=en-US',
+            expectedPath: '/us/en-US/signup',
+            expectedHome: '/us/en-US/?site=us&locale=en-US',
+            queryFirst: true,
+            siteId: 'RefArch',
+            localeId: 'en-US',
+        },
+        {
+            name: 'query-first US path and global query with MRT aliases',
+            prefix: '/:siteId/:localeId',
+            search: '?site=:siteId&locale=:localeId',
+            basePath: '/shop',
+            signupPath: '/shop/us/en-US/signup?site=global&locale=polish',
+            expectedPath: '/shop/global/polish/signup',
+            expectedHome: '/global/polish/?site=global&locale=polish',
+            queryFirst: true,
+            siteId: 'RefArchGlobal',
+            localeId: 'pl-PL',
+        },
+    ])('OTP continuation with $name', ({
+        prefix,
+        search,
+        basePath,
+        signupPath,
+        expectedPath,
+        expectedHome,
+        queryFirst = false,
+        siteId = 'RefArchGlobal',
+        localeId = 'pl-PL',
+    }) => {
+        it.each([
+            'password',
+            'passwordless',
+        ])('retains the resolved site and locale after %s signup without a return URL or cookies', async (registrationMode) => {
+            // Losing configured query identity must fail at fresh runtime resolution, before the loader.
+            vi.stubGlobal('window', undefined);
+            vi.stubEnv('MRT_ENV_BASE_PATH', basePath);
+            mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+            vi.mocked(requestOtp).mockResolvedValue(undefined);
+            vi.mocked(authorizePasswordless).mockResolvedValue({ data: '', response: new Response() });
+            const actionContext = createTestContext({
+                appConfig: {
+                    defaultSiteId: 'RefArch',
+                    url: { prefix, search },
+                    localeAliasMap: { 'pl-PL': 'polish' },
+                    siteDetectionConfig: {
+                        order: queryFirst
+                            ? ['querystring', 'path']
+                            : prefix === '/:siteId'
+                              ? ['path']
+                              : ['querystring'],
+                        lookupQuerystring: 'site',
+                        lookupFromPathIndex: 0,
+                    },
+                    localeDetectionConfig: {
+                        order: queryFirst
+                            ? ['querystring', 'path']
+                            : prefix === '/:localeId'
+                              ? ['path']
+                              : ['querystring'],
+                        lookupQuerystring: 'locale',
+                        lookupFromPathIndex: prefix === '/:siteId/:localeId' ? 1 : 0,
+                    },
+                },
+            });
+            const config = mockGetConfig<AppConfig>(actionContext);
+            const settings = createSiteSettings({
+                sites: config.commerce.sites.map((site) => ({
+                    ...site,
+                    alias: config.siteAliasMap?.[site.id],
+                    supportedLocales: site.supportedLocales.map((locale) => ({
+                        ...locale,
+                        alias: config.localeAliasMap?.[locale.id],
+                    })),
+                })),
+                defaultSiteId: config.defaultSiteId,
+                defaultLocale: 'en-US',
+                siteDetectionConfig: config.siteDetectionConfig,
+                localeDetectionConfig: config.localeDetectionConfig,
+            });
+            const requestUrl = new URL(signupPath, 'http://localhost');
+            // Unconfigured query fields must not survive the same-page continuation.
+            requestUrl.searchParams.set('campaign', 'discard-me');
+            requestUrl.searchParams.set('siteId', 'us');
+            const request = new Request(requestUrl, {
+                method: 'POST',
+                body: new URLSearchParams({
+                    firstName: 'Jane',
+                    lastName: 'Doe',
+                    email: 'jane@example.com',
+                    password: 'Test123!',
+                    confirmPassword: 'Test123!',
+                    registrationMode,
+                }),
+            });
+            const initialIdentity = await resolveSiteContext(request, settings);
+            expect(initialIdentity).toMatchObject({ site: { id: siteId }, locale: { id: localeId } });
+            actionContext.set(siteContext, {
+                ...initialIdentity,
+                siteCookie: settings.siteCookie,
+                localeCookie: settings.localeCookie,
+                currencyCookie: settings.currencyCookie,
+            });
+            const response = await action(
+                createActionArgs<SignupRoute.ActionArgs>(request, actionContext, { pattern: '/signup' })
+            );
+            expect(response).toBeInstanceOf(Response);
+            const otpRequest = new Request(
+                new URL((response as Response).headers.get('Location') ?? '', 'http://localhost')
+            );
+            expect(otpRequest.headers.get('Cookie')).toBeNull();
+            const continuationIdentity = await resolveSiteContext(otpRequest, settings);
+            expect(continuationIdentity).toMatchObject({ site: { id: siteId }, locale: { id: localeId } });
+            const otpUrl = new URL(otpRequest.url);
+            expect(otpUrl.pathname).toBe(expectedPath);
+            expect(Object.fromEntries(otpUrl.searchParams)).toMatchObject({
+                otp: 'true',
+                email: 'jane@example.com',
+                returnUrl: '/',
+                registrationMode,
+            });
+            expect(otpUrl.searchParams.has('campaign')).toBe(false);
+            expect(otpUrl.searchParams.has('siteId')).toBe(false);
+            if (registrationMode === 'passwordless') {
+                expect(otpUrl.searchParams.get('firstName')).toBe('Jane');
+                expect(otpUrl.searchParams.get('lastName')).toBe('Doe');
+                expect((response as Response).headers.get('Set-Cookie')).toContain('cc-pwdless-email');
+            }
+            const continuationContext = createTestContext({ appConfig: config });
+            continuationContext.set(siteContext, {
+                ...continuationIdentity,
+                siteCookie: settings.siteCookie,
+                localeCookie: settings.localeCookie,
+                currencyCookie: settings.currencyCookie,
+            });
+            const data = await loader(
+                createLoaderArgs<SignupRoute.LoaderArgs>(otpRequest, continuationContext, { pattern: '/signup' })
+            );
+            expect(data).toMatchObject({
+                showOTPModal: true,
+                email: 'jane@example.com',
+                registrationMode,
+                returnUrl: expectedHome,
+            });
+        });
+    });
+
+    it('preserves an application-relative site alias that matches the deployment base', async () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/global');
+        const response = await submitPasswordSignup('/global/en-GB/checkout?source=signup#payment');
+        expect(response.headers.get('Location')).toBe('/global/global/en-GB/checkout?source=signup#payment');
+    });
+
+    it('keeps MRT and site-alias collisions intact across the OTP query and loader', async () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/global');
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        vi.mocked(requestOtp).mockResolvedValue(undefined);
+        const response = await submitPasswordSignup('/global/en-GB/checkout?source=signup#payment');
+        const otpUrl = new URL(response.headers.get('Location') ?? '', 'http://localhost');
+        const data = await loader(
+            createLoaderArgs<SignupRoute.LoaderArgs>(new Request(otpUrl), context, {
+                params: {},
+                pattern: '/:siteId/:localeId/signup',
+            })
+        );
+        expect(data).toMatchObject({ returnUrl: '/global/en-GB/checkout?source=signup#payment' });
+    });
+
+    it('preserves the deployment basename after successful password signup', async () => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+
+        const response = await submitPasswordSignup();
+
+        expect(response.headers.get('Location')).toBe('/shop/global/pl-PL/');
+    });
+
+    it.each([
+        ['/?source=signup', '/global/pl-PL/?source=signup&wishlistMerge=success'],
+        [
+            '/global/en-GB/checkout?source=signup#payment',
+            '/global/en-GB/checkout?source=signup&wishlistMerge=success#payment',
+        ],
+    ])('preserves the destination, merge flag, and cookie after merging the guest wishlist for %s', async (target, expected) => {
+        vi.mocked(captureGuestWishlistSnapshot).mockResolvedValue({
+            guestCustomerId: 'guest-customer',
+            guestListId: 'guest-list',
+            items: [{ productId: 'product-1', quantity: 1, priority: 1, public: false }],
+        });
+        vi.mocked(mergeWishlist).mockResolvedValue({
+            merged: 1,
+            skipped: 0,
+            failed: 0,
+            mergedProductIds: ['product-1'],
+            skippedProductIds: [],
+            failedProductIds: [],
+        });
+
+        const response = await submitPasswordSignup(target);
+
+        expect(response.headers.get('Location')).toBe(expected);
+        const cookie = response.headers.get('Set-Cookie');
+        expect(cookie).toContain('wishlist_merge_');
+        expect(cookie).toContain('Path=/');
+        expect(cookie).toContain('Max-Age=60');
+        expect(decodeURIComponent(cookie ?? '')).toContain('"mergedProductIds":["product-1"]');
+    });
+
+    it('preserves the non-default locale when the OTP request fails after password signup', async () => {
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        vi.mocked(requestOtp).mockRejectedValue(new Error('OTP service unavailable'));
+
+        const response = await submitPasswordSignup();
+
+        expect(response.headers.get('Location')).toBe('/global/pl-PL/');
+    });
+
+    it('keeps a successful OTP request on the same contextual signup page', async () => {
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true });
+        vi.mocked(requestOtp).mockResolvedValue(undefined);
+
+        const response = await submitPasswordSignup();
+        const location = new URL(response.headers.get('Location') ?? '', 'http://localhost');
+
+        expect(location.pathname).toBe('/global/pl-PL/signup');
+        expect(location.searchParams.get('otp')).toBe('true');
+        expect(location.searchParams.get('returnUrl')).toBe('/');
+    });
+
+    it('preserves the non-default locale after successful password signup', async () => {
+        const response = await submitPasswordSignup();
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get('Location')).toBe('/global/pl-PL/');
     });
 });

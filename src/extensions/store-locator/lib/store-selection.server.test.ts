@@ -35,6 +35,7 @@ import { createApiClients } from '@/lib/api-clients.server';
 import { getAuth, updateAuth } from '@/middlewares/auth.server';
 import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
 import { buildMockTokenResponse } from '@/test-utils/auth';
+import { mockAltSiteObject } from '@/test-utils/config';
 import {
     selectedStoreMiddleware,
     selectedStoreContext,
@@ -118,8 +119,13 @@ const missing = () =>
 function context() {
     const ctx = new RouterContextProvider();
     ctx.set(siteContext, {
-        site: { id: 'GroceryNext' },
-        locale: { id: 'en-US' },
+        site: {
+            ...mockAltSiteObject,
+            id: 'GroceryNext',
+            supportedLocales: [...mockAltSiteObject.supportedLocales, { id: 'fr-FR', preferredCurrency: 'EUR' }],
+            supportedCurrencies: [...mockAltSiteObject.supportedCurrencies, 'EUR'],
+        },
+        locale: { id: 'en-US', preferredCurrency: 'USD' },
         currency: 'USD',
     } as SiteContext);
     return ctx;
@@ -449,7 +455,7 @@ describe('server-owned store validation cache', () => {
             const site = structuredClone(ctx.get(siteContext));
             if (!site) throw new Error('Expected site context');
             if (scope === 'site') site.site.id = 'OtherSite';
-            if (scope === 'locale') site.locale.id = 'fr-FR';
+            if (scope === 'locale') site.locale = { id: 'fr-FR', preferredCurrency: 'EUR' };
             if (scope === 'currency') site.currency = 'EUR';
             ctx.set(siteContext, site);
         }

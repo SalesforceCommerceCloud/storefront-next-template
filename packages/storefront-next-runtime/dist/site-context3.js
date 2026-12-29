@@ -239,15 +239,24 @@ function buildUrl({ to, urlConfig, params }) {
 		pathname,
 		prefix: pathPrefix
 	})}` : pathname;
-	const searchParams = new URLSearchParams(existingSearch);
+	let searchFields = existingSearch ? existingSearch.split("&") : [];
 	if (urlConfig.search) {
 		const searchConfig = parseSearchConfig(urlConfig.search);
-		for (const [queryKey, value] of Object.entries(searchConfig)) if (value.startsWith(":")) {
-			const paramValue = params[value.slice(1)];
-			if (paramValue) searchParams.set(queryKey, paramValue);
-		} else searchParams.set(queryKey, value);
+		for (const [queryKey, value] of Object.entries(searchConfig)) {
+			const replacement = value.startsWith(":") ? params[value.slice(1)] : value;
+			if (value.startsWith(":") && !replacement) continue;
+			const encoded = new URLSearchParams([[queryKey, replacement]]).toString();
+			let replaced = false;
+			searchFields = searchFields.flatMap((field) => {
+				if (new URLSearchParams(`key=${field.split("=", 1)[0]}`).get("key") !== queryKey) return [field];
+				if (replaced) return [];
+				replaced = true;
+				return [encoded];
+			});
+			if (!replaced) searchFields.push(encoded);
+		}
 	}
-	const search = searchParams.toString();
+	const search = searchFields.join("&");
 	return `${path}${search ? `?${search}` : ""}${hash}`;
 }
 
@@ -314,6 +323,130 @@ async function resolveSite(request, settings) {
 }
 
 //#endregion
+//#region src/site-context/locale-detection.ts
+/**
+* Read locale from cookie.
+*/
+async function readLocaleFromCookie(request, cookie) {
+	return readCookieFromRequest(request, cookie);
+}
+/**
+* Get locale object using the locale id or alias.
+* 1. Check localeIdOrAlias against each locale's alias; if matched, return that locale.
+* 2. Else check against each locale's id; if matched, return that locale.
+* 3. If no match, return null (caller should use defaultLocale).
+*
+* @param localeIdentifier - The locale id or alias to get the locale from. Null is allowed because this may come from
+* extrenal sources such as cookies, headers, or query parameters.
+* @param locales - The list of locales to search through.
+* @returns The locale object if found, otherwise null.
+*/
+function getLocaleFromIdOrAlias(localeIdentifier, locales) {
+	if (!localeIdentifier) return null;
+	return locales.find((locale) => locale.alias === localeIdentifier || locale.id === localeIdentifier) ?? null;
+}
+/**
+* Resolve locale using the configured detection order.
+* Returns the first valid locale from the first source that yields a valid value.
+*/
+async function resolveLocale(request, settings, site) {
+	const { localeDetectionConfig, localeCookie } = settings;
+	const { defaultLocale, supportedLocales } = site;
+	let locale = null;
+	const requestUrl = new URL(request.url);
+	const basePathOffset = process.env.MRT_ENV_BASE_PATH ? process.env.MRT_ENV_BASE_PATH.split("/").filter(Boolean).length : 0;
+	const resolvers = {
+		path: () => Promise.resolve(lookupFromPath(requestUrl.pathname, localeDetectionConfig.lookupFromPathIndex + basePathOffset)),
+		querystring: () => Promise.resolve(requestUrl.searchParams.get(localeDetectionConfig.lookupQuerystring)),
+		header: () => Promise.resolve(request.headers.get(localeDetectionConfig.lookupHeader)),
+		cookie: async () => readLocaleFromCookie(request, localeCookie)
+	};
+	for (const method of localeDetectionConfig.order) {
+		const resolvedLocale = getLocaleFromIdOrAlias(await resolvers[method]?.(), supportedLocales);
+		if (resolvedLocale) return resolvedLocale;
+	}
+	if (!locale) locale = getLocaleFromIdOrAlias(defaultLocale, supportedLocales);
+	if (!locale) throw new Error(`Default locale ${defaultLocale} not found in the list of supported locales for site ${site.id}.`);
+	return locale;
+}
+
+//#endregion
+//#region src/site-context/resolve-target-identity.ts
+/** Read only identity keys declared by both URL configuration and detection configuration. */
+function extractConfiguredQueryIdentity({ search, urlConfig }, siteDetection, localeDetection) {
+	const identity = {};
+	const query = new URLSearchParams(search.split("#", 1)[0]);
+	for (const [key, value] of new URLSearchParams(urlConfig?.search)) if (value === ":siteId" && key === siteDetection.lookupQuerystring || value === ":localeId" && key === localeDetection.lookupQuerystring) {
+		const reference = query.get(key);
+		if (reference) identity[value.slice(1)] = reference;
+	}
+	return identity;
+}
+/** Recognize known pathname identity independently of the winning destination identity. */
+function hasConfiguredPathPrefix(explicit, selectedSite, sites) {
+	const pathnameSite = getSiteFromIdOrAlias(explicit.siteId ?? null, sites);
+	const validSite = !explicit.siteId || Boolean(pathnameSite);
+	const sitesForLocalePrefix = explicit.siteId ? [pathnameSite, selectedSite] : [selectedSite, ...sites];
+	const validLocale = !explicit.localeId || sitesForLocalePrefix.some((site) => site && getLocaleFromIdOrAlias(explicit.localeId, site.supportedLocales));
+	return Boolean(validSite && validLocale && (explicit.siteId || explicit.localeId));
+}
+/**
+* Select destination identity in configured detection order, returning overrides only.
+* Only pathname and allowlisted query identity participate; cookies/headers are represented by
+* `current`. Path-prefix recognition is independent of the winning identity, so a valid source
+* prefix remains recognized when query-first detection selects another site with different locales.
+* Alias maps supplement catalog aliases. This pure helper does not validate redirect safety,
+* remove deployment basenames, or build URLs.
+*/
+function resolveTargetIdentity(input) {
+	const { pathname, urlConfig, current, siteAliasMap, localeAliasMap } = input;
+	const withAliases = (site) => ({
+		...site,
+		alias: siteAliasMap?.[site.id] ?? site.alias,
+		supportedLocales: site.supportedLocales.map((locale) => ({
+			...locale,
+			alias: localeAliasMap?.[locale.id] ?? locale.alias
+		}))
+	});
+	const sites = input.sites.map(withAliases);
+	const currentSite = sites.find((site) => site.id === current.site.id) ?? withAliases(current.site);
+	const explicit = extractPrefixParamValues({
+		pathname,
+		prefix: urlConfig?.prefix ?? ""
+	});
+	const siteDetection = resolveSiteDetectionConfig(input.siteDetectionConfig);
+	const localeDetection = resolveLocaleDetectionConfig(input.localeDetectionConfig);
+	const sources = {
+		path: explicit,
+		querystring: extractConfiguredQueryIdentity(input, siteDetection, localeDetection)
+	};
+	const siteCandidates = siteDetection.order.map((method) => {
+		const reference = sources[method]?.siteId;
+		return {
+			method,
+			reference,
+			site: getSiteFromIdOrAlias(reference ?? null, sites)
+		};
+	});
+	const hasExplicitPrefix = hasConfiguredPathPrefix(explicit, siteCandidates.find((candidate) => candidate.reference && candidate.site)?.site ?? currentSite, sites);
+	if (!hasExplicitPrefix) sources.path = {};
+	const destinationSite = siteCandidates.find((candidate) => candidate.reference && candidate.site && (candidate.method !== "path" || hasExplicitPrefix));
+	const selectedSite = destinationSite?.site ?? currentSite;
+	const destinationLocale = localeDetection.order.map((method) => sources[method]?.localeId).find((reference) => reference && getLocaleFromIdOrAlias(reference, selectedSite.supportedLocales));
+	const params = {};
+	if (destinationSite?.reference) params.siteId = destinationSite.reference;
+	if (destinationLocale) params.localeId = destinationLocale;
+	else if (destinationSite?.reference) {
+		const fallbackLocale = selectedSite.supportedLocales.find((locale) => locale.id === current.locale.id)?.id ?? selectedSite.defaultLocale;
+		params.localeId = localeAliasMap?.[fallbackLocale] ?? fallbackLocale;
+	}
+	return {
+		hasExplicitPrefix,
+		params
+	};
+}
+
+//#endregion
 //#region src/site-context/cookies.ts
 /**
 * Base cookie options for site context cookies (site, locale, currency).
@@ -370,54 +503,6 @@ function createCurrencyCookie(name, options) {
 * This is necessary because findLocale() only receives the Request object, not the router context.
 */
 const requestToLocaleMap = /* @__PURE__ */ new WeakMap();
-
-//#endregion
-//#region src/site-context/locale-detection.ts
-/**
-* Read locale from cookie.
-*/
-async function readLocaleFromCookie(request, cookie) {
-	return readCookieFromRequest(request, cookie);
-}
-/**
-* Get locale object using the locale id or alias.
-* 1. Check localeIdOrAlias against each locale's alias; if matched, return that locale.
-* 2. Else check against each locale's id; if matched, return that locale.
-* 3. If no match, return null (caller should use defaultLocale).
-*
-* @param localeIdentifier - The locale id or alias to get the locale from. Null is allowed because this may come from
-* extrenal sources such as cookies, headers, or query parameters.
-* @param locales - The list of locales to search through.
-* @returns The locale object if found, otherwise null.
-*/
-function getLocaleFromIdOrAlias(localeIdentifier, locales) {
-	if (!localeIdentifier) return null;
-	return locales.find((locale) => locale.alias === localeIdentifier || locale.id === localeIdentifier) ?? null;
-}
-/**
-* Resolve locale using the configured detection order.
-* Returns the first valid locale from the first source that yields a valid value.
-*/
-async function resolveLocale(request, settings, site) {
-	const { localeDetectionConfig, localeCookie } = settings;
-	const { defaultLocale, supportedLocales } = site;
-	let locale = null;
-	const requestUrl = new URL(request.url);
-	const basePathOffset = process.env.MRT_ENV_BASE_PATH ? process.env.MRT_ENV_BASE_PATH.split("/").filter(Boolean).length : 0;
-	const resolvers = {
-		path: () => Promise.resolve(lookupFromPath(requestUrl.pathname, localeDetectionConfig.lookupFromPathIndex + basePathOffset)),
-		querystring: () => Promise.resolve(requestUrl.searchParams.get(localeDetectionConfig.lookupQuerystring)),
-		header: () => Promise.resolve(request.headers.get(localeDetectionConfig.lookupHeader)),
-		cookie: async () => readLocaleFromCookie(request, localeCookie)
-	};
-	for (const method of localeDetectionConfig.order) {
-		const resolvedLocale = getLocaleFromIdOrAlias(await resolvers[method]?.(), supportedLocales);
-		if (resolvedLocale) return resolvedLocale;
-	}
-	if (!locale) locale = getLocaleFromIdOrAlias(defaultLocale, supportedLocales);
-	if (!locale) throw new Error(`Default locale ${defaultLocale} not found in the list of supported locales for site ${site.id}.`);
-	return locale;
-}
 
 //#endregion
 //#region src/site-context/currency-detection.ts
@@ -661,5 +746,5 @@ function createPreviewRedirect(previewOptions, site, locale) {
 }
 
 //#endregion
-export { serializeContextCookies as a, buildUrl as c, stripPathPrefix as d, resolveLocaleDetectionConfig as f, resolveSiteContext as i, extractPrefixParamValues as l, createSiteSettings as n, siteContext as o, resolveSiteDetectionConfig as p, getSiteContextCookies as r, requestToLocaleMap as s, createSiteContextMiddleware as t, resolvePrefix as u };
+export { serializeContextCookies as a, resolveTargetIdentity as c, resolvePrefix as d, stripPathPrefix as f, resolveSiteContext as i, buildUrl as l, resolveSiteDetectionConfig as m, createSiteSettings as n, siteContext as o, resolveLocaleDetectionConfig as p, getSiteContextCookies as r, requestToLocaleMap as s, createSiteContextMiddleware as t, extractPrefixParamValues as u };
 //# sourceMappingURL=site-context3.js.map

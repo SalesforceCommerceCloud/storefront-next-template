@@ -22,6 +22,7 @@ import { loader } from './_app.p.$';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { authContext } from '@/middlewares/auth.utils';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { mockAltSiteObject } from '@/test-utils/config';
 // @sfdc-extension-block-start SFDC_EXT_RATINGS_REVIEWS
 // @sfdc-extension-line SFDC_EXT_BOPIS
 import { getReviewsSummary } from '@/extensions/ratings-reviews/lib/api/reviews.server';
@@ -242,7 +243,11 @@ describe('Product Route Loaders', () => {
                 return mockAuthSession;
             }
             if (context === siteContext) {
-                return { currency: 'USD', site: { id: 'test-site' }, locale: { id: 'en-US' } };
+                return {
+                    currency: 'USD',
+                    site: { ...mockAltSiteObject, id: 'test-site' },
+                    locale: { id: 'en-US', preferredCurrency: 'USD' },
+                };
             }
             // @sfdc-extension-block-start SFDC_EXT_BOPIS
             if (context === selectedStoreContext) {

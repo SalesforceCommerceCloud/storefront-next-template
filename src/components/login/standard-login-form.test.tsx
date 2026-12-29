@@ -161,6 +161,22 @@ describe('StandardLoginForm', () => {
             expect(passwordlessLink).toHaveAttribute('href', '/global/en-GB/login?mode=passwordless');
         });
 
+        test('preserves the application return target on the signup link', () => {
+            renderWithRouter(<StandardLoginForm {...defaultProps} returnUrl="/global/pl-PL/checkout?step=1#payment" />);
+            expect(screen.getByRole('link', { name: t('login:signUp') })).toHaveAttribute(
+                'href',
+                '/global/en-GB/signup?returnUrl=%2Fglobal%2Fpl-PL%2Fcheckout%3Fstep%3D1%23payment'
+            );
+        });
+
+        test('does not expose an unsafe return target on the signup link', () => {
+            renderWithRouter(<StandardLoginForm {...defaultProps} returnUrl="https://evil.example" />);
+            expect(screen.getByRole('link', { name: t('login:signUp') })).toHaveAttribute(
+                'href',
+                '/global/en-GB/signup'
+            );
+        });
+
         test('preserves returnUrl and pending action params when switching mode', () => {
             renderWithRouter(<StandardLoginForm isPasswordlessEnabled={true} />, [
                 '/login?returnUrl=%2Fproduct%2F123&action=addToWishlist&actionParams=%7B%22productId%22%3A%22123%22%7D',

@@ -19,6 +19,7 @@ import { expect, test, vi } from 'vitest';
 import type { RouterContextProvider } from 'react-router';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { mockAltSiteObject } from '@/test-utils/config';
 import { loader } from '@/routes/_app.p.$';
 import { resolvePdpSections } from '@/extensions/product-content/lib/pdp-sections';
 
@@ -73,7 +74,11 @@ test('uses the actual fashion product-backed selector without content requests o
                 };
             }
             if (key === siteContext) {
-                return { currency: 'USD', site: { id: 'test-site' }, locale: { id: 'en-US' } };
+                return {
+                    currency: 'USD',
+                    site: { ...mockAltSiteObject, id: 'test-site' },
+                    locale: { id: 'en-US', preferredCurrency: 'USD' },
+                };
             }
             return undefined;
         },

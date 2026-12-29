@@ -26,6 +26,7 @@ import { FormSubmitButton } from '@/components/buttons/form-submit-button';
 import { useTranslation } from 'react-i18next';
 import { getLoginModeHref } from './get-login-mode-href';
 import { routes } from '@/route-paths';
+import { getSafeReturnUrl } from '@/lib/utils';
 
 interface StandardLoginFormProps {
     error?: string;
@@ -64,6 +65,7 @@ export default function StandardLoginForm({
     Form = RouterForm,
     skipDocumentRedirect = false,
 }: StandardLoginFormProps): ReactElement {
+    const safeReturnUrl = getSafeReturnUrl(returnUrl, '');
     const formRef = useRef<HTMLFormElement>(null);
     const location = useLocation();
     const { t } = useTranslation('login');
@@ -146,7 +148,13 @@ export default function StandardLoginForm({
                 </Link>
                 <p className="text-sm text-muted-foreground">
                     {t('noAccountQuestion')}
-                    <Link to={routes.signup} className="font-medium text-primary hover:underline">
+                    <Link
+                        to={
+                            safeReturnUrl
+                                ? `${routes.signup}?${new URLSearchParams({ returnUrl: safeReturnUrl })}`
+                                : routes.signup
+                        }
+                        className="font-medium text-primary hover:underline">
                         {t('signUp')}
                     </Link>
                 </p>
