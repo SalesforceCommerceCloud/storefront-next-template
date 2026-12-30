@@ -151,6 +151,53 @@ describe('useLoadMoreProducts', () => {
         expect(params.get('offset')).toBe('26');
     });
 
+    it('advances past products hidden from search results in the batch', () => {
+        setFetcher({
+            state: 'idle',
+            data: {
+                hits: [{ productId: 'p25' }, { productId: 'p27' }],
+                total: 218,
+                offset: 24,
+                limit: 3,
+                returnedCount: 3,
+            },
+        });
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended).toHaveLength(2);
+
+        act(() => result.current.loadMore());
+        const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
+        expect(params.get('offset')).toBe('27');
+    });
+
+    it('advances past a batch whose products were all hidden from search results', () => {
+        setFetcher({
+            state: 'idle',
+            data: { hits: [], total: 218, offset: 24, limit: 24, returnedCount: 24 },
+        });
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+
+        expect(result.current.appended).toHaveLength(0);
+
+        act(() => result.current.loadMore());
+        const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
+        expect(params.get('offset')).toBe('48');
+    });
+
+    it('stops offering more once the windows reach the total, even when hidden products kept the count below it', () => {
+        setFetcher({
+            state: 'idle',
+            data: { hits: [{ productId: 'p25' }], total: 30, offset: 24, limit: 24, returnedCount: 6 },
+        });
+        const { result } = renderHook(() => useLoadMoreProducts({ ...baseOptions, total: 30 }));
+
+        expect(result.current.loadedCount).toBe(25);
+        expect(result.current.hasMore).toBe(false);
+        act(() => result.current.loadMore());
+        expect(fetcher.load).not.toHaveBeenCalled();
+    });
+
     it('reports a successful shopper-initiated batch', () => {
         const onLoad = vi.fn();
         const { result, rerender } = renderHook(() => useLoadMoreProducts({ ...baseOptions, onLoad }));
@@ -505,6 +552,24 @@ describe('useLoadMoreProducts back-navigation restore', () => {
 
         const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
         expect(params.get('offset')).toBe('26');
+    });
+
+    it('saves the offset after a batch whose products were all hidden, so a restore skips that window', () => {
+        setFetcher({ data: batch });
+        const first = renderHook(() => useLoadMoreProducts(baseOptions));
+        act(() => setFetcher({ data: { hits: [], total: 218, offset: 26, limit: 24, returnedCount: 24 } }));
+        first.rerender();
+        first.unmount();
+
+        expect(readListingLoadMore('k1', validity)?.nextOffset).toBe(50);
+
+        fetcher = { state: 'idle', data: undefined, load: vi.fn() };
+        vi.mocked(useFetcher).mockReturnValue(fetcher as never);
+        const { result } = renderHook(() => useLoadMoreProducts(baseOptions));
+        act(() => result.current.loadMore());
+
+        const params = new URLSearchParams((fetcher.load.mock.calls[0][0] as string).split('?')[1]);
+        expect(params.get('offset')).toBe('50');
     });
 
     it('does not de-duplicate restored products against a new batch twice', () => {

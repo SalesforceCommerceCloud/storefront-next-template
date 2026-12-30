@@ -24,6 +24,7 @@ import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { LocalInventoryError } from '@/lib/product/local-inventory-error';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
 import { loader, action } from './resource.category-products';
+import { recordReturnedHitCount } from '@/lib/api/search-returned-count.server';
 
 vi.mock('@/lib/product/local-inventory.server', async (original) => ({
     ...(await original<Record<string, unknown>>()),
@@ -116,6 +117,20 @@ describe('resource.category-products', () => {
         expect(fetchSearchProducts).not.toHaveBeenCalled();
     });
 
+    it('returns the positions the window consumed, counting products hidden from search results', async () => {
+        vi.mocked(fetchSearchProducts).mockResolvedValue(
+            recordReturnedHitCount(
+                { hits: [{ productId: 'p1' }, { productId: 'p3' }], total: 218, offset: 24 } as never,
+                3
+            )
+        );
+
+        const response = await invoke(buildRequest({ offset: '24', limit: '3', refine: ['cgid=womens'] }));
+
+        const body = await response.json();
+        expect(body).toMatchObject({ hits: [{ productId: 'p1' }, { productId: 'p3' }], offset: 24, returnedCount: 3 });
+    });
+
     it('fetches with the parsed offset/limit/sort/refine and returns hits + total', async () => {
         vi.mocked(fetchSearchProducts).mockResolvedValue({
             hits: [{ productId: 'p1' }, { productId: 'p2' }],
@@ -130,7 +145,13 @@ describe('resource.category-products', () => {
         expect(response.status).toBe(200);
         expect(response.headers.get('Cache-Control')).toBe('no-store');
         const body = await response.json();
-        expect(body).toEqual({ hits: [{ productId: 'p1' }, { productId: 'p2' }], total: 218, offset: 24, limit: 24 });
+        expect(body).toEqual({
+            hits: [{ productId: 'p1' }, { productId: 'p2' }],
+            total: 218,
+            offset: 24,
+            limit: 24,
+            returnedCount: 2,
+        });
 
         expect(fetchSearchProducts).toHaveBeenCalledWith(
             expect.anything(),

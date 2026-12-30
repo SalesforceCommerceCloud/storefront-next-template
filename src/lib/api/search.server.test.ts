@@ -18,8 +18,10 @@ import { createApiClients } from '@/lib/api-clients.server';
 import { createTestContext as createBaseTestContext } from '@/lib/test-utils';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
 import { fetchSearchProducts } from './search.server';
+import { getReturnedHitCount } from './search-returned-count.server';
 import { ApiError } from '@/scapi';
 import { NormalizedApiError } from './normalized-api-error';
+import { setContextDegraded } from '@/lib/auth/context-readiness.server';
 
 // These cases cover site search defaults; local-inventory.server.test.ts covers selected-store scoping.
 function createTestContext(...args: Parameters<typeof createBaseTestContext>) {
@@ -94,6 +96,49 @@ describe('', () => {
             });
             expect(mockProductSearch.mock.calls[0][0].params.query).not.toHaveProperty('perPricebook');
             expect(result).toEqual(mockResult);
+        });
+
+        it('records the hits returned before hidden products are filtered out', async () => {
+            const mockContext = createTestContext({ currency: 'EUR' });
+            mockProductSearch.mockResolvedValue({
+                data: {
+                    hits: [
+                        { productId: 'a' },
+                        { productId: 'hidden', representedProduct: { c_hideFromSearchResults: true } },
+                        { productId: 'b' },
+                    ],
+                    total: 10,
+                },
+            });
+
+            const result = await fetchSearchProducts(mockContext, { limit: 3 });
+
+            expect(result.hits?.map((hit) => hit.productId)).toEqual(['a', 'b']);
+            expect(getReturnedHitCount(result)).toBe(3);
+        });
+
+        it('records the hits returned for a degraded catalog read', async () => {
+            const mockContext = createTestContext({ currency: 'EUR' });
+            setContextDegraded(mockContext, {
+                status: 'degraded',
+                kind: 'transient',
+                code: 'STORE_CONTEXT_UNAVAILABLE',
+            });
+            mockProductSearch.mockResolvedValue({
+                data: {
+                    hits: [
+                        { productId: 'a' },
+                        { productId: 'hidden', representedProduct: { c_hideFromSearchResults: true } },
+                        { productId: 'b' },
+                    ],
+                    total: 10,
+                },
+            });
+
+            const result = await fetchSearchProducts(mockContext, { limit: 3 });
+
+            expect(result.hits?.map((hit) => hit.productId)).toEqual(['a', 'b']);
+            expect(getReturnedHitCount(result)).toBe(3);
         });
 
         it('requests per-price-book data and page meta tags only when configured', async () => {

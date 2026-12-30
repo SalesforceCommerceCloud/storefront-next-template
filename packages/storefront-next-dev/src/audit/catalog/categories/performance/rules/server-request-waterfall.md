@@ -26,7 +26,7 @@ The calls Storefront Next makes by default are listed below to help you trace. J
 - **Root loader.** No I/O.
 - **`_app` loader (streamed).** `getCategory(root, levels=1)` → `getCategories(children, levels=2)` (chained); `getComponent('header')` and `getComponent('mega-menu')` in parallel, each followed by its component loaders.
 - **Home.** Bare `/` redirects to `/{site}/{locale}/` after the full middleware chain. On the prefixed URL, `getPage('homepage')` is awaited and blocking, followed by its component loaders (streamed). `productSearch(cgid=root)` and `getCategory(root)` start in parallel and stream; `getCategory(root)` is deduped with `_app`.
-- **PLP.** `getCategory`, the critical `productSearch` (first 4 hits) and `getPages(plp)` start in parallel; the loader awaits the category, the critical search and the pages. The non-critical `productSearch` is chained after the critical search and streamed.
+- **PLP.** `getCategory`, the critical `productSearch` (first 4 hits) and `getPages(plp)` start in parallel; the loader awaits the category, the critical search and the pages. The non-critical `productSearch` starts in parallel with the critical search and streams; a third search runs only when the critical page comes back short before the end of the results.
 - **PDP.** `getProduct` (with expansions; it already includes variations, sets, bundles and the primary category) is awaited and blocking. `getPages(pdp)` is chained after it and streamed. A product-recommendations component makes Einstein → `getProducts` (chained, streamed). Reviews, BNPL and product content are mocks with no I/O; default recommendation carousels fetch client-side.
 
 ## Evaluate

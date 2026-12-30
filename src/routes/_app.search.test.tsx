@@ -30,6 +30,7 @@ import SearchPage, {
 import { shouldRevalidate as sharedShouldRevalidate } from '@/lib/revalidation/routes/category';
 import { createLoaderArgs, createTestContext } from '@/lib/test-utils';
 import { fetchSearchProducts } from '@/lib/api/search.server';
+import { recordReturnedHitCount } from '@/lib/api/search-returned-count.server';
 import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
@@ -387,15 +388,71 @@ describe('SearchPage', () => {
             expect(result.searchTerm).toBe('shoes');
         });
 
-        test('starts Page Designer before the critical search resolves', async () => {
+        test('treats a non-numeric offset as the first page', async () => {
+            const args = createLoaderArgs<Route.LoaderArgs>(
+                new Request('https://example.com/search?q=shoes&offset=abc'),
+                mockContext,
+                { pattern: '/search' }
+            );
+
+            await loader(args);
+
+            expect(fetchSearchProducts).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({ limit: 2, offset: 0 })
+            );
+            expect(fetchSearchProducts).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({ limit: 8, offset: 2 })
+            );
+        });
+
+        test('treats a negative offset as the first page', async () => {
+            const args = createLoaderArgs<Route.LoaderArgs>(
+                new Request('https://example.com/search?q=shoes&offset=-5'),
+                mockContext,
+                { pattern: '/search' }
+            );
+
+            await loader(args);
+
+            expect(fetchSearchProducts).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({ limit: 2, offset: 0 })
+            );
+            expect(fetchSearchProducts).toHaveBeenCalledWith(
+                mockContext,
+                expect.objectContaining({ limit: 8, offset: 2 })
+            );
+        });
+
+        test('returns the positions the critical search consumed, counting hidden products', async () => {
+            // One of the two critical positions held a product hidden from search results.
+            vi.mocked(fetchSearchProducts).mockResolvedValueOnce(
+                recordReturnedHitCount({ ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1) }, 2)
+            );
+            const args = createLoaderArgs<Route.LoaderArgs>(
+                new Request('https://example.com/search?q=shoes'),
+                mockContext,
+                { pattern: '/search' }
+            );
+
+            const result = await loader(args);
+
+            expect(result.searchResultCritical.hits).toHaveLength(1);
+            expect(result.criticalReturnedCount).toBe(2);
+        });
+
+        test('starts Page Designer and the non-critical search before the critical search resolves', async () => {
             let resolveCriticalSearch!: (result: ShopperSearch.schemas['ProductSearchResult']) => void;
+            const nonCriticalResult = { ...mockSearchResult, offset: 2 };
             vi.mocked(fetchSearchProducts)
                 .mockReturnValueOnce(
                     new Promise((resolve) => {
                         resolveCriticalSearch = resolve;
                     })
                 )
-                .mockResolvedValueOnce(mockSearchResult);
+                .mockResolvedValueOnce(nonCriticalResult);
             const args = createLoaderArgs<Route.LoaderArgs>(
                 new Request('https://example.com/search?q=shoes'),
                 mockContext,
@@ -404,12 +461,21 @@ describe('SearchPage', () => {
 
             const resultPromise = loader(args);
 
-            expect(fetchSearchProducts).toHaveBeenCalledTimes(1);
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                q: 'shoes',
+                limit: 8,
+                offset: 2,
+                sort: '',
+                refine: [],
+                currency: 'GBP',
+            });
             expect(fetchPageWithComponentData).toHaveBeenCalledTimes(1);
 
             resolveCriticalSearch(mockSearchResult);
-            await resultPromise;
+            const result = await resultPromise;
 
+            await expect(result.searchResultNonCritical).resolves.toBe(nonCriticalResult);
             expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
         });
 
@@ -454,9 +520,8 @@ describe('SearchPage', () => {
 
         test('observes the non-critical search promise immediately so a late rejection cannot go unhandled', async () => {
             // Mirrors entry.server.tsx's stream-timeout abort, which force-rejects any deferred
-            // promise still pending once the SSR stream times out. searchResultNonCritical is
-            // created after the loader's own searchResultCriticalPromise/pagePromise guard already
-            // ran, so it needs this second, separate Promise.allSettled observer.
+            // promise still pending once the SSR stream times out. searchResultNonCritical must be
+            // part of the loader's Promise.allSettled observer alongside the other concurrent requests.
             const allSettledSpy = vi.spyOn(Promise, 'allSettled');
 
             const args = createLoaderArgs<Route.LoaderArgs>(
@@ -467,7 +532,7 @@ describe('SearchPage', () => {
 
             const result = await loader(args);
 
-            expect(allSettledSpy).toHaveBeenCalledWith([result.searchResultNonCritical]);
+            expect(allSettledSpy).toHaveBeenCalledWith(expect.arrayContaining([result.searchResultNonCritical]));
             allSettledSpy.mockRestore();
 
             // The observer must not swallow the rejection: it should still surface to any
@@ -590,9 +655,20 @@ describe('SearchPage', () => {
                 currency: 'GBP',
             });
 
-            // Verify: Non-critical request uses actual returned count (2), not config (4)
-            // This prevents gaps: offset should be 2 (actual), not 4 (config)
+            // Verify: The non-critical request starts with the critical one, from the requested count (4)
             expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                q: 'shoes',
+                limit: 20,
+                offset: 4,
+                sort: '',
+                refine: [],
+                currency: 'GBP',
+            });
+
+            // Verify: The critical page came back short before the end (2 of 25), so the window is fetched again from
+            // the actual returned count (2), not config (4). This prevents gaps: offset should be 2, not 4
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(3);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(3, mockContext, {
                 q: 'shoes',
                 limit: 22, // 24 - 2 (actual) = 22
                 offset: 2, // Starts at 2, not 4 - prevents gap!
@@ -665,11 +741,13 @@ describe('SearchPage', () => {
                 currency: 'GBP',
             });
 
-            // Verify: Non-critical request uses full limit since no critical items returned
+            // Verify: The non-critical request starts with the critical one. No results means the end was reached,
+            // so its (empty) result is used and no further request is sent
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
             expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
                 q: 'shoes',
-                limit: 10, // 10 - 0 = 10 (full limit)
-                offset: 0, // Starts at 0 since no critical items
+                limit: 8,
+                offset: 2,
                 sort: '',
                 refine: [],
                 currency: 'GBP',

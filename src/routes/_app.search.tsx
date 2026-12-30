@@ -30,6 +30,8 @@ import { siteContext, useSite } from '@salesforce/storefront-next-runtime/site-c
 import { getLogger } from '@/lib/logger.server';
 import { getCriticalCount } from '@/lib/product/grid-layout';
 import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
+import { startNonCriticalSearch } from '@/lib/product/split-product-search.server';
+import { getReturnedHitCount } from '@/lib/api/search-returned-count.server';
 import CategoryPagination from '@/components/category-pagination';
 import ActiveFilters from '@/components/category-refinements/active-filters';
 import FiltersButton from '@/components/category-refinements/filters-button';
@@ -87,6 +89,8 @@ export type SearchPageData = {
     searchTerm: string;
     searchResultCritical: ShopperSearch.schemas['ProductSearchResult'];
     searchResultNonCritical: Promise<ShopperSearch.schemas['ProductSearchResult']>;
+    /** Positions the critical search consumed, counting products hidden from search results. */
+    criticalReturnedCount?: number;
     page: Awaited<ReturnType<typeof fetchPageWithComponentData>>;
     pageUrl: string;
     refine: string[];
@@ -106,7 +110,7 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     redirectToCanonicalPath(requestUrl);
     redirectLocalInventorySearch(context, requestUrl);
     const { searchParams } = requestUrl;
-    const offset = parseInt(searchParams.get('offset') || '0', 10);
+    const offset = Math.max(0, parseInt(searchParams.get('offset') || '0', 10) || 0);
     const q = searchParams.get('q') ?? '';
     const sort = searchParams.get('sort') ?? '';
     const refine = searchParams.getAll('refine');
@@ -125,7 +129,7 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
     const limit = config.search.products.hits.limit;
 
     // Ensure criticalCount doesn't exceed limit to prevent negative non-critical limit
-    const criticalCount = getCriticalCount(config.pages.category?.grid, config.search.products.hits.critical ?? 2);
+    const criticalCount = getCriticalCount(config.pages.category?.grid, config.search.products.hits.critical ?? 4);
     const safeCriticalCount = Math.min(criticalCount, limit);
 
     logger.debug('Search: loader starting', { q, offset, sort, refineCount: refine.length });
@@ -137,37 +141,39 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
         refine,
         currency,
     });
+    // The rest of the first page starts now too, so the full grid waits for the slower search, not both in turn.
+    // Its tiles still render after first paint, so the server HTML and LCP are unchanged.
+    const searchResultNonCritical = startNonCriticalSearch({
+        critical: searchResultCriticalPromise,
+        fetchWindow: (window) =>
+            fetchSearchProducts(context, {
+                q,
+                ...window,
+                sort,
+                refine,
+                currency,
+            }),
+        offset,
+        limit,
+        criticalCount: safeCriticalCount,
+    });
     const pagePromise = fetchPageWithComponentData(args, {
         pageId: 'search',
     });
 
-    // Observe both concurrent requests immediately so a failure in either request cannot leave the
-    // other rejection unhandled. Awaiting the original promises still propagates their errors.
-    void Promise.allSettled([searchResultCriticalPromise, pagePromise]);
+    // Observe the concurrent requests immediately so a failure in one cannot leave another rejection unhandled,
+    // including when entry.server.tsx's stream timeout force-rejects a slow non-critical search. Awaiting or
+    // returning the original promises still propagates their errors.
+    //
+    // The footwear PDP's recommendation rails (pdp-recommendations.server.ts) guard the same
+    // stream-timeout crash differently, by racing the promise to a local timeout instead of
+    // observing it, because that path is fine degrading to an empty rail on timeout.
+    void Promise.allSettled([searchResultCriticalPromise, searchResultNonCritical, pagePromise]);
 
     const searchResultCritical = await searchResultCriticalPromise;
     logger.info('Search: results loaded', { query: q, total: searchResultCritical.total, offset });
 
     const pageUrl = buildSeoPageUrl(context, requestUrl);
-    const effectiveCriticalCount = searchResultCritical.hits?.length ?? 0;
-
-    const searchResultNonCritical = fetchSearchProducts(context, {
-        q,
-        limit: limit - effectiveCriticalCount,
-        offset: offset + effectiveCriticalCount,
-        sort,
-        refine,
-        currency,
-    });
-
-    // Observe immediately, same as searchResultCriticalPromise/pagePromise above: this promise is
-    // created after that guard runs, so without its own observer a slow/timed-out SCAPI response
-    // here can still be unhandled when entry.server.tsx's stream timeout force-rejects it.
-    //
-    // The footwear PDP's recommendation rails (pdp-recommendations.server.ts) guard the same
-    // stream-timeout crash differently, by racing the promise to a local timeout instead of
-    // observing it, because that path is fine degrading to an empty rail on timeout.
-    void Promise.allSettled([searchResultNonCritical]);
 
     return {
         // @sfdc-extension-line SFDC_EXT_STORE_LOCATOR
@@ -175,6 +181,7 @@ export async function loader(args: Route.LoaderArgs): Promise<SearchPageData> {
         searchTerm: q,
         searchResultCritical,
         searchResultNonCritical,
+        criticalReturnedCount: getReturnedHitCount(searchResultCritical),
         page: await pagePromise,
         pageUrl,
         refine,
@@ -214,6 +221,7 @@ function SearchPage({ loaderData }: { loaderData: SearchPageData }) {
         searchTerm,
         searchResultCritical,
         searchResultNonCritical,
+        criticalReturnedCount,
         page,
         pageUrl,
         refine,
@@ -234,7 +242,7 @@ function SearchPage({ loaderData }: { loaderData: SearchPageData }) {
         ? 0
         : getNonCriticalSkeletonCount(
               getFirstPageCount(limit, searchResultCritical.total, searchResultCritical.offset),
-              searchResultCritical.hits?.length ?? 0
+              criticalReturnedCount ?? searchResultCritical.hits?.length ?? 0
           );
 
     const analytics = useAnalytics();

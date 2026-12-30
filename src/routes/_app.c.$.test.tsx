@@ -28,6 +28,7 @@ import { createTestContext } from '@/lib/test-utils';
 import { peekResolved, resolvedPromise } from '@/lib/history-cache';
 import { fetchCategory } from '@/lib/api/categories.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
+import { recordReturnedHitCount } from '@/lib/api/search-returned-count.server';
 import { fetchPageWithComponentData } from '@/lib/page-designer/page-loader.server';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import type { AppConfig } from '@/types/config';
@@ -521,7 +522,8 @@ describe('CategoryPage', () => {
                 '/c/skincare/moisturisers/day-moisturiser/day-moisturiser?refine=color%3Dblue'
             );
             expect(fetchCategory).toHaveBeenCalledOnce();
-            expect(fetchSearchProducts).toHaveBeenCalledOnce();
+            // The critical and non-critical searches start with the category lookup, before the redirect is known.
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
             expect(mockAttemptRouteSeoFallback).not.toHaveBeenCalled();
         });
 
@@ -552,9 +554,17 @@ describe('CategoryPage', () => {
 
             expect(response.headers.get('Location')).toBe('/catalog/sale-category');
             expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'sale', 1);
-            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(1, mockContext, {
                 limit: 2,
                 offset: 0,
+                sort: '',
+                refine: ['cgslug=sale'],
+                currency: 'GBP',
+            });
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                limit: 8,
+                offset: 2,
                 sort: '',
                 refine: ['cgslug=sale'],
                 currency: 'GBP',
@@ -562,7 +572,7 @@ describe('CategoryPage', () => {
             expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
         });
 
-        test('resolves a complete slug path without adding a second product search', async () => {
+        test('resolves a complete slug path without adding a serial product search', async () => {
             (getConfig as any).mockReturnValue(mockSlugConfig);
             vi.mocked(fetchCategory).mockResolvedValue({
                 ...mockCategory,
@@ -643,9 +653,17 @@ describe('CategoryPage', () => {
 
             expect(result).toBe(redirect);
             expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'sale', 1);
-            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(1, mockContext, {
                 limit: 2,
                 offset: 0,
+                sort: '',
+                refine: ['cgslug=sale'],
+                currency: 'GBP',
+            });
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                limit: 8,
+                offset: 2,
                 sort: '',
                 refine: ['cgslug=sale'],
                 currency: 'GBP',
@@ -666,7 +684,7 @@ describe('CategoryPage', () => {
             const args = createLoaderArgs('https://example.com/catalog/womens/shoes');
             const resultPromise = loader(args);
 
-            expect(fetchSearchProducts).toHaveBeenCalledTimes(1);
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
             expect(fetchPageWithComponentData).not.toHaveBeenCalled();
 
             resolveCategory({ ...mockCategory, id: 'womens-shoes', slug: 'womens/shoes' });
@@ -706,13 +724,54 @@ describe('CategoryPage', () => {
 
             expect(result).toBe(redirect);
             expect(fetchCategory).toHaveBeenCalledExactlyOnceWith(mockContext, 'womens/shoes', 1);
-            expect(fetchSearchProducts).toHaveBeenCalledExactlyOnceWith(mockContext, {
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(1, mockContext, {
                 limit: 2,
                 offset: 0,
                 sort: '',
                 refine: ['cgslug=womens/shoes'],
                 currency: 'GBP',
             });
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                limit: 8,
+                offset: 2,
+                sort: '',
+                refine: ['cgslug=womens/shoes'],
+                currency: 'GBP',
+            });
+            expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
+        });
+
+        test('throws 404 for a cgslug resolution miss with no SEO fallback', async () => {
+            (getConfig as any).mockReturnValue(mockSlugConfig);
+            vi.mocked(fetchCategory).mockResolvedValue({
+                ...mockCategory,
+                id: 'womens-shoes',
+                slug: 'womens/shoes',
+            });
+            const resolutionMiss = new ApiError({
+                status: 400,
+                statusText: 'Bad Request',
+                headers: new Headers(),
+                body: {
+                    type: 'https://api.commercecloud.salesforce.com/documentation/error/v1/errors/invalid-category-slug-refinement',
+                    title: 'Category slug cannot be resolved',
+                    detail: 'The cgslug refinement does not resolve to a category',
+                },
+                rawBody: '{}',
+                url: 'https://api.example.com/product-search',
+                method: 'GET',
+            });
+            vi.mocked(fetchSearchProducts).mockRejectedValue(new NormalizedApiError(resolutionMiss));
+
+            const thrown = await loader(createLoaderArgs('https://example.com/catalog/womens/shoes')).catch(
+                (error: unknown) => error
+            );
+
+            expect(thrown).toBeInstanceOf(Response);
+            expect((thrown as Response).status).toBe(404);
+            // Both searches started in parallel; the failed critical search still decides the response.
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
             expect(mockAttemptRouteSeoFallback).toHaveBeenCalledOnce();
         });
 
@@ -772,31 +831,57 @@ describe('CategoryPage', () => {
 
             const resultPromise = loader(createLoaderArgs('https://example.com/c/electronics'));
 
-            expect(fetchSearchProducts).toHaveBeenCalledTimes(1);
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
             expect(fetchPageWithComponentData).toHaveBeenCalledTimes(1);
 
             resolveCategory(mockCategory);
             await resultPromise;
         });
 
-        test('starts the non-critical search only after the critical result resolves', async () => {
+        test('starts the non-critical search before the critical result resolves', async () => {
             let resolveCriticalSearch!: (result: ShopperSearch.schemas['ProductSearchResult']) => void;
+            const nonCriticalResult = { ...mockSearchResult, offset: 2 };
             vi.mocked(fetchSearchProducts)
                 .mockReturnValueOnce(
                     new Promise((resolve) => {
                         resolveCriticalSearch = resolve;
                     })
                 )
-                .mockResolvedValueOnce(mockSearchResult);
+                .mockResolvedValueOnce(nonCriticalResult);
 
             const resultPromise = loader(createLoaderArgs('https://example.com/c/electronics'));
 
-            expect(fetchSearchProducts).toHaveBeenCalledTimes(1);
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                limit: 8,
+                offset: 2,
+                sort: '',
+                refine: ['cgid=electronics'],
+                currency: 'GBP',
+            });
 
             resolveCriticalSearch(mockSearchResult);
-            await resultPromise;
+            const result = await resultPromise;
 
+            await expect(result.searchResultNonCritical).resolves.toBe(nonCriticalResult);
             expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
+        });
+
+        test('rejects the non-critical search with the critical failure without an unhandled rejection', async () => {
+            const criticalError = new Error('Search request failed');
+            vi.mocked(fetchSearchProducts)
+                .mockRejectedValueOnce(criticalError)
+                .mockRejectedValueOnce(new Error('Non-critical request failed'));
+            const unhandled = vi.fn();
+            process.on('unhandledRejection', unhandled);
+
+            try {
+                await expect(loader(createLoaderArgs('https://example.com/c/electronics'))).rejects.toBe(criticalError);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(unhandled).not.toHaveBeenCalled();
+            } finally {
+                process.off('unhandledRejection', unhandled);
+            }
         });
 
         test('waits for Page Designer data before resolving the loader', async () => {
@@ -850,6 +935,24 @@ describe('CategoryPage', () => {
                     refine: ['color:red', 'size:large', 'cgid=electronics'],
                 })
             );
+        });
+
+        test('treats a negative offset as the first page', async () => {
+            await loader(createLoaderArgs('https://example.com/c/electronics?offset=-5'));
+
+            expect(fetchSearchProducts).toHaveBeenCalledWith(mockContext, expect.objectContaining({ offset: 0 }));
+            expect(fetchSearchProducts).not.toHaveBeenCalledWith(mockContext, expect.objectContaining({ offset: -5 }));
+        });
+
+        test('returns the positions the critical search consumed, counting hidden products', async () => {
+            vi.mocked(fetchSearchProducts).mockResolvedValueOnce(
+                recordReturnedHitCount({ ...mockSearchResult, hits: mockSearchResult.hits?.slice(0, 1) }, 2)
+            );
+
+            const result = await loader(createLoaderArgs('https://example.com/c/electronics'));
+
+            expect(result.searchResultCritical.hits).toHaveLength(1);
+            expect(result.criticalReturnedCount).toBe(2);
         });
 
         test('preserves the legacy cgid selection when SEO routes are not configured', async () => {
@@ -1218,15 +1321,25 @@ describe('CategoryPage', () => {
                 currency: 'GBP',
             });
 
-            // Verify: Non-critical request uses actual returned count (2), not config (4)
-            // This prevents gaps: offset should be 2 (actual), not 4 (config)
+            // Verify: The non-critical request starts with the critical one, from the requested count (4)
             expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
+                limit: 20,
+                offset: 4,
+                sort: '',
+                refine: ['cgid=electronics'],
+                currency: 'GBP',
+            });
+
+            // Verify: The critical page came back short before the end (2 of 25), so the window is fetched again from
+            // the actual returned count (2), not config (4). This prevents gaps: offset should be 2, not 4
+            expect(fetchSearchProducts).toHaveBeenNthCalledWith(3, mockContext, {
                 limit: 22, // 24 - 2 (actual) = 22
                 offset: 2, // Starts at 2, not 4 - prevents gap!
                 sort: '',
                 refine: ['cgid=electronics'],
                 currency: 'GBP',
             });
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(3);
         });
 
         test('should cap critical limit when config.critical > config.limit', async () => {
@@ -1275,14 +1388,16 @@ describe('CategoryPage', () => {
                 currency: 'GBP',
             });
 
-            // Verify: Non-critical request uses full limit since no critical items returned
+            // Verify: The non-critical request starts with the critical one. No results means the end was reached,
+            // so its (empty) result is used and no further request is sent
             expect(fetchSearchProducts).toHaveBeenNthCalledWith(2, mockContext, {
-                limit: 10, // 10 - 0 = 10 (full limit)
-                offset: 0, // Starts at 0 since no critical items
+                limit: 8,
+                offset: 2,
                 sort: '',
                 refine: ['cgid=electronics'],
                 currency: 'GBP',
             });
+            expect(fetchSearchProducts).toHaveBeenCalledTimes(2);
         });
 
         test('should handle small limits correctly', async () => {
@@ -1771,6 +1886,44 @@ describe('CategoryPage', () => {
                 expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
                 // initialCount (min(limit 10, 100 - 0)) - 2 critical = 8
                 expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('8');
+            });
+        });
+
+        test('should not reserve tiles for products hidden from the critical hits', async () => {
+            const loaderData: CategoryPageData = {
+                category: mockCategory,
+                searchResultCritical: {
+                    ...mockSearchResult,
+                    hits: mockSearchResult.hits?.slice(0, 2),
+                    total: 100,
+                    offset: 0,
+                },
+                // The critical window consumed 3 positions; one product was hidden from search results.
+                criticalReturnedCount: 3,
+                searchResultNonCritical: Promise.resolve(mockSearchResult),
+                page: { ...createMockPage(), componentData: {} },
+                categoryId: 'electronics',
+                refine: ['cgid=electronics'],
+                currency: 'USD',
+                locale: 'en-US',
+                pageUrl: 'http://localhost/category/test',
+                categorySchema: Promise.resolve(null),
+                seoPagination: null,
+                initialCount: 10,
+            };
+
+            render(
+                <MemoryRouter>
+                    <AllProvidersWrapper>
+                        <CategoryPage loaderData={loaderData} />
+                    </AllProvidersWrapper>
+                </MemoryRouter>
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('critical-count')).toHaveTextContent('2');
+                // initialCount 10 - 3 consumed positions = 7 (not 8, which would leave an empty tile)
+                expect(screen.getByTestId('non-critical-skeleton-count')).toHaveTextContent('7');
             });
         });
 

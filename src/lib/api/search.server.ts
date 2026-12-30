@@ -21,6 +21,7 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLogger } from '@/lib/logger.server';
 import { isDegradedCatalogRead, projectDegradedSearchResult, safeSearchQuery } from '@/lib/api/degraded-catalog.server';
 import { NormalizedApiError } from '@/lib/api/normalized-api-error';
+import { recordReturnedHitCount } from '@/lib/api/search-returned-count.server';
 import { scopeLocalInventorySearch, applyLocalSearchInventory } from '@/lib/product/local-inventory-search.server';
 import { getSeoSlugExpansion } from '@/lib/seo/scapi-slugs';
 
@@ -122,6 +123,9 @@ export const fetchSearchProducts = async (
         // ever missing, a swatch leaks INTO search rather than a real product wrongly vanishing from
         // it. We accept that direction: a missing flag over-showing is a visible, self-correcting
         // data bug, whereas fail-closed would silently drop products that merely lack the attribute.
+        // Positions this window consumed, before the filter below can drop any. Callers paging through the results
+        // read it with getReturnedHitCount.
+        const returnedHitCount = data.hits?.length ?? 0;
         if (!options?.includeSearchHidden && data.hits) {
             data.hits = data.hits.filter((hit) => {
                 const h = hit as {
@@ -138,8 +142,10 @@ export const fetchSearchProducts = async (
         }
 
         // Orderability, prices and facet counts depend on the unverified store; none of them may leak through.
-        if (degraded) return projectDegradedSearchResult(data);
-        return applyLocalSearchInventory(context, data, refineSet.has('orderable_only=true'));
+        if (degraded) return recordReturnedHitCount(projectDegradedSearchResult(data), returnedHitCount);
+        return applyLocalSearchInventory(context, data, refineSet.has('orderable_only=true')).then((result) =>
+            recordReturnedHitCount(result, returnedHitCount)
+        );
     } catch (error) {
         logger.error('shopperSearch.productSearch failed', {
             q: params.q,

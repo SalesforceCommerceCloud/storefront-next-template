@@ -84,6 +84,8 @@ import { getLogger } from '@/lib/logger.server';
 import { uiConfig } from '@/lib/config.ui';
 import { getCriticalCount } from '@/lib/product/grid-layout';
 import { getFirstPageCount, getNonCriticalSkeletonCount } from '@/lib/product/product-grid-skeleton-count';
+import { startNonCriticalSearch } from '@/lib/product/split-product-search.server';
+import { getReturnedHitCount } from '@/lib/api/search-returned-count.server';
 
 @PageType({
     name: 'Product Listing Page',
@@ -134,6 +136,8 @@ type CategoryPageData = {
     seoPagination: { prevUrl: string | null; nextUrl: string | null } | null;
     /** Products the server rendered on first paint. */
     initialCount: number;
+    /** Positions the critical search consumed, counting products hidden from search results. */
+    criticalReturnedCount?: number;
     /** Server-side offset for `?page=N` entry in load-more mode (0 for normal entry). */
     offset?: number;
 };
@@ -196,7 +200,10 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
     //   `?page=N` is the crawler/no-JS fallback that server-renders a single traditional page window.
     const paginationConfig = uiConfig.pages.category.pagination;
     const isLoadMoreMode = paginationConfig.mode === 'load-more';
-    const requestedOffset = parseInt(getQueryParam(searchParams, PRODUCT_SEARCH_QUERY_PARAMS.OFFSET) || '0', 10) || 0;
+    const requestedOffset = Math.max(
+        0,
+        parseInt(getQueryParam(searchParams, PRODUCT_SEARCH_QUERY_PARAMS.OFFSET) || '0', 10) || 0
+    );
     const requestedPage = parseInt(searchParams.get('page') || '0', 10) || 0;
     // In load-more mode a `?page=N` request is the SEO/no-JS path — serve that page's offset window.
     const isPagedRequest = isLoadMoreMode && requestedPage > 1;
@@ -217,7 +224,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
     const safeCriticalCount = Math.min(criticalCount, limit);
 
     // Start independent I/O together. Awaiting these promises below preserves the category error
-    // mapping and the critical/non-critical search dependency without serializing their requests.
+    // mapping without serializing their requests.
     const categoryPromise = fetchCategory(context, categoryLookup, 1);
     const searchResultCriticalPromise = fetchSearchProducts(context, {
         limit: safeCriticalCount,
@@ -225,6 +232,21 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
         sort,
         refine: effectiveRefine,
         currency,
+    });
+    // The rest of the first page starts now too, so the full grid waits for the slower search, not both in turn.
+    // Its tiles still render after first paint, so the server HTML and LCP are unchanged.
+    const searchResultNonCritical = startNonCriticalSearch({
+        critical: searchResultCriticalPromise,
+        fetchWindow: (window) =>
+            fetchSearchProducts(context, {
+                ...window,
+                sort,
+                refine: effectiveRefine,
+                currency,
+            }),
+        offset,
+        limit: initialFetchLimit,
+        criticalCount: safeCriticalCount,
     });
     const immediatePagePromise = slugPath
         ? undefined
@@ -236,7 +258,9 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
     // Observe concurrent requests immediately so an early category failure cannot leave rejected
     // promises unhandled. Awaiting the original promises below still propagates their errors.
     void Promise.allSettled(
-        immediatePagePromise ? [searchResultCriticalPromise, immediatePagePromise] : [searchResultCriticalPromise]
+        immediatePagePromise
+            ? [searchResultCriticalPromise, searchResultNonCritical, immediatePagePromise]
+            : [searchResultCriticalPromise, searchResultNonCritical]
     );
 
     let categoryData: ShopperProducts.schemas['Category'] | undefined;
@@ -324,16 +348,6 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
         }
         throw error;
     }
-
-    const effectiveCriticalCount = searchResultCritical.hits?.length ?? 0;
-    const searchResultNonCritical = fetchSearchProducts(context, {
-        // The first-page window: the page limit minus the critical hits already fetched.
-        limit: initialFetchLimit - effectiveCriticalCount,
-        offset: offset + effectiveCriticalCount,
-        sort,
-        refine: effectiveRefine,
-        currency,
-    });
 
     const pageUrl = buildSeoPageUrl(context, requestUrl);
 
@@ -427,6 +441,7 @@ export async function loader(args: Route.LoaderArgs): Promise<CategoryPageData> 
         ),
         seoPagination,
         initialCount: getFirstPageCount(initialFetchLimit, searchResultCritical.total, offset),
+        criticalReturnedCount: getReturnedHitCount(searchResultCritical),
         offset,
     };
 }
@@ -493,6 +508,7 @@ function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
         categorySchema,
         seoPagination,
         initialCount,
+        criticalReturnedCount,
         inventoryStore,
         offset = 0,
     } = loaderData;
@@ -506,7 +522,7 @@ function CategoryPage({ loaderData }: { loaderData: CategoryPageData }) {
     // Reserve placeholders for the first-page tiles that stream in after the critical hits (see helper).
     const nonCriticalCount = peekResolved(searchResultNonCritical)
         ? 0
-        : getNonCriticalSkeletonCount(initialCount, searchResultCritical.hits?.length ?? 0);
+        : getNonCriticalSkeletonCount(initialCount, criticalReturnedCount ?? searchResultCritical.hits?.length ?? 0);
 
     const analytics = useAnalytics();
     const analyticsRef = useRef(analytics);

@@ -19,6 +19,7 @@ import type { Route } from './+types/resource.category-products';
 import type { ShopperSearch } from '@/scapi';
 import { getLocalInventoryContext } from '@/lib/product/local-inventory.server';
 import { fetchSearchProducts } from '@/lib/api/search.server';
+import { getReturnedHitCount } from '@/lib/api/search-returned-count.server';
 import { getAllQueryParams, getQueryParam, PRODUCT_SEARCH_QUERY_PARAMS } from '@/lib/query-params';
 import { isSameOrigin } from '@/lib/origin';
 import { getLogger } from '@/lib/logger.server';
@@ -43,6 +44,8 @@ export interface CategoryProductsResult {
     total: number;
     offset: number;
     limit: number;
+    /** Positions this window consumed, counting products hidden from search results. The next window starts after them. */
+    returnedCount?: number;
     /** Source store for this result window; empty means no selected store. */
     inventoryStore?: string;
 }
@@ -124,6 +127,7 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Re
             total: result.total ?? 0,
             offset: result.offset ?? offset,
             limit,
+            returnedCount: getReturnedHitCount(result),
             ...(inventoryStore !== undefined && { inventoryStore }),
         };
         return Response.json(payload, { headers: NO_STORE_HEADERS });

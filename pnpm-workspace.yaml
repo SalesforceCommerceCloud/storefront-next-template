@@ -52,4 +52,4 @@ trustPolicyExclude:
   - 'chokidar@4.0.3'          # Lost SLSA provenance in 4.0.2+; dep of @react-router/dev
   - 'semver@6.3.1 || 5.7.2'   # Lost provenance; dep of eslint-plugin-import, lighthouse
   - 'chromium-bidi@157.0.8090-0'  # Published by Google's chrome-devtools-npm without provenance; dep of puppeteer-core via @salesforce/playhouse
-  - '@whatwg-node/node-fetch@0.8.7'  # Maintainer's 0.8.x (legacy line) security backport, published without provenance; dep of @graphql-codegen/cli via @whatwg-node/fetch@0.10
+  - '@whatwg-node/node-fetch'  # Maintainer's 0.8.x (legacy line) backports publish without provenance; dep of @graphql-codegen/cli via @whatwg-node/fetch@0.10. Name-only because pnpm accepts exact versions only, not ranges, so this is the one way to trust every 0.8.x

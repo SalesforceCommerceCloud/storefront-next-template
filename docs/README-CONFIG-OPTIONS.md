@@ -1463,6 +1463,8 @@ PUBLIC__app__search__products__hits__limit=36
 
 Define the number of product search hits to load in a blocking manner, i.e., critical.
 
+The category and search pages request the rest of the first page (`limit - critical`) at the same time as the critical hits, so the full grid waits for the slower search instead of both in turn. Each uncached page view has two product searches in flight at once. On the category page they start before the category resolves, so a redirect or 404 still sends both. If the critical search returns fewer results than requested before the end of the list, a third search fetches the rest of the page from the real count.
+
 Example:
 
 ```bash

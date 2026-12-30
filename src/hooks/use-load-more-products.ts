@@ -149,6 +149,9 @@ export function useLoadMoreProducts({
     const appendedProductIdsRef = useRef(new Set<string | undefined>(restored?.items.map((hit) => hit.productId)));
     // Next offset to request. Starts just past the initial (server-rendered) page.
     const nextOffsetRef = useRef<number>(restored?.nextOffset ?? offset + initialCount);
+    // Rendered copy of `nextOffsetRef`. Products hidden from search results count toward the total but never render,
+    // so `loadedCount` alone can stay below the total after the last window; the next offset cannot.
+    const [renderedNextOffset, setRenderedNextOffset] = useState<number>(() => nextOffsetRef.current);
     const shopperLoadPendingRef = useRef(false);
     const onLoadRef = useRef(onLoad);
     onLoadRef.current = onLoad;
@@ -191,6 +194,7 @@ export function useLoadMoreProducts({
         startList();
         appendedRef.current = items;
         nextOffsetRef.current = snapshot?.nextOffset ?? offset + initialCount;
+        setRenderedNextOffset(nextOffsetRef.current);
         shopperLoadPendingRef.current = false;
         appendedProductIdsRef.current = new Set(items.map((hit) => hit.productId));
         setAppended(items);
@@ -243,10 +247,14 @@ export function useLoadMoreProducts({
             return;
         }
         const batch = result.hits;
-        if (batch.length === 0) {
+        // Advance past every position the window consumed, including products hidden from search results, so the
+        // next request neither overlaps this one nor stalls on a window whose products were all hidden.
+        const consumed = Math.max(batch.length, result.returnedCount ?? 0);
+        if (consumed === 0) {
             return;
         }
-        nextOffsetRef.current = result.offset + batch.length;
+        nextOffsetRef.current = result.offset + consumed;
+        setRenderedNextOffset(nextOffsetRef.current);
         const fresh = batch.filter((hit) => {
             if (appendedProductIdsRef.current.has(hit.productId)) {
                 return false;
@@ -258,6 +266,11 @@ export function useLoadMoreProducts({
             onLoadRef.current?.({ ...result, hits: fresh });
         }
         if (fresh.length === 0) {
+            // Keep the saved offset in step so Back/Forward does not request this window again. A history entry
+            // needs at least one product, so there is nothing to save before the first visible batch.
+            if (appendedRef.current.length > 0) {
+                save(appendedRef.current, nextOffsetRef.current);
+            }
             return;
         }
         const previous = appendedRef.current;
@@ -271,7 +284,7 @@ export function useLoadMoreProducts({
     const loadedCount = initialCount + appended.length;
     // DOM cap: stop offering more once `maxProducts` are loaded, even if the catalog has more.
     const capReached = loadedCount >= maxProducts && loadedCount < total;
-    const hasMore = loadedCount < total && !capReached;
+    const hasMore = loadedCount < total && renderedNextOffset < total && !capReached;
     const isLoading = fetcher.state === 'loading';
     // A settled fetch whose payload is not our JSON result object (the resource route returned a
     // non-2xx Response, which useFetcher surfaces as the raw body) means the last request failed.
