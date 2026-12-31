@@ -21,6 +21,7 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { ApiError } from '@/scapi';
 import { createExecutor } from '@/graphql/execute/local.server';
 import type { InProcessDocument } from '@/graphql/types';
+import { scapiAuthenticationContext } from '@/middlewares/auth.utils';
 import { fakeSession, type FakeSessionOptions } from '@/graphql/__fixtures__/session';
 import { loggerContext } from '@/lib/logger.server';
 import type { Logger } from '@/lib/logger';
@@ -36,6 +37,9 @@ const BASKET = {
 
 function stub(sessionOptions: FakeSessionOptions = { basketId: 'b1' }) {
     const clients = {
+        shopperCustomers: {
+            getCustomerBaskets: vi.fn().mockResolvedValue({ data: { baskets: [{ basketId: 'b1' }] } }),
+        },
         shopperBasketsV2: {
             getBasket: vi.fn((_: unknown) => Promise.resolve({ data: BASKET as Record<string, unknown> | undefined })),
             createBasket: vi.fn((_: unknown) =>
@@ -72,6 +76,9 @@ async function run(
     logger?: Logger
 ) {
     const routerContext = createRouterContext();
+    if (headers.authorization) {
+        routerContext.set(scapiAuthenticationContext, { type: 'bearer', token: headers.authorization.slice(7) });
+    }
     if (logger) routerContext.set(loggerContext, logger);
     if (currency) routerContext.set(siteContext, { ...routerContext.get(siteContext), currency } as never);
     const response = await yoga.fetch(
@@ -105,6 +112,25 @@ function apiError(status: number, detail = '') {
 }
 
 const SAME_ORIGIN = { origin: 'http://localhost' };
+
+describe('Query.currentBasket', () => {
+    test('resolves a bearer guest basket through authenticated customer lookup', async () => {
+        const token = `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify({ isb: 'uido:slas::gcid:guest-id' })).toString('base64url')}.sig`;
+        const { clients, yoga } = stub({ mode: 'bearer' });
+        const { body } = await run(yoga, '{ currentBasket { basketId } }', { authorization: `Bearer ${token}` });
+        expect(body.errors).toBeUndefined();
+        expect(body.data).toEqual({ currentBasket: { basketId: 'b1' } });
+        expect(clients.shopperCustomers.getCustomerBaskets).toHaveBeenCalledWith({
+            params: { path: { customerId: 'guest-id' } },
+        });
+    });
+    test('uses cookie session basket without customer lookup', async () => {
+        const { clients, yoga } = stub();
+        const { body } = await run(yoga, '{ currentBasket { basketId } }');
+        expect(body.data).toEqual({ currentBasket: { basketId: 'b1' } });
+        expect(clients.shopperCustomers.getCustomerBaskets).not.toHaveBeenCalled();
+    });
+});
 
 describe('Query.basket', () => {
     test('loads the session basket', async () => {

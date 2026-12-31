@@ -39,6 +39,7 @@ import {
     Scripts,
     ScrollRestoration,
     useLocation,
+    useMatches,
     useHref,
     useRouteLoaderData,
 } from 'react-router';
@@ -208,6 +209,12 @@ export const links: Route.LinksFunction = () => {
 
 /** Error statuses that mean the URL itself should not be indexed. */
 const NOINDEX_ERROR_STATUSES: ReadonlySet<number> = new Set([403, 404, 410]);
+const OAUTH_BANNER_ROUTE_IDS = new Set([
+    'routes/_empty.login',
+    'routes/_empty.signup',
+    'routes/_empty.forgot-password',
+    'routes/_empty.reset-password',
+]);
 
 export const meta: Route.MetaFunction = ({ loaderData, error }) => {
     // A missing, forbidden or gone URL must not be indexed or advertise itself as canonical, so these
@@ -1091,10 +1098,16 @@ export default function App({ loaderData }: { loaderData: LoaderData }) {
     const shopperAgentEnabled = isCimulateEnabled(shopperAgent?.enabled);
     const assisted = clientAuth?.authMode === 'trusted-agent';
     const { pathname } = useLocation();
+    const matches = useMatches();
+    const oauthLogin = matches.some(
+        (match) =>
+            OAUTH_BANNER_ROUTE_IDS.has(match.id) && Boolean((match.data as { oauth?: unknown } | undefined)?.oauth)
+    );
     // @sfdc-extension-block-start SFDC_EXT_DELIVERY_SLOTS
     const cartOwnerActive = useRef(false);
     if (pathname.replace(/\/$/, '').endsWith(routes.cart)) cartOwnerActive.current = true;
     // @sfdc-extension-block-end SFDC_EXT_DELIVERY_SLOTS
+
     const shopperAgentDisabledByRoute = useMemo(() => {
         const patterns = shopperAgent?.disabledPathPatterns;
         if (!patterns || patterns.length === 0) return false;
@@ -1138,7 +1151,7 @@ export default function App({ loaderData }: { loaderData: LoaderData }) {
             <PageDesignerRoot mode={pageDesignerMode}>
                 <Outlet />
             </PageDesignerRoot>
-            {!assisted && <TrackingConsentBanner />}
+            {!assisted && !oauthLogin && <TrackingConsentBanner />}
             {!assisted && typeof window !== 'undefined' && <PageViewTracker />}
             {!assisted && typeof window !== 'undefined' && <AttributionCapture />}
         </UITargetProviders>

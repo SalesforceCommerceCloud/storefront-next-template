@@ -42,6 +42,9 @@ type Query {
   category(id: ID!, levels: Int = 0): Category
   categories(ids: [String!]!, levels: Int = 0): [Category!]!
 
+  """Resolves the current shopper's basket using the authenticated session."""
+  currentBasket: Basket
+
   """
   Reads the session's basket. Null when there is none or it no longer exists. `basketId` is for bearer
   clients only (pass the id `addToCart` returned); cookie sessions ignore it.

@@ -25,6 +25,7 @@ import { createMaintenance, maintenanceContext } from '@/lib/maintenance';
 import type { Logger } from '@/lib/logger';
 import sessionGuardMiddleware from '@/extensions/auth-sessions/lib/session-guard.server';
 import { performanceTimerContext } from '@/middlewares/performance-metrics';
+import { publishRequestAuth } from '@/middlewares/auth.utils';
 
 /** A request the fake network received. */
 export interface Recorded {
@@ -34,9 +35,10 @@ export interface Recorded {
     body: URLSearchParams;
 }
 
-/** The request context the routes see before the session guard: site, no cookie session, no maintenance. */
-const createSessionContext = () => {
+/** The request context the routes see after the GraphQL guard: site, no cookie session, no maintenance. */
+export const createSessionContext = () => {
     const context = new RouterContextProvider();
+    publishRequestAuth(context);
     context.set(siteContext, { site: { id: 'site-id', defaultCurrency: 'USD' }, locale: { id: 'en-US' } } as never);
     context.set(performanceTimerContext, undefined);
     context.set(maintenanceContext, createMaintenance());

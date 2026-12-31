@@ -43,6 +43,7 @@ interface PasswordlessLoginFormProps {
     error?: string;
     isPasswordlessEnabled: boolean;
     redirectPath?: string;
+    oauthReturnUrl?: string | null;
     /**
      * Machine-readable code from the last action response. `NOT_AUTHORIZED` signals a
      * server-side Turnstile rejection so the form can reset the widget and display a
@@ -66,6 +67,7 @@ export default function PasswordlessLoginForm({
     error,
     isPasswordlessEnabled,
     redirectPath,
+    oauthReturnUrl,
     actionErrorCode,
     Form = RouterForm,
     skipDocumentRedirect = false,
@@ -239,7 +241,7 @@ export default function PasswordlessLoginForm({
     // standalone at /login or inside a modal on another page (e.g. checkout).
     const { siteRef, localeRef } = useCurrentSiteAndLocaleRef();
     const loginActionPath = buildUrl({
-        to: '/login',
+        to: oauthReturnUrl ? `/login?${new URLSearchParams({ returnUrl: oauthReturnUrl })}` : '/login',
         urlConfig: config.url,
         params: { siteId: siteRef, localeId: localeRef },
     });
@@ -317,7 +319,13 @@ export default function PasswordlessLoginForm({
             )}
 
             <div className="text-center">
-                <Link to={routes.forgotPassword} className="text-sm text-primary hover:text-primary/80">
+                <Link
+                    to={
+                        oauthReturnUrl
+                            ? `${routes.forgotPassword}?${new URLSearchParams({ returnUrl: oauthReturnUrl })}`
+                            : routes.forgotPassword
+                    }
+                    className="text-sm text-primary hover:text-primary/80">
                     {t('forgotPassword')}
                 </Link>
             </div>

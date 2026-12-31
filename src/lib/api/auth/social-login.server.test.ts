@@ -26,6 +26,13 @@ import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
 import { mockConfig } from '@/test-utils/config';
 import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { sealSlasCode } from '@/extensions/graphql-transport-http/lib/oauth/fallback-code.server';
+
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/fallback-code.server', () => ({
+    sealSlasCode: vi.fn(() => Promise.resolve('bound-slas-code')),
+}));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 const { t } = getTranslation();
 
@@ -86,6 +93,18 @@ const mockLogger = vi.hoisted(() => ({
     info: vi.fn(),
     debug: vi.fn(),
 }));
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/client-registry.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/extensions/graphql-transport-http/lib/oauth/client-registry.server')>()),
+    getOAuthSettings: vi.fn(() => ({
+        enabled: false,
+        fallbackCodeTtlSeconds: 60,
+        cimd: { enabled: false, allowedHosts: [] },
+        schemePrefixes: [],
+        clients: [],
+    })),
+}));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 vi.mock('@/lib/logger.server', () => ({
     getLogger: vi.fn(() => mockLogger),
 }));
@@ -102,6 +121,9 @@ function getMockAuthResponse(tokenResponse: Record<string, unknown>, dwsid?: str
         dwsid,
     };
 }
+
+// @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { getOAuthSettings } from '@/extensions/graphql-transport-http/lib/oauth/client-registry.server';
 
 describe('Social Login', () => {
     const mockContext = new RouterContextProvider() as unknown as ActionFunctionArgs['context'];
@@ -154,6 +176,26 @@ describe('Social Login', () => {
             expect(result).toEqual({ success: true, redirectUrl: expectedUrl });
         });
 
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        it('with an OAuth app challenge: forwards it, drops the session usid and writes no session', async () => {
+            mockAuthSocial.getAuthorizationUrl.mockResolvedValue({ url: 'https://slas/idp', codeVerifier: '' });
+
+            const result = await authorizeIDP(mockContext, {
+                hint: 'Google',
+                redirectURI: 'https://example.com/social-callback',
+                codeChallenge: 'app-challenge',
+            });
+
+            expect(mockAuthSocial.getAuthorizationUrl).toHaveBeenCalledWith({
+                hint: 'Google',
+                redirectUri: 'https://example.com/social-callback',
+                codeChallenge: 'app-challenge',
+            });
+            expect(auth.updateAuth).not.toHaveBeenCalled();
+            expect(result).toEqual({ success: true, redirectUrl: 'https://slas/idp' });
+        });
+
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         it('returns error when redirectURI is missing', async () => {
             const result = await authorizeIDP(mockContext, { hint: 'Google' });
 
@@ -411,6 +453,75 @@ describe('handleSocialLoginCallback', () => {
         } as any);
     });
 
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    describe('OAuth app request', () => {
+        const REDIRECT = 'com.acme.app://callback';
+        const pending = `/api/v1/oauth/authorize?${new URLSearchParams({
+            response_type: 'code',
+            client_id: 'app',
+            redirect_uri: REDIRECT,
+            code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+            code_challenge_method: 'S256',
+            state: 'xyz',
+        })}`;
+
+        beforeEach(() => {
+            vi.mocked(getOAuthSettings).mockReturnValue({
+                enabled: true,
+                fallbackCodeTtlSeconds: 60,
+                cimd: { enabled: false, allowedHosts: [] },
+                schemePrefixes: [],
+                clients: [{ clientId: 'app', name: 'Acme', redirectUris: [REDIRECT], kind: 'app' }],
+            });
+        });
+
+        it('hands a bound SLAS code to the app unredeemed, with state and iss', async () => {
+            const response = await handleSocialLoginLanding({
+                request: new Request(
+                    `https://shop.example/social-callback?code=slas-code&usid=u1&redirectUrl=${encodeURIComponent(pending)}`
+                ),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as any);
+
+            const location = new URL(response.headers.get('Location') as string);
+            expect(`${location.protocol}//${location.host}`).toBe(REDIRECT);
+            expect(location.searchParams.get('code')).toBe('bound-slas-code');
+            expect(sealSlasCode).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ redirectUri: REDIRECT }),
+                'slas-code',
+                'u1'
+            );
+            expect(location.searchParams.get('state')).toBe('xyz');
+            expect(location.searchParams.get('iss')).toBe('https://example.com');
+            expect(mockAuthSocial.exchangeCode).not.toHaveBeenCalled();
+            expect(mockMergeBasket).not.toHaveBeenCalled();
+        });
+
+        it('does not redeem the code when the request no longer validates', async () => {
+            vi.mocked(getOAuthSettings).mockReturnValue({
+                enabled: true,
+                fallbackCodeTtlSeconds: 60,
+                cimd: { enabled: false, allowedHosts: [] },
+                schemePrefixes: [],
+                clients: [],
+            });
+
+            const response = await handleSocialLoginLanding({
+                request: new Request(
+                    `https://shop.example/social-callback?code=slas-code&redirectUrl=${encodeURIComponent(pending)}`
+                ),
+                params: {},
+                context: { get: vi.fn(), set: vi.fn() },
+            } as any);
+
+            expect(response.status).toBe(400);
+            expect(mockAuthSocial.exchangeCode).not.toHaveBeenCalled();
+        });
+    });
+
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     describe('Successful Login Flow', () => {
         it.each([
             ['/cart?coupon=20%25#summary', '/cart?coupon=20%25&wishlistMerge=success#summary'],

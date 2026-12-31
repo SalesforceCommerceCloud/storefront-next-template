@@ -783,6 +783,19 @@ export type AppConfig = {
          * See docs/README-SECURITY-HEADERS.md for the defaults table and recipes.
          */
         headers?: SecurityConfig;
+        // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+        /**
+         * Headless session API (`/api/v1/sessions/*`): SLAS tokens as JSON for non-browser clients. A part that is
+         * off answers `404 {"error":"not_found"}`. Set it in `config.server.ts`: the path is protected, so a
+         * `PUBLIC__app__security__sessions__*` environment variable fails startup.
+         */
+        sessions?: {
+            /** Guest sessions (`POST /api/v1/sessions`). Default: `true`. */
+            guest?: boolean;
+            /** Sign-in with credentials (`/login`, `/otp/*`, `/passwordless/*`). Default: `false`. */
+            credentials?: boolean;
+        };
+        // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
         // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         /**
          * Access policy of the HTTP GraphQL endpoint (`/api/graphql`) and its GraphiQL explorer (`/api/graphiql`).
@@ -807,6 +820,45 @@ export type AppConfig = {
              * `PUBLIC__app__security__graphql__allowGraphiql` environment variable fails startup.
              */
             allowGraphiql?: boolean;
+        };
+        /**
+         * OAuth 2.1 authorization-code + PKCE login for native apps and standards-compliant agents
+         * (`/api/v1/oauth/*`). Disabled unless `enabled` is `true` and at least one client is registered.
+         * Set it in `config.server.ts`: the path is protected, so a `PUBLIC__app__security__oauth__*`
+         * environment variable fails startup.
+         */
+        oauth?: {
+            /** Default: `false`. */
+            enabled?: boolean;
+            /** Guest OAuth authorization attempt lifetime in seconds (default 600, maximum 900). */
+            guestAttemptTtlSeconds?: number;
+            /** Lifetime of a sealed fallback code (passwordless, passkey), in seconds. Default: `60`. */
+            fallbackCodeTtlSeconds?: number;
+            /**
+             * Client ID Metadata Documents: lets an agent (ChatGPT, Claude) use an HTTPS URL it hosts as its
+             * `client_id`. The document is fetched only from `allowedHosts`. Default: off.
+             */
+            cimd?: {
+                enabled?: boolean;
+                /** Hosts a `client_id` URL may point at (a host or any subdomain). Default: `chatgpt.com`, `claude.ai`. */
+                allowedHosts?: string[];
+            };
+            /**
+             * Private-use URI schemes an app redirect may use: the scheme must equal a prefix or extend it with a
+             * dot (`com.example.shop` allows `com.example.shop.app`). Default: the reversed storefront host
+             * (`shop.example.com` gives `com.example.shop`). Set it explicitly in production.
+             */
+            schemePrefixes?: string[];
+            /** Registered clients. A request whose `client_id` or exact `redirect_uri` is not listed is refused. */
+            clients?: Array<{
+                clientId: string;
+                name: string;
+                redirectUris: string[];
+                /** `'agent'` clients use the agent redirect rules and the consent screen. Default: `'app'`. */
+                kind?: 'app' | 'agent';
+                /** Allow `http` loopback redirect URIs (`127.0.0.1`, `[::1]`, `localhost`, any port). Default: `false`; always on for agents. */
+                allowLoopback?: boolean;
+            }>;
         };
         // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     };

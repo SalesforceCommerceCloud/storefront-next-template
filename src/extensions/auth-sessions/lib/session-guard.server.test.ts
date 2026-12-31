@@ -46,6 +46,7 @@ async function run(
     init: RequestInit = {},
     options: {
         allowCookieSessions?: boolean;
+        sessions?: { guest?: boolean; credentials?: boolean };
         /** The `url.prefix` of the app config; none unless given. */
         prefix?: string | null;
         /** The `url.excludeRoutes` of the app config. */
@@ -58,6 +59,9 @@ async function run(
     const context = new RouterContextProvider();
     if (options.config !== null) {
         const config = structuredClone(mockConfig);
+        Object.assign(config, {
+            security: { ...config.security, sessions: options.sessions ?? { guest: true, credentials: true } },
+        });
         if (options.allowCookieSessions) {
             // Simulate an HTTP transport policy even in a project whose config type omits GraphQL.
             Object.assign(config, { security: { ...config.security, graphql: { allowCookieSessions: true } } });
@@ -89,6 +93,18 @@ const settingCookies = () => {
 
 const JSON_POST = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
 describe('sessionGuardMiddleware', () => {
+    test.each([
+        ['default guest', {}, '', 200],
+        ['default credentials', {}, '/login', 404],
+        ['enabled credentials', { credentials: true }, '/login', 200],
+        ['disabled guest', { guest: false }, '', 404],
+        ['shared with both disabled', { guest: false, credentials: false }, '/refresh', 404],
+        ['shared with credentials enabled', { guest: false, credentials: true }, '/refresh', 200],
+    ])('%s respects the session capability', async (_name, sessions, suffix, status) => {
+        const { response } = await run(`${SESSIONS}${suffix}`, JSON_POST, { sessions });
+        expect(response.status).toBe(status);
+    });
+
     test('only dispatches a session action after the guard has accepted the request', async () => {
         const handle = vi.fn().mockResolvedValue(new Response('ok'));
         const action = sessionAction({ name: 'guest login', handle });

@@ -235,6 +235,41 @@ export interface LoginWithCredentialsOptions {
 }
 
 /**
+ * Options for {@link AuthNamespace.loginForCode}.
+ */
+export interface LoginForCodeOptions {
+    /** User's email/username */
+    username: string;
+    /** User's password */
+    password: string;
+    /** Unique Shopper Identifier to link to a previous session */
+    usid?: string;
+    /** S256 PKCE challenge the returned code is bound to */
+    codeChallenge: string;
+}
+
+/** Unredeemed SLAS authorization code. */
+export interface LoginForCodeResult {
+    code: string;
+    usid?: string;
+    /** The SLAS redirect URI the code was issued for; required again when redeeming it. */
+    redirectUri: string;
+}
+
+/**
+ * Options for {@link AuthNamespace.exchangeAuthorizationCode}.
+ */
+export interface ExchangeAuthorizationCodeOptions {
+    code: string;
+    /** PKCE verifier matching the challenge the code was issued for */
+    codeVerifier: string;
+    /** Defaults to the configured SLAS redirect URI */
+    redirectUri?: string;
+    usid?: string;
+    dnt?: boolean;
+}
+
+/**
  * Options for refreshing an access token.
  */
 export interface RefreshTokenOptions {
@@ -387,6 +422,11 @@ export interface SocialGetAuthorizationUrlOptions {
     redirectUri?: string;
     /** Unique Shopper Identifier to link to a previous session */
     usid?: string;
+    /**
+     * Caller-supplied PKCE challenge. When set, no verifier is generated (the returned `codeVerifier`
+     * is empty) and the caller redeems the resulting code with its own verifier.
+     */
+    codeChallenge?: string;
 }
 
 /**
@@ -871,6 +911,15 @@ export interface AuthNamespace {
      * ```
      */
     loginWithCredentials(credentials: LoginWithCredentialsOptions): Promise<AuthResponse>;
+
+    /**
+     * Log in a registered shopper and return the SLAS authorization code without redeeming it.
+     * The code is bound to the supplied `codeChallenge`.
+     */
+    loginForCode(options: LoginForCodeOptions): Promise<LoginForCodeResult>;
+
+    /** Redeem a SLAS authorization code with its PKCE verifier. */
+    exchangeAuthorizationCode(options: ExchangeAuthorizationCodeOptions): Promise<AuthResponse>;
 
     /**
      * Refresh an access token using a refresh token.

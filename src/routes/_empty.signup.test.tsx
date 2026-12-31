@@ -33,6 +33,10 @@ import {
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
 import { createTestContext } from '@/lib/test-utils';
 import { getLoginPreferences } from '@/lib/login-preferences.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// oxlint-disable-next-line import/no-namespace -- vi.spyOn requires namespace import
+import * as oauthLogin from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { captureGuestWishlistSnapshot, mergeWishlist } from '@/lib/api/wishlist.server';
 import type { Route } from '../+types/root';
 import type { Route as SignupRoute } from './+types/_empty.signup';
@@ -159,6 +163,7 @@ const renderWithRoutesStub = (
         isPasswordlessEnabled: boolean;
         otpLength: number;
         registrationMode: string;
+        oauth?: boolean;
     } = defaultLoaderData
 ) => {
     const WrappedComponent = () => <Signup loaderData={loaderData} />;
@@ -200,6 +205,79 @@ describe('signup route', () => {
     });
 
     describe('loader', () => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        it('does not validate OAuth context when no return URL was supplied', async () => {
+            mockGetAuth.mockReturnValue({ userType: 'guest' } as any);
+            const validate = vi.spyOn(oauthLogin, 'readPendingOAuthRequest');
+            const request = new Request('http://localhost/signup');
+            const result = await loader({
+                request,
+                url: new URL(request.url),
+                params: { siteId: 'global', localeId: 'en-US' },
+                context: mockContext,
+                pattern: 'signup',
+            });
+            expect(result).toMatchObject({ oauth: false, returnUrl: '/' });
+            expect(validate).not.toHaveBeenCalled();
+        });
+        it('starts OAuth validation without waiting for login preferences', async () => {
+            mockGetAuth.mockReturnValue({ userType: 'guest' } as any);
+            let finishPreferences!: (value: { emailVerificationEnabled: boolean }) => void;
+            mockGetLoginPreferences.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finishPreferences = resolve;
+                })
+            );
+            const validate = vi.spyOn(oauthLogin, 'readPendingOAuthRequest').mockResolvedValue(null);
+            const request = new Request('http://localhost/signup?returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize');
+            const loading = loader({
+                request,
+                url: new URL(request.url),
+                params: { siteId: 'global', localeId: 'en-US' },
+                context: mockContext,
+                pattern: 'signup',
+            });
+            try {
+                expect(validate).toHaveBeenCalledOnce();
+            } finally {
+                finishPreferences({ emailVerificationEnabled: false });
+                await loading;
+            }
+        });
+        it.each([
+            ['app', 'com.acme.app://callback', true],
+            ['unknown', 'com.acme.app://callback', false],
+            ['app', 'com.acme.app://other', false],
+        ])('validates OAuth context for registration: %s %s', async (clientId, redirectUri, valid) => {
+            mockGetAuth.mockReturnValue({ userType: 'guest' } as any);
+            mockGetConfig.mockReturnValue({
+                auth: { otpLength: 6 },
+                security: {
+                    oauth: {
+                        enabled: true,
+                        schemePrefixes: ['com.acme'],
+                        clients: [{ clientId: 'app', name: 'App', redirectUris: ['com.acme.app://callback'] }],
+                    },
+                },
+            } as any);
+            const returnUrl = `/api/v1/oauth/authorize?${new URLSearchParams({
+                response_type: 'code',
+                client_id: clientId,
+                redirect_uri: redirectUri,
+                code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+                code_challenge_method: 'S256',
+            })}`;
+            const request = new Request(`http://localhost/signup?returnUrl=${encodeURIComponent(returnUrl)}`);
+            const result = await loader({
+                request,
+                url: new URL(request.url),
+                params: { siteId: 'global', localeId: 'en-US' },
+                context: mockContext,
+                pattern: 'signup',
+            });
+            expect(result).toMatchObject({ oauth: valid, returnUrl });
+        });
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         it('should redirect to home when user is already registered', async () => {
             mockGetAuth.mockReturnValue({
                 userType: 'registered',
@@ -336,6 +414,13 @@ describe('signup route', () => {
             expect(mockGetAuth).toHaveBeenCalledWith(mockContext);
             expect(result).toMatchObject({ isPasswordlessEnabled: true });
         });
+    });
+
+    it('preserves validated OAuth context in the sign-in link', () => {
+        const returnUrl = '/api/v1/oauth/authorize?client_id=app';
+        renderWithRoutesStub({ ...defaultLoaderData, returnUrl, oauth: true });
+        const href = screen.getByText(t('signup:signIn')).closest('a')?.getAttribute('href') ?? '';
+        expect(new URL(href, 'http://localhost').searchParams.get('returnUrl')).toBe(returnUrl);
     });
 
     describe('action', () => {
@@ -1311,6 +1396,22 @@ describe('signup route', () => {
         });
 
         describe('OTP modal', () => {
+            it('keeps validated OAuth context when a passwordless registration modal is closed', async () => {
+                const user = userEvent.setup();
+                const returnUrl = '/api/v1/oauth/authorize?client_id=app';
+                renderWithRoutesStub({
+                    ...defaultLoaderData,
+                    showOTPModal: true,
+                    returnUrl,
+                    oauth: true,
+                    isPasswordlessEnabled: true,
+                    registrationMode: 'passwordless',
+                });
+                await user.click(await screen.findByRole('button', { name: 'Close' }));
+                const destination = new URL(mockNavigate.mock.calls[0][0], 'http://localhost');
+                expect(destination.pathname).toBe('/signup');
+                expect(destination.searchParams.get('returnUrl')).toBe(returnUrl);
+            });
             it('should not show OTP modal on initial render', () => {
                 renderWithRoutesStub();
 
@@ -1490,6 +1591,176 @@ describe('signup server redirects with site context', () => {
         vi.unstubAllGlobals();
         vi.unstubAllEnvs();
     });
+
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    it.each([
+        'guest',
+        'registered',
+    ])('preserves a validated OAuth return URL for a %s browser under site and MRT prefixes', async (userType) => {
+        mockGetAuth.mockReturnValue({ userType } as any);
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        const oauthContext = createTestContext({
+            locale: 'pl-PL',
+            appConfig: {
+                url: { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/v1/oauth/**'] },
+                security: {
+                    oauth: {
+                        enabled: true,
+                        schemePrefixes: ['com.acme'],
+                        clients: [{ clientId: 'app', name: 'App', redirectUris: ['com.acme.app://callback'] }],
+                    },
+                },
+            },
+        });
+        const target = `/api/v1/oauth/authorize?${new URLSearchParams({
+            response_type: 'code',
+            client_id: 'app',
+            redirect_uri: 'com.acme.app://callback',
+            code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+            code_challenge_method: 'S256',
+            state: 'test',
+        })}`;
+        const request = new Request(
+            `http://localhost/shop/global/pl-PL/signup?${new URLSearchParams({ returnUrl: `/shop${target}` })}`
+        );
+        const result = await loader(
+            createLoaderArgs<SignupRoute.LoaderArgs>(request, oauthContext, {
+                params: { siteId: 'global', localeId: 'pl-PL' },
+                pattern: '/:siteId/:localeId/signup',
+            })
+        );
+        expect(result).toMatchObject({ oauth: true, returnUrl: target });
+    });
+    it.each([
+        'success',
+        'otp-failure',
+    ])('preserves the OAuth resource redirect after registration: %s', async (flow) => {
+        vi.stubGlobal('window', undefined);
+        vi.stubEnv('MRT_ENV_BASE_PATH', '/shop');
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: flow === 'otp-failure' });
+        if (flow === 'otp-failure') vi.mocked(requestOtp).mockRejectedValue(new Error('unavailable'));
+        const oauthContext = createTestContext({
+            locale: 'pl-PL',
+            appConfig: {
+                url: { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/v1/oauth/**'] },
+                security: {
+                    oauth: {
+                        enabled: true,
+                        schemePrefixes: ['com.acme'],
+                        clients: [{ clientId: 'app', name: 'App', redirectUris: ['com.acme.app://callback'] }],
+                    },
+                },
+            },
+        });
+        const target = `/api/v1/oauth/authorize?${new URLSearchParams({
+            response_type: 'code',
+            client_id: 'app',
+            redirect_uri: 'com.acme.app://callback',
+            code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+            code_challenge_method: 'S256',
+            state: 'test',
+        })}`;
+        const request = new Request(
+            `http://localhost/shop/global/pl-PL/signup?${new URLSearchParams({ returnUrl: `/shop${target}` })}`,
+            {
+                method: 'POST',
+                body: new URLSearchParams({
+                    firstName: 'Jane',
+                    lastName: 'Doe',
+                    email: 'jane@example.com',
+                    password: 'Test123!',
+                    confirmPassword: 'Test123!',
+                    registrationMode: 'password',
+                }),
+            }
+        );
+        const response = await action(
+            createActionArgs<SignupRoute.ActionArgs>(request, oauthContext, { pattern: '/:siteId/:localeId/signup' })
+        );
+        expect(response).toBeInstanceOf(Response);
+        expect((response as Response).headers.get('Location')).toBe(`/shop${target}`);
+    });
+    it.each([
+        'guest',
+        'registered',
+    ])('uses the standard registration and browser login for an OAuth signup with a %s session', async (userType) => {
+        const { authContext, publishRequestAuth } = await import('@/middlewares/auth.utils');
+        const api = await import('@/lib/api-clients.server');
+        const login = await import('@/lib/api/auth/standard-login.server');
+        const realRegistration = await vi.importActual<typeof import('@/lib/api/auth/register.server')>(
+            '@/lib/api/auth/register.server'
+        );
+        const oauthContext = createTestContext({
+            locale: 'pl-PL',
+            appConfig: {
+                url: { prefix: '/:siteId/:localeId', excludeRoutes: ['/api/v1/oauth/**'] },
+                security: {
+                    oauth: {
+                        enabled: true,
+                        schemePrefixes: ['com.acme'],
+                        clients: [{ clientId: 'app', name: 'App', redirectUris: ['com.acme.app://callback'] }],
+                    },
+                },
+            },
+        });
+        publishRequestAuth(oauthContext, { userType, customerId: 'previous-customer', usid: 'previous-usid' } as never);
+        const createCustomer = vi.fn().mockResolvedValue({ data: { customerId: 'new-customer' } });
+        const apiSpy = vi
+            .spyOn(api, 'createApiClients')
+            .mockReturnValue({ shopperCustomers: { registerCustomer: createCustomer } } as never);
+        const loginSpy = vi.spyOn(login, 'loginRegisteredUser').mockImplementation((loginContext) => {
+            publishRequestAuth(loginContext, {
+                userType: 'registered',
+                customerId: 'new-customer',
+                usid: 'new-usid',
+            } as never);
+            return Promise.resolve({ success: true });
+        });
+        mockRegisterCustomer.mockImplementationOnce(realRegistration.registerCustomer);
+        try {
+            const target = `/api/v1/oauth/authorize?${new URLSearchParams({
+                response_type: 'code',
+                client_id: 'app',
+                redirect_uri: 'com.acme.app://callback',
+                code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+                code_challenge_method: 'S256',
+                state: 'test',
+            })}`;
+            const request = new Request(
+                `http://localhost/global/pl-PL/signup?${new URLSearchParams({ returnUrl: target })}`,
+                {
+                    method: 'POST',
+                    body: new URLSearchParams({
+                        firstName: 'Jane',
+                        lastName: 'Doe',
+                        email: 'jane@example.com',
+                        password: 'Test123!',
+                        confirmPassword: 'Test123!',
+                        registrationMode: 'password',
+                    }),
+                }
+            );
+            const response = await action(
+                createActionArgs<SignupRoute.ActionArgs>(request, oauthContext, {
+                    pattern: '/:siteId/:localeId/signup',
+                })
+            );
+            expect(response).toBeInstanceOf(Response);
+            expect(createCustomer).toHaveBeenCalledOnce();
+            expect(loginSpy).toHaveBeenCalledWith(
+                oauthContext,
+                { email: 'jane@example.com', password: 'Test123!' },
+                { customParameters: {} }
+            );
+            expect((await oauthContext.get(authContext).ref)?.customerId).toBe('new-customer');
+            expect((response as Response).headers.get('Location')).toBe(target);
+        } finally {
+            apiSpy.mockRestore();
+            loginSpy.mockRestore();
+        }
+    });
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
     const submitPasswordSignup = async (returnUrl?: string): Promise<Response> => {
         const search = returnUrl === undefined ? '' : `?${new URLSearchParams({ returnUrl })}`;

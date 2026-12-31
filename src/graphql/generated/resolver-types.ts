@@ -45,6 +45,8 @@ export type Query = {
   productSearch: ProductSearchResult;
   category?: Maybe<Category>;
   categories: Array<Category>;
+  /** Resolves the current shopper's basket using the authenticated session. */
+  currentBasket?: Maybe<Basket>;
   /**
    * Reads the session's basket. Null when there is none or it no longer exists. `basketId` is for bearer
    * clients only (pass the id `addToCart` returned); cookie sessions ignore it.
@@ -1132,6 +1134,7 @@ export type QueryResolvers<ContextType = GraphqlContext, ParentType extends Reso
   productSearch?: Resolver<ResolversTypes['ProductSearchResult'], ParentType, ContextType, RequireFields<QueryProductSearchArgs, 'limit' | 'offset'>>;
   category?: Resolver<Maybe<ResolversTypes['Category']>, ParentType, ContextType, RequireFields<QueryCategoryArgs, 'id' | 'levels'>>;
   categories?: Resolver<Array<ResolversTypes['Category']>, ParentType, ContextType, RequireFields<QueryCategoriesArgs, 'ids' | 'levels'>>;
+  currentBasket?: Resolver<Maybe<ResolversTypes['Basket']>, ParentType, ContextType>;
   basket?: Resolver<Maybe<ResolversTypes['Basket']>, ParentType, ContextType, Partial<QueryBasketArgs>>;
   customer?: Resolver<Maybe<ResolversTypes['Customer']>, ParentType, ContextType>;
   consentSubscriptions?: Resolver<Maybe<Array<ResolversTypes['ConsentSubscription']>>, ParentType, ContextType>;

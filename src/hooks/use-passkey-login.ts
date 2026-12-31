@@ -46,12 +46,19 @@ export interface PasskeyLoginSuccess {
  * paths (dismissed suggestion, no credential, browser without support) stay silent because
  * the shopper never asked to sign in with a passkey, so there is nothing to report.
  */
-export function usePasskeyLogin(onSuccess?: (result: PasskeyLoginSuccess) => void, onError?: () => void) {
+export function usePasskeyLogin(
+    onSuccess?: (result: PasskeyLoginSuccess) => void,
+    onError?: () => void,
+    /** The login page's OAuth request (`returnUrl`): the server then answers with the app's redirect instead of tokens. */
+    oauthReturnUrl?: string | null
+) {
     const auth = useAuth();
     const onSuccessRef = useRef(onSuccess);
     onSuccessRef.current = onSuccess;
     const onErrorRef = useRef(onError);
     onErrorRef.current = onError;
+    const oauthReturnUrlRef = useRef(oauthReturnUrl);
+    oauthReturnUrlRef.current = oauthReturnUrl;
 
     const abortControllerRef = useRef<AbortController | null>(null);
     const inFlightRef = useRef(false);
@@ -195,14 +202,24 @@ export function usePasskeyLogin(onSuccess?: (result: PasskeyLoginSuccess) => voi
                 {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ credential: credentialJson }),
+                    body: JSON.stringify({
+                        credential: credentialJson,
+                        ...(oauthReturnUrlRef.current && { returnUrl: oauthReturnUrlRef.current }),
+                    }),
                     signal: controller.signal,
                 }
             );
             const finishData = (await finishRes.json()) as {
                 success: boolean;
+                redirectTo?: string;
                 wishlistMerge?: 'success' | 'partial';
             };
+
+            // An OAuth app request ends in the app, not in the storefront.
+            if (finishRes.ok && finishData.success && finishData.redirectTo) {
+                window.location.assign(finishData.redirectTo);
+                return;
+            }
 
             if (!finishRes.ok || !finishData.success) {
                 // The shopper committed a gesture and picked a passkey, but the server could not

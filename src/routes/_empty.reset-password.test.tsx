@@ -31,6 +31,12 @@ import { isPasswordValid } from '@/lib/utils';
 import { readPasswordResetEmailCookie } from '@/lib/auth/remembered-email-cookie.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { readPendingOAuthRequest } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/finish-login.server', () => ({
+    readPendingOAuthRequest: vi.fn(),
+}));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 const { t } = getTranslation();
 
@@ -72,6 +78,7 @@ vi.mock('@/lib/logger.server', () => ({
 // Mock buildUrlFromContext to pass-through (avoids needing full context setup)
 vi.mock('@/lib/url.server', () => ({
     buildUrlFromContext: vi.fn((to: string) => to),
+    stripMrtBasePathFromUrl: vi.fn((to: string) => to),
 }));
 
 // Helper to render with createRoutesStub (provides full data router context for Form/Link components)
@@ -121,6 +128,39 @@ const mockIsPasswordValid = vi.mocked(isPasswordValid);
 const mockReadPasswordResetEmailCookie = vi.mocked(readPasswordResetEmailCookie);
 
 describe('reset-password route', () => {
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    it.each(['GET', 'POST'])('preserves the return URL when a %s request has no reset token', async (method) => {
+        const returnUrl = '/api/v1/oauth/authorize?client_id=app';
+        const request = new Request(`http://localhost/reset-password?returnUrl=${encodeURIComponent(returnUrl)}`, {
+            method,
+            ...(method === 'POST' ? { body: new URLSearchParams({ email: 'test@example.com' }) } : {}),
+        });
+        const result =
+            method === 'GET'
+                ? await loader(createLoaderArgs(request, mockContext, { pattern: '/reset-password' }))
+                : await action(createActionArgs(request, mockContext, { pattern: '/reset-password' }));
+        expect(result).toBeInstanceOf(Response);
+        const location = new URL((result as Response).headers.get('Location') ?? '', 'http://localhost');
+        expect(location.pathname).toBe('/forgot-password');
+        expect(location.searchParams.get('returnUrl')).toBe(returnUrl);
+    });
+    it('validates OAuth context carried on a reset page', async () => {
+        vi.mocked(readPendingOAuthRequest).mockResolvedValue({ request: {} } as never);
+        const request = new Request(
+            'http://localhost/reset-password?token=abc&returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize'
+        );
+        const result = await loader(createLoaderArgs(request, mockContext, { pattern: '/reset-password' }));
+        expect(result).toMatchObject({ oauth: true });
+    });
+    it('does not expose a rejected OAuth context on a reset page', async () => {
+        vi.mocked(readPendingOAuthRequest).mockResolvedValue({ rejection: {} } as never);
+        const request = new Request(
+            'http://localhost/reset-password?token=abc&returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize'
+        );
+        const result = await loader(createLoaderArgs(request, mockContext, { pattern: '/reset-password' }));
+        expect(result).toMatchObject({ oauth: false });
+    });
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     beforeEach(() => {
         vi.clearAllMocks();
     });
@@ -318,6 +358,36 @@ describe('reset-password route', () => {
         });
 
         describe('successful password reset', () => {
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            it.each([true, false])('only preserves a validated OAuth return after reset: %s', async (valid) => {
+                mockIsPasswordValid.mockReturnValue(true);
+                mockResetPasswordWithToken.mockResolvedValue({ data: undefined, response: new Response() });
+                mockLoginRegisteredUser.mockResolvedValue({} as any);
+                vi.mocked(readPendingOAuthRequest).mockResolvedValue(
+                    valid ? ({ request: {} } as never) : ({ rejection: {} } as never)
+                );
+                const returnUrl = '/api/v1/oauth/authorize?client_id=app';
+                const formData = new URLSearchParams({
+                    token: 'abc123',
+                    email: 'test@example.com',
+                    newPassword: 'Test123!',
+                    confirmPassword: 'Test123!',
+                });
+                const request = new Request(
+                    `http://localhost/reset-password?returnUrl=${encodeURIComponent(returnUrl)}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: formData.toString(),
+                    }
+                );
+                const result = await action(createActionArgs(request, mockContext, { pattern: '/reset-password' }));
+                expect(result).toBeInstanceOf(Response);
+                const location = new URL((result as Response).headers.get('Location') ?? '', 'http://localhost');
+                expect(location.pathname).toBe('/login');
+                expect(location.searchParams.get('returnUrl')).toBe(valid ? returnUrl : null);
+            });
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             it('should redirect to login on successful password reset and auto-login with new password', async () => {
                 mockIsPasswordValid.mockReturnValue(true);
                 mockResetPasswordWithToken.mockResolvedValue({ data: undefined, response: new Response() });

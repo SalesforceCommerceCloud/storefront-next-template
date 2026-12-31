@@ -40,7 +40,14 @@ import { SeoMeta } from '@/components/seo-meta';
 
 // utils
 import { isPasswordValid, getSafeReturnUrl } from '@/lib/utils';
-import { buildUrlFromContext, toRouterReturnUrl } from '@/lib/url.server';
+import {
+    buildUrlFromContext,
+    toRouterReturnUrl,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    buildResourceUrlFromContext,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    stripMrtBasePathFromUrl,
+} from '@/lib/url.server';
 import { getAuth, authorizePasswordless, requestOtp } from '@/middlewares/auth.server';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { useTranslation } from 'react-i18next';
@@ -49,6 +56,9 @@ import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { getPasswordlessErrorMessageKey, extractErrorMessage } from '@/lib/auth/error-handler';
 import { getLoginPreferences } from '@/lib/login-preferences.server';
 import { serializePasswordlessEmailCookie } from '@/lib/auth/remembered-email-cookie.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { readPendingOAuthRequest } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 const OtpModal = lazy(() => import('@/components/login/otp-modal'));
 
@@ -61,6 +71,7 @@ type SignupLoaderData = {
     isPasswordlessEnabled: boolean;
     otpLength: number;
     registrationMode: string;
+    oauth?: boolean;
 };
 
 type RegistrationMode = 'passwordless' | 'password';
@@ -74,15 +85,38 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Si
     const url = new URL(request.url);
     const isOtpPending = url.searchParams.get('otp') === 'true';
 
-    // If the user is already registered and the OTP is not pending, redirect to the home page
-    if (session.userType === 'registered' && !isOtpPending) {
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const returnUrl = getSafeReturnUrl(url.searchParams.get('returnUrl'));
+    const pendingOAuthPromise = url.searchParams.has('returnUrl')
+        ? readPendingOAuthRequest(context, stripMrtBasePathFromUrl(returnUrl))
+        : Promise.resolve(null);
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    // An app authorization must remain available even when this browser has a web session.
+    const shouldRedirectRegistered = (): Promise<boolean> => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (url.searchParams.has('returnUrl')) return pendingOAuthPromise.then((pending) => !pending);
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return Promise.resolve(true);
+    };
+    if (session.userType === 'registered' && !isOtpPending && (await shouldRedirectRegistered())) {
         return redirect(getSafeReturnUrl(buildUrlFromContext(routes.home, context)));
     }
 
     const config = getConfig(context);
+    const loginPreferencesPromise = getLoginPreferences(context);
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    await Promise.all([loginPreferencesPromise, pendingOAuthPromise]);
+    const loginPreferences = await loginPreferencesPromise;
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const pendingOAuth = await pendingOAuthPromise;
     // Enabling the email verification site preference will enable the passwordless registration flow.
-    const { emailVerificationEnabled } = await getLoginPreferences(context);
-    const isPasswordlessEnabled = Boolean(emailVerificationEnabled);
+    const isPasswordlessEnabled = Boolean(loginPreferences.emailVerificationEnabled);
+    const navigationReturnUrl = (() => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (pendingOAuth && 'request' in pendingOAuth) return stripMrtBasePathFromUrl(returnUrl);
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return toRouterReturnUrl(url.searchParams.get('returnUrl'), context);
+    })();
 
     return {
         showOTPModal: isOtpPending,
@@ -90,7 +124,9 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Si
         firstName: url.searchParams.get('firstName') || '',
         lastName: url.searchParams.get('lastName') || '',
         // The loader resolves site/locale once; React Router adds its deployment basename on navigation.
-        returnUrl: toRouterReturnUrl(url.searchParams.get('returnUrl'), context),
+        returnUrl: navigationReturnUrl,
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        oauth: Boolean(pendingOAuth && 'request' in pendingOAuth),
         isPasswordlessEnabled,
         otpLength: config.auth.otpLength,
         registrationMode: url.searchParams.get('registrationMode') || '',
@@ -112,6 +148,18 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
     const url = new URL(request.url);
     const rawReturnUrl = getSafeReturnUrl(url.searchParams.get('returnUrl'));
     const returnUrl = rawReturnUrl;
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const pendingOAuth = url.searchParams.has('returnUrl')
+        ? await readPendingOAuthRequest(context, stripMrtBasePathFromUrl(rawReturnUrl))
+        : null;
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const buildReturnDestination = (target: string): string => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (pendingOAuth && 'request' in pendingOAuth)
+            return buildResourceUrlFromContext(stripMrtBasePathFromUrl(target), context);
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return buildUrlFromContext(target, context);
+    };
 
     logger.debug('Signup: starting');
 
@@ -214,11 +262,11 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
 
         if (wishlistMergeResult) {
             const { url: redirectUrl, setCookie } = appendWishlistMergeFlag(context, returnUrl, wishlistMergeResult);
-            return redirect(getSafeReturnUrl(buildUrlFromContext(redirectUrl, context)), {
+            return redirect(getSafeReturnUrl(buildReturnDestination(redirectUrl)), {
                 headers: { 'Set-Cookie': setCookie },
             });
         }
-        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl, context)));
+        return redirect(getSafeReturnUrl(buildReturnDestination(returnUrl)));
     }
 
     // Request OTP for email verification if feature is enabled
@@ -239,7 +287,7 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Si
         logger.error('Signup: OTP request failed after password registration, redirecting to returnUrl', {
             error,
         });
-        return redirect(getSafeReturnUrl(buildUrlFromContext(returnUrl, context)));
+        return redirect(getSafeReturnUrl(buildReturnDestination(returnUrl)));
     }
 }
 
@@ -249,6 +297,7 @@ export default function Signup({ loaderData }: { loaderData: SignupLoaderData })
     const { t } = useTranslation('signup');
     const { showOTPModal, email, firstName, lastName, returnUrl, isPasswordlessEnabled, otpLength, registrationMode } =
         loaderData;
+    const loginUrl = loaderData.oauth ? `${routes.login}?${new URLSearchParams({ returnUrl })}` : routes.login;
     const navigate = useNavigate();
     const resendCodeFetcher = useFetcher();
 
@@ -294,7 +343,7 @@ export default function Signup({ loaderData }: { loaderData: SignupLoaderData })
                             <div className="text-center mt-6">
                                 <p className="text-sm text-muted-foreground">
                                     {t('haveAccountQuestion')}
-                                    <Link to={routes.login} className="font-medium text-primary hover:underline">
+                                    <Link to={loginUrl} className="font-medium text-primary hover:underline">
                                         {t('signIn')}
                                     </Link>
                                 </p>
@@ -321,7 +370,11 @@ export default function Signup({ loaderData }: { loaderData: SignupLoaderData })
                         onClose={() => {
                             if (isPasswordlessEnabled && registrationMode === 'passwordless') {
                                 // Passwordless registration should not redirect because the account is not created until the OTP is verified.
-                                void navigate('/signup');
+                                void navigate(
+                                    loaderData.oauth
+                                        ? `${routes.signup}?${new URLSearchParams({ returnUrl })}`
+                                        : routes.signup
+                                );
                             } else {
                                 // Password registration should redirect to the return URL as the account is created and email verification is not required.
                                 // The user can complete email verification in the Account Details page.

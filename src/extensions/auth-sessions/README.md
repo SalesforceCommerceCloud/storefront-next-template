@@ -14,6 +14,14 @@ By default, the session routes are outside the page URL prefix. Select a site wi
 
 The examples use `https://shop.example.com`.
 
+## Route capabilities
+
+Set `security.sessions.guest` and `security.sessions.credentials` in `config.server.ts`. Guest sessions default to enabled; credential routes default to disabled. Refresh and logout are available if either capability is enabled. A disabled route returns 404. A mobile build using native sign-in needs credentials explicitly enabled; an OAuth build only needs guest sessions for anonymous browsing.
+
+```ts
+sessions: { guest: true, credentials: false },
+```
+
 ## Reference
 
 Use `POST` for every route. Send JSON when a body is required. Every response has the header `Cache-Control: no-store`.

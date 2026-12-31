@@ -35,12 +35,25 @@ import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-logi
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
 import { routes } from '@/route-paths';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { sealSlasCode } from '@/extensions/graphql-transport-http/lib/oauth/fallback-code.server';
+import {
+    authorizationResponse,
+    readPendingOAuthRequest,
+    rejectionResponse,
+} from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 export interface AuthorizeIDPParams {
     hint: string;
     redirectURI?: string;
     usid?: string;
     redirectPath?: string;
+    /**
+     * The S256 challenge of an OAuth app's PKCE request (see `extensions/graphql-transport-http`). The code SLAS issues
+     * is bound to it and handed to the app unredeemed, so no verifier is kept and the session is not written.
+     */
+    codeChallenge?: string;
 }
 
 export interface LoginIDPUserParams {
@@ -70,19 +83,23 @@ export const authorizeIDP = async (
         const clients = createApiClients(context);
 
         const redirectUri = parameters.redirectURI;
-        const usid = parameters.usid || session.usid;
+        // An OAuth app's login is separate from the web session: it carries none of its identifiers.
+        const usid = parameters.codeChallenge ? parameters.usid : parameters.usid || session.usid;
 
         const { url, codeVerifier } = await clients.auth.social.getAuthorizationUrl({
             hint: parameters.hint || '',
             redirectUri,
             ...(usid && { usid }),
+            ...(parameters.codeChallenge && { codeChallenge: parameters.codeChallenge }),
         });
 
-        // Store the code verifier in the session for later use
-        updateAuth(context, (current) => ({
-            ...current,
-            codeVerifier,
-        }));
+        // Store the code verifier in the session for later use (an OAuth app keeps its own verifier)
+        if (!parameters.codeChallenge) {
+            updateAuth(context, (current) => ({
+                ...current,
+                codeVerifier,
+            }));
+        }
 
         logger.info('SocialLogin: authorization URL generated', { hint: parameters.hint });
         return {
@@ -190,6 +207,17 @@ export async function handleSocialLoginLanding({ request, context }: LoaderFunct
             const redirectURI = isAbsoluteURL(callbackUri)
                 ? callbackUri
                 : `${getAppOrigin(context)}${buildUrlFromContext(callbackUri, context)}`;
+
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            // An OAuth app's request: hand the SLAS code to the app unredeemed. Nothing is written to the web session.
+            const pendingOAuth = await readPendingOAuthRequest(context, redirectUrl);
+            if (pendingOAuth) {
+                if ('rejection' in pendingOAuth) return rejectionResponse(context, pendingOAuth.rejection);
+                return authorizationResponse(context, pendingOAuth.request, {
+                    code: await sealSlasCode(context, pendingOAuth.request, code, usid || undefined),
+                });
+            }
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
             // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.
             const guestWishlistSnapshot = await captureGuestWishlistSnapshot(context);

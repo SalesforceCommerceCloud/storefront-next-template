@@ -65,8 +65,10 @@ it('keeps shopper sessions out of the site/locale prefix', () => {
 
 // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 describe('url.excludeRoutes', () => {
-    it('keeps GraphQL and GraphiQL out of the site/locale prefix', () => {
-        expect(config.app.url?.excludeRoutes).toEqual(expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**']));
+    it('keeps every BFF endpoint out of the site/locale prefix', () => {
+        expect(config.app.url?.excludeRoutes).toEqual(
+            expect.arrayContaining(['/api/graphql/**', '/api/graphiql/**', '/api/v1/oauth/**', '/.well-known/**'])
+        );
     });
 });
 

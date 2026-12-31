@@ -16,4 +16,6 @@
 export interface ForgotPasswordFormProps {
     /** Optional error message to display */
     error?: string;
+    /** Destination for returning to sign-in. */
+    loginUrl?: string;
 }

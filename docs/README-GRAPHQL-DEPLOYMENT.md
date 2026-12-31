@@ -53,6 +53,8 @@ The storefront keeps calling `execute`. Set `SFNEXT_GRAPHQL_REMOTE_TARGET`, and 
 
 Validation runs in the storefront. Execution, limits, and guards run in the BFF-only deployment. For steps, protocol, effects, and limits, see [README-GRAPHQL-EXECUTE.md](./README-GRAPHQL-EXECUTE.md).
 
+The minimal BFF does not include a storefront login page. Password OAuth requires an existing full storefront deployment serving the OAuth login flow. See [OAuth](./README-GRAPHQL-OAUTH.md).
+
 ## How to: call it from a native app
 
 1. Use an existing shopper token. To issue tokens on this deployment, enable `SFDC_EXT_AUTH_SESSIONS` and call `POST /api/v1/sessions` for a guest or use a login route ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md)).

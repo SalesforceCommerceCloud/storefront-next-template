@@ -318,6 +318,7 @@ The docs below are where architectural detail lives — consult them for tasks i
 - [docs/README-GRAPHQL-CUSTOMIZATION.md](./docs/README-GRAPHQL-CUSTOMIZATION.md) — GraphQL customization how-tos: extending the schema, resolvers, limits, middleware, persisted operations, integrations, removal
 - [docs/README-GRAPHQL-INCREMENTAL-DELIVERY.md](./docs/README-GRAPHQL-INCREMENTAL-DELIVERY.md) — How the runtime maps incremental GraphQL results to loader promises and streamed lists
 - [docs/README-GRAPHQL-AUTH.md](./docs/README-GRAPHQL-AUTH.md) — GraphQL authentication with shopper cookies or SLAS bearer tokens, token refresh and customer mutations
+- [docs/README-GRAPHQL-OAUTH.md](./docs/README-GRAPHQL-OAUTH.md) — OAuth 2.1 authorization code and PKCE for native apps and agents.
 - [docs/README-GRAPHQL-DEPLOYMENT.md](./docs/README-GRAPHQL-DEPLOYMENT.md) — BFF deployment models: storefront BFF (in-process) vs BFF-only, split deployment (BFF project + storefront project), BFF-only on MRT and Cloudflare, extension keys, capabilities
 - [docs/README-GRAPHQL-SECURITY.md](./docs/README-GRAPHQL-SECURITY.md) — GraphQL security map: which protection acts at which stage of a request, which threat each answers, how the limits fit together, and what the defaults leave to you
 - [docs/README-CONFIG.md](./docs/README-CONFIG.md) — Configuration system (including `PUBLIC__` prefix behavior)

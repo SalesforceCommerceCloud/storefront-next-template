@@ -33,6 +33,7 @@ import { requireRegistered } from '@/graphql/context/registered.server';
 import type { GraphqlContext } from '@/graphql/context/types';
 import type { Logger } from '@/lib/logger';
 import type { SchemaExtension } from '@/graphql/schema/types';
+import { resolveCurrentBasket } from './current-basket.server';
 
 type Basket = ShopperBasketsV2.schemas['Basket'];
 
@@ -75,6 +76,15 @@ function checkQuantity(quantity: number, min: number): void {
 
 const resolvers: Resolvers<GraphqlContext> = {
     Query: {
+        currentBasket: async (_root, _args, { scapi, session, authentication }) => {
+            if (authentication.type === 'bearer') return resolveCurrentBasket(scapi, authentication.token);
+            const basketId = session.basketId();
+            if (!basketId) return null;
+            const response = await orNullIfBasketGone(
+                scapi.shopperBasketsV2.getBasket({ params: { path: { basketId } } })
+            );
+            return response?.data ?? null;
+        },
         basket: async (_root, { basketId: explicit }, { scapi, session }) => {
             const basketId = session.basketId(explicit);
             if (!basketId) return null;
@@ -213,6 +223,8 @@ export const cartExtension: SchemaExtension = {
     name: 'cart',
     typeDefs: /* GraphQL */ `
         extend type Query {
+            """Resolves the current shopper's basket using the authenticated session."""
+            currentBasket: Basket
             """
             Reads the session's basket. Null when there is none or it no longer exists. \`basketId\` is for bearer
             clients only (pass the id \`addToCart\` returned); cookie sessions ignore it.

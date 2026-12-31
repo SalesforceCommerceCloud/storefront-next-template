@@ -59,7 +59,11 @@ export const protectedConfigPaths = [
     // variable.
     'app__security__graphql__allowCookieSessions',
     'app__security__graphql__allowGraphiql',
+    'app__security__oauth',
     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+    'app__security__sessions',
+    // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
 ];
 
 /**
@@ -925,6 +929,8 @@ export default defineConfig<Config>(
                     // The GraphQL endpoints are served at one path for all sites; clients
                     // pass site and locale as query parameters or headers (docs/README-GRAPHQL.md).
                     ...Object.values(graphqlRoutes).map((route) => `${route}/**`),
+                    // OAuth discovery document (RFC 8414) lives at the origin root.
+                    '/.well-known/**',
                     // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                     // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_REMOTE
                     // The executor endpoint is served at one path for all sites; the calling storefront names site and
@@ -964,6 +970,32 @@ export default defineConfig<Config>(
                                 | 'disabled') || undefined,
                     },
                 },
+                // @sfdc-extension-block-start SFDC_EXT_AUTH_SESSIONS
+                // Headless session API (/api/v1/sessions/*): SLAS tokens as JSON for non-browser clients. `guest` serves anonymous tokens;
+                // `credentials` (password, OTP, passwordless) is opt-in. `/refresh` and `/logout` follow either.
+                // See src/extensions/graphql-transport-http/docs/README-GRAPHQL-AUTH.md.
+                sessions: {
+                    guest: true,
+                    credentials: false,
+                },
+                // @sfdc-extension-block-end SFDC_EXT_AUTH_SESSIONS
+                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                // OAuth 2.1 (authorization code + PKCE) login for native apps and agents, served at
+                // /api/v1/oauth/*. A request whose client_id or exact redirect_uri is not listed is refused.
+                // See src/extensions/graphql-transport-http/docs/README-GRAPHQL-OAUTH.md.
+                oauth: {
+                    enabled: false,
+                    // Demo only: `sfcc` requires a Vite development server. Register each customer app's own scheme.
+                    schemePrefixes: ['sfcc'],
+                    clients: [
+                        {
+                            clientId: 'marketstreet-react-native',
+                            name: 'Market Street',
+                            redirectUris: ['sfcc://oauth/callback'],
+                        },
+                    ],
+                },
+                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                 // Security response headers. Default shape is imported from the SDK
                 // so customers can override individual fields via PUBLIC__ env vars
                 // (e.g. PUBLIC__app__security__headers__csp__reportOnly=true). The

@@ -44,6 +44,9 @@ import type {
     RawTokenResult,
     LoginAsGuestOptions,
     LoginWithCredentialsOptions,
+    LoginForCodeOptions,
+    LoginForCodeResult,
+    ExchangeAuthorizationCodeOptions,
     RefreshTokenOptions,
     LogoutOptions,
     PasswordlessAuthorizeOptions,
@@ -100,7 +103,15 @@ export type {
     SCAPIRequestAuth,
     ResolveSCAPIRequestAuthOptions,
 } from './types';
-export type { LoginAsGuestOptions, LoginWithCredentialsOptions, RefreshTokenOptions, LogoutOptions } from './types';
+export type {
+    LoginAsGuestOptions,
+    LoginWithCredentialsOptions,
+    LoginForCodeOptions,
+    LoginForCodeResult,
+    ExchangeAuthorizationCodeOptions,
+    RefreshTokenOptions,
+    LogoutOptions,
+} from './types';
 export type { PasswordlessAuthorizeOptions, PasswordlessExchangeTokenOptions } from './types';
 export type { PasswordRequestResetOptions, PasswordResetOptions } from './types';
 export type { OtpRequestOptions, OtpVerifyOptions } from './types';
@@ -455,6 +466,75 @@ export function createAuthHelpers(config: AuthConfig): AuthNamespace {
         },
 
         /**
+         * Authenticate a registered shopper and return the SLAS authorization code WITHOUT redeeming it.
+         *
+         * The code is bound to the caller-supplied `codeChallenge`, so the holder of the matching verifier
+         * can redeem it later with {@link AuthNamespace.exchangeAuthorizationCode}. Used when the code is
+         * handed to another party (for example a mobile app).
+         */
+        loginForCode: async (options: LoginForCodeOptions): Promise<LoginForCodeResult> => {
+            const { username, password, usid, codeChallenge } = options;
+
+            const authResult = await shopperLoginClient.authenticateCustomer({
+                params: {
+                    header: {
+                        Authorization: `Basic ${btoa(`${username}:${password}`)}`,
+                    },
+                },
+                headers:
+                    isPrivateClient && clientSecret
+                        ? {
+                              ...FORM_URLENCODED_HEADER,
+                              'x-slas-client-auth': createSlasClientAuthHeader(clientId, clientSecret),
+                          }
+                        : FORM_URLENCODED_HEADER,
+                body: {
+                    client_id: clientId,
+                    channel_id: siteId,
+                    redirect_uri: redirectUri,
+                    response_type: 'code',
+                    code_challenge: codeChallenge,
+                    ...(usid && { usid }),
+                },
+                redirect: 'manual',
+            });
+
+            const redirectUrl = authResult.response.headers.get('location') || '';
+            const { code, usid: returnedUsid } = getCodeAndUsidFromUrl(redirectUrl);
+            if (!code) {
+                throw new Error('Failed to get authorization code from credentials login');
+            }
+            return { code, usid: returnedUsid, redirectUri };
+        },
+
+        /**
+         * Redeem a SLAS authorization code with its PKCE verifier. `redirectUri` defaults to the
+         * configured SLAS redirect URI, which is the one {@link AuthNamespace.loginForCode} used.
+         */
+        exchangeAuthorizationCode: async (options: ExchangeAuthorizationCodeOptions): Promise<AuthResponse> => {
+            const { code, codeVerifier, usid, dnt } = options;
+            const tokenBody = {
+                grant_type: 'authorization_code_pkce' as const,
+                client_id: clientId,
+                channel_id: siteId,
+                code,
+                code_verifier: codeVerifier,
+                redirect_uri: options.redirectUri ?? redirectUri,
+                ...(usid && { usid }),
+                ...(dnt !== undefined && { dnt: dnt.toString() }),
+            };
+            const tokenResult = await shopperLoginClient.getAccessToken({
+                params:
+                    isPrivateClient && clientSecret
+                        ? { header: { Authorization: createBasicAuthHeader(clientId, clientSecret) } }
+                        : {},
+                headers: FORM_URLENCODED_HEADER,
+                body: tokenBody,
+            });
+            return addDwsidToTokenData({ data: tokenResult.data, response: tokenResult.response });
+        },
+
+        /**
          * Refresh an access token using a refresh token.
          */
         refreshToken: performTokenRefresh,
@@ -489,11 +569,12 @@ export function createAuthHelpers(config: AuthConfig): AuthNamespace {
             getAuthorizationUrl: async (
                 options: SocialGetAuthorizationUrlOptions
             ): Promise<SocialAuthorizationUrlResult> => {
-                const { hint, redirectUri: overrideRedirectUri, usid } = options;
+                const { hint, redirectUri: overrideRedirectUri, usid, codeChallenge: suppliedChallenge } = options;
 
-                // Generate PKCE code verifier and challenge
-                const codeVerifier = createCodeVerifier();
-                const codeChallenge = await generateCodeChallenge(codeVerifier);
+                // Generate PKCE code verifier and challenge, unless the caller supplies its own challenge
+                // (the verifier then stays with the caller and an empty verifier is returned).
+                const codeVerifier = suppliedChallenge ? '' : createCodeVerifier();
+                const codeChallenge = suppliedChallenge ?? (await generateCodeChallenge(codeVerifier));
 
                 const effectiveRedirectUri = overrideRedirectUri || redirectUri;
 

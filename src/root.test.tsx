@@ -14,23 +14,20 @@
  * limitations under the License.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-    // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
-    fireEvent,
-    render,
-    waitFor,
-} from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { createTestContext } from '@/lib/test-utils';
 import { useContext, type PropsWithChildren } from 'react';
 import { preinit } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
     createRoutesStub,
+    RouterContextProvider,
+    UNSAFE_ErrorResponseImpl,
+    useLocation,
+    useNavigate,
     // @sfdc-extension-line SFDC_EXT_DELIVERY_SLOTS
     Link,
-    RouterContextProvider,
     UNSAFE_FrameworkContext,
-    UNSAFE_ErrorResponseImpl,
     useRouteLoaderData,
 } from 'react-router';
 import { AuthContext as ErrorAuthContext } from '@/providers/auth';
@@ -1088,6 +1085,104 @@ describe('root.tsx', () => {
     });
 
     describe('App Component', () => {
+        it('restores the banner on storefront and direct login navigation and hides it again on back', async () => {
+            const i18next = await import('i18next');
+            const { initReactI18next } = await import('react-i18next');
+            const instance = i18next.default.createInstance();
+            await instance.use(initReactI18next).init({ lng: 'en-US', resources: { en: { translation: {} } } });
+            const cookieBefore = document.cookie;
+            function Navigation() {
+                const navigate = useNavigate();
+                const location = useLocation();
+                return (
+                    <>
+                        <span data-testid="path">{location.pathname + location.search}</span>
+                        <button onClick={() => void navigate('/store')}>Store</button>
+                        <button onClick={() => void navigate('/login')}>Direct login</button>
+                        <button onClick={() => void navigate(-1)}>Back</button>
+                    </>
+                );
+            }
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    Component: AppWithLayout,
+                    loader: () => ({
+                        clientAuth: { userType: 'guest' },
+                        basketSnapshot: null,
+                        appConfig: mockConfig,
+                        locale: 'en-US',
+                        currency: 'USD',
+                        site: mockSite,
+                        getI18next: () => instance,
+                    }),
+                    children: [
+                        {
+                            id: 'routes/_empty.login',
+                            path: 'login',
+                            loader: ({ request }) => ({
+                                oauth: new URL(request.url).searchParams.has('oauth') ? { appName: 'Client' } : null,
+                            }),
+                            Component: Navigation,
+                        },
+                        { id: 'routes/_app.index', path: 'store', Component: Navigation },
+                    ],
+                },
+            ]);
+            const view = render(<Stub initialEntries={['/login?oauth=1']} />);
+            await waitFor(() => expect(view.getByText('Store')).toBeInTheDocument());
+            expect(view.queryByTestId('tracking-consent-banner')).not.toBeInTheDocument();
+            fireEvent.click(view.getByText('Store'));
+            await waitFor(() => expect(view.getByTestId('tracking-consent-banner')).toBeInTheDocument());
+            fireEvent.click(view.getByText('Direct login'));
+            await waitFor(() => expect(view.getByTestId('path')).toHaveTextContent('/login'));
+            expect(view.getByTestId('tracking-consent-banner')).toBeInTheDocument();
+            fireEvent.click(view.getByText('Back'));
+            await waitFor(() => expect(view.getByTestId('path')).toHaveTextContent('/store'));
+            fireEvent.click(view.getByText('Back'));
+            await waitFor(() => expect(view.queryByTestId('tracking-consent-banner')).not.toBeInTheDocument());
+            expect(document.cookie).toBe(cookieBefore);
+        });
+        it.each([
+            ['routes/_empty.login', { oauth: { appName: 'Client' } }, false],
+            ['routes/_empty.signup', { oauth: true }, false],
+            ['routes/_empty.signup', { oauth: false }, true],
+            ['routes/_empty.forgot-password', { oauth: true }, false],
+            ['routes/_empty.forgot-password', { oauth: false }, true],
+            ['routes/_empty.reset-password', { oauth: true }, false],
+            ['routes/_empty.reset-password', {}, true],
+            ['routes/_empty.login', { oauth: null }, true],
+            ['routes/_empty.login', {}, true],
+            ['routes/_app.index', { oauth: { appName: 'Client' } }, true],
+        ])('uses only validated login data for banner visibility (%s, %o)', async (routeId, data, visible) => {
+            const i18next = await import('i18next');
+            const { initReactI18next } = await import('react-i18next');
+            const instance = i18next.default.createInstance();
+            await instance.use(initReactI18next).init({ lng: 'en-US', resources: { en: { translation: {} } } });
+            const Stub = createRoutesStub([
+                {
+                    id: 'root',
+                    path: '/',
+                    Component: AppWithLayout,
+                    loader: () => ({
+                        clientAuth: { userType: 'guest' },
+                        basketSnapshot: null,
+                        appConfig: mockConfig,
+                        locale: 'en-US',
+                        currency: 'USD',
+                        site: mockSite,
+                        getI18next: () => instance,
+                    }),
+                    children: [
+                        { id: routeId, path: 'login', loader: () => data, Component: () => <div>Login page</div> },
+                    ],
+                },
+            ]);
+            const view = render(<Stub initialEntries={['/login']} />);
+            await waitFor(() => expect(view.getByText('Login page')).toBeInTheDocument());
+            expect(Boolean(view.queryByTestId('tracking-consent-banner'))).toBe(visible);
+        });
         it('renders lifecycle pages without commerce, consent, or Page Designer effects and omits launch SEO', async () => {
             const context = createLoaderContext();
             context.set(trustedAgentContext, {

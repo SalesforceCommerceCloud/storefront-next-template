@@ -21,8 +21,21 @@ import { Card } from '@/components/ui/card';
 import { ResetPasswordForm } from '@/components/reset-password-form';
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
 import { getPasswordResetErrorMessageKey, extractErrorMessage } from '@/lib/auth/error-handler';
-import { buildUrlFromContext } from '@/lib/url.server';
-import { isPasswordValid } from '@/lib/utils';
+// biome-ignore format: extension stripping must remove only the optional import member
+import {
+    buildUrlFromContext,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    stripMrtBasePathFromUrl,
+} from '@/lib/url.server';
+// biome-ignore format: extension stripping must remove only the optional import member
+import {
+    isPasswordValid,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    getSafeReturnUrl,
+} from '@/lib/utils';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { readPendingOAuthRequest } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { completeRegisteredLogin } from '@/lib/api/auth/complete-registered-login.server';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
 import { commerceContextRecoveryResponse } from '@/lib/auth/commerce-context-recovery.server';
@@ -35,6 +48,7 @@ type ResetPasswordLoaderData = {
     token: string;
     /** Email remembered from the reset request; empty when the shopper must enter it */
     email: string;
+    oauth?: boolean;
 };
 
 type ResetPasswordActionData = {
@@ -46,16 +60,31 @@ export async function loader({ request, context }: Route.LoaderArgs): Promise<Re
     const token = url.searchParams.get('token');
 
     if (!token) {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        const returnUrl = url.searchParams.get('returnUrl');
+        if (returnUrl) {
+            const forgotUrl = `${routes.forgotPassword}?${new URLSearchParams({ returnUrl: getSafeReturnUrl(returnUrl) })}`;
+            return redirect(buildUrlFromContext(forgotUrl, context));
+        }
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         return redirect(buildUrlFromContext(routes.forgotPassword, context));
     }
 
     // Reset links don't carry the email (and an `email` param is ignored); use the one remembered
     // by this browser when it requested the link, otherwise the shopper enters it.
     const email = (await readPasswordResetEmailCookie(request, context)) || '';
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const rawReturnUrl = url.searchParams.get('returnUrl');
+    const pending = rawReturnUrl
+        ? await readPendingOAuthRequest(context, stripMrtBasePathFromUrl(getSafeReturnUrl(rawReturnUrl)))
+        : null;
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
     return {
         token,
         email,
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        ...(rawReturnUrl ? { oauth: Boolean(pending && 'request' in pending) } : {}),
     };
 }
 
@@ -72,6 +101,13 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
 
     // Separate validation for token - critical security field
     if (!token) {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        const returnUrl = new URL(request.url).searchParams.get('returnUrl');
+        if (returnUrl) {
+            const forgotUrl = `${routes.forgotPassword}?${new URLSearchParams({ returnUrl: getSafeReturnUrl(returnUrl) })}`;
+            return redirect(buildUrlFromContext(forgotUrl, context));
+        }
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         return redirect(buildUrlFromContext(routes.forgotPassword, context));
     }
 
@@ -105,7 +141,21 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Re
         );
 
         // Password reset successful - redirect to login
-        return redirect(buildUrlFromContext(routes.login, context), {
+        const loginPath = await (() => {
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            const rawReturnUrl = new URL(request.url).searchParams.get('returnUrl');
+            const returnUrl = rawReturnUrl ? stripMrtBasePathFromUrl(getSafeReturnUrl(rawReturnUrl)) : null;
+            if (returnUrl) {
+                return readPendingOAuthRequest(context, returnUrl).then((pending) =>
+                    pending && 'request' in pending
+                        ? `${routes.login}?${new URLSearchParams({ returnUrl })}`
+                        : routes.login
+                );
+            }
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            return Promise.resolve(routes.login);
+        })();
+        return redirect(buildUrlFromContext(loginPath, context), {
             headers: { 'Set-Cookie': await clearPasswordResetEmailCookie(context) },
         });
     } catch (error) {

@@ -41,7 +41,12 @@ export const packageJson = { scripts: [], dependencies: [], devDependencies: [] 
  * Line rules. `contains` removes every line containing one of the strings; `from`/`to` removes the inclusive
  * range from the first line containing `from` to the next line containing `to`.
  */
-const LINES = [{ file: 'scripts/a11yScanCoverage.js', contains: ["'api.graphql'", "'api.graphiql'"] }];
+const LINES = [
+    {
+        file: 'scripts/a11yScanCoverage.js',
+        contains: ["'api.graphql'", "'api.graphiql'", "'[.]well-known.oauth-authorization-server'", "'api.v1.oauth."],
+    },
+];
 
 /** Refuse a path that resolves outside the project, e.g. a directory or file that is a symlink to elsewhere. */
 function assertInside(root, target) {

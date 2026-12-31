@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as ReactRouter from 'react-router';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import { mockConfig } from '@/test-utils/config';
 import PasswordlessLoginForm from './passwordless-login-form';
 
 // Mock navigation state
@@ -56,6 +57,31 @@ describe('PasswordlessLoginForm', () => {
     });
 
     describe('rendering', () => {
+        test('preserves the OAuth return and locale in the passwordless form action', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            const config = { ...mockConfig, url: { ...mockConfig.url, search: '?lng=:localeId' } };
+            const router = createMemoryRouter([
+                {
+                    path: '*',
+                    element: (
+                        <AllProvidersWrapper config={config}>
+                            <PasswordlessLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />
+                        </AllProvidersWrapper>
+                    ),
+                },
+            ]);
+            render(<RouterProvider router={router} />);
+            const action = screen.getByLabelText(t('login:emailLabel')).closest('form')?.getAttribute('action') ?? '';
+            const params = new URL(action, 'http://localhost').searchParams;
+            expect(params.get('lng')).toBe('en-GB');
+            expect(params.get('returnUrl')).toBe(oauthReturnUrl);
+        });
+        test('carries OAuth return URL to password recovery', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            renderWithRouter(<PasswordlessLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />);
+            const href = screen.getByRole('link', { name: t('login:forgotPassword') }).getAttribute('href');
+            expect(new URL(href ?? '', 'http://localhost').searchParams.get('returnUrl')).toBe(oauthReturnUrl);
+        });
         test('renders form with all required elements', () => {
             renderWithRouter(<PasswordlessLoginForm {...defaultProps} />);
 

@@ -62,16 +62,26 @@ export function authDataFromAccessToken(
  */
 export function auditDenied(
     logger: Logger,
-    action: 'headless-session-request' | 'graphql-request' | 'graphiql-request' | 'executor-request',
+    action:
+        | 'headless-session-request'
+        | 'graphql-request'
+        | 'graphiql-request'
+        | 'executor-request'
+        | 'oauth-request'
+        | 'oauth-token',
     target: string,
     reason:
         | 'browser-request'
+        | 'invalid-origin'
         | 'non-json-content-type'
+        | 'non-form-content-type'
+        | 'invalid-grant'
         | 'invalid-token'
         | 'guest-token-rejected'
         | 'cookie-sessions-disabled'
         | 'no-credentials'
         | 'graphiql-disabled'
+        | 'sessions-disabled'
         | 'invalid-guest-session'
         | 'guest-session-unsupported'
 ): void {

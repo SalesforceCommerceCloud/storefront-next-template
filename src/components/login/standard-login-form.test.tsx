@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as ReactRouter from 'react-router';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+import { mockConfig } from '@/test-utils/config';
 import StandardLoginForm from './standard-login-form';
 
 // Mock navigation state
@@ -55,6 +56,45 @@ describe('StandardLoginForm', () => {
     });
 
     describe('rendering', () => {
+        test('keeps the locale query parameter alongside the OAuth return URL in the form action', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            const config = { ...mockConfig, url: { ...mockConfig.url, search: '?lng=:localeId' } };
+            const router = createMemoryRouter([
+                {
+                    path: '*',
+                    element: (
+                        <AllProvidersWrapper config={config}>
+                            <StandardLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />
+                        </AllProvidersWrapper>
+                    ),
+                },
+            ]);
+            render(<RouterProvider router={router} />);
+            const action = screen.getByLabelText(t('login:emailLabel')).closest('form')?.getAttribute('action') ?? '';
+            const params = new URL(action, 'http://localhost').searchParams;
+            expect(params.get('lng')).toBe('en-GB');
+            expect(params.get('returnUrl')).toBe(oauthReturnUrl);
+        });
+        test('keeps OAuth return URL in the form action after a failed login', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            renderWithRouter(<StandardLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />);
+            const form = screen.getByLabelText(t('login:emailLabel')).closest('form');
+            expect(new URL(form?.getAttribute('action') ?? '', 'http://localhost').searchParams.get('returnUrl')).toBe(
+                oauthReturnUrl
+            );
+        });
+        test('carries OAuth return URL to password recovery', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            renderWithRouter(<StandardLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />);
+            const href = screen.getByRole('link', { name: t('login:forgotPassword') }).getAttribute('href');
+            expect(new URL(href ?? '', 'http://localhost').searchParams.get('returnUrl')).toBe(oauthReturnUrl);
+        });
+        test('carries the OAuth return URL to registration', () => {
+            const oauthReturnUrl = '/api/v1/oauth/authorize?client_id=app&state=abc';
+            renderWithRouter(<StandardLoginForm {...defaultProps} oauthReturnUrl={oauthReturnUrl} />);
+            const href = screen.getByRole('link', { name: t('login:signUp') }).getAttribute('href');
+            expect(new URL(href ?? '', 'http://localhost').searchParams.get('returnUrl')).toBe(oauthReturnUrl);
+        });
         test('renders form with all required elements', () => {
             const { container } = renderWithRouter(<StandardLoginForm {...defaultProps} />);
 

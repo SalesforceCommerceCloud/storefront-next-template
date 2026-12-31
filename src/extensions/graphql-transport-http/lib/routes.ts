@@ -26,4 +26,14 @@ export default {
      * `SFNEXT_GRAPHIQL=true` (see `route-config.ts`).
      */
     graphiql: '/api/graphiql',
+    /** OAuth 2.1 authorization server in front of SLAS (`authorize`, `continue`, `token`, `revoke`). */
+    oauth: '/api/v1/oauth',
+} as const;
+
+/**
+ * OAuth discovery documents (RFC 8414), served at the origin root. Kept apart from the default export: they
+ * are not under `/api`, and `config.server.ts` excludes `/.well-known/**` from the URL prefix as a whole.
+ */
+export const wellKnownRoutes = {
+    authorizationServer: '/.well-known/oauth-authorization-server',
 } as const;

@@ -539,6 +539,92 @@ describe('createAuthHelpers', () => {
         });
     });
 
+    describe('loginForCode / exchangeAuthorizationCode', () => {
+        it('returns the code bound to the caller challenge without redeeming it', async () => {
+            const redirectUrl = 'https://example.com/callback?code=slas-code&usid=slas-usid';
+            mockShopperLoginClient.authenticateCustomer.mockResolvedValue({
+                data: redirectUrl,
+                response: { headers: new Headers({ location: redirectUrl }) },
+            });
+
+            const auth = createAuthHelpers(baseConfig);
+            const result = await auth.loginForCode({
+                username: 'test@example.com',
+                password: 'password123',
+                codeChallenge: 'app-challenge',
+            });
+
+            expect(result).toEqual({
+                code: 'slas-code',
+                usid: 'slas-usid',
+                redirectUri: 'https://example.com/callback',
+            });
+            expect(mockShopperLoginClient.authenticateCustomer).toHaveBeenCalledWith(
+                expect.objectContaining({ body: expect.objectContaining({ code_challenge: 'app-challenge' }) })
+            );
+            expect(mockShopperLoginClient.getAccessToken).not.toHaveBeenCalled();
+        });
+
+        it('throws when SLAS returns no code', async () => {
+            mockShopperLoginClient.authenticateCustomer.mockResolvedValue({
+                data: '',
+                response: { headers: new Headers({ location: 'https://example.com/callback?error=x' }) },
+            });
+            const auth = createAuthHelpers(baseConfig);
+            await expect(auth.loginForCode({ username: 'a', password: 'b', codeChallenge: 'c' })).rejects.toThrow(
+                'Failed to get authorization code from credentials login'
+            );
+        });
+
+        it('redeems a code with the verifier and the configured redirect URI', async () => {
+            mockShopperLoginClient.getAccessToken.mockResolvedValue({
+                data: mockTokenResponse,
+                response: new Response(),
+            });
+            const auth = createAuthHelpers(baseConfig);
+            const result = await auth.exchangeAuthorizationCode({
+                code: 'slas-code',
+                codeVerifier: 'app-verifier',
+                usid: 'slas-usid',
+            });
+
+            expect(result).toEqual(mockTokenResponse);
+            expect(mockShopperLoginClient.getAccessToken).toHaveBeenCalledWith({
+                params: {},
+                headers: FORM_URLENCODED_HEADER,
+                body: expect.objectContaining({
+                    grant_type: 'authorization_code_pkce',
+                    code: 'slas-code',
+                    code_verifier: 'app-verifier',
+                    redirect_uri: 'https://example.com/callback',
+                    usid: 'slas-usid',
+                }),
+            });
+        });
+
+        it('sends Basic client auth when redeeming with a private client', async () => {
+            mockShopperLoginClient.getAccessToken.mockResolvedValue({
+                data: mockTokenResponse,
+                response: new Response(),
+            });
+            const auth = createAuthHelpers({ ...baseConfig, clientSecret: 'test-secret' });
+            await auth.exchangeAuthorizationCode({ code: 'c', codeVerifier: 'v' });
+            expect(mockShopperLoginClient.getAccessToken).toHaveBeenCalledWith(
+                expect.objectContaining({ params: { header: { Authorization: expect.stringContaining('Basic') } } })
+            );
+        });
+
+        it('social getAuthorizationUrl uses a caller-supplied challenge and returns no verifier', async () => {
+            const auth = createAuthHelpers(baseConfig);
+            const { url, codeVerifier } = await auth.social.getAuthorizationUrl({
+                hint: 'google',
+                codeChallenge: 'app-challenge',
+            });
+            expect(new URL(url).searchParams.get('code_challenge')).toBe('app-challenge');
+            expect(codeVerifier).toBe('');
+        });
+    });
+
     describe('refreshToken', () => {
         it('should refresh token with public client', async () => {
             mockShopperLoginClient.getAccessToken.mockResolvedValue({

@@ -84,6 +84,10 @@ The route itself is `src/extensions/graphql-transport-http/routes/api.graphql.ts
 
 The next build, `sfnext dev` run or `pnpm graphql:generate` refreshes the generated schema and operations.
 
+## How do I customize the OAuth basket merge?
+
+Edit `src/extensions/graphql-transport-http/lib/oauth/basket-merge.server.ts` in the generated BFF. `mergeOAuthBasket(context)` defaults to `mergeBasket(context)` from `src/lib/api/basket.server.ts`. It runs after guest verification and successful code redemption with the registered shopper context. Preserve Commerce authorization when replacing it, and return a basket with its ID or `undefined` when there is none. Errors yield authenticated tokens with `basket_merge_status: "failed"`. `currentBasket` resolves the bearer shopper through SCAPI; explicit basket IDs remain supported and are authorized by SCAPI.
+
 ## How do I add a field?
 
 Write an extension, which is SDL plus resolvers, in its own file. Then add it to the list in `schema/extensions/index.server.ts`. The template's own extensions are also entries of that list. To drop that part of the API, remove the entry. The example adds a loyalty lookup from an external API, a basket item count from SCAPI, a "cheapest of" query on the product loader, and a computed `Product` field.
@@ -1250,11 +1254,11 @@ export const loader = handle;
 export const action = handle;
 ```
 
-- **Validation is yours.** SOFA and `engine.execute` validate nothing, so the depth, alias, and field limits and the exclusive-mutation rules (`DEFAULT_GRAPHQL_RULES`) don't run unless `execute` calls `engine.validate` first, as `run` does. Operation and field middleware (the upstream-call limit, logging) run as usual.
-- **No origin check.** The mutation guard is a Yoga plugin, so it doesn't run on this route. Accept bearer tokens only, as the example does ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md)).
-- **No streaming.** SOFA answers one JSON body per request and doesn't add `@defer` or `@stream` itself. An incremental result handed to it unmerged fails with `500`. `run` waits for every part and merges them, which costs the latency that a stream saves. Clients that need incremental delivery call `/api/graphql`.
-- **`depthLimit`** (default `1`) counts how often a type repeats in the selection that SOFA generates, not the nesting depth.
-- **Not covered:** SOFA's subscription webhooks, and the guest-to-registered basket merge, which the bearer session routes do not do either.
+- **Validation is yours.** SOFA and `engine.execute` validate nothing, so the depth, alias and field limits and the exclusive-mutation rules (`DEFAULT_GRAPHQL_RULES`) do not run unless `execute` calls `engine.validate` first, as `run` does. Operation and field middleware (the upstream-call limit, logging) run as usual.
+- **No origin check.** The mutation guard is a Yoga plugin, so it does not run on this route. Accept bearer tokens only, as the example does ([README-GRAPHQL-AUTH.md](./README-GRAPHQL-AUTH.md)).
+- **No streaming.** SOFA answers one JSON body per request and never adds `@defer` or `@stream` itself. An incremental result handed to it unmerged fails with `500`; `run` waits for every part and merges them, which costs the latency a stream saves. Clients that need incremental delivery call `/api/graphql`.
+- **`depthLimit`** (default `1`) counts how often a type repeats in the selection SOFA generates, not the nesting depth.
+- **Not covered:** SOFA's subscription webhooks, and the OAuth guest-to-registered basket merge; use the OAuth token endpoint for that flow.
 
 ### Integration seams
 

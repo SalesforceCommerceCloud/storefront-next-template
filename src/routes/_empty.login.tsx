@@ -36,6 +36,17 @@ import OtpModal from '@/components/login/otp-modal';
 import { LoginGuestWishlistBanner } from '@/components/login/login-guest-wishlist-banner';
 import { SocialLoginButtons } from '@/components/buttons/social-login-buttons';
 import { isAbsoluteURL, getSafeReturnUrl } from '@/lib/utils';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import {
+    finishOAuthPasswordLogin,
+    canFinishWithTokens,
+    finishOAuthWithTokens,
+    oauthBannerData,
+    readPendingOAuthRequest,
+    rejectionResponse,
+} from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+import { guestContextCookie } from '@/extensions/graphql-transport-http/lib/oauth/guest-cookie.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { getAppOrigin } from '@/lib/origin';
 import { getConfig, useConfig } from '@salesforce/storefront-next-runtime/config';
 import { getLoginPreferences } from '@/lib/login-preferences.server';
@@ -98,6 +109,9 @@ type LoginLoaderData = {
     showOTPForm?: boolean;
     otpLength?: number;
     pageUrl: string;
+    /** Set when the sign-in is for an OAuth app: its name and the link that cancels back to it. */
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    oauth?: { appName: string; cancelUrl: string; tokenLogin: boolean; agentHost: string | null } | null;
     /** Number of items in the guest wishlist (0 if guest has none, no list, or SCAPI failed). */
     guestWishlistCount: number;
     /**
@@ -121,6 +135,20 @@ async function completePasswordlessLogin(
     guestWishlistSnapshot: Awaited<ReturnType<typeof captureGuestWishlistSnapshot>>
 ): Promise<Response> {
     const logger = getLogger(context);
+
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    // An OAuth app request: hand the app a sealed code and leave the web session, basket and wishlist alone.
+    const oauth = await readPendingOAuthRequest(context, returnUrl);
+    if (oauth) {
+        if ('rejection' in oauth) return rejectionResponse(context, oauth.rejection);
+        if (!canFinishWithTokens()) throw new Error('This sign-in method is not available for apps');
+        const tokens = await createApiClients(context).auth.passwordless.exchangeToken({
+            pwdlessLoginToken: token,
+            loginId: loginId.trim(),
+        });
+        return redirectDocument(await finishOAuthWithTokens(context, oauth.request, tokens));
+    }
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     await completeRegisteredLogin(context, () => getPasswordLessAccessToken(context, token, loginId));
 
     // Merge guest basket with registered user basket
@@ -160,8 +188,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const returnUrl = getSafeReturnUrl(url.searchParams.get('returnUrl'));
 
     // If user is already logged in as registered user, redirect to returnUrl or home
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    // An OAuth request still needs the shopper's credentials: the app gets its own session, not this one.
+    const pendingOAuth = await readPendingOAuthRequest(context, returnUrl);
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     const { accessToken, accessTokenExpiry, userType, customerId } = session;
     if (
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        !pendingOAuth &&
         accessToken &&
         typeof accessTokenExpiry === 'number' &&
         accessTokenExpiry >= Date.now() &&
@@ -186,7 +220,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const config = getConfig(context);
     // To enable passwordless login, the "Enable Email Verification" site preference under "Storefront Login Preferences" must be enabled.
     const { emailVerificationEnabled } = await getLoginPreferences(context);
-    const isPasswordlessLoginEnabled = emailVerificationEnabled;
+    const isPasswordlessLoginEnabled = (() => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        // Token-only mechanisms complete an OAuth request only with a private SLAS client.
+        if (emailVerificationEnabled && pendingOAuth && !canFinishWithTokens()) return false;
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return emailVerificationEnabled;
+    })();
     const isSocialLoginEnabled = Boolean(config.features.socialLogin?.enabled);
 
     // Ignore `?mode` when passwordless is disabled - force standard password login so the
@@ -220,6 +260,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
                 pageUrl,
                 guestWishlistCount,
                 confirmEmailToken: token,
+                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                oauth:
+                    pendingOAuth && 'request' in pendingOAuth ? oauthBannerData(context, pendingOAuth.request) : null,
+                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             };
         }
 
@@ -250,6 +294,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
                         otpLength: config.auth.otpLength,
                         pageUrl,
                         guestWishlistCount,
+                        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                        oauth:
+                            pendingOAuth && 'request' in pendingOAuth
+                                ? oauthBannerData(context, pendingOAuth.request)
+                                : null,
+                        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
                     },
                     { headers: { 'Set-Cookie': await clearPasswordlessEmailCookie(context) } }
                 );
@@ -269,6 +319,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
                 otpLength: config.auth.otpLength,
                 pageUrl,
                 guestWishlistCount,
+                // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                oauth:
+                    pendingOAuth && 'request' in pendingOAuth ? oauthBannerData(context, pendingOAuth.request) : null,
+                // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             };
         }
     }
@@ -279,6 +333,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
     const { t } = getTranslation(context);
     const resolvedError = error === 'session_expired' ? t('errors:api.unauthorized') : error;
+    const guestWishlistCount = (() => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (pendingOAuth) return 0;
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return guestWishlistSnapshot?.items.length ?? 0;
+    })();
 
     return {
         error: resolvedError,
@@ -293,7 +353,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         actionParams,
         otpLength: config.auth.otpLength,
         pageUrl,
-        guestWishlistCount: guestWishlistSnapshot?.items.length ?? 0,
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        oauth: pendingOAuth && 'request' in pendingOAuth ? oauthBannerData(context, pendingOAuth.request) : null,
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        guestWishlistCount,
     };
 }
 
@@ -348,9 +411,19 @@ export async function action({
                 const returnParam = new URLSearchParams({ redirectUrl: getSafeReturnUrl(redirectPath) });
                 finalRedirectURI = `${callback}${callback.includes('?') ? '&' : '?'}${returnParam}${fragment}`;
             }
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            // An OAuth app's login keeps its own PKCE challenge and never touches the web session.
+            const oauthSocial = await readPendingOAuthRequest(
+                context,
+                redirectPath || new URL(request.url).searchParams.get('returnUrl')
+            );
+            if (oauthSocial && 'rejection' in oauthSocial) return rejectionResponse(context, oauthSocial.rejection);
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             const result = await authorizeIDP(context, {
                 hint: provider,
                 redirectURI: finalRedirectURI,
+                // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+                ...(oauthSocial && { codeChallenge: oauthSocial.request.codeChallenge }),
             });
             if (result.success && result.redirectUrl) {
                 logger.info('Login: social redirect initiated', { provider });
@@ -469,6 +542,36 @@ export async function action({
             if (!email || !password) {
                 return { success: false, error: genericError };
             }
+            // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+            // An OAuth app's request: SLAS issues a code for the app; the web session, basket and wishlist stay as they are.
+            const oauthPassword = await readPendingOAuthRequest(
+                context,
+                formData.get('returnUrl')?.toString()?.trim() || new URL(request.url).searchParams.get('returnUrl')
+            );
+            if (oauthPassword) {
+                if ('rejection' in oauthPassword) return rejectionResponse(context, oauthPassword.rejection);
+                try {
+                    const oauthRequest = oauthPassword.request;
+                    const url = await finishOAuthPasswordLogin(context, oauthRequest, { email, password }, request);
+                    const headers = new Headers();
+                    if (oauthRequest.guest && oauthRequest.state) {
+                        const cookie = await guestContextCookie(
+                            context,
+                            oauthRequest.state,
+                            oauthRequest.codeChallenge,
+                            getAppOrigin(context).startsWith('https://')
+                        );
+                        headers.append('Set-Cookie', await cookie.serialize('', { maxAge: 0 }));
+                    }
+                    return redirectDocument(url, { headers });
+                } catch (error) {
+                    logger.warn('Login: OAuth password login failed', {
+                        status: error instanceof ApiError ? error.status : undefined,
+                    });
+                    return { success: false, error: genericError };
+                }
+            }
+            // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
             // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.
             const guestWishlistSnapshot = await captureGuestWishlistSnapshot(context);
             const result = await loginRegisteredUser(context, { email, password }, { skipUsid });
@@ -613,7 +716,15 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
         pageUrl,
         guestWishlistCount,
         confirmEmailToken,
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        oauth,
     } = loaderData;
+    const oauthReturnUrl = (() => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (oauth) return returnUrl ?? null;
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        return null;
+    })();
 
     const [resendTurnstileToken, setResendTurnstileToken] = useState<string | null>(null);
     const resendTurnstileResetRef = useRef<(() => void) | null>(null);
@@ -632,7 +743,8 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
         },
         // The shopper picked a passkey but the server couldn't complete the login — surface it
         // instead of leaving the sign-in form silently unchanged.
-        () => setPasskeyLoginError(t('passkeyError'))
+        () => setPasskeyLoginError(t('passkeyError')),
+        oauthReturnUrl
     );
 
     // Conditional mediation on mount — the browser surfaces matching passkeys as autofill
@@ -640,6 +752,8 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
     // Abort on unmount so a pending ceremony doesn't resolve after the shopper navigates away.
     useEffect(() => {
         if (!config?.features.passkey.enabled) return;
+        // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        if (oauth && !oauth.tokenLogin) return;
         void loginWithPasskey();
         return () => abortPasskeyLogin();
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
@@ -746,6 +860,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     error={error}
                     isPasswordlessEnabled={isPasswordlessLoginEnabled}
                     redirectPath={returnUrl || undefined}
+                    oauthReturnUrl={oauthReturnUrl}
                     actionErrorCode={actionErrorCode}
                 />
             );
@@ -755,6 +870,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                 error={error}
                 isPasswordlessEnabled={isPasswordlessLoginEnabled}
                 returnUrl={returnUrl}
+                oauthReturnUrl={oauthReturnUrl}
                 action={pendingActionName}
                 actionParams={actionParams}
             />
@@ -780,6 +896,21 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     </div>
 
                     <LoginGuestWishlistBanner count={guestWishlistCount} />
+                    {/* @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP */}
+                    {oauth ? (
+                        <p className="text-center text-sm text-muted-foreground" data-testid="oauth-banner">
+                            {t('oauthBanner', { appName: oauth.appName })}{' '}
+                            <a className="underline" href={oauth.cancelUrl}>
+                                {t('oauthBack', { appName: oauth.appName })}
+                            </a>
+                            {oauth.agentHost ? (
+                                <span className="mt-2 block font-medium text-foreground" data-testid="oauth-consent">
+                                    {t('oauthAgentConsent', { appName: oauth.appName, host: oauth.agentHost })}
+                                </span>
+                            ) : null}
+                        </p>
+                    ) : null}
+                    {/* @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP */}
 
                     <Card className="p-8">
                         {renderForm()}
@@ -818,6 +949,7 @@ export default function Login({ loaderData }: { loaderData: LoginLoaderData }): 
                     window.location.reload();
                 }}
                 email={otpEmail || ''}
+                oauthReturnUrl={oauthReturnUrl}
                 onSuccess={(meta) => {
                     // Redirect to return URL or home after successful login.
                     // Forward the wishlist merge flag so the destination route can render a toast.

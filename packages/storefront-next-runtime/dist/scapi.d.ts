@@ -803,6 +803,38 @@ interface LoginWithCredentialsOptions {
   dnt?: boolean;
 }
 /**
+ * Options for {@link AuthNamespace.loginForCode}.
+ */
+interface LoginForCodeOptions {
+  /** User's email/username */
+  username: string;
+  /** User's password */
+  password: string;
+  /** Unique Shopper Identifier to link to a previous session */
+  usid?: string;
+  /** S256 PKCE challenge the returned code is bound to */
+  codeChallenge: string;
+}
+/** Unredeemed SLAS authorization code. */
+interface LoginForCodeResult {
+  code: string;
+  usid?: string;
+  /** The SLAS redirect URI the code was issued for; required again when redeeming it. */
+  redirectUri: string;
+}
+/**
+ * Options for {@link AuthNamespace.exchangeAuthorizationCode}.
+ */
+interface ExchangeAuthorizationCodeOptions {
+  code: string;
+  /** PKCE verifier matching the challenge the code was issued for */
+  codeVerifier: string;
+  /** Defaults to the configured SLAS redirect URI */
+  redirectUri?: string;
+  usid?: string;
+  dnt?: boolean;
+}
+/**
  * Options for refreshing an access token.
  */
 interface RefreshTokenOptions {
@@ -947,6 +979,11 @@ interface SocialGetAuthorizationUrlOptions {
   redirectUri?: string;
   /** Unique Shopper Identifier to link to a previous session */
   usid?: string;
+  /**
+   * Caller-supplied PKCE challenge. When set, no verifier is generated (the returned `codeVerifier`
+   * is empty) and the caller redeems the resulting code with its own verifier.
+   */
+  codeChallenge?: string;
 }
 /**
  * Result from getAuthorizationUrl containing the redirect URL and code verifier.
@@ -1399,6 +1436,13 @@ interface AuthNamespace {
    * ```
    */
   loginWithCredentials(credentials: LoginWithCredentialsOptions): Promise<AuthResponse>;
+  /**
+   * Log in a registered shopper and return the SLAS authorization code without redeeming it.
+   * The code is bound to the supplied `codeChallenge`.
+   */
+  loginForCode(options: LoginForCodeOptions): Promise<LoginForCodeResult>;
+  /** Redeem a SLAS authorization code with its PKCE verifier. */
+  exchangeAuthorizationCode(options: ExchangeAuthorizationCodeOptions): Promise<AuthResponse>;
   /**
    * Refresh an access token using a refresh token.
    *
@@ -3344,5 +3388,5 @@ type ConfirmedContextChangeRequired<T> = {
   candidate: T | null;
 };
 //#endregion
-export { ApiError, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, isShopperContextNotFoundError, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin, wrapPlatformFetch };
+export { ApiError, type AuthConfig, type AuthNamespace, type AuthResponse, AuthTokenInvalidError, BUILT_IN_CLIENT_DEFAULTS, BUILT_IN_CLIENT_KEYS, type Basket, type BasketHelpersConfig, type BasketHelpersNamespace, type BuiltInClientDefault, type BuiltInClientKey, ClientContextAuthorizationError, type ClientContextTokenResolution, type ClientContextTokenResolver, type ClientContextTokenResolverConfig, Clients, CommerceApiClientConfig, type ConfirmedContextChangeRequired, CreateClientOptions, type ErrorDetail, type ExchangeAuthorizationCodeOptions, type GetOrCreateBasketOptions, GlobalRequestParameters, InventoryQuantityError, type InventoryRecord, type LoginAsGuestOptions, type LoginForCodeOptions, type LoginForCodeResult, type LoginWithCredentialsOptions, type LogoutOptions, type MergeClients, type NativeShopperContext, type OperationInfo, type OperationMap, type OperationMethodsOnly, type PasswordRequestResetOptions, type PasswordResetOptions, type PasswordlessAuthorizeOptions, type PasswordlessExchangeTokenOptions, type ProtectedStateBinding, type ProtectedStateKey, type ProxyClient, type RefreshTokenOptions, RequestAuth, RequestAuthAccessor, type ResolveClientContextTokenOptions, SCAPIClientFactory, SLASClientFactory, SLAS_AUTH_ENDPOINTS, ShopperAvailability, ShopperBasketsV1, ShopperBasketsV2, type ShopperBasketsV2Client, ShopperConfigurations, ShopperConsents, ShopperContext, ShopperCustomers, ShopperDeliveryEstimates, ShopperExperience, ShopperGiftCertificates, ShopperLogin, ShopperOrders, ShopperPayments, ShopperProducts, ShopperPromotions, ShopperSearch, ShopperSeo, ShopperStores, type SocialAuthorizationUrlResult, type SocialExchangeCodeOptions, type SocialGetAuthorizationUrlOptions, type TokenResponse, type TrustedAgentAuthorization, type TrustedAgentAuthorizeOptions, type TrustedAgentConfig, TrustedAgentError, type TrustedAgentExchangeOptions, type TrustedAgentHelpers, type TrustedAgentIdentity, type TrustedAgentResponse, type Usid, type UsidNamespace, type UsidResolution, type UsidSession, type UsidVerification, abortable, aggregateInventoryQuantities, createAuthHelpers, createBasketHelpers, createClient, createClientContextTokenResolver, createCodeVerifier, createCommerceApiClients, createOpenApiFetchClient, createProtectedStateCodec, createShopperContextHelpers, createTrustedAgentHelpers, defaultQuerySerializer, fetchInventoryRecords, hasInventoryStock, hasUsableInventoryStock, isBuiltInClientKey, isShopperContextNotFoundError, parseTrustedAgentToken, resolvePlatformFetch, scaleInventoryQuantity, validateTrustedAgentLogin, wrapPlatformFetch };
 //# sourceMappingURL=scapi.d.ts.map

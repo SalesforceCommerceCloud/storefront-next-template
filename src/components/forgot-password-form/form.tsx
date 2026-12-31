@@ -21,7 +21,7 @@ import { type ForgotPasswordFormProps } from './types';
 import { useTranslation } from 'react-i18next';
 import { routes } from '@/route-paths';
 
-export function ForgotPasswordForm({ error }: ForgotPasswordFormProps) {
+export function ForgotPasswordForm({ error, loginUrl = routes.login }: ForgotPasswordFormProps) {
     const { t } = useTranslation('resetPassword');
     return (
         <Form method="post" className="space-y-6">
@@ -50,7 +50,7 @@ export function ForgotPasswordForm({ error }: ForgotPasswordFormProps) {
 
             <div className="text-center">
                 <span className="text-sm text-muted-foreground">{t('or')}</span>
-                <Link to={routes.login} className="text-sm text-primary hover:text-primary/80">
+                <Link to={loginUrl} className="text-sm text-primary hover:text-primary/80">
                     {t('goBackToLogin')}
                 </Link>
             </div>

@@ -5734,6 +5734,7 @@ describe('auth middleware (server)', () => {
                     const request = new Request(url, init);
                     const context = new RouterContextProvider();
                     const config = structuredClone(mockConfig);
+                    config.security = { ...config.security, sessions: { guest: true, credentials: true } };
                     config.url = { ...config.url, excludeRoutes: ['/api/v1/sessions/**'] };
                     const originalGet = context.get.bind(context);
                     vi.spyOn(context, 'get').mockImplementation((key) => {

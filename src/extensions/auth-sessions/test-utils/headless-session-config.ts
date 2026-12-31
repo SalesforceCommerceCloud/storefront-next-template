@@ -28,5 +28,6 @@ export const sessionTestConfig = (features: Record<string, unknown>) => ({
         },
     },
     features,
+    security: { sessions: { guest: true, credentials: true } },
     i18n: { fallbackLng: 'en-US' },
 });

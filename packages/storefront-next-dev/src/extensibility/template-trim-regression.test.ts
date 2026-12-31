@@ -597,6 +597,78 @@ afterEach(() => {
 });
 
 describe('template extension trim regressions', () => {
+    it('removes GraphQL OAuth references from the login page without removing passkey configuration', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-login-graphql-trim-'));
+        fixtureRoots.push(root);
+        const file = 'src/routes/_empty.login.tsx';
+        const config = {
+            extensions: {
+                SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: { folder: 'graphql-transport-http' },
+                SFDC_EXT_STORE_LOCATOR: { folder: 'store-locator' },
+            },
+        };
+        fs.mkdirSync(path.join(root, 'src/extensions'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'src/extensions/config.json'), JSON.stringify(config));
+        fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        fs.copyFileSync(path.join(templateRoot, file), path.join(root, file));
+
+        await trimExtensions(root, { SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: false }, config as never);
+
+        const source = fs.readFileSync(path.join(root, file), 'utf8');
+        expectValidTypeScriptJsx(source);
+        const codeReferences = source
+            .split('\n')
+            .filter(
+                (line) =>
+                    /\b(?:oauth|pendingOAuth|canFinishWithTokens)\b/.test(line) && !/^\s*(?:\/\/|\/\*|\*)/.test(line)
+            );
+        expect(codeReferences).toEqual([]);
+        expect(source).toContain('config?.features.passkey.enabled');
+    });
+    it('keeps ordinary login tests runnable after removing GraphQL OAuth tests', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-login-tests-trim-'));
+        fixtureRoots.push(root);
+        const files = [
+            'src/routes/_empty.login.test.tsx',
+            'src/lib/api/auth/social-login.server.test.ts',
+            'src/extensions/graphql-transport-http/routes/action.oauth-token-login.test.ts',
+        ];
+        const config = { extensions: { SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: { folder: 'graphql-transport-http' } } };
+        fs.mkdirSync(path.join(root, 'src/extensions'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'src/extensions/config.json'), JSON.stringify(config));
+        for (const file of files) {
+            fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+            fs.copyFileSync(path.join(templateRoot, file), path.join(root, file));
+        }
+
+        await trimExtensions(root, { SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: false }, config as never);
+
+        for (const file of files.slice(0, 2)) {
+            const source = fs.readFileSync(path.join(root, file), 'utf8');
+            expectValidTypeScriptJsx(source);
+            expect(source).not.toContain('@/extensions/graphql-transport-http');
+            expect(source).toMatch(/\bdescribe\s*\(/);
+        }
+        expect(fs.existsSync(path.join(root, files[2]))).toBe(false);
+    });
+    it('removes the unstripped coverage guard test with the GraphQL extension', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-graphql-uninstall-test-trim-'));
+        fixtureRoots.push(root);
+        const file = 'scripts/internal/uninstall-graphql-transport-http.test.ts';
+        const config = { extensions: { SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: { folder: 'graphql-transport-http' } } };
+        fs.mkdirSync(path.join(root, 'src/extensions'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'src/extensions/config.json'), JSON.stringify(config));
+        fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        fs.copyFileSync(path.join(templateRoot, file), path.join(root, file));
+
+        await trimExtensions(root, { SFDC_EXT_GRAPHQL_TRANSPORT_HTTP: false }, config as never);
+
+        const source = fs.readFileSync(path.join(root, file), 'utf8');
+        expectValidTypeScriptJsx(source);
+        expect(source).not.toContain('keeps the actual accessibility coverage guard valid');
+        expect(source).not.toContain('spawnSync');
+        expect(source).toContain('deletes the HTTP operation modules');
+    });
     it('keeps delivery initialization coverage after removing the optional pickup dependency', async () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sfnext-initial-fulfillment-trim-'));
         fixtureRoots.push(root);

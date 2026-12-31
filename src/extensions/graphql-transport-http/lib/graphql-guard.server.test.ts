@@ -16,6 +16,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { RouterContextProvider } from 'react-router';
 import { appConfigContext } from '@salesforce/storefront-next-runtime/config';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { guestContextCookie } from '@/extensions/graphql-transport-http/lib/oauth/guest-cookie.server';
+import { authorizeParams, CHALLENGE } from '@/extensions/graphql-transport-http/test-utils/oauth';
 import graphqlGuardMiddleware, {
     isGraphiqlAllowed,
     isGraphiqlPageRequest,
@@ -43,7 +46,7 @@ vi.mock('@/lib/logger.server', () => ({
 const GRAPHQL = 'https://example.com/api/graphql';
 const GRAPHIQL = 'https://example.com/api/graphiql';
 
-type Settings = { allowCookieSessions?: boolean; allowGraphiql?: boolean };
+type Settings = { allowCookieSessions?: boolean; allowGraphiql?: boolean; oauth?: Record<string, unknown> };
 
 /** Runs the guard once. `config: null` leaves the app config unset. */
 async function run(
@@ -55,6 +58,8 @@ async function run(
         prefix?: string | null;
         /** The `url.excludeRoutes` of the app config. */
         excludeRoutes?: string[];
+        oauth?: unknown;
+        sessions?: { guest?: boolean; credentials?: boolean };
         config?: null;
         next?: (request: Request, context: RouterContextProvider) => Promise<Response>;
     } = {}
@@ -63,7 +68,12 @@ async function run(
     const context = new RouterContextProvider();
     if (options.config !== null) {
         const config = structuredClone(mockConfig);
-        if (options.graphql) config.security = { ...config.security, graphql: options.graphql };
+        config.security = {
+            ...config.security,
+            sessions: options.sessions ?? { guest: true, credentials: true },
+            ...(options.graphql ? { graphql: options.graphql } : {}),
+            ...(options.oauth ? { oauth: options.oauth } : {}),
+        } as never;
         config.url = { ...config.url, prefix: options.prefix ?? undefined, excludeRoutes: options.excludeRoutes };
         context.set(appConfigContext, config);
     }
@@ -1013,5 +1023,182 @@ describe('route matching', () => {
 
             expect(graphql.response.status).toBe(401);
         });
+    });
+});
+
+describe('OAuth routes', () => {
+    const OAUTH = 'https://example.com/api/v1/oauth';
+    const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
+
+    test('only the bootstrap POST can set its attempt cookie; other OAuth routes stay cookie-free', async () => {
+        const get = await run(
+            `${OAUTH}/bootstrap?${authorizeParams()}`,
+            {
+                headers: { Origin: 'https://shop.example.com', Cookie: 'cc-nx=secret' },
+            },
+            { next: () => Promise.resolve(settingCookies()) }
+        );
+        expect(get.next).toHaveBeenCalled();
+        expect(get.request.headers.has('Cookie')).toBe(false);
+        expect(get.response.headers.has('Set-Cookie')).toBe(false);
+
+        const post = await run(
+            `${OAUTH}/bootstrap?${authorizeParams()}`,
+            {
+                method: 'POST',
+                headers: { ...form, Origin: 'https://shop.example.com', Cookie: 'cc-nx=secret' },
+            },
+            {
+                next: async (_request, context) => {
+                    context.set(siteContext, { site: { id: 'RefArch' } } as never);
+                    const attempt = await guestContextCookie(context, 'xyz', CHALLENGE, true);
+                    const otherAttempt = await guestContextCookie(context, 'other', CHALLENGE, true);
+                    context.set(siteContext, { site: { id: 'OtherSite' } } as never);
+                    const otherSite = await guestContextCookie(context, 'xyz', CHALLENGE, true);
+                    context.set(siteContext, { site: { id: 'RefArch' } } as never);
+                    const response = new Response('OK');
+                    response.headers.append('Set-Cookie', `${attempt.name}=protected; Path=/; HttpOnly`);
+                    response.headers.append('Set-Cookie', `${otherAttempt.name}=other-attempt; Path=/`);
+                    response.headers.append('Set-Cookie', `${otherSite.name}=other-site; Path=/`);
+                    response.headers.append('Set-Cookie', 'cc-nx=secret; Path=/');
+                    return Promise.resolve(response);
+                },
+            }
+        );
+        expect(post.next).toHaveBeenCalled();
+        expect(post.request.headers.has('Cookie')).toBe(false);
+        expect(post.response.headers.has('Set-Cookie')).toBe(true);
+        expect(post.response.headers.getSetCookie()).toHaveLength(1);
+        expect(post.response.headers.get('Set-Cookie')).toContain('sfcc_oauth_guest_');
+
+        const script = await run(
+            `${OAUTH}/bootstrap-script`,
+            {
+                headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: 'cc-nx=secret' },
+            },
+            { next: () => Promise.resolve(settingCookies()) }
+        );
+        expect(script.next).toHaveBeenCalled();
+        expect(script.request.headers.has('Cookie')).toBe(false);
+        expect(script.response.headers.has('Set-Cookie')).toBe(false);
+    });
+
+    test('guest context is a cookie-free native form endpoint, not a browser endpoint', async () => {
+        const browser = await run(`${OAUTH}/guest-context`, {
+            method: 'POST',
+            headers: { ...form, Origin: 'https://evil.example' },
+        });
+        expect(browser.response.status).toBe(403);
+        expect(browser.next).not.toHaveBeenCalled();
+
+        const json = await run(`${OAUTH}/guest-context`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+        });
+        expect(json.response.status).toBe(415);
+        expect(json.next).not.toHaveBeenCalled();
+
+        const native = await run(
+            `${OAUTH}/guest-context`,
+            {
+                method: 'POST',
+                headers: { ...form, Cookie: 'cc-nx=secret' },
+            },
+            { next: () => Promise.resolve(settingCookies()) }
+        );
+        expect(native.next).toHaveBeenCalled();
+        expect(native.request.headers.has('Cookie')).toBe(false);
+        expect(native.response.headers.has('Set-Cookie')).toBe(false);
+        expect(native.response.headers.get('Cache-Control')).toBe('no-store');
+    });
+
+    test('token and revoke refuse browser requests with an OAuth error', async () => {
+        for (const path of ['token', 'revoke']) {
+            const { response, next } = await run(`${OAUTH}/${path}`, {
+                method: 'POST',
+                headers: { ...form, Origin: 'https://evil.example' },
+            });
+            expect(response.status).toBe(403);
+            expect(await response.json()).toMatchObject({ error: 'invalid_request' });
+            expect(next).not.toHaveBeenCalled();
+        }
+    });
+
+    test('token refuses a non-form content type', async () => {
+        const { response, next } = await run(`${OAUTH}/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+        });
+        expect(response.status).toBe(415);
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    test('token hides cookies, strips Set-Cookie and answers no-store, no-referrer', async () => {
+        const { response, next, request } = await run(
+            `${OAUTH}/token`,
+            { method: 'POST', headers: { ...form, Cookie: 'cc-nx=secret' } },
+            { next: () => Promise.resolve(settingCookies()) }
+        );
+        expect(next).toHaveBeenCalled();
+        expect(request.headers.has('Cookie')).toBe(false);
+        expect(response.headers.has('Set-Cookie')).toBe(false);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    });
+
+    test.each([
+        'authorize',
+        'continue',
+    ])('%s is a browser route: a browser request passes, with no-store headers', async (path) => {
+        const { response, next, request } = await run(
+            `${OAUTH}/${path}?client_id=app`,
+            { headers: { Origin: 'https://shop.example.com', 'Sec-Fetch-Site': 'cross-site', Cookie: 'x=1' } },
+            { next: () => Promise.resolve(Response.redirect('https://shop.example.com/login', 302)) }
+        );
+        expect(next).toHaveBeenCalled();
+        expect(request.headers.has('Cookie')).toBe(false);
+        expect(response.status).toBe(302);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    });
+
+    test('is matched under the URL prefix too, and ignores casing', async () => {
+        const { response } = await run(
+            'https://example.com/us/en/API/v1/OAuth/token',
+            { method: 'POST', headers: { ...form, Origin: 'https://evil.example' } },
+            { prefix: '/:siteId/:localeId' }
+        );
+        expect(response.status).toBe(403);
+    });
+
+    test('answers maintenance in OAuth terms', async () => {
+        const { context } = await run(`${OAUTH}/token`, { method: 'POST', headers: form });
+        const unavailable = context.get(maintenanceResponseContext) as () => Response;
+        const response = unavailable();
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({ error: 'temporarily_unavailable' });
+    });
+});
+
+describe('OAuth discovery', () => {
+    const oauth = { enabled: true, clients: [{ clientId: 'app', name: 'A', redirectUris: ['com.a.app://cb'] }] };
+
+    test('the authorization server metadata is public: no cookie is read or set', async () => {
+        const { response, next, request } = await run(
+            'https://example.com/.well-known/oauth-authorization-server',
+            { headers: { Cookie: 'cc-nx=secret' } },
+            { next: () => Promise.resolve(settingCookies()), oauth }
+        );
+        expect(next).toHaveBeenCalled();
+        expect(request.headers.has('Cookie')).toBe(false);
+        expect(response.headers.has('Set-Cookie')).toBe(false);
+    });
+
+    test('a 401 carries no challenge', async () => {
+        const { response } = await run(GRAPHQL, { method: 'POST', body: '{}' });
+        expect(response.status).toBe(401);
+        expect(response.headers.has('WWW-Authenticate')).toBe(false);
     });
 });

@@ -60,6 +60,30 @@ describe('logging.server', () => {
     });
 
     describe('loggingMiddleware', () => {
+        it('does not bind OAuth bootstrap query, cookie, or form body into request logs', async () => {
+            const { loggingMiddleware, pinoLogger } = await importModule();
+            const child = vi.spyOn(pinoLogger, 'child');
+            const context = { get: () => undefined, set: vi.fn() };
+            await loggingMiddleware(
+                {
+                    context,
+                    request: new Request('https://store.example/api/v1/oauth/bootstrap?state=private-state', {
+                        method: 'POST',
+                        headers: {
+                            Cookie: 'private-cookie=secret',
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                        },
+                        body: 'guest_context=private-protected-value',
+                    }),
+                } as never,
+                () => Promise.resolve(new Response())
+            );
+            expect(child).toHaveBeenCalledWith({ method: 'POST', path: '/api/v1/oauth/bootstrap' });
+            expect(JSON.stringify(child.mock.calls)).not.toMatch(
+                /private-state|private-cookie|private-protected-value/
+            );
+            child.mockRestore();
+        });
         it('binds only the pathname for query-bearing agent launch and callback requests', async () => {
             const { loggingMiddleware, pinoLogger } = await importModule();
             const child = vi.spyOn(pinoLogger, 'child');

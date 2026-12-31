@@ -29,6 +29,13 @@ import { ErrorCode, type ActionError } from '@/lib/error-codes';
 import { extractErrorMessage } from '@/lib/auth/error-handler';
 import { getLogger } from '@/lib/logger.server';
 import { getCustomerProfileForCheckout } from '@/lib/api/customer.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import {
+    canFinishWithTokens,
+    finishOAuthWithTokens,
+    readPendingOAuthRequest,
+} from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 /** Response shape returned by the verify-passwordless-otp action. */
 export type VerifyPasswordlessOtpResponse = {
@@ -36,6 +43,8 @@ export type VerifyPasswordlessOtpResponse = {
     code?: string;
     error?: ActionError;
     message?: string;
+    /** Set for an OAuth app request: where to send the shopper (the app's redirect URI with the sealed code). */
+    redirectTo?: string;
     /** `'success'` when items merged with no failures, `'partial'` when some items failed, otherwise omitted. */
     wishlistMerge?: 'success' | 'partial';
 };
@@ -77,6 +86,35 @@ export async function action({
         }
 
         const clients = createApiClients(context);
+
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        // An OAuth app request: the shopper's web session, basket and wishlist stay as they are; the app gets a sealed code.
+        const oauth = await readPendingOAuthRequest(context, formData.get('returnUrl')?.toString());
+        if (oauth) {
+            if ('rejection' in oauth || !canFinishWithTokens()) {
+                return data(
+                    {
+                        success: false,
+                        error: createActionError({
+                            code: ErrorCode.INVALID_INPUT,
+                            message: 'This sign-in method is not available for apps',
+                        }),
+                    },
+                    { status: 400 }
+                );
+            }
+            const tokens = await clients.auth.passwordless.exchangeToken({
+                pwdlessLoginToken: otpCode,
+                loginId: email.trim(),
+            });
+            return data({
+                success: true,
+                message: 'Login successful',
+                redirectTo: await finishOAuthWithTokens(context, oauth.request, tokens),
+            });
+        }
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+
         const session = getAuth(context);
 
         // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.

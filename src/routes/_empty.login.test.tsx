@@ -37,6 +37,16 @@ import { getAppOrigin } from '@/lib/origin';
 import { buildUrlFromContext, stripMrtBasePathFromUrl } from '@/lib/url.server';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
 import { CommerceContextError } from '@/lib/auth/commerce-context.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { getOAuthSettings } from '@/extensions/graphql-transport-http/lib/oauth/client-registry.server';
+import { isFallbackCodeAvailable } from '@/extensions/graphql-transport-http/lib/oauth/fallback-code.server';
+import { finishOAuthPasswordLogin } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+import { guestContextCookie } from '@/extensions/graphql-transport-http/lib/oauth/guest-cookie.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/guest-cookie.server', () => ({ guestContextCookie: vi.fn() }));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { createTestContext } from '@/lib/test-utils/context-provider';
 import { createCookie } from '@/lib/cookie-utils.server';
 
@@ -209,6 +219,31 @@ vi.mock('@salesforce/storefront-next-runtime/i18n', async (importOriginal) => ({
         }),
     })),
 }));
+
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+// OAuth app logins: the registry is driven per test, the SLAS call is stubbed.
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/client-registry.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/extensions/graphql-transport-http/lib/oauth/client-registry.server')>()),
+    getOAuthSettings: vi.fn(() => ({
+        enabled: false,
+        fallbackCodeTtlSeconds: 60,
+        cimd: { enabled: false, allowedHosts: [] },
+        schemePrefixes: [],
+        clients: [],
+    })),
+}));
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/finish-login.server', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/extensions/graphql-transport-http/lib/oauth/finish-login.server')>()),
+    finishOAuthPasswordLogin: vi.fn(),
+    finishOAuthWithTokens: vi.fn(),
+    getOAuthIssuer: vi.fn(() => 'https://shop.example'),
+}));
+
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/fallback-code.server', () => ({
+    isFallbackCodeAvailable: vi.fn(() => false),
+    sealFallbackCode: vi.fn(),
+}));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 // Get mocked functions
 const mockGetPasswordLessAccessToken = vi.mocked(getPasswordLessAccessToken);
@@ -2198,6 +2233,206 @@ describe('Login Route', () => {
         });
     });
 });
+
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+describe('Login Route - OAuth app request', () => {
+    const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+    const REDIRECT = 'com.acme.app://callback';
+    const returnUrl = `/api/v1/oauth/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: 'app',
+        redirect_uri: REDIRECT,
+        code_challenge: CHALLENGE,
+        code_challenge_method: 'S256',
+        state: 'xyz',
+    })}`;
+    const context = () => ({ get: vi.fn(), set: vi.fn() });
+    const post = (
+        fields: Record<string, string>,
+        url = `http://localhost:5173/login?returnUrl=${encodeURIComponent(returnUrl)}`
+    ) =>
+        new Request(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(fields).toString(),
+        });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockGetAppOrigin.mockReturnValue('http://localhost:5173');
+        mockBuildUrlFromContext.mockImplementation((to: string) => to);
+        mockStripMrtBasePathFromUrl.mockImplementation((to: string) => to);
+        mockGetLoginPreferences.mockResolvedValue({ emailVerificationEnabled: true } as never);
+        vi.mocked(getOAuthSettings).mockReturnValue({
+            enabled: true,
+            fallbackCodeTtlSeconds: 60,
+            cimd: { enabled: false, allowedHosts: [] },
+            schemePrefixes: [],
+            clients: [{ clientId: 'app', name: 'Acme', redirectUris: [REDIRECT], kind: 'app' }],
+        });
+    });
+
+    it('hands the app a SLAS code and leaves the web session, basket and wishlist alone', async () => {
+        vi.mocked(finishOAuthPasswordLogin).mockResolvedValue(`${REDIRECT}?code=slas&state=xyz`);
+
+        const result = (await action(
+            createActionArgs<Route.ActionArgs>(post({ email: 'a@b.c', password: 'pw' }), context(), {
+                pattern: '/login',
+            })
+        )) as Response;
+
+        expect(result.status).toBe(302);
+        expect(result.headers.get('Location')).toBe(`${REDIRECT}?code=slas&state=xyz`);
+        expect(result.headers.get('X-Remix-Reload-Document')).toBe('true');
+        expect(vi.mocked(finishOAuthPasswordLogin).mock.calls[0][1]).toMatchObject({ codeChallenge: CHALLENGE });
+        expect(mockLoginRegisteredUser).not.toHaveBeenCalled();
+        expect(mockUpdateAuth).not.toHaveBeenCalled();
+        expect(mockMergeBasket).not.toHaveBeenCalled();
+    });
+
+    it('answers a generic error when SLAS refuses the credentials', async () => {
+        vi.mocked(finishOAuthPasswordLogin).mockRejectedValue(new Error('bad credentials'));
+
+        const result = await action(
+            createActionArgs<Route.ActionArgs>(post({ email: 'a@b.c', password: 'pw' }), context(), {
+                pattern: '/login',
+            })
+        );
+
+        expect(result).toEqual({ success: false, error: 'An error occurred. Please try again.' });
+    });
+
+    it('expires the guest attempt cookie after a successful OAuth password login', async () => {
+        const serialize = vi.fn().mockResolvedValue('sfcc_oauth_guest_attempt=; Path=/; Max-Age=0');
+        vi.mocked(guestContextCookie).mockResolvedValue({ serialize } as never);
+        vi.mocked(finishOAuthPasswordLogin).mockResolvedValue(`${REDIRECT}?code=slas&state=xyz`);
+        const guestReturnUrl = `${returnUrl}&guest=1`;
+        const result = (await action(
+            createActionArgs<Route.ActionArgs>(
+                post({ email: 'a@b.c', password: 'pw', returnUrl: guestReturnUrl }),
+                context(),
+                { pattern: '/login' }
+            )
+        )) as Response;
+        expect(result.headers.get('Set-Cookie')).toContain('Max-Age=0');
+        expect(serialize).toHaveBeenCalledWith('', { maxAge: 0 });
+    });
+
+    it('does not fall back to a web login when the request no longer validates', async () => {
+        vi.mocked(getOAuthSettings).mockReturnValue({
+            enabled: true,
+            fallbackCodeTtlSeconds: 60,
+            cimd: { enabled: false, allowedHosts: [] },
+            schemePrefixes: [],
+            clients: [],
+        });
+
+        const result = (await action(
+            createActionArgs<Route.ActionArgs>(post({ email: 'a@b.c', password: 'pw' }), context(), {
+                pattern: '/login',
+            })
+        )) as Response;
+
+        expect(result.status).toBe(400);
+        expect(mockLoginRegisteredUser).not.toHaveBeenCalled();
+        expect(finishOAuthPasswordLogin).not.toHaveBeenCalled();
+    });
+
+    it('starts social login with the app challenge and no session write', async () => {
+        mockAuthorizeIDP.mockResolvedValue({ success: true, redirectUrl: 'https://idp.example/auth' });
+
+        await action(
+            createActionArgs<Route.ActionArgs>(
+                post({ loginMode: 'social', provider: 'Google', redirectPath: returnUrl }),
+                context(),
+                { pattern: '/login' }
+            )
+        );
+
+        expect(mockAuthorizeIDP.mock.calls[0][1]).toMatchObject({ hint: 'Google', codeChallenge: CHALLENGE });
+    });
+
+    it('does not send an already signed-in shopper away, and shows the app banner without web-only extras', async () => {
+        mockGetAuth.mockReturnValue({
+            accessToken: 'valid-token',
+            accessTokenExpiry: Date.now() + 10000,
+            userType: 'registered',
+            customerId: 'customer-123',
+        });
+        const request = new Request(`http://localhost:5173/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+
+        const result = await loader(createLoaderArgs<Route.LoaderArgs>(request, context(), { pattern: '/login' }));
+
+        if (!isPlainLoaderData(result)) throw new Error('expected plain loader data');
+        expect(result.oauth?.appName).toBe('Acme');
+        expect(result.oauth?.cancelUrl.startsWith('/api/v1/oauth/continue?')).toBe(true);
+        expect(result.isPasswordlessLoginEnabled).toBe(false);
+        expect(result.mode).toBe('password');
+        expect(result.guestWishlistCount).toBe(0);
+    });
+
+    it('offers passwordless and passkey for an app request only when a SLAS secret exists', async () => {
+        mockGetAuth.mockReturnValue({});
+        vi.mocked(isFallbackCodeAvailable).mockReturnValue(true);
+        const request = new Request(`http://localhost:5173/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+
+        const result = await loader(createLoaderArgs<Route.LoaderArgs>(request, context(), { pattern: '/login' }));
+
+        if (!isPlainLoaderData(result)) throw new Error('expected plain loader data');
+        expect(result.isPasswordlessLoginEnabled).toBe(true);
+        expect(result.oauth?.tokenLogin).toBe(true);
+        vi.mocked(isFallbackCodeAvailable).mockReturnValue(false);
+    });
+
+    it.each([
+        'confirm-email',
+        'verification-error',
+        'remembered-email-mismatch',
+    ])('preserves OAuth context for magic-link %s', async (caseName) => {
+        mockGetAuth.mockReturnValue({ userType: 'guest' });
+        mockGetPasswordLessAccessToken.mockRejectedValue(
+            new Error(
+                caseName === 'remembered-email-mismatch' ? 'login_id does not match stored login_id' : 'invalid token'
+            )
+        );
+        const email = caseName === 'verification-error' ? '&email=test%40example.com' : '';
+        const request = new Request(
+            `http://localhost:5173/login?token=abc&returnUrl=${encodeURIComponent(returnUrl)}${email}`,
+            caseName === 'remembered-email-mismatch'
+                ? { headers: { Cookie: 'cc-pwdless-email_TestSite=test%40example.com' } }
+                : undefined
+        );
+        const result = await loader(createLoaderArgs<Route.LoaderArgs>(request, context(), { pattern: '/login' }));
+        const data = result && typeof result === 'object' && 'data' in result ? result.data : result;
+        expect(data).toMatchObject({ oauth: { appName: 'Acme' } });
+    });
+
+    it('leaves a normal login untouched', async () => {
+        mockGetAuth.mockReturnValue({});
+        const request = new Request('http://localhost:5173/login');
+
+        const result = await loader(createLoaderArgs<Route.LoaderArgs>(request, context(), { pattern: '/login' }));
+
+        if (!isPlainLoaderData(result)) throw new Error('expected plain loader data');
+        expect(result.oauth).toBeNull();
+        expect(result.isPasswordlessLoginEnabled).toBe(true);
+    });
+
+    it.each([
+        ['unknown client', returnUrl.replace('client_id=app', 'client_id=unknown')],
+        [
+            'unregistered redirect',
+            returnUrl.replace(encodeURIComponent(REDIRECT), encodeURIComponent('com.other://callback')),
+        ],
+    ])('rejects %s before rendering OAuth login data', async (_label, invalidReturnUrl) => {
+        mockGetAuth.mockReturnValue({});
+        const request = new Request(`http://localhost:5173/login?returnUrl=${encodeURIComponent(invalidReturnUrl)}`);
+        const result = await loader(createLoaderArgs<Route.LoaderArgs>(request, context(), { pattern: '/login' }));
+        if (!isPlainLoaderData(result)) throw new Error('expected plain loader data');
+        expect(result.oauth).toBeNull();
+    });
+});
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 describe('login home redirects with real site URL construction', () => {
     const context = createTestContext({

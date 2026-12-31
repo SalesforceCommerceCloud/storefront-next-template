@@ -55,6 +55,14 @@ vi.mock('@/components/buttons/form-submit-button', () => ({
 
 describe('ForgotPasswordForm', () => {
     describe('rendering', () => {
+        it('uses the OAuth-aware login destination when supplied', () => {
+            const loginUrl = '/login?returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize';
+            render(<ForgotPasswordForm loginUrl={loginUrl} />);
+            expect(screen.getByRole('link', { name: /back to login|go back to login/i })).toHaveAttribute(
+                'href',
+                loginUrl
+            );
+        });
         it('should render email input field', () => {
             render(<ForgotPasswordForm />);
 

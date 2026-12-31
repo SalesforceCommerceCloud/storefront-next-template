@@ -34,6 +34,8 @@ interface OtpModalProps {
     onResendCode?: () => Promise<void>;
     otpLength?: number;
     initialError?: string;
+    /** The login page's OAuth request (`returnUrl`), forwarded so the server answers with the app redirect. */
+    oauthReturnUrl?: string | null;
     verifyActionUrl?: string; // Custom action endpoint (defaults to resourceRoutes.verifyPasswordlessOtp)
     onVerifyCode?: (code: string) => void; // Callback to handle OTP verification externally
     isRegistration?: boolean;
@@ -57,6 +59,7 @@ export default function OtpModal({
     onResendCode,
     otpLength = 6,
     initialError,
+    oauthReturnUrl,
     verifyActionUrl = resourceRoutes.verifyPasswordlessOtp,
     onVerifyCode,
     isRegistration = false,
@@ -90,6 +93,9 @@ export default function OtpModal({
         formData.append('email', email);
         if (isRegistration) {
             formData.append('isRegistration', 'true');
+        }
+        if (oauthReturnUrl) {
+            formData.append('returnUrl', oauthReturnUrl);
         }
         void fetcher.submit(formData, {
             method: 'POST',
@@ -168,6 +174,11 @@ export default function OtpModal({
             // re-fire this now-consumed code if a caller keeps the modal mounted while
             // closing (isVerifying flips back to false with the slots still full).
             otpInputsRef.current.clear();
+            // An OAuth app request ends in the app, not in the storefront.
+            if (fetcher.data.redirectTo) {
+                window.location.assign(fetcher.data.redirectTo);
+                return;
+            }
             onSuccess(fetcher.data.wishlistMerge ? { wishlistMerge: fetcher.data.wishlistMerge } : undefined);
         }
         // Failure

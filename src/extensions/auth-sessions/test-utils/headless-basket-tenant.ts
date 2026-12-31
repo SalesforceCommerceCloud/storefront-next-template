@@ -42,6 +42,9 @@ export const GUEST_TOKEN = guestJwt('', 1800);
  * @returns the received requests, the SLAS and transfer requests among them, and a way to change the transfer answer
  */
 export function installBasketTenant() {
+    let loginUsid: string | undefined;
+    let rejectReplayedCode = false;
+    let codeRedeemed = false;
     let transfer = (): Response => Response.json({ basketId: 'basket-1', currency: 'USD' });
 
     const slas = (request: Recorded): Response | undefined => {
@@ -51,11 +54,13 @@ export function installBasketTenant() {
             return new Response(null, {
                 status: 303,
                 headers: {
-                    location: `https://storefront.example.com/callback?code=auth-code&usid=${request.body.get('usid') ?? 'new-usid'}`,
+                    location: `https://storefront.example.com/callback?code=auth-code&usid=${loginUsid ?? request.body.get('usid') ?? 'new-usid'}`,
                 },
             });
         }
         if (pathname.endsWith('/oauth2/passwordless/token') || pathname.endsWith('/oauth2/token')) {
+            if (rejectReplayedCode && codeRedeemed) return Response.json({ title: 'Invalid grant' }, { status: 400 });
+            if (rejectReplayedCode) codeRedeemed = true;
             return Response.json({
                 access_token: REGISTERED_TOKEN,
                 refresh_token: 'registered-refresh-token',
@@ -89,6 +94,12 @@ export function installBasketTenant() {
 
     return {
         requests,
+        rejectReplayedCodes: () => {
+            rejectReplayedCode = true;
+        },
+        setLoginUsid: (usid: string) => {
+            loginUsid = usid;
+        },
         slasCalls: () => requests.filter((r) => r.url.pathname.includes('/oauth2/')),
         transfers: () => requests.filter((r) => r.url.pathname.endsWith('/baskets/actions/transfer')),
         setTransfer: (answer: () => Response) => {

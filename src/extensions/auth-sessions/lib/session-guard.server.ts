@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 import type { MiddlewareFunction } from 'react-router';
+import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import type { AppConfig } from '@/types/config';
 import { ErrorCode } from '@/lib/error-codes';
 import { getLogger } from '@/lib/logger.server';
 import { maintenanceResponseContext } from '@/lib/maintenance';
@@ -26,14 +28,33 @@ import routes from '@/extensions/auth-sessions/lib/routes';
 
 /** Run before any middleware that reads or writes cookies, including site context and shopper auth. */
 const sessionGuardMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
-    if (!matchesPath(requestPath(request), routes.sessions, readPrefixDepthOf(context)(routes.sessions))) return next();
+    const path = requestPath(request);
+    const depth = readPrefixDepthOf(context)(routes.sessions);
+    if (!matchesPath(path, routes.sessions, depth)) return next();
+    request.headers.delete('Cookie');
+    let guest = false;
+    let credentials = false;
+    try {
+        const settings = getConfig<AppConfig>(context).security?.sessions;
+        guest = settings?.guest ?? true;
+        credentials = settings?.credentials === true;
+    } catch {
+        // If the configuration is unavailable, do not expose token-issuing endpoints.
+    }
+    const isGuest = matchesPath(path, routes.sessions, depth, true);
+    const isShared = ['/refresh', '/logout'].some((suffix) =>
+        matchesPath(path, `${routes.sessions}${suffix}`, depth, true)
+    );
+    if (!(isGuest ? guest : isShared ? guest || credentials : credentials)) {
+        auditDenied(getLogger(context), 'headless-session-request', routes.sessions, 'sessions-disabled');
+        return Response.json({ error: 'not_found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
     context.set(maintenanceResponseContext, sessionUnavailableResponse);
     const rejection = rejectSessionRequest(request);
     if (rejection) {
         auditDenied(getLogger(context), 'headless-session-request', routes.sessions, rejection.reason);
         return rejection.response;
     }
-    request.headers.delete('Cookie');
     publishRequestAuth(context);
     context.set(sessionGuardContext, true);
     return nextWithoutSetCookie(next);

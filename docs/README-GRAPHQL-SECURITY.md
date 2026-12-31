@@ -100,6 +100,8 @@ The storefront ships no production query requiring incremental delivery. Four de
 
 The directive count cannot bound response time or patch count. A directive below a list can run for every item, and `initialCount` only controls how many items arrive initially. Limit pagination at the resolver and pass the operation signal to upstream clients so cancellation can stop outstanding work.
 
+OAuth token and revoke routes reject browser requests and non-form bodies, and authorization validates the client and exact redirect URI. See [OAuth](./README-GRAPHQL-OAUTH.md).
+
 ## Production setup
 
 1. [Lock the BFF to your persisted operations](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-lock-the-bff-to-my-operations) if only your own clients call it. The BFF then rejects unlisted documents, but the parse-stage limits still apply to listed documents.
@@ -111,7 +113,7 @@ The directive count cannot bound response time or patch count. A directive below
 - **Variables.** Rules see the document, not its variables. The catalog queries bound their own argument values (`ARGUMENT_LIMITS`). For any resolver that you add, bound the list and paging arguments in the resolver or in operation middleware.
 - **Response size.** No default limit caps the size of a response.
 - **Bearer tokens.** The guard decodes the claims and doesn't verify the signature, but SCAPI verifies the token on each call. Don't authorize an action from the claims alone.
-- **Rate of requests and sign-in attempts.** `/api/graphql` and the optional `/api/v1/sessions` routes have no built-in rate limit or bot check. Apply rate limiting and bot control per route at your CDN or WAF.
+- **Rate of requests and sign-in attempts.** `/api/graphql`, the optional `/api/v1/sessions` routes, and `/api/v1/oauth` have no built-in rate limit or bot check. Apply rate limiting and bot control per route at your CDN or WAF.
 - **Your own fields.** A field that you add inherits the preceding limits and nothing more. Authorization, input validation, and error messages are your responsibility. See [How do I add a field?](./README-GRAPHQL-CUSTOMIZATION.md#how-do-i-add-a-field).
 
 ## Sources

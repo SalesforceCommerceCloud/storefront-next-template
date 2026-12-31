@@ -13,6 +13,8 @@ Public requests to `/api/graphql` require `SFDC_EXT_GRAPHQL_SCHEMA` and `SFDC_EX
 
 For remote execution, the platform must authenticate the calling storefront before it reaches `/api/graphql-remote`. A shopper token identifies the shopper. See the [deployment guide](./README-GRAPHQL-DEPLOYMENT.md).
 
+Native apps and agents may instead use [OAuth 2.1](./README-GRAPHQL-OAUTH.md) to sign in through the storefront.
+
 ## Obtain a bearer token
 
 Use a SLAS access token from your sign-in flow. The optional `SFDC_EXT_AUTH_SESSIONS` extension exposes `POST /api/v1/sessions` and its login and refresh routes for non-browser clients. It can run on a separate host. See `src/extensions/auth-sessions/README.md` in that project for SLAS configuration and the full REST reference.

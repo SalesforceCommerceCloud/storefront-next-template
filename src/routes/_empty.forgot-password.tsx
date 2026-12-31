@@ -27,7 +27,16 @@ import { ForgotPasswordForm } from '@/components/forgot-password-form';
 
 // Lib
 import { getTranslation } from '@salesforce/storefront-next-runtime/i18n';
-import { buildUrlFromContext } from '@/lib/url.server';
+// biome-ignore format: extension stripping must remove only the optional import member
+import {
+    buildUrlFromContext,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    stripMrtBasePathFromUrl,
+} from '@/lib/url.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { getSafeReturnUrl } from '@/lib/utils';
+import { readPendingOAuthRequest } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 import { routes } from '@/route-paths';
 
 // Middleware
@@ -42,9 +51,27 @@ type ForgotPasswordActionData = {
     email?: string;
 };
 
-export function loader({ context }: Route.LoaderArgs): Response | void {
+export function loader({
+    context,
+    // @sfdc-extension-line SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    request,
+}: Route.LoaderArgs): Response | void | Promise<Response | { oauth: boolean; oauthReturnUrl: string | null }> {
     // If user is already logged in as registered user, redirect to login page
     const session = getAuth(context);
+    // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+    const raw = new URL(request.url).searchParams.get('returnUrl');
+    if (raw) {
+        const returnUrl = stripMrtBasePathFromUrl(getSafeReturnUrl(raw));
+        return readPendingOAuthRequest(context, returnUrl).then((pending) => {
+            const valid = Boolean(pending && 'request' in pending);
+            if (session.userType === 'registered') {
+                const loginPath = valid ? `${routes.login}?${new URLSearchParams({ returnUrl })}` : routes.login;
+                return redirect(buildUrlFromContext(loginPath, context));
+            }
+            return { oauth: valid, oauthReturnUrl: valid ? returnUrl : null };
+        });
+    }
+    // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
     if (session.userType === 'registered') {
         return redirect(buildUrlFromContext(routes.login, context));
     }
@@ -91,9 +118,16 @@ export async function action({
     });
 }
 
-export default function ForgotPassword(): ReactElement {
+export default function ForgotPassword({
+    loaderData,
+}: {
+    loaderData?: { oauthReturnUrl?: string | null };
+} = {}): ReactElement {
     const actionData = useActionData<typeof action>();
     const { t } = useTranslation('resetPassword');
+    const loginUrl = loaderData?.oauthReturnUrl
+        ? `${routes.login}?${new URLSearchParams({ returnUrl: loaderData.oauthReturnUrl })}`
+        : routes.login;
 
     if (actionData?.success && actionData?.email) {
         return (
@@ -108,7 +142,7 @@ export default function ForgotPassword(): ReactElement {
 
                     <Card className="p-8">
                         <div className="space-y-6">
-                            <Link to={routes.login}>
+                            <Link to={loginUrl}>
                                 <Button className="w-full cursor-pointer">{t('backToSignIn')}</Button>
                             </Link>
                         </div>
@@ -128,7 +162,7 @@ export default function ForgotPassword(): ReactElement {
                 </div>
 
                 <Card className="p-8">
-                    <ForgotPasswordForm error={actionData?.error} />
+                    <ForgotPasswordForm error={actionData?.error} loginUrl={loginUrl} />
                 </Card>
             </div>
         </div>

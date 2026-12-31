@@ -28,6 +28,13 @@ import { ErrorCode, type ActionError } from '@/lib/error-codes';
 import { extractErrorMessage } from '@/lib/auth/error-handler';
 import { getLogger } from '@/lib/logger.server';
 import { getCustomerProfileForCheckout } from '@/lib/api/customer.server';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import {
+    canFinishWithTokens,
+    finishOAuthWithTokens,
+    readPendingOAuthRequest,
+} from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 /** Response shape returned by the passkey-finish-authentication action. */
 export type PasskeyFinishAuthenticationResponse = {
@@ -35,6 +42,8 @@ export type PasskeyFinishAuthenticationResponse = {
     code?: string;
     error?: ActionError;
     message?: string;
+    /** Set for an OAuth app request: where to send the shopper (the app's redirect URI with the sealed code). */
+    redirectTo?: string;
     /** `'success'` when items merged with no failures, `'partial'` when some items failed, otherwise omitted. */
     wishlistMerge?: 'success' | 'partial';
 };
@@ -67,7 +76,7 @@ export async function action({
     }
 
     try {
-        const body = (await request.json()) as { credential?: Record<string, unknown> };
+        const body = (await request.json()) as { credential?: Record<string, unknown>; returnUrl?: string };
         const { credential } = body;
 
         if (!credential) {
@@ -81,6 +90,36 @@ export async function action({
         }
 
         const clients = createApiClients(context);
+
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        // An OAuth app request: the shopper's web session, basket and wishlist stay as they are; the app gets a sealed code.
+        const oauth = await readPendingOAuthRequest(
+            context,
+            typeof body.returnUrl === 'string' ? body.returnUrl : undefined
+        );
+        if (oauth) {
+            if ('rejection' in oauth || !canFinishWithTokens()) {
+                return data(
+                    {
+                        success: false,
+                        error: createActionError({
+                            code: ErrorCode.INVALID_INPUT,
+                            message: 'This sign-in method is not available for apps',
+                        }),
+                    },
+                    { status: 400 }
+                );
+            }
+            const tokens = await clients.auth.webAuthn.finishAuthentication({
+                credential: credential as never,
+            });
+            return data({
+                success: true,
+                message: 'Login successful',
+                redirectTo: await finishOAuthWithTokens(context, oauth.request, tokens),
+            });
+        }
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
         // Snapshot the guest wishlist BEFORE the SLAS swap; the registered token can't authorize a read against the guest customerId.
         const guestWishlistSnapshot = await captureGuestWishlistSnapshot(context);

@@ -32,6 +32,7 @@ interface StandardLoginFormProps {
     error?: string;
     isPasswordlessEnabled: boolean;
     returnUrl?: string | null;
+    oauthReturnUrl?: string | null;
     action?: string | null;
     actionParams?: string | null;
     onCheckoutAsGuest?: () => void;
@@ -58,6 +59,7 @@ export default function StandardLoginForm({
     error,
     isPasswordlessEnabled,
     returnUrl,
+    oauthReturnUrl,
     action,
     actionParams,
     onCheckoutAsGuest,
@@ -74,7 +76,7 @@ export default function StandardLoginForm({
     const config = useConfig();
     const { siteRef, localeRef } = useCurrentSiteAndLocaleRef();
     const loginActionPath = buildUrl({
-        to: '/login',
+        to: oauthReturnUrl ? `/login?${new URLSearchParams({ returnUrl: oauthReturnUrl })}` : '/login',
         urlConfig: config.url,
         params: { siteId: siteRef, localeId: localeRef },
     });
@@ -143,15 +145,21 @@ export default function StandardLoginForm({
             )}
 
             <div className="text-center space-y-2">
-                <Link to={routes.forgotPassword} className="block text-sm text-primary hover:text-primary/80">
+                <Link
+                    to={
+                        oauthReturnUrl
+                            ? `${routes.forgotPassword}?${new URLSearchParams({ returnUrl: oauthReturnUrl })}`
+                            : routes.forgotPassword
+                    }
+                    className="block text-sm text-primary hover:text-primary/80">
                     {t('forgotPassword')}
                 </Link>
                 <p className="text-sm text-muted-foreground">
                     {t('noAccountQuestion')}
                     <Link
                         to={
-                            safeReturnUrl
-                                ? `${routes.signup}?${new URLSearchParams({ returnUrl: safeReturnUrl })}`
+                            oauthReturnUrl || safeReturnUrl
+                                ? `${routes.signup}?${new URLSearchParams({ returnUrl: oauthReturnUrl || safeReturnUrl })}`
                                 : routes.signup
                         }
                         className="font-medium text-primary hover:underline">

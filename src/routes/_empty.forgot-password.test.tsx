@@ -24,6 +24,13 @@ const { t } = getTranslation();
 import ForgotPassword, { loader, action } from './_empty.forgot-password';
 import { getAuth, getPasswordResetToken } from '@/middlewares/auth.server';
 import { AllProvidersWrapper } from '@/test-utils/context-provider';
+// @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+import { readPendingOAuthRequest } from '@/extensions/graphql-transport-http/lib/oauth/finish-login.server';
+
+vi.mock('@/extensions/graphql-transport-http/lib/oauth/finish-login.server', () => ({
+    readPendingOAuthRequest: vi.fn(),
+}));
+// @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
 
 // Mock dependencies
 vi.mock('@/lib/auth/remembered-email-cookie.server', () => ({
@@ -50,6 +57,7 @@ vi.mock('@/middlewares/auth.server', () => ({
 // Mock buildUrlFromContext to pass-through (avoids needing full context setup)
 vi.mock('@/lib/url.server', () => ({
     buildUrlFromContext: vi.fn((to: string) => to),
+    stripMrtBasePathFromUrl: vi.fn((to: string) => to),
 }));
 
 const mockLogger = vi.hoisted(() => ({
@@ -65,11 +73,12 @@ vi.mock('@/lib/logger.server', () => ({
 
 // Mock the form component
 vi.mock('@/components/forgot-password-form', () => ({
-    ForgotPasswordForm: ({ error }: { error?: string }) => (
+    ForgotPasswordForm: ({ error, loginUrl }: { error?: string; loginUrl?: string }) => (
         <div data-testid="forgot-password-form">
             {error && <div data-testid="form-error">{error}</div>}
             <input type="email" name="email" aria-label="Email" />
             <button type="submit">Send Reset Link</button>
+            <a href={loginUrl}>Back to login</a>
         </div>
     ),
 }));
@@ -96,7 +105,43 @@ describe('forgot-password route', () => {
         vi.restoreAllMocks();
     });
 
+    it('passes the validated OAuth return destination to the initial recovery form', () => {
+        const returnUrl = '/api/v1/oauth/authorize?client_id=app';
+        renderWithRouter(<ForgotPassword loaderData={{ oauthReturnUrl: returnUrl }} />);
+        const href = screen.getByRole('link', { name: 'Back to login' }).getAttribute('href') ?? '';
+        expect(new URL(href, 'http://localhost').searchParams.get('returnUrl')).toBe(returnUrl);
+    });
+
     describe('loader', () => {
+        // @sfdc-extension-block-start SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
+        it('exposes validated OAuth context on recovery', async () => {
+            vi.mocked(getAuth).mockReturnValue({ userType: 'guest' } as ReturnType<typeof getAuth>);
+            vi.mocked(readPendingOAuthRequest).mockResolvedValue({ request: {} } as never);
+            const request = new Request('http://localhost/forgot-password?returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize');
+            const result = await loader({
+                request,
+                url: new URL(request.url),
+                params: { siteId: 'global', localeId: 'en-US' },
+                context: mockContext,
+                pattern: 'forgot-password',
+            });
+            expect(result).toEqual({ oauth: true, oauthReturnUrl: '/api/v1/oauth/authorize' });
+        });
+        it('does not expose a rejected OAuth request', async () => {
+            vi.mocked(getAuth).mockReturnValue({ userType: 'guest' } as ReturnType<typeof getAuth>);
+            vi.mocked(readPendingOAuthRequest).mockResolvedValue({ rejection: {} } as never);
+            const request = new Request('http://localhost/forgot-password?returnUrl=%2Fapi%2Fv1%2Foauth%2Fauthorize');
+            expect(
+                await loader({
+                    request,
+                    url: new URL(request.url),
+                    params: { siteId: 'global', localeId: 'en-US' },
+                    context: mockContext,
+                    pattern: 'forgot-password',
+                })
+            ).toEqual({ oauth: false, oauthReturnUrl: null });
+        });
+        // @sfdc-extension-block-end SFDC_EXT_GRAPHQL_TRANSPORT_HTTP
         it('should redirect to login when user is registered', () => {
             const mockGetAuth = vi.mocked(getAuth);
             mockGetAuth.mockReturnValue({

@@ -15,6 +15,14 @@
  */
 import type { MiddlewareFunction, RouterContextProvider } from 'react-router';
 import { getConfig } from '@salesforce/storefront-next-runtime/config';
+import { siteContext } from '@salesforce/storefront-next-runtime/site-context';
+import { getLogger } from '@/lib/logger.server';
+import {
+    oauthError,
+    oauthErrorPage,
+    oauthHeaders,
+} from '@/extensions/graphql-transport-http/lib/oauth/responses.server';
+import { guestContextCookie } from '@/extensions/graphql-transport-http/lib/oauth/guest-cookie.server';
 import { getGraphqlLogger } from '@/graphql/logger.server';
 import { maintenanceResponseContext } from '@/lib/maintenance';
 import { authRequestPolicyContext, publishRequestAuth } from '@/middlewares/auth.utils';
@@ -27,7 +35,7 @@ import {
 } from '@/extensions/graphql-schema/lib/endpoint-auth.server';
 import { nextWithoutSetCookie } from '@/lib/response/headers.server';
 import { matchesPath, readPrefixDepthOf, requestPath, type RoutePrefixDepth } from '@/lib/routes/route-match.server';
-import routes from '@/extensions/graphql-transport-http/lib/routes';
+import routes, { wellKnownRoutes } from '@/extensions/graphql-transport-http/lib/routes';
 import type { AppConfig } from '@/types/config';
 
 /**
@@ -60,7 +68,50 @@ import type { AppConfig } from '@/types/config';
  */
 const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
     const { prefixDepthOf, cookieSessionsAllowed, graphiqlAllowed, configReadable } = readSettings(context);
-    const route = matchedGraphqlRoute(requestPath(request), prefixDepthOf);
+    const path = requestPath(request);
+    const oauthRoute = matchedOAuthRoute(path, prefixDepthOf);
+    if (oauthRoute) {
+        context.set(
+            maintenanceResponseContext,
+            oauthRoute === 'api' || oauthRoute === 'metadata'
+                ? () => oauthError('temporarily_unavailable', 'Service unavailable', 503)
+                : () => oauthErrorPage('Service unavailable', 503)
+        );
+        if (oauthRoute === 'api') {
+            const rejection = rejectOAuthApiRequest(request);
+            if (rejection) {
+                auditDenied(getLogger(context), 'oauth-request', routes.oauth, rejection.reason);
+                return rejection.response;
+            }
+        }
+        request.headers.delete('Cookie');
+        publishRequestAuth(context);
+        if (oauthRoute === 'metadata') return nextWithoutSetCookie(next);
+        if (oauthRoute === 'bootstrap' && request.method === 'POST') {
+            const response = await next();
+            const headers = oauthHeaders(response.headers);
+            const params = new URL(request.url).searchParams;
+            const state = params.get('state');
+            const challenge = params.get('code_challenge');
+            const expectedCookie =
+                state && challenge && context.get(siteContext)?.site?.id
+                    ? await guestContextCookie(context, state, challenge, false)
+                    : null;
+            const guestCookies = expectedCookie
+                ? headers.getSetCookie().filter((cookie) => cookie.startsWith(`${expectedCookie.name}=`))
+                : [];
+            headers.delete('Set-Cookie');
+            for (const cookie of guestCookies) headers.append('Set-Cookie', cookie);
+            return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+        }
+        const response = await nextWithoutSetCookie(next);
+        return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: oauthHeaders(response.headers),
+        });
+    }
+    const route = matchedGraphqlRoute(path, prefixDepthOf);
     if (!route) return next();
     context.set(maintenanceResponseContext, graphqlUnavailableResponse);
     const logger = getGraphqlLogger(context);
@@ -125,6 +176,42 @@ const graphqlGuardMiddleware: MiddlewareFunction<Response> = async ({ request, c
 };
 
 export default graphqlGuardMiddleware;
+
+type OAuthRoute = 'metadata' | 'bootstrap' | 'browser' | 'api';
+
+function matchedOAuthRoute(path: string, prefixDepthOf: (routePath: string) => RoutePrefixDepth): OAuthRoute | null {
+    if (Object.values(wellKnownRoutes).some((route) => matchesPath(path, route, prefixDepthOf(route), true)))
+        return 'metadata';
+    if (!matchesPath(path, routes.oauth, prefixDepthOf(routes.oauth))) return null;
+    if (matchesPath(path, `${routes.oauth}/bootstrap`, prefixDepthOf(routes.oauth), true)) return 'bootstrap';
+    return ['/authorize', '/continue', '/bootstrap-script'].some((suffix) =>
+        matchesPath(path, `${routes.oauth}${suffix}`, prefixDepthOf(routes.oauth), true)
+    )
+        ? 'browser'
+        : 'api';
+}
+
+const OAUTH_BROWSER_HEADERS = ['Origin', 'Sec-Fetch-Site', 'Sec-Fetch-Dest', 'Sec-Fetch-User'];
+function rejectOAuthApiRequest(
+    request: Request
+): { response: Response; reason: 'browser-request' | 'non-form-content-type' } | null {
+    if (OAUTH_BROWSER_HEADERS.some((name) => request.headers.has(name))) {
+        return {
+            response: oauthError('invalid_request', 'Browser requests are not allowed on this endpoint', 403),
+            reason: 'browser-request',
+        };
+    }
+    if (
+        request.method === 'POST' &&
+        !/^application\/x-www-form-urlencoded\s*(?:;|$)/i.test(request.headers.get('Content-Type') ?? '')
+    ) {
+        return {
+            response: oauthError('invalid_request', 'Content-Type must be application/x-www-form-urlencoded', 415),
+            reason: 'non-form-content-type',
+        };
+    }
+    return null;
+}
 
 type BffRoute = 'graphql' | 'graphiql';
 

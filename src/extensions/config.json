@@ -83,7 +83,8 @@
                 "docs/README-GRAPHQL-EXECUTE.md",
                 "docs/README-GRAPHQL-SECURITY.md",
                 "docs/README-GRAPHQL-GETTINGSTARTED.md",
-                "docs/README-GRAPHQL-AUTH.md"
+                "docs/README-GRAPHQL-AUTH.md",
+                "docs/README-GRAPHQL-OAUTH.md"
             ],
             "defaultOn": false,
             "enabled": false
