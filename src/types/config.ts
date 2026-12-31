@@ -838,4 +838,15 @@ export interface GridLayoutConfig {
     tileVariant?: 'default' | 'compact';
     columns?: Partial<Record<'base' | 'sm' | 'md' | 'lg' | 'xl' | '2xl', number>>;
     criticalCount?: number;
+    /** Corner quick-add behavior for compact tiles. Absent = the quick-add does not open the mini-cart. */
+    quickAdd?: {
+        /** Open the mini-cart after every confirmed Add. Default: `false`. */
+        openMiniCartOnAdd?: boolean;
+        /**
+         * Add simple items straight from the search hit, with no product read per tap. The server validates
+         * stock, quantity and eligibility. Quantity rules (min/step) are assumed 1/1 and the server rejects
+         * anything else. Default: `false` (one product read per tap).
+         */
+        addFromSearchHit?: boolean;
+    };
 }

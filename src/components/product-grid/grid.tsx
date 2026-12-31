@@ -23,15 +23,28 @@ import DynamicImageProvider from '@/providers/dynamic-image';
 import { ProductTile, ProductTileProvider } from '@/components/product-tile';
 import { ProductTileSkeleton } from '@/components/category-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getGridColumnClasses, getGridImageWidths } from '@/lib/product/grid-layout';
+import { getGridColumnClasses, getGridImageWidths, type GridLayoutConfig } from '@/lib/product/grid-layout';
 
 type ProductSearchHit = ShopperSearch.schemas['ProductSearchHit'];
 
-type TileVariantProps = Pick<ComponentProps<typeof ProductTile>, 'variant' | 'quickAddPlacement'>;
+type TileVariantProps = Pick<
+    ComponentProps<typeof ProductTile>,
+    'variant' | 'quickAddPlacement' | 'openMiniCartOnAdd' | 'quickAddFromHit'
+>;
 
 /** Compact grids use the shelf tile with the in-flow corner quick-add control. Default grids are unchanged. */
-function getTileProps(tileVariant: 'default' | 'compact' | undefined): TileVariantProps {
-    return tileVariant === 'compact' ? { variant: 'compact', quickAddPlacement: 'corner' } : {};
+function getTileProps(
+    tileVariant: 'default' | 'compact' | undefined,
+    quickAdd: GridLayoutConfig['quickAdd']
+): TileVariantProps {
+    return tileVariant === 'compact'
+        ? {
+              variant: 'compact',
+              quickAddPlacement: 'corner',
+              openMiniCartOnAdd: quickAdd?.openMiniCartOnAdd,
+              quickAddFromHit: quickAdd?.addFromSearchHit,
+          }
+        : {};
 }
 
 function NoProductsMessage({ criticalSize, nonCriticalSize }: { criticalSize: number; nonCriticalSize: number }) {
@@ -167,7 +180,7 @@ export default function ProductGrid({
     const gridConfig = appConfig.pages.category?.grid;
     const responsiveImageWidths = getGridImageWidths(gridConfig?.columns, hasRefinementsPanel);
     const tileVariant = gridConfig?.tileVariant;
-    const tileProps = getTileProps(tileVariant);
+    const tileProps = getTileProps(tileVariant, gridConfig?.quickAdd);
 
     // Initialize the `<DynamicImageProvider/>` behavior for the scope of this grid.
     // Out-of-the-box we make sure that the product images of all products considered critical (displayed inside a

@@ -1,4 +1,4 @@
-import * as react_router2 from "react-router";
+import * as react_router26 from "react-router";
 
 //#region src/scapi-client/scapi-methods.d.ts
 
@@ -101,7 +101,7 @@ interface CloudflarePlatformScapi {
  * SDK-hosted Cloudflare entry under `import.meta.env.DEV`). Template loaders and
  * middleware read it via `context.get(cloudflareContextKey)`.
  */
-declare const cloudflareContextKey: react_router2.RouterContext<CloudflarePlatformContext | null>;
+declare const cloudflareContextKey: react_router26.RouterContext<CloudflarePlatformContext | null>;
 /**
  * Server-only per-request values the Cloudflare entry reads from the incoming request.
  * Held in the request's async context (see `runWithCloudflareContext`) and never serialized to the browser.

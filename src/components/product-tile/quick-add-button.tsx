@@ -21,6 +21,12 @@ import { useProductTileContext } from './context';
 
 interface QuickAddButtonProps {
     variant?: 'default' | 'corner';
+    /** Corner variant only: the hit needs a selection, so a tap opens the options dialog without a product read. */
+    requiresSelection?: boolean;
+    /** Corner variant only: add a simple item from the search hit (its price) with no product read. */
+    directAddPrice?: number;
+    /** Corner variant only: open the mini-cart after each confirmed Add. */
+    openMiniCartOnAdd?: boolean;
     /** Preload on tile intent so keyboard focus never swaps an active placeholder. */
     preload?: boolean;
     productId: string;
@@ -61,6 +67,9 @@ export function QuickAddButton({
     label,
     disabled,
     variant = 'default',
+    openMiniCartOnAdd,
+    requiresSelection,
+    directAddPrice,
     preload = false,
 }: QuickAddButtonProps) {
     const [open, setOpen] = useState(false);
@@ -133,6 +142,9 @@ export function QuickAddButton({
                             productId={productId}
                             productName={productName}
                             onSelect={handleSelect}
+                            openMiniCartOnAdd={openMiniCartOnAdd}
+                            requiresSelection={requiresSelection}
+                            directAddPrice={directAddPrice}
                             disabled={disabled}
                         />
                     </Suspense>

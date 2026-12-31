@@ -22,6 +22,8 @@ import { CornerQuickAdd } from './corner-quick-add';
 const mocks = vi.hoisted(() => ({
     load: vi.fn(),
     options: vi.fn(),
+    actionOptions: vi.fn(),
+    inlineArgs: vi.fn(),
     add: vi.fn((_session: symbol) => Promise.resolve()),
     select: vi.fn(),
     toast: vi.fn(),
@@ -43,7 +45,7 @@ vi.mock('@/hooks/use-scapi-fetcher', () => ({
 vi.mock('@/hooks/product/use-product-actions', async () => {
     const { useRef, useCallback, useEffect } = await import('react');
     return {
-        useProductActions: () => {
+        useProductActions: (options: unknown) => {
             useEffect(() => {
                 mocks.activeMutations++;
                 return () => {
@@ -52,6 +54,7 @@ vi.mock('@/hooks/product/use-product-actions', async () => {
             }, []);
             const session = useRef(Symbol('mutation session'));
             const handleAddToCart = useCallback(() => mocks.add(session.current), []);
+            mocks.actionOptions(options);
             return {
                 handleAddToCart,
                 canAddToCart: mocks.canAdd,
@@ -62,7 +65,8 @@ vi.mock('@/hooks/product/use-product-actions', async () => {
     };
 });
 vi.mock('@/hooks/use-inline-cart-quantity', () => ({
-    useInlineCartQuantity: () => ({
+    useInlineCartQuantity: (args: unknown) => ({
+        ...(mocks.inlineArgs(args) as object),
         quantityInCart: mocks.quantity,
         increment: mocks.increment,
         decrement: mocks.decrement,
@@ -256,4 +260,118 @@ test('retires the completed first-add controller', async () => {
     rerender(control());
     await waitFor(() => expect(mocks.add).toHaveBeenCalledOnce());
     await waitFor(() => expect(mocks.activeMutations).toBe(0));
+});
+
+test.each([
+    [undefined, false],
+    [true, true],
+])('openMiniCartOnAdd=%s configures the add action (mini-cart over toast: %s)', async (opt, preferred) => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+        <CornerQuickAdd
+            productId="pretzels"
+            productName="Mini pretzels"
+            onSelect={mocks.select}
+            openMiniCartOnAdd={opt}
+        />
+    );
+    await user.click(screen.getByRole('button'));
+    Object.assign(mocks.fetcher, { success: true, data: product });
+    rerender(
+        <CornerQuickAdd
+            productId="pretzels"
+            productName="Mini pretzels"
+            onSelect={mocks.select}
+            openMiniCartOnAdd={opt}
+        />
+    );
+    expect(mocks.actionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ openMiniCartOnAdd: opt ?? false, preferMiniCartOverToast: preferred })
+    );
+});
+
+test('opens the options dialog without a product read when the hit requires a selection', async () => {
+    const user = userEvent.setup();
+    render(<CornerQuickAdd productId="chips" productName="Chips" onSelect={mocks.select} requiresSelection />);
+    await user.click(screen.getByRole('button'));
+    expect(mocks.select).toHaveBeenCalledOnce();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.add).not.toHaveBeenCalled();
+});
+
+test('never hands a selection-required item to the inline quantity stepper', () => {
+    render(<CornerQuickAdd productId="shirt" productName="Shirt" onSelect={mocks.select} requiresSelection />);
+    expect(mocks.inlineArgs).toHaveBeenCalled();
+    for (const [args] of mocks.inlineArgs.mock.calls) {
+        expect(args).toEqual(expect.objectContaining({ productId: undefined }));
+    }
+});
+
+describe('direct add from a search hit', () => {
+    test('adds a simple item with no product read and defers stock to the server', async () => {
+        const user = userEvent.setup();
+        render(
+            <CornerQuickAdd
+                productId="pretzels"
+                productName="Mini pretzels"
+                onSelect={mocks.select}
+                directAddPrice={3.5}
+                openMiniCartOnAdd
+            />
+        );
+        await user.click(screen.getByRole('button'));
+        expect(mocks.load).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.add).toHaveBeenCalledOnce());
+        expect(mocks.select).not.toHaveBeenCalled();
+        expect(mocks.actionOptions).toHaveBeenCalledWith(
+            expect.objectContaining({
+                skipInventoryValidation: true,
+                openMiniCartOnAdd: true,
+                product: expect.objectContaining({ id: 'pretzels', price: 3.5, type: { item: true } }),
+            })
+        );
+    });
+
+    test('a hit that requires a selection never takes the direct path', async () => {
+        const user = userEvent.setup();
+        render(
+            <CornerQuickAdd
+                productId="chips"
+                productName="Chips"
+                onSelect={mocks.select}
+                directAddPrice={2}
+                requiresSelection
+            />
+        );
+        await user.click(screen.getByRole('button'));
+        expect(mocks.select).toHaveBeenCalledOnce();
+        expect(mocks.add).not.toHaveBeenCalled();
+    });
+
+    test('a server-rejected add settles the request, opens no dialog and can be retried', async () => {
+        mocks.add.mockRejectedValueOnce(new Error('out of stock'));
+        const user = userEvent.setup();
+        render(
+            <CornerQuickAdd
+                productId="pretzels"
+                productName="Mini pretzels"
+                onSelect={mocks.select}
+                directAddPrice={3.5}
+            />
+        );
+        await user.click(screen.getByRole('button'));
+        await waitFor(() => expect(mocks.add).toHaveBeenCalledOnce());
+        // The hook owns the product-specific error toast; the tile must return to a tappable Add.
+        await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+        expect(mocks.select).not.toHaveBeenCalled();
+        await user.click(screen.getByRole('button'));
+        await waitFor(() => expect(mocks.add).toHaveBeenCalledTimes(2));
+    });
+
+    test('without directAddPrice the existing read path is unchanged', async () => {
+        const user = userEvent.setup();
+        render(<CornerQuickAdd productId="pretzels" productName="Mini pretzels" onSelect={mocks.select} />);
+        await user.click(screen.getByRole('button'));
+        expect(mocks.load).toHaveBeenCalledOnce();
+    });
 });

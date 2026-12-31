@@ -18,6 +18,7 @@ import ProductTileDisplay, { type ProductTileProps } from '@/components/product-
 import { DeferredWishlistButton } from '@/components/product-tile/deferred-wishlist-button';
 import { QuickAddButton } from '@/components/product-tile/quick-add-button';
 import { useWishlistLoader } from '@/providers/wishlist';
+import { requiresSelectionFromHit } from '@/lib/product/quick-add-eligibility';
 import { loader as loaders } from '@/components/product-tile/loaders';
 import { Component } from '@/lib/decorators/component';
 import { AttributeDefinition } from '@/lib/decorators/attribute-definition';
@@ -47,8 +48,16 @@ const ProductTile = memo(
                         className="relative top-auto right-auto z-20 bg-muted hover:bg-background shadow-sm border-0"
                     />
                 )}
-                renderQuickAdd={({ product, ...selection }) => (
+                renderQuickAdd={({ product, quickAddFromHit, ...selection }) => (
                     <QuickAddButton
+                        requiresSelection={
+                            selection.variant === 'corner' ? requiresSelectionFromHit(product) : undefined
+                        }
+                        directAddPrice={
+                            selection.variant === 'corner' && quickAddFromHit && typeof product.price === 'number'
+                                ? product.price
+                                : undefined
+                        }
                         productId={product.productId ?? ''}
                         productName={product.productName ?? ''}
                         productSlug={product.slug}

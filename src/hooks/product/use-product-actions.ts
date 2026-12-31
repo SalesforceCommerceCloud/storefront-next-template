@@ -73,6 +73,11 @@ interface UseProductActionsProps {
     currentVariant?: ShopperProducts.schemas['Variant'] | null | undefined;
     /** Open the mini-cart after a single-item add. Set false for inline controls that show a toast. */
     openMiniCartOnAdd?: boolean;
+    /**
+     * With `openMiniCartOnAdd`, open the mini-cart even when the added-to-cart toast is enabled
+     * (the toast otherwise takes precedence). Default `false`.
+     */
+    preferMiniCartOverToast?: boolean;
     initialQuantity?: number;
     maxQuantity?: number; // Max quantity allowed (for bonus products, etc.)
     itemId?: string; // Cart item ID for update operations
@@ -144,6 +149,7 @@ export function useProductActions({
     currentVariant,
     initialQuantity,
     openMiniCartOnAdd = true,
+    preferMiniCartOverToast = false,
     maxQuantity,
     itemId,
     skipInventoryValidation = false,
@@ -628,7 +634,9 @@ export function useProductActions({
             setIsAddingToOrUpdatingCart(false);
             // Only open mini cart for add to cart action, not edit cart
             if (!itemId) {
-                if (addedToCartToastEnabled) {
+                if (preferMiniCartOverToast && openMiniCartOnAdd) {
+                    setMiniCartOpen(true);
+                } else if (addedToCartToastEnabled) {
                     notifyProductAdded({
                         name: product.name || t('common:product'),
                         imageUrl: getProductImageUrl(),
@@ -649,7 +657,7 @@ export function useProductActions({
         }
         //As addToast, setIsAddingToOrUpdatingCart are unlikely to change, we don't need to include them in the dependency array
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [isAddingToOrUpdatingCart, cartFetcher.data, product.name, itemId, openMiniCartOnAdd]);
+    }, [isAddingToOrUpdatingCart, cartFetcher.data, product.name, itemId, openMiniCartOnAdd, preferMiniCartOverToast]);
 
     useEffect(() => {
         if (!isAddingToOrUpdatingCart) {

@@ -75,6 +75,10 @@ export interface ProductTileActionProps {
     label: string;
     variant?: 'default' | 'corner';
     disabled?: boolean;
+    /** Corner placement only: open the mini-cart after each confirmed Add. */
+    openMiniCartOnAdd?: boolean;
+    /** Corner placement only: add simple items from the search hit with no product read. */
+    quickAddFromHit?: boolean;
 }
 
 export interface ProductTileProps extends ComponentProps<'div'> {
@@ -98,6 +102,10 @@ export interface ProductTileProps extends ComponentProps<'div'> {
      * tile's info section (always visible, full-width). 'corner' shows a compact basket quantity control. Backward-safe — omitting it keeps the overlay.
      */
     quickAddPlacement?: 'overlay' | 'inline' | 'corner';
+    /** Corner placement only: open the mini-cart after each confirmed Add. Default `false`. */
+    openMiniCartOnAdd?: boolean;
+    /** Corner placement only: add simple items from the search hit with no product read. Default `false`. */
+    quickAddFromHit?: boolean;
     /** Top-level navigation category name shown below swatches (e.g. "Men", "Women") */
     topCategoryName?: string;
     /** Accepted for API compatibility; has no effect */
@@ -143,6 +151,8 @@ const ProductTileDisplay = memo(
                 showPickupAvailable = false,
                 quickAddLabel,
                 quickAddPlacement = 'overlay',
+                openMiniCartOnAdd,
+                quickAddFromHit,
                 renderWishlist,
                 renderQuickAdd,
                 onIntent,
@@ -480,6 +490,8 @@ const ProductTileDisplay = memo(
                                 <div className="absolute bottom-2 right-2 z-20">
                                     {renderQuickAdd({
                                         variant: 'corner',
+                                        openMiniCartOnAdd,
+                                        quickAddFromHit,
                                         disabled: localUnavailable,
                                         product,
                                         selectedColorValue: selectedAttributeValue,

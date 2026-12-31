@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShopperProducts } from '@/scapi';
 import ConnectedInlineAddToCart from '@/components/inline-add-to-cart/connected';
 import { useScapiFetcher } from '@/hooks/use-scapi-fetcher';
@@ -46,10 +46,15 @@ function canAddDirectly(product: Product): boolean {
 function CornerAddRequest({
     product,
     requestId,
+    openMiniCartOnAdd,
+    fromHit,
     onComplete,
     onSelect,
 }: {
     product: Product;
+    openMiniCartOnAdd: boolean;
+    /** The product was built from a search hit, so stock is validated by the server, not the client. */
+    fromHit: boolean;
     requestId: number;
     onComplete: (requestId: number) => void;
     onSelect: () => void;
@@ -58,7 +63,11 @@ function CornerAddRequest({
     const [settledRequest, setSettledRequest] = useState(0);
     const { handleAddToCart, canAddToCart, isAddingToOrUpdatingCart } = useProductActions({
         product,
-        openMiniCartOnAdd: false,
+        // A hit carries no stock level; the add action validates stock and returns the failure.
+        skipInventoryValidation: fromHit,
+        openMiniCartOnAdd,
+        // The PLP opt-in always opens the mini-cart, even where the added-to-cart toast is enabled.
+        preferMiniCartOverToast: openMiniCartOnAdd,
         // Explicit ship-to-home matches the quantity hook's default shipment.
         // @sfdc-extension-line SFDC_EXT_BOPIS
         initialFulfillmentSelection: { optionId: FULFILLMENT_OPTION_IDS.DELIVERY },
@@ -89,10 +98,19 @@ export function CornerQuickAdd({
     productId,
     productName,
     onSelect,
+    openMiniCartOnAdd = false,
+    requiresSelection = false,
+    directAddPrice,
     disabled,
 }: {
     productId: string;
     productName: string;
+    /** Open the mini-cart after each confirmed Add. Default `false` (home and carousel surfaces). */
+    openMiniCartOnAdd?: boolean;
+    /** The search hit already shows a selection is needed: open the dialog without reading the product. */
+    requiresSelection?: boolean;
+    /** Add a simple item from the search hit: no product read; the server validates the add. */
+    directAddPrice?: number;
     disabled?: boolean;
     onSelect: (trigger: HTMLElement | null) => void;
 }) {
@@ -113,21 +131,34 @@ export function CornerQuickAdd({
     });
     const fetcherRef = useRef(productFetcher);
     fetcherRef.current = productFetcher;
+    // Minimal product for the add action: the hit proves it is a priced simple item; nothing else is read.
+    const directProduct = useMemo(
+        () =>
+            directAddPrice !== undefined && !requiresSelection
+                ? ({ id: productId, name: productName, type: { item: true }, price: directAddPrice } as Product)
+                : undefined,
+        [directAddPrice, requiresSelection, productId, productName]
+    );
+    const directProductRef = useRef(directProduct);
+    directProductRef.current = directProduct;
     const add = useCallback(() => {
         triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (requiresSelection) {
+            // The options dialog loads its own product, so no read is needed to decide this.
+            onSelect(triggerRef.current);
+            return;
+        }
         setRequestId((id) => id + 1);
-        void fetcherRef.current.load();
-    }, []);
+        if (!directProductRef.current) void fetcherRef.current.load();
+    }, [requiresSelection, onSelect]);
     const capturedProduct = useRef<{ requestId: number; product?: Product }>({ requestId });
     if (capturedProduct.current.requestId !== requestId) capturedProduct.current = { requestId };
     if (pending && productFetcher.success && productFetcher.data) capturedProduct.current.product = productFetcher.data;
     // Only retain metadata for the already-requested add; the native mutation validates it again.
-    const product = pending
-        ? capturedProduct.current.product
-        : productFetcher.success
-          ? productFetcher.data
-          : undefined;
-    const direct = product ? canAddDirectly(product) : true;
+    const product =
+        directProduct ??
+        (pending ? capturedProduct.current.product : productFetcher.success ? productFetcher.data : undefined);
+    const direct = !requiresSelection && (product ? canAddDirectly(product) : true);
     useEffect(() => {
         if (pending && productFetcher.state === 'idle' && productFetcher.errors) {
             complete(requestId);
@@ -141,7 +172,8 @@ export function CornerQuickAdd({
                 disabled={disabled}
                 productId={direct ? productId : undefined}
                 productName={productName}
-                stockLevel={product && direct ? getEffectiveStockLevel({ product }) : undefined}
+                // A hit-built product has no inventory; the server bounds the quantity instead.
+                stockLevel={product && direct && !directProduct ? getEffectiveStockLevel({ product }) : undefined}
                 loading={pending}
                 onAdd={add}
             />
@@ -151,6 +183,8 @@ export function CornerQuickAdd({
                     key={requestId}
                     product={product}
                     requestId={productFetcher.state === 'idle' ? requestId : 0}
+                    openMiniCartOnAdd={openMiniCartOnAdd}
+                    fromHit={directProduct !== undefined}
                     onComplete={complete}
                     onSelect={select}
                 />

@@ -1503,6 +1503,8 @@ Optional product-listing density and tile style for category and search pages. S
 - **`tileVariant`** — `'default'` | `'compact'` (default: `'default'`). `'compact'` renders the dense shelf tile (name and price, corner quick-add).
 - **`columns`** — columns (1–8) per breakpoint `base | sm | md | lg | xl | 2xl` (default: `2 / 3 / 4`). Unset breakpoints inherit the previous one; image `sizes` follow the columns.
 - **`criticalCount`** — server-rendered tile count (default: `search.products.hits.critical`). A fixed budget, not viewport-aware; keep it below `search.products.hits.limit`.
+- **`quickAdd.openMiniCartOnAdd`** — open the mini-cart after every confirmed corner Add, even when the added-to-cart toast is enabled (default: `false`). The header count follows the basket.
+- **`quickAdd.addFromSearchHit`** — add simple items straight from the search hit, with no product read per tap (default: `false`). Master, variant, set, bundle and option hits open the options dialog without a read. The server validates stock and quantity; min/step are assumed 1/1, so a rule that differs is rejected by the server.
 
 ```typescript
 grid: {
