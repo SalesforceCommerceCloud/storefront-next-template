@@ -420,6 +420,127 @@ describe('OAuth sign-in for an app (real SCAPI clients)', () => {
         expect(tenant.transfers()).toHaveLength(0);
     });
 
+    async function issueCodesForOneGuest(): Promise<string[]> {
+        tenant.issueDistinctCodes();
+        tenant.rejectReplayedCodes();
+        const prepared = await guestContext({
+            request: formRequest(`${BASE}/guest-context`, {
+                ...Object.fromEntries(authorizeParams()),
+                guestAccessToken: GUEST_TOKEN,
+            }),
+            context: createSessionContext(),
+            params: {},
+        } as never);
+        const { guest_context } = await prepared.json();
+        const boot = await bootstrap({
+            request: new Request(`${BASE}/bootstrap?${authorizeParams()}`, {
+                method: 'POST',
+                headers: {
+                    Origin: 'https://storefront.example.com',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams({ guest_context }),
+            }),
+            context: createSessionContext(),
+            params: {},
+        } as never);
+        expect(boot.status).toBe(303);
+        const cookie = boot.headers.getSetCookie()[0]?.split(';')[0];
+        const start = await authorize({
+            request: new Request(new URL(boot.headers.get('Location') as string, 'https://storefront.example.com')),
+            context: createSessionContext(),
+            params: {},
+        } as never);
+        const login = new URL(start.headers.get('Location') as string, 'https://storefront.example.com');
+        const context = createSessionContext();
+        const pending = await readPendingOAuthRequest(context, login.searchParams.get('returnUrl'));
+        if (!pending || !('request' in pending)) throw new Error('expected a valid pending request');
+        const codes = [];
+        for (let i = 0; i < 2; i++) {
+            const redirect = new URL(
+                await finishOAuthPasswordLogin(
+                    context,
+                    pending.request,
+                    { email: 'a@b.c', password: 'pw' },
+                    new Request('https://storefront.example.com/login', { headers: { Cookie: cookie as string } })
+                )
+            );
+            codes.push(redirect.searchParams.get('code') as string);
+        }
+        const upstream = await Promise.all(codes.map((code) => openSlasCode(context, code)));
+        expect(upstream.map((value) => value?.code)).toEqual(['auth-code-1', 'auth-code-2']);
+        return codes;
+    }
+
+    test('one guest context supports distinct sequential codes with the fake tenant', async () => {
+        const codes = await issueCodesForOneGuest();
+        for (const code of codes) {
+            const response = await token(
+                grant({
+                    grant_type: 'authorization_code',
+                    client_id: 'app',
+                    code,
+                    code_verifier: VERIFIER,
+                    redirect_uri: REDIRECT_URI,
+                }) as never
+            );
+            expect(response.status).toBe(200);
+            expect(await response.json()).toMatchObject({ basket_merge_status: 'merged' });
+        }
+        expect(tenant.slasCalls().filter((r) => r.url.pathname.endsWith('/oauth2/login'))).toHaveLength(2);
+        const exchangedCodes = tenant
+            .slasCalls()
+            .filter((r) => r.url.pathname.endsWith('/oauth2/token'))
+            .map((r) => r.body.get('code'));
+        expect(exchangedCodes.sort()).toEqual(['auth-code-1', 'auth-code-2']);
+        expect(tenant.transfers()).toHaveLength(2);
+        expect(tenant.transfers().map((r) => r.authorization)).toEqual([
+            'Bearer registered-access-token',
+            'Bearer registered-access-token',
+        ]);
+    });
+
+    test('one guest context supports concurrent distinct codes only with the matching verifier', async () => {
+        const codes = await issueCodesForOneGuest();
+        const invalid = await token(
+            grant({
+                grant_type: 'authorization_code',
+                client_id: 'app',
+                code: codes[0],
+                code_verifier: 'x'.repeat(43),
+                redirect_uri: REDIRECT_URI,
+            }) as never
+        );
+        expect(invalid.status).toBe(400);
+        expect((await invalid.json()).error).toBe('invalid_grant');
+        expect(tenant.slasCalls().filter((r) => r.url.pathname.endsWith('/oauth2/token'))).toHaveLength(0);
+        expect(tenant.transfers()).toHaveLength(0);
+        const requests = codes.map((code) =>
+            grant({
+                grant_type: 'authorization_code',
+                client_id: 'app',
+                code,
+                code_verifier: VERIFIER,
+                redirect_uri: REDIRECT_URI,
+            })
+        );
+        const responses = await Promise.all(requests.map((request) => token(request as never)));
+        expect(responses.map((response) => response.status)).toEqual([200, 200]);
+        const bodies = await Promise.all(responses.map((response) => response.json()));
+        expect(bodies.map((body) => body.basket_merge_status)).toEqual(['merged', 'merged']);
+        expect(tenant.slasCalls().filter((r) => r.url.pathname.endsWith('/oauth2/login'))).toHaveLength(2);
+        const exchangedCodes = tenant
+            .slasCalls()
+            .filter((r) => r.url.pathname.endsWith('/oauth2/token'))
+            .map((r) => r.body.get('code'));
+        expect(exchangedCodes.sort()).toEqual(['auth-code-1', 'auth-code-2']);
+        expect(tenant.transfers()).toHaveLength(2);
+        expect(tenant.transfers().map((r) => r.authorization)).toEqual([
+            'Bearer registered-access-token',
+            'Bearer registered-access-token',
+        ]);
+    });
+
     test('SLAS returning a different USID preserves authentication and marks basket unavailable', async () => {
         tenant.setLoginUsid('different-usid');
         const context = createSessionContext();
